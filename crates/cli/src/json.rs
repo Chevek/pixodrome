@@ -11,11 +11,12 @@ use crate::Failure;
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, CatalogueError, ChoiceError, ContraryOption, Detection, EacCheck,
     EacCondition, EacState, EacSubject, Excluded, ExcludedReason, ExpectedRestart,
-    FOLLOW_DEFAULT_KERNEL, FaultyModule, KeptKernel, LeftInPlaceReason, Leftover, LeftoverOutcome,
-    Modification, ModuleSignature, NotReadyReason, OLDER_KERNEL_ROOM, Place, Plan, PlannedLeftover,
+    FOLLOW_DEFAULT_KERNEL, FaultyModule, KeptKernel, LIST_ENROLLED_KEYS, LeftInPlaceReason,
+    Leftover, LeftoverOutcome, Modification, ModuleSignature, NotReadyReason, OLDER_KERNEL_ROOM,
+    OlderKernelPossible, OutOfSpace, Place, Plan, PlannedLeftover, REBUILD_OTHER_MODULES,
     REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL, Refusal, RefusedKernels, Retained,
     RetainedReason, Rule, SHOW_DEFAULT_ENTRY, SUPPORTED_FEDORA, SecureBoot, State,
-    UndeterminedReason, Violation, Warning,
+    UndeterminedReason, UnfinishedDriver, Violation, Warning,
 };
 use serde_json::{Map, Value, json};
 
@@ -82,8 +83,13 @@ pub fn write_plan(output: &mut dyn Write, analysis: &Analysis, plan: &Plan) -> i
 }
 
 fn secure_boot(part: &SecureBoot) -> Value {
-    let SecureBoot { state, on, off } = part;
-    json!({ "state": state, "on": on, "off": off })
+    let SecureBoot {
+        state,
+        on,
+        off,
+        local_key,
+    } = part;
+    json!({ "state": state, "on": on, "off": off, "local_key": local_key })
 }
 
 /// Neither the whole startup line nor what it says of the machine: only the options in
@@ -279,12 +285,7 @@ fn violation(violation: &Violation) -> Value {
         Rule::EssentialNeedsRefusable { field, id } => {
             json!({ "code": "essential-needs-refusable", "field": field, "id": id })
         }
-        Rule::NotAnAlternative { id } => json!({ "code": "not-an-alternative", "id": id }),
-        Rule::CannotLift { id } => json!({ "code": "cannot-lift", "id": id }),
         Rule::OneSidedConflict { id } => json!({ "code": "one-sided-conflict", "id": id }),
-        Rule::UndoneWithoutConflict { id } => {
-            json!({ "code": "undone-without-conflict", "id": id })
-        }
         Rule::MissingDefault => json!({ "code": "missing-default" }),
         Rule::MisplacedDefault => json!({ "code": "misplaced-default" }),
         Rule::CheckPendingWithoutRestart => {
@@ -296,7 +297,6 @@ fn violation(violation: &Violation) -> Value {
         Rule::CheckExtensionsOffWithoutUserCommands => {
             json!({ "code": "check-extensions-off-without-user-commands" })
         }
-        Rule::DefaultWhenWithoutChoice => json!({ "code": "default-when-without-choice" }),
         Rule::SeveralOutcomes { fields } => {
             json!({ "code": "several-outcomes", "fields": fields })
         }
@@ -306,6 +306,8 @@ fn violation(violation: &Violation) -> Value {
         Rule::OutsideGroup { field, id } => {
             json!({ "code": "outside-group", "field": field, "id": id })
         }
+        Rule::MissingRole { role } => json!({ "code": "missing-role", "role": role }),
+        Rule::DuplicateRole { role } => json!({ "code": "duplicate-role", "role": role }),
     };
     error["modification"] = match place {
         Place::Modification(id) => json!(id),
@@ -380,7 +382,8 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         on_demand,
         requires,
         requires_any,
-        requires_if_secure_boot,
+        signed_by,
+        requires_if_nvidia,
         conflicts,
         title,
         windows,
@@ -394,22 +397,15 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         takes_effect,
         // What the engine alone needs: the reason and the state tell the result.
         default: _,
-        default_when: _,
         desktops: _,
         when: _,
         when_any: _,
         when_none: _,
-        ruled_out_unless: _,
-        prefers: _,
-        prefers_when: _,
-        needs_setup_mode: _,
-        undoes: _,
-        replaces: _,
-        unsigned_kernel: _,
-        before_secure_boot: _,
+        role: _,
         needed_to_start: _,
         check: _,
         check_needs_root: _,
+        check_without_root: _,
         check_reports_updates: _,
         check_pending: _,
         check_signer: _,
@@ -431,7 +427,8 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         "guided": guided,
         "requires": requires,
         "requires_any": requires_any,
-        "requires_if_secure_boot": requires_if_secure_boot,
+        "requires_if_secure_boot": signed_by.as_slice(),
+        "requires_if_nvidia": requires_if_nvidia,
         "conflicts": conflicts,
         "summary": summary,
         "commands": commands,
@@ -444,7 +441,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
     })
 }
 
-fn leftover(planned: &PlannedLeftover) -> Value {
+pub fn leftover(planned: &PlannedLeftover) -> Value {
     let PlannedLeftover { leftover, outcome } = planned;
     let Leftover {
         id,
@@ -453,14 +450,10 @@ fn leftover(planned: &PlannedLeftover) -> Value {
         check,
         // The outcome and its reason tell what matters.
         disposition: _,
-        // The part about Secure Boot and the warnings name it.
-        unsigned_kernel: _,
+        role: _,
         // The reasons and the warnings name the modifications concerned.
         choice: _,
         conflicts: _,
-        // The retained modifications show it.
-        prefers: _,
-        prefers_when: _,
     } = leftover;
     let (outcome, reason) = match outcome {
         LeftoverOutcome::Replaced { by } => (
@@ -542,17 +535,36 @@ fn left_in_place_reason(reason: &LeftInPlaceReason, check: &str) -> Value {
     }
 }
 
-fn warning(warning: &Warning) -> Value {
+/// The module that `akmods` alone left unfinished, in the two warnings that speak of it.
+fn unfinished(unfinished: &UnfinishedDriver) -> Value {
+    json!({
+        "kernel": unfinished.kernel,
+        "state": if unfinished.is_cut_short { "cut-short" } else { "not-built" },
+        "cause": unfinished.cause.map(|cause| match cause {
+            OutOfSpace::TmpTooSmall { size } => json!({ "code": "tmp-too-small", "size": size }),
+            OutOfSpace::TmpFull => json!({ "code": "tmp-full" }),
+            OutOfSpace::DiskFull => json!({ "code": "disk-full" }),
+        }),
+        "needed": unfinished.needed,
+        "free_on_disk": unfinished.free_on_disk,
+    })
+}
+
+pub fn warning(warning: &Warning) -> Value {
     match warning {
         Warning::DriverModuleMissing {
             kernels,
             repair,
             drivers,
+            older_kernel,
+            unfinished,
         } => json!({
             "code": "driver-module-missing",
             "kernels": kernels,
             "repair": repair,
             "drivers": drivers,
+            "older_kernel": older_kernel.as_ref().map(self::older_kernel),
+            "unfinished": unfinished.as_ref().map(self::unfinished),
         }),
         Warning::RestartExpected(ExpectedRestart {
             modifications,
@@ -564,12 +576,6 @@ fn warning(warning: &Warning) -> Value {
             "unfinished": unfinished,
             "mok_screen": mok_screen,
         }),
-        Warning::SetupModeNeeded { key, dependents } => {
-            json!({ "code": "setup-mode-needed", "key": key, "dependents": dependents })
-        }
-        Warning::RiskySetupModeAvoided { key, dependents } => {
-            json!({ "code": "risky-setup-mode-avoided", "key": key, "dependents": dependents })
-        }
         Warning::DefaultKernelIgnored {
             is_known: true,
             driver,
@@ -591,28 +597,51 @@ fn warning(warning: &Warning) -> Value {
             "check_command": SHOW_DEFAULT_ENTRY,
             "command": FOLLOW_DEFAULT_KERNEL,
         }),
-        Warning::RiskySetupMode { key } => json!({ "code": "risky-setup-mode", "key": key }),
-        Warning::UsageToChoose { usages } => {
-            json!({ "code": "usage-to-choose", "usages": usages })
-        }
-        Warning::EacEntryLater {
-            id,
-            after,
-            add,
-            setup_mode,
+        Warning::LocalKeyFirst {
+            key,
+            waiting,
+            kept,
+            refused_driver,
+            starts_on,
         } => json!({
+            "code": "local-key-first",
+            "key": key,
+            "waiting": waiting,
+            "kept": kept,
+            "refused_driver": refused_driver,
+            "starts_on": starts_on,
+        }),
+        Warning::FormerPersonalKey {
+            leftover,
+            signed,
+            next,
+        } => json!({
+            "code": "former-personal-key",
+            "leftover": leftover,
+            "signed": signed,
+            "next": next,
+            "rebuild_modules_command": REBUILD_OTHER_MODULES,
+        }),
+        Warning::EacEntryLater { id, after, add } => json!({
             "code": "eac-entry-later",
             "id": id,
             "after": after,
             "add": add,
-            "setup_mode": setup_mode,
         }),
-        Warning::TurnSecureBootBackOn { key } => {
-            json!({ "code": "turn-secure-boot-back-on", "key": key })
+        Warning::ProtectedGamesOnRequest { add } => {
+            json!({ "code": "protected-games-on-request", "add": add })
         }
-        Warning::CheckSecureBootAfterRestart { key } => {
-            json!({ "code": "check-secure-boot-after-restart", "key": key })
-        }
+        Warning::OtherUnknownKey { id } => json!({
+            "code": "other-unknown-key",
+            "id": id,
+            "check_command": LIST_ENROLLED_KEYS,
+        }),
+        Warning::TurnSecureBootBackOn { erases, refused } => json!({
+            "code": "turn-secure-boot-back-on",
+            "erases": erases,
+            "refused": refused,
+            "rebuild_modules_command": REBUILD_OTHER_MODULES,
+        }),
         Warning::UnsignedKernels { kernels } => {
             json!({ "code": "unsigned-kernels", "kernels": kernels })
         }
@@ -634,19 +663,29 @@ fn warning(warning: &Warning) -> Value {
             "ways": ways,
             "remove_command": REMOVE_REFUSED_KERNELS,
         }),
-        Warning::SecureBootStillOff { key } => {
-            json!({ "code": "secure-boot-still-off", "key": key })
-        }
+        Warning::KernelsUnknown {
+            kernels,
+            fedora_default,
+        } => json!({
+            "code": "kernels-unknown",
+            "kernels": kernels,
+            "fedora_default": fedora_default,
+        }),
+        Warning::KernelWithoutDriver { kernels, driver } => json!({
+            "code": "kernel-without-driver",
+            "kernels": kernels,
+            "driver": driver,
+        }),
         Warning::NotReadyForSecureBoot {
             modifications,
-            at_next_start,
+            refused,
         } => json!({
             "code": "not-ready-for-secure-boot",
             "modifications": modifications,
-            "at_next_start": at_next_start,
+            "refused": refused,
             "remove_command": modifications
                 .iter()
-                .any(|one| matches!(one.reason, NotReadyReason::Incompatible | NotReadyReason::RefusesDriver))
+                .any(|one| one.reason == NotReadyReason::Incompatible)
                 .then_some(REMOVE_REFUSED_KERNELS),
         }),
         Warning::EacEntryBlocked { id, options } => {
@@ -659,16 +698,7 @@ fn warning(warning: &Warning) -> Value {
             current,
         } => json!({ "code": "older-kernel", "id": id, "kernel": kernel, "current": current }),
         Warning::UnknownKernel { id } => json!({ "code": "unknown-kernel", "id": id }),
-        Warning::OlderKernelPossible {
-            driver,
-            protected_games,
-        } => json!({
-            "code": "older-kernel-possible",
-            "driver": driver,
-            "download": OLDER_KERNEL_ROOM.download,
-            "needed": { "/": OLDER_KERNEL_ROOM.root, "/boot": OLDER_KERNEL_ROOM.boot },
-            "protected_games": protected_games,
-        }),
+        Warning::OlderKernelPossible(possible) => older_kernel(possible),
         Warning::KernelKept {
             kept:
                 KeptKernel {
@@ -684,6 +714,19 @@ fn warning(warning: &Warning) -> Value {
             "driver_version": driver_version,
             "protected_games": protected_games,
         }),
+        Warning::DriverUnfinished { unfinished, repair } => {
+            let mut warning = json!({
+                "code": "driver-unfinished",
+                "starts": unfinished.starts,
+                "repair": repair,
+            });
+            if let (Some(all), Value::Object(more)) =
+                (warning.as_object_mut(), self::unfinished(unfinished))
+            {
+                all.extend(more);
+            }
+            warning
+        }
         Warning::NvidiaTooOld => json!({ "code": "nvidia-too-old" }),
         Warning::NvidiaTwoSeries => json!({ "code": "nvidia-two-series" }),
         Warning::NvidiaFreeDriver => json!({ "code": "nvidia-free-driver" }),
@@ -691,6 +734,7 @@ fn warning(warning: &Warning) -> Value {
             driver,
             keys,
             planned_key,
+            replaced_by,
             ways,
             rebuild_once_accepted,
         } => json!({
@@ -698,14 +742,24 @@ fn warning(warning: &Warning) -> Value {
             "driver": driver,
             "keys": keys,
             "planned_key": planned_key,
+            "replaced_by": replaced_by,
             "ways": ways,
             "rebuild_once_accepted": rebuild_once_accepted,
         }),
+        Warning::KernelNeedsDriver {
+            kernel,
+            applied,
+            add,
+            installed,
+        } => json!({
+            "code": "kernel-needs-driver",
+            "kernel": kernel,
+            "applied": applied,
+            "add": add,
+            "installed": installed,
+        }),
         Warning::AppliedIncompatible { applied, with } => {
             json!({ "code": "applied-incompatible", "applied": applied, "with": with })
-        }
-        Warning::AppliedReplaced { applied, by } => {
-            json!({ "code": "applied-replaced", "applied": applied, "by": by })
         }
         Warning::AppliedKept { id } => json!({ "code": "applied-kept", "id": id }),
         Warning::LeftoverIncompatible { leftover, with } => {
@@ -723,7 +777,17 @@ fn warning(warning: &Warning) -> Value {
     }
 }
 
-fn retained_reason(reason: &RetainedReason) -> Value {
+fn older_kernel(possible: &OlderKernelPossible) -> Value {
+    json!({
+        "code": "older-kernel-possible",
+        "driver": possible.driver,
+        "download": OLDER_KERNEL_ROOM.download,
+        "needed": { "/": OLDER_KERNEL_ROOM.root, "/boot": OLDER_KERNEL_ROOM.boot },
+        "protected_games": possible.protected_games,
+    })
+}
+
+pub fn retained_reason(reason: &RetainedReason) -> Value {
     match reason {
         RetainedReason::Essential => json!({ "code": "essential" }),
         RetainedReason::UsefulToEveryone => json!({ "code": "useful-to-everyone" }),
@@ -752,7 +816,7 @@ fn retained_reason(reason: &RetainedReason) -> Value {
     }
 }
 
-fn excluded_reason(reason: &ExcludedReason) -> Value {
+pub fn excluded_reason(reason: &ExcludedReason) -> Value {
     match reason {
         ExcludedReason::OtherDesktop { desktops } => {
             json!({ "code": "other-desktop", "desktops": desktops })
@@ -778,11 +842,11 @@ fn excluded_reason(reason: &ExcludedReason) -> Value {
         }
         ExcludedReason::NotSelected => json!({ "code": "not-selected" }),
         ExcludedReason::NotRequired => json!({ "code": "not-required" }),
-        ExcludedReason::AwaitingSetupMode { key } => {
-            json!({ "code": "awaiting-setup-mode", "key": key })
+        ExcludedReason::AwaitingLocalKey { key } => {
+            json!({ "code": "awaiting-local-key", "key": key })
         }
-        ExcludedReason::RiskySetupMode { key } => {
-            json!({ "code": "risky-setup-mode", "key": key })
+        ExcludedReason::AwaitingKeyRemoval { removal } => {
+            json!({ "code": "awaiting-key-removal", "removal": removal })
         }
         ExcludedReason::KeyOnRequest { key } => json!({ "code": "key-on-request", "key": key }),
         ExcludedReason::UndoesBeforeRestart { undone } => {
@@ -818,7 +882,7 @@ fn excluded_reason(reason: &ExcludedReason) -> Value {
     }
 }
 
-fn state(state: &State, check: Option<&str>) -> Value {
+pub fn state(state: &State, check: Option<&str>) -> Value {
     match state {
         State::ToDo => json!({ "code": "to-do" }),
         State::Done => json!({ "code": "done" }),

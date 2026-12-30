@@ -115,6 +115,56 @@ arrives $new fedora
 is "without an NVIDIA card, on request" "$(result cachyos refresh)" succeeds
 starts "the kernel that a personal key signed" $cachyos
 
+# The local key signs the kernel and the driver: the kernel of CachyOS becomes the default one, of
+# the current series and of the series 580.
+lts=6.18.70-1.cachylts1.fc45.x86_64
+for case in "nvidia-driver 620.85.02 $cachyos" "nvidia-driver-580xx 580.196.11 $lts"; do
+    read -r package version kernel <<< "$case"
+    computer fedora-ca local; driver "$package" "$version"
+    arrives $old fedora; module $old "$version" local
+    arrives "$kernel" local; module "$kernel" "$version" local
+    echo "/boot/vmlinuz-$old" > "$default"
+    is "$package: CachyOS on request, with the local key" "$(result cachyos refresh)" succeeds
+    starts "$package: CachyOS" "$kernel"
+    trust "$mok" fedora-ca; trust "$db" local
+    is "$package: with a key that only the firmware has" "$(result cachyos refresh)" fails
+    starts "$package: the kernel of Fedora, which takes this key" $old
+    says "only take a key confirmed on the MOK screen"
+done
+
+# The personal key of an older Pixodrome signed the driver, then the local key came: the kernel of
+# CachyOS refuses this driver, that akmods can build and sign again.
+create_key personal
+# shellcheck disable=SC2016
+fake akmods 'echo "$*" >> "$PIXODROME_ROOT/akmods-calls"
+[[ " $* " != *" --rebuild "* ]] || echo "620.85.02 $(< "$PIXODROME_ROOT/akmods-key")" > "$PIXODROME_ROOT/lib/modules/${*: -1}/nvidia"'
+calls() { cat "$PIXODROME_ROOT/akmods-calls" 2> /dev/null || echo none; rm -f "$PIXODROME_ROOT/akmods-calls"; }
+former() {
+    computer fedora-ca "$@"; trust "$db" personal
+    arrives $old fedora; module $old 620.85.02 personal
+    arrives $cachyos local; module $cachyos 620.85.02 personal
+    mkdir -p "$PIXODROME_ROOT/var/lib/pixodrome"; cp "$PIXODROME_ROOT/keys/local.der" "$PIXODROME_ROOT/var/lib/pixodrome/local-key.der"
+    echo "/boot/vmlinuz-$old" > "$default"; echo local > "$PIXODROME_ROOT/akmods-key"; calls > /dev/null
+}
+former local; follows cachyos
+starts "an update does not build it again" $old
+is "akmods does nothing then" "$(calls)" none
+is "on request, the driver of the personal key is built again" "$(result cachyos refresh)" succeeds
+starts "the kernel of CachyOS, which accepts it now" $cachyos
+is "for this kernel only" "$(calls)" "--force --rebuild --kernels $cachyos"
+is "once accepted, it is not built again" "$(result cachyos refresh; calls)" "succeeds
+none"
+former; is "the local key is not enrolled" "$(result cachyos refresh)" fails
+starts "the kernel of Fedora, which takes the personal key" $old
+is "a build would lose the driver: there is none" "$(calls)" none
+former local; echo other > "$PIXODROME_ROOT/akmods-key"
+is "the new build is refused too" "$(result cachyos refresh)" fails
+starts "the kernel of Fedora" $old
+fake akmods 'exit 0'
+
+computer fedora-ca; trust "$db" local; card 0x1002; touch "$actions/cachy-default.actions"
+arrives $cachyos local; arrives $new fedora; echo "/boot/vmlinuz-$cachyos" > "$default"
+
 # The choices of the user, without an NVIDIA card.
 arrives 7.4.1-3.cachyos1.fc45.x86_64; follows cachyos
 starts "CachyOS: an update without a signature waits" $cachyos
@@ -130,6 +180,29 @@ echo "/boot/vmlinuz-$cachyos" > "$default"
 is "Fedora: on request" "$(result fedora refresh)" succeeds
 starts "Fedora: the same" $new
 
+# Without any choice, whatever the card: the CachyOS kernels bring this rule before them.
+# Here, Pixodrome installed no driver.
+second=7.4.1-3.cachyos1.fc45.x86_64
+for case in "0x1002" "0x10de" "0x10de akmod-nvidia 620.85.02"; do
+    read -r maker package <<< "$case"
+    computer fedora-ca local; card "$maker"; driver "$package"
+    comes() { arrives "$@"; "$hooks/98-pixodrome-driver-default.install" add "$1" 2> "$said"; }
+    comes $old fedora; comes $cachyos
+    starts "$case: a kernel of CachyOS that could not be signed" $old
+    says "Secure Boot refuses the kernel $cachyos"
+    comes $cachyos local
+    starts "$case: once it is signed" $cachyos
+    comes $second
+    starts "$case: its next version, not signed either" $cachyos
+    comes $new fedora
+    starts "$case: the last kernel of Fedora, as without Pixodrome" $new
+    firmware 0; comes $second
+    starts "$case: nothing is refused with Secure Boot off" $second
+    firmware 1; comes $second
+    trust "$mok" fedora-ca; echo "/boot/vmlinuz-$cachyos" > "$default"; "$hooks/98-pixodrome-driver-default.install" remove $second 2> "$said"
+    starts "$case: the key is gone" $new
+done
+driver
 # On request, with a driver that is refused: the kernel starts, and that is what the user asks.
 computer fedora-ca
 arrives $old fedora; module $old 620.85.02 local
@@ -170,6 +243,18 @@ arrives $old fedora; module $old 620.85.02 local
 is "an older one that is accepted" "$(result set $old $new)" succeeds
 starts "it stays" $old
 is "and the one in use waits" "$(cat "$PIXODROME_ROOT/var/lib/pixodrome/waiting-kernel")" "$new $old"
+
+# In Setup Mode, the factory keys come back: what only starts without them loses its place now.
+computer fedora-ca; firmware 0 1; card 0x1002; touch "$actions/cachy-default.actions"
+arrives $new fedora; arrives $cachyos; follows cachyos
+starts "Setup Mode: a kernel of CachyOS without a signature" $new
+trust "$db" local; arrives $cachyos local; follows cachyos
+starts "Setup Mode: nor with a personal key, which the factory keys erase" $new
+is "Setup Mode: on request, this is a failure" "$(result cachyos refresh)" fails
+trust "$mok" fedora-ca local; follows cachyos
+starts "Setup Mode: with the local key" $cachyos
+firmware 1; rm "$variables/$db"; follows cachyos
+starts "and once the factory keys are back" $cachyos
 
 # What cannot be read is not a refusal: nothing changes, and the reason is told.
 unread() { starts "$1: nothing changes" "$2"; says "the default kernel stays as it is"; says "cannot be read"; }

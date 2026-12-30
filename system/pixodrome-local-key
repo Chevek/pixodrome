@@ -1,0 +1,74 @@
+#!/usr/bin/bash
+# Lets everyone read the certificate of the local key, which akmods made on this computer to
+# sign what it builds. Only root can read the one of akmods: without this copy, the plan would
+# see an unknown MOK key, and could not tell that it is this one.
+#
+#   pixodrome-local-key publish     as root
+#
+#   /var/lib/pixodrome/local-key.der           what akmods signs with now, enrolled or not
+#   /var/lib/pixodrome/former-local-key.der    what it signed with before, as long as this one
+#                                              is enrolled: it can still be named, to remove it
+#   /var/lib/pixodrome/no-local-key            empty: akmods has no key of its own, so an unknown
+#                                              MOK key is another one
+#
+# Whether they are enrolled is for the reader to compare with the list of shim: see
+# crates/engine/src/detections/local_key.rs.
+set -euo pipefail
+shopt -s nullglob
+
+[[ ${1:-} == publish ]] || { echo "Usage: pixodrome-local-key publish" >&2; exit 2; }
+root="${PIXODROME_ROOT:-}"
+key="$root/etc/pki/akmods/certs/public_key.der"
+public="$root/var/lib/pixodrome"
+copy="$public/local-key.der" former="$public/former-local-key.der" none="$public/no-local-key" new="$public/local-key.der.new"
+
+hexadecimal() { od -An -v -t x1 | tr -d ' \n'; }
+
+# The variables of shim, then the copies that the kernel keeps for root when the firmware has
+# no room for them. Not mokutil: it also answers for the keys of the firmware, and the CachyOS
+# kernel refuses a module that only one of those signed. MokNew: what the next restart may
+# enrol.
+lists=("$root"/sys/firmware/efi/efivars/{MokListRT*,MokNew}-605dab50-e046-4300-abb6-3dd810dd8b23
+    "$root"/sys/firmware/efi/mok-variables/MokListRT*)
+enrolled=
+for list in "${lists[@]}"; do
+    # MokNew has no wildcard: it is named even if it is not there.
+    [[ ! -r $list ]] || enrolled+="$(hexadecimal < "$list") "
+done
+# Also when the list cannot be read: a former key is only forgotten once it is gone.
+may_be_enrolled() { [[ -z $enrolled || $enrolled == *"$(hexadecimal < "$1")"* ]]; }
+
+# openssl writes the certificate again, and nothing else that the file would have: a private key
+# put there by mistake stays secret. Nothing if akmods has no key, or signs with the personal
+# key, which is not a MOK key.
+has_local_key() { [[ -e $key && "$(readlink "$key")" != pixodrome-db.der ]]; }
+certificate() { has_local_key && openssl x509 -inform DER -in "$key" -outform DER 2> /dev/null; }
+
+# First, and without writing anything new, as the disk may be full: whatever comes next, no copy
+# stays that is not known to be the key of akmods. The plan would trust it.
+if [[ -e $copy ]] && ! certificate | cmp -s - "$copy"; then
+    if may_be_enrolled "$copy"; then
+        echo "akmods no longer signs with the same key. The former one stays known, to be removed from the MOK keys."
+        mv -f "$copy" "$former" || rm -f "$copy"
+    else
+        rm -f "$copy"
+    fi
+fi
+if has_local_key; then
+    rm -f "$none"
+elif [[ ! -e $none ]]; then
+    install -d -m 755 "$public"
+    : > "$none"
+    chmod 644 "$none"
+fi
+if has_local_key && [[ ! -e $copy ]]; then
+    trap 'rm -f "$new"' EXIT
+    install -d -m 755 "$public"
+    certificate > "$new" || { echo "pixodrome-local-key: the certificate in $key cannot be published" >&2; exit 1; }
+    chmod 644 "$new"
+    # Whole at any time for who reads it.
+    mv -f "$new" "$copy"
+fi
+if [[ -e $former ]] && { cmp -s "$former" "$copy" || ! may_be_enrolled "$former"; }; then
+    rm "$former"
+fi

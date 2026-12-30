@@ -1,16 +1,42 @@
 #!/usr/bin/bash
-# The only place that knows whether Secure Boot, if it is on, accepts what an installed kernel
-# needs. Without root, and without any tool that Fedora does not have.
+# The only place that knows whether Secure Boot, if it is on or about to be, accepts what an installed
+# kernel needs. Without root, and without any tool that Fedora does not have.
 #
-#   pixodrome-signatures kernel KERNEL      whether this computer starts it
+#   pixodrome-signatures kernel [KERNEL]    whether this computer starts it, by default the one in use
 #   pixodrome-signatures module [KERNEL]    whether this kernel, by default the one in use, loads
 #                                           its NVIDIA module. Yes if it has none
+#   pixodrome-signatures built KERNEL       whether this kernel would load a module built now, which
+#                                           akmods signs with the key of this computer
+#   pixodrome-signatures driver             whether at least one installed kernel starts and loads
+#                                           its NVIDIA module. No if none has it
 #   pixodrome-signatures fedora             whether it starts the kernels of Fedora, even one that
 #                                           is not installed yet
+#
+# And the same facts, whether Secure Boot is on or not. A certificate is in DER:
+#
+#   pixodrome-signatures enrolled CERTIFICATE       whether it is a MOK key: in the list of shim.
+#                                                   Not if only the firmware has it
+#   pixodrome-signatures signed FILE CERTIFICATE    whether its key is one of those that signed this
+#                                                   kernel, whose file is whole
+#   pixodrome-signatures cachyos                    whether the keys of the firmware alone, without
+#                                                   those of shim, accept every kernel of CachyOS,
+#                                                   except the one for Easy Anti-Cheat. Not if there
+#                                                   is none. The personal key of an older Pixodrome
+#                                                   is such a key
+#   pixodrome-signatures cachyos mok                the same for the MOK keys alone, whatever program
+#                                                   had them enrolled. One that the next start may
+#                                                   remove does not count
+#   pixodrome-signatures others                     whether the keys that stay in Setup Mode, or those
+#                                                   that count now, accept every kernel that is
+#                                                   neither of Fedora nor one that Pixodrome signs.
+#                                                   Yes if there is none
 #
 # Exit 0: yes, or Secure Boot is off; 1: no; 10: not yet, the key of this module is only
 # requested, for the MOK screen of the next start; 126: no answer, which is never a no. The
 # output for errors says why.
+#
+# In Setup Mode, the answer is the one of the day when the factory keys are back: Secure Boot is
+# then on, and of all the keys, only the list of shim is left.
 #
 # The keys are those of the next start: one that waits for its deletion does not count. A
 # certificate is looked for whole, as in pixodrome-personal-key, and not only its name. What it
@@ -38,13 +64,16 @@ read_variable() {
     attributes="${value:0:8}" value="${value:8}"
 }
 
-# As the engine (firmware.rs), and the kernel itself.
+# As the engine (firmware.rs), and the kernel itself, except in Setup Mode.
+in_setup_mode=""
 is_on() {
     [[ -n "$(ls -A "$efi" 2> /dev/null)" ]] || return 1
     [[ -n "$(ls -A "$variables" 2> /dev/null)" ]] || unknown "the variables of the firmware cannot be read"
-    read_variable "SecureBoot-$vendor" && [[ ${value:0:2} != 00 ]] || return 1
+    read_variable "SecureBoot-$vendor" || return 1
+    local state="${value:0:2}"
     read_variable "SetupMode-$vendor" || unknown "the firmware does not say whether it is in Setup Mode"
-    [[ ${value:0:2} != 01 ]] || return 1
+    [[ ${value:0:2} != 01 ]] || in_setup_mode=1
+    [[ $state != 00 || -n $in_setup_mode ]] || return 1
     # The user turned the validation of shim off. Only shim can write this variable.
     ! read_variable "MokSBStateRT-$shim" || (( 16#${attributes:0:2} & 1 )) || [[ ${value:0:2} != 01 ]]
 }
@@ -52,13 +81,24 @@ is_on() {
 # The keys of the "db" base of the firmware, and those of shim: its own, and the MOK keys.
 db="" mok=""
 read_keys() {
+    read_firmware_keys
+    read_mok_keys
+}
+read_firmware_keys() {
+    [[ -n $in_setup_mode ]] || ! read_variable db-d719b2cb-3d3a-4596-a3bc-dad00e67656f || db="$value"
+}
+read_mok_keys() {
     local file
-    ! read_variable db-d719b2cb-3d3a-4596-a3bc-dad00e67656f || db="$value"
     # Shim cuts a list that is too long: MokListRT, MokListRT1...
     for file in "$variables"/MokListRT*-"$shim"; do
         if read_variable "${file##*/}"; then mok+=" $value"; fi
     done
     [[ -z $mok ]] || return 0
+    # The firmware had no room for it: the kernel has a copy, that only root can read.
+    for file in "$efi"/mok-variables/MokListRT*; do
+        if [[ -r $file ]]; then mok+=" $(hexadecimal "$file")"; fi
+    done
+    [[ -z ${mok// /} ]] || return 0
     # Without shim, the kernel has no copy of its list either.
     if ! file="$(ls -A "$efi/mok-variables" 2> /dev/null)" || grep -qx MokListRT <<< "$file"; then
         unknown "the list of the MOK keys cannot be read"
@@ -69,9 +109,11 @@ read_keys() {
 is_in_mok() { [[ $mok == *"$1"* ]] && ! { read_variable "MokDel-$shim" && [[ $value == *"$1"* ]]; }; }
 is_trusted() { [[ $db == *"$1"* ]] || is_in_mok "$1"; }
 
-# The file that the startup menu starts, a PE32+ program. One of its signatures is enough.
+# The file that the startup menu starts, a PE32+ program. One of its signatures is enough: that of
+# a key that is trusted, or of the only one that is $wanted.
+wanted=""
 check_kernel() {
-    local file="$root/boot/vmlinuz-$1" name="the kernel $1" size head at start length rest before certificate
+    local file="$1" name="$2" size head at start length rest before certificate
     # In hexadecimal: this many bytes, from this one.
     bytes() { hexadecimal -j "$1" -N "$2" "$file" || unknown "$name cannot be read"; }
     # The four bytes of a number, from this one of $head.
@@ -98,11 +140,27 @@ check_kernel() {
         rest="${rest:$((${#before} + 8))}"
         # In the middle of a byte.
         [[ $((${#before} % 2)) == 0 ]] || continue
+        if [[ -n $wanted ]]; then
+            [[ $certificate != "$wanted" ]] || exit 0
+            continue
+        fi
         ! is_trusted "$certificate" || exit 0
         if [[ $certificate =~ 0603551d2304[0-9a-f]{2}30[0-9a-f]{2}8014([0-9a-f]{40}) ]] &&
             is_trusted "0603551d0e04160414${BASH_REMATCH[1]}"; then exit 0; fi
     done
+    [[ -z $wanted ]] || answer 1 "another key signed $name"
     refused "$name, signed by a key that it does not know"
+}
+
+# For a certificate: what is known of its key, in $wanted.
+read_certificate() {
+    wanted="$(hexadecimal "$1")" && [[ -n $wanted ]] || unknown "the certificate $1 cannot be read"
+}
+check_enrolled() {
+    [[ -n "$(ls -A "$efi" 2> /dev/null)" ]] || answer 1 "this computer has no UEFI firmware, so no MOK key"
+    read_mok_keys
+    [[ $mok == *"$wanted"* ]] || answer 1 "this key is not enrolled as a MOK key"
+    is_in_mok "$wanted" || answer 1 "the next start may remove this key from the MOK keys"
 }
 
 # Every kernel of Fedora has the signature of a key that this one certifies: "Fedora Secure Boot
@@ -110,6 +168,19 @@ check_kernel() {
 check_fedora() {
     ! is_trusted 0603551d0e04160414b280c7ae6b884e0f4d2a0d8724c25eaf6c65c326 || exit 0
     refused "the kernels of Fedora, signed by a key that it does not know"
+}
+
+# Whether a kernel loads a module signed by the key that has this part of a certificate. The
+# kernels of CachyOS do not take the keys of the firmware for a module
+# (https://github.com/CachyOS/copr-linux-cachyos/issues/101).
+check_key() {
+    local kernel="$1" name="$2" key="$3"
+    if is_in_mok "$key"; then exit 0; fi
+    [[ $kernel == *cachy* ]] || ! is_trusted "$key" || exit 0
+    ! { read_variable "MokNew-$shim" && [[ $value == *"$key"* ]]; } ||
+        answer 10 "$name waits for its key, to confirm on the MOK screen of the next start"
+    ! is_trusted "$key" || refused "$name: the kernels of CachyOS only take a key confirmed on the MOK screen"
+    refused "$name, signed by a key that it does not know"
 }
 
 # The number of the key that signed a module is all that it says of it.
@@ -126,17 +197,89 @@ check_module() {
     key="${key#00}"
     [[ $key != [89a-f]* ]] || key="00$key"
     key="$(printf 'a00302010202%02x%s' $((${#key} / 2)) "$key")"
-    # The kernels of CachyOS do not take the keys of the firmware for a module
-    # (https://github.com/CachyOS/copr-linux-cachyos/issues/101).
-    if [[ $1 == *cachy* ]]; then ! is_in_mok "$key" || exit 0; else ! is_trusted "$key" || exit 0; fi
-    ! { read_variable "MokNew-$shim" && [[ $value == *"$key"* ]]; } ||
-        answer 10 "$name waits for its key, to confirm on the MOK screen of the next start"
-    refused "$name, signed by a key that it does not know"
+    check_key "$1" "$name" "$key"
+}
+
+# Only root reads the certificate of akmods: everyone reads its copy (pixodrome-local-key).
+check_built() {
+    local certs="$root/etc/pki/akmods/certs" file
+    for file in "$certs/public_key.der" "$root/var/lib/pixodrome/local-key.der"; do
+        [[ -r $file ]] || continue
+        read_certificate "$file"
+        check_key "$1" "the NVIDIA driver built here for the kernel $1" "$wanted"
+    done
+    [[ ! -e $certs || -r $certs && -x $certs ]] || unknown "the key that signs the drivers built here cannot be read"
+    answer 1 "no key of this computer signs the drivers built here"
+}
+
+# In a subshell, which each answer ends.
+check_driver() {
+    local kernels kernel status is_requested="" is_unknown=""
+    kernels="$("${0%/*}/pixodrome-driver-module" kernels)" || unknown "the kernels that have the NVIDIA driver cannot be read"
+    for kernel in $kernels; do
+        status=0
+        (check_module "$kernel") || status=$?
+        [[ $status != 0 ]] || (check_kernel "$root/boot/vmlinuz-$kernel" "the kernel $kernel") || status=$?
+        case $status in 0) exit 0 ;; 1) ;; 10) is_requested=1 ;; *) is_unknown=1 ;; esac
+    done
+    [[ -z $is_unknown ]] || unknown "nothing tells whether a kernel that has the NVIDIA driver can use it"
+    [[ -z $is_requested ]] || answer 10 "the NVIDIA driver waits for its key, to confirm on the MOK screen of the next start"
+    answer 1 "no kernel can use the NVIDIA driver"
+}
+
+# In a subshell, which each answer ends. The only keys to accept are those that were read.
+check_cachyos() {
+    local keys="$1" file version status is_there="" is_unknown=""
+    refused() { answer 1 "$keys refuse $1"; }
+    for file in "$root"/boot/vmlinuz-*cachy*; do
+        version="${file##*/vmlinuz-}"
+        [[ -e $file && $version != *cachyos-eac* ]] || continue
+        is_there=1 status=0
+        (check_kernel "$file" "the kernel $version") || status=$?
+        case $status in 0) ;; 1) exit 1 ;; *) is_unknown=1 ;; esac
+    done
+    [[ -z $is_unknown ]] || unknown "nothing tells whether $keys accept every kernel of CachyOS"
+    [[ -n $is_there ]] || answer 1 "no kernel of CachyOS is installed"
+}
+
+# In a subshell, which each answer ends. A name of Fedora, as in pixodrome-default-kernel.
+check_others() {
+    local file version status is_unknown=""
+    for file in "$root"/boot/vmlinuz-*; do
+        version="${file##*/vmlinuz-}"
+        [[ -e $file && $version != 0-rescue-* && ( $version != *cachy* || $version == *cachyos-eac* ) ]] || continue
+        [[ ! $version =~ ^[0-9]+(\.[0-9]+)+-[0-9]+\.fc[0-9]+\.x86_64$ ]] || continue
+        status=0
+        (check_kernel "$file" "the kernel $version") || status=$?
+        case $status in 0) ;; 1) exit 1 ;; *) is_unknown=1 ;; esac
+    done
+    [[ -z $is_unknown ]] || unknown "nothing tells whether Secure Boot accepts every other kernel"
 }
 
 case "${1:-}" in
-    kernel) is_on || exit 0; read_keys; check_kernel "${2:?a kernel}" ;;
+    kernel)
+        is_on || exit 0
+        read_keys; kernel="${2:-$(uname -r)}"
+        check_kernel "$root/boot/vmlinuz-$kernel" "the kernel $kernel"
+        ;;
+    others) is_on || exit 0; read_keys; check_others ;;
     fedora) is_on || exit 0; read_keys; check_fedora ;;
     module) is_on || exit 0; read_keys; check_module "${2:-$(uname -r)}" ;;
-    *) echo "usage: pixodrome-signatures kernel KERNEL, module [KERNEL], fedora" >&2; exit 2 ;;
+    built) is_on || exit 0; read_keys; check_built "${2:?a kernel}" ;;
+    driver) is_on || exit 0; read_keys; check_driver ;;
+    enrolled) read_certificate "${2:?a certificate}"; check_enrolled ;;
+    signed)
+        read_certificate "${3:?a certificate}"
+        refused() { answer 1 "this key did not sign $1"; }
+        check_kernel "${2:?a file}" "$2"
+        ;;
+    # Even if Secure Boot is off: only to know whether it is in Setup Mode.
+    cachyos)
+        is_on || :
+        case "${2:-}" in
+            mok) read_mok_keys; check_cachyos "the MOK keys" ;;
+            *) read_firmware_keys; check_cachyos "the keys of the firmware" ;;
+        esac
+        ;;
+    *) echo "usage: pixodrome-signatures kernel [KERNEL], module [KERNEL], built KERNEL, driver, fedora, others, enrolled CERTIFICATE, signed FILE CERTIFICATE, cachyos [mok]" >&2; exit 2 ;;
 esac

@@ -3,22 +3,33 @@
 
 use std::io::{self, Write};
 
-use pixodrome_engine::{Plan, Warning};
+use pixodrome_engine::{OlderKernelPossible, Plan, UnfinishedDriver, Warning};
 
 use crate::apply::Situation;
+use crate::kept_kernel;
 use crate::style::Style;
+use crate::unfinished_driver;
 
 /// Fedora hides its startup menu. This shows it once, for a minute: read in
 /// /etc/grub.d/12_menu_auto_hide.
 const SHOW_MENU: &str = "sudo grub2-editenv - set menu_show_once=1";
 
-pub fn explanation(kernels: Option<&[String]>, repair: Option<&str>, drivers: &[String]) -> String {
+pub fn explanation(
+    kernels: Option<&[String]>,
+    repair: Option<&str>,
+    drivers: &[String],
+    older_kernel: Option<&OlderKernelPossible>,
+    unfinished: Option<&UnfinishedDriver>,
+) -> String {
     let mut text = String::from(
         "the NVIDIA driver is installed, but the Linux kernel in use does not have its module, \
          the part that drives the graphics card. Until it does, the display depends on nouveau, \
          the free driver of Fedora, which is slower, and Pixodrome only applies what repairs the \
          NVIDIA driver",
     );
+    if let Some(unfinished) = unfinished {
+        text.push_str(&format!(". {}", unfinished_driver::reason(unfinished)));
+    }
     let start = match kernels {
         None => ". Pixodrome could not find out whether another installed kernel has it".into(),
         Some([]) => ". No installed kernel has it".into(),
@@ -39,11 +50,17 @@ pub fn explanation(kernels: Option<&[String]>, repair: Option<&str>, drivers: &[
             text.push_str(&format!(
                 ". This plan repairs the driver, with {repair} below"
             ));
+            if let Some(unfinished) = unfinished {
+                text.push_str(&unfinished_driver::solution(unfinished));
+            }
             if !has_another {
                 text.push_str(
                     ". If that fails, install the system updates with the app store of your \
                      desktop, restart, then try again: they may bring a driver made for this kernel",
                 );
+            }
+            if let Some(possible) = older_kernel {
+                text.push_str(&format!(". For this, {}", kept_kernel::possible(possible)));
             }
         }
         None if !has_another && !drivers.is_empty() => text.push_str(&format!(

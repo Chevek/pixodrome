@@ -61,19 +61,6 @@ pub(crate) fn detect(machine: &dyn Machine) -> Option<Brand> {
     }
 }
 
-/// Whether the computer or its motherboard comes from Dell, or from Alienware, its
-/// brand for games. Unlike [`detect`], one name is enough: this one warns of a
-/// computer that may no longer start.
-pub(crate) fn is_dell(machine: &dyn Machine) -> bool {
-    ["sys_vendor", "board_vendor"].iter().any(|name| {
-        let content = machine.read_file(&format!("/sys/class/dmi/id/{name}"));
-        content.is_ok_and(|vendor| {
-            let vendor = vendor.trim().to_lowercase();
-            vendor.starts_with("dell") || vendor.starts_with("alienware")
-        })
-    })
-}
-
 /// The case and the end of these names vary between models.
 fn maker(vendor: &str) -> Option<Maker> {
     let vendor = vendor.to_lowercase();

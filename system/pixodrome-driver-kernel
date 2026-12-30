@@ -3,15 +3,20 @@
 # missing, and writes its version: the one in use if its headers are there. If not, or if the
 # driver cannot be built for it, as root, the first of the other kernels that has them and
 # for which it can, the newest first (see "order" in pixodrome-driver-module). It becomes the
-# default one: only that one displays.
+# default one: only that one displays. For want of space (pixodrome-build-place), it stops at once,
+# and that does not count as a failure of this kernel.
 #
 # If it can be built for none of them, a kernel of Fedora comes: the newest one, or else one
 # or two older branches from the archive of Fedora (pixodrome-fedora-kernel). Only its headers
 # come before the build, and they leave if it fails. This older kernel is then kept: it stays
 # the default one until a newer one has the driver (pixodrome-default-kernel).
 #
+# Then the kernel that waits while this one starts gets its driver too, if akmods alone ran out of
+# space (pixodrome-unfinished-driver): it takes its place back once it has it.
+#
 # With "check", without root and without changing anything: whether the kernel in use has the
-# driver, or else the one that would be chosen, before the restart that starts it.
+# driver, or else the one that would be chosen, before the restart that starts it. No if one of them,
+# or the one that waits, is unfinished for want of space.
 #
 # With "replace current|580xx dnf do ARGUMENT...", as root: runs this command, which installs
 # the driver of Terra of this series. If another driver works on this computer, the module of
@@ -19,19 +24,23 @@
 # A kernel of Fedora that is missing comes in it too. If it builds for none of these kernels,
 # the command does not run: the old driver stays. The next call, without argument, does not try again the kernels that failed there.
 #
-# The kernel of Fedora only, where the one of CachyOS would not start or must not come
-# back by default: with Secure Boot, which refuses it with an NVIDIA card, or once
-# 98-pixodrome-fedora-default.install keeps the kernel of Fedora.
+# The kernels of Fedora only, once 98-pixodrome-fedora-default.install keeps one of them by
+# default. With Secure Boot, one of CachyOS only counts, even in use, if it can start and would
+# load a module built here: once the local key is enrolled (pixodrome-signatures).
 set -euo pipefail
 
 root="${PIXODROME_ROOT:-}"
 headers="$root/usr/src/kernels"
 driver_module="${0%/*}/pixodrome-driver-module" signatures="${0%/*}/pixodrome-signatures" module_build="${0%/*}/pixodrome-module-build"
-fedora_kernel="${0%/*}/pixodrome-fedora-kernel"
+fedora_kernel="${0%/*}/pixodrome-fedora-kernel" build_place="${0%/*}/pixodrome-build-place"
+unfinished="${0%/*}/pixodrome-unfinished-driver"
 series=""
 
 in_use="$(uname -r)" mode="${1:-}"
-if [[ ${1:-} == check ]] && "$driver_module" check "$in_use"; then exit; fi
+if [[ $mode == check ]]; then
+    [[ -z $("$unfinished") ]] || exit 1
+    if "$driver_module" check "$in_use"; then exit; fi
+fi
 
 # The kernels for which the last call could not build this version of the driver. As long as
 # another one has it, there is nothing to repair.
@@ -44,22 +53,40 @@ apart=""
 builds() {
     if [[ -n $apart ]]; then "$module_build" build "$1" >&2; else "$driver_module" build "$1"; fi
 }
-try() {
-    ! has_failed "$1" || return 1
-    if builds "$1"; then return; fi
+note_failure() {
     install -d -m 755 "${failures%/*}"
     echo "$1 $driver" >> "$failures"
     chmod 644 "$failures"
+}
+try() {
+    local status=0
+    ! has_failed "$1" || return 1
+    builds "$1" || status=$?
+    ((status != 0)) || return 0
+    # The other kernels take as much space.
+    if ((status == 28)); then
+        [[ -z $apart ]] || "$module_build" drop "$1" >&2 || true
+        exit 1
+    fi
+    note_failure "$1"
     return 1
 }
 of_fedora='^[0-9]+(\.[0-9]+)+-[0-9]+\.fc[0-9]+\.x86_64$'
 
 fedora=""
 [[ ! -e $root/etc/kernel/install.d/98-pixodrome-fedora-default.install ]] || fedora=1
-# As the engine reads it (firmware.rs): four bytes, then 1 if it is on. Without an answer,
-# the kernel of Fedora: it starts in both cases.
-state="$root/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c"
-[[ ! -e $state || $(od -An -t u1 -j 4 -N 1 "$state" | tr -d ' ') == 0 ]] || fedora=1
+
+# Without an answer, no: a kernel of Fedora starts in both cases.
+can_use_driver() {
+    [[ $1 =~ $of_fedora ]] || { "$signatures" kernel "$1" && "$signatures" built "$1"; } >&2
+}
+# The driver would be of no use for the kernel in use. Without an answer, it stays: it runs.
+is_refused_in_use() {
+    local status=0
+    [[ ! $in_use =~ $of_fedora ]] || return 1
+    "$signatures" built "$in_use" >&2 || status=$?
+    [[ $status == 1 || $status == 10 ]]
+}
 
 is_installed() { [[ -e $root/lib/modules/$1/vmlinuz ]]; }
 can_start() { [[ -e $root/boot/vmlinuz-$1 && -e $root/boot/initramfs-$1.img ]]; }
@@ -71,7 +98,8 @@ others() {
     for kernel in "$headers"/*; do
         kernel="${kernel##*/}"
         if [[ $kernel == "$in_use" ]] || ! can_start "$kernel"; then continue; fi
-        [[ -n $fedora && ! $kernel =~ $of_fedora ]] || echo "$kernel"
+        [[ -z $fedora || $kernel =~ $of_fedora ]] || continue
+        if can_use_driver "$kernel"; then echo "$kernel"; fi
     done | "$driver_module" order "$series"
 }
 
@@ -80,7 +108,7 @@ others() {
 chosen="$root/var/lib/pixodrome/driver-kernel"
 
 if [[ $mode == check ]]; then
-    if ! has_failed "$in_use"; then
+    if ! has_failed "$in_use" && ! is_refused_in_use; then
         [[ ! -e $headers/$in_use ]] || exit 1
         # Another kernel may have the driver, but would not start by default.
         kernel="$(sed -n "s/^$in_use //p" "$chosen" 2> /dev/null)" || true
@@ -166,7 +194,7 @@ bring() {
 
 choose() {
     local kernel latest archived
-    if [[ -e $headers/$in_use ]] && try "$in_use"; then
+    if [[ -e $headers/$in_use ]] && ! is_refused_in_use && try "$in_use"; then
         echo "$in_use"
         return
     fi
@@ -187,10 +215,9 @@ choose() {
 }
 
 # Whether another driver would leave, that at least one kernel can use.
+is_there() { [[ $(rpm -qa --nosignature --qf '%{name}\n' "akmod-nvidia$1" "nvidia-driver$1" < /dev/null | wc -l) == 2 ]]; }
 replaces_a_driver() {
-    local same
-    same="$(rpm -qa --nosignature --qf '%{name}\n' "akmod-nvidia$1" "nvidia-driver$1" < /dev/null | wc -l)"
-    [[ $same != 2 ]] && "$driver_module" expected && [[ -n $("$driver_module" kernels) ]]
+    ! is_there "$1" && "$driver_module" expected && [[ -n $("$driver_module" kernels) ]]
 }
 
 if [[ $mode == replace ]]; then
@@ -198,7 +225,13 @@ if [[ $mode == replace ]]; then
     case "$series" in current) suffix="" ;; 580xx) ;; *) echo "unknown series: $series" >&2; exit 2 ;; esac
     shift 2
     rm -f "$failures"
-    module=() options=() kernel=""
+    module=() options=() kernel="" in_place=()
+    # Before anything comes. The driver that is there may have its module already.
+    if reason="$("$build_place" find "$series" 2>&1)"; then in_place=("$build_place" run "$series")
+    elif ! is_there "$suffix"; then
+        echo "$reason" | tail -n +2 >&2
+        exit 1
+    fi
     if replaces_a_driver "$suffix"; then
         trap '"$module_build" copied' EXIT
         driver="$("$module_build" fetch "$series")"
@@ -214,8 +247,21 @@ if [[ $mode == replace ]]; then
             module+=("${packages[@]}")
         fi
     fi
-    if "$1" "$2" "${options[@]}" "${module[@]}" "${@:3}"; then exit; fi
+    # Without the module, the package of the driver starts akmods in the background.
+    [[ ${#module[@]} == 0 ]] || in_place=()
+    if "${in_place[@]}" "$1" "$2" "${options[@]}" "${module[@]}" "${@:3}"; then exit; fi
     [[ -z $kernel ]] || "$module_build" drop "$kernel"
     exit 1
 fi
+
+finish_waiting() {
+    local kernel status=0
+    read -r kernel _ <<< "$("$unfinished" waiting)"
+    [[ -n $kernel ]] || return 0
+    "$driver_module" build "$kernel" >&2 || status=$?
+    [[ $status == 0 || $status == 28 ]] || note_failure "$kernel"
+    # Unless something else than the space is missing: the kernel that starts then stays.
+    [[ $("$unfinished" waiting) != "$kernel "* ]]
+}
 choose
+finish_waiting

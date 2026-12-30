@@ -1,5 +1,5 @@
 #!/usr/bin/bash
-# Tests that a driver built before the personal key is recognised, and built again. Uses
+# Tests that a driver built before its key was trusted is recognised, and built again. Uses
 # real certificates, with a fake firmware, fake modules and a fake akmods.
 set -eu
 here="$(cd "$(dirname "$0")/.." && pwd)"
@@ -53,7 +53,7 @@ enrol old enrolled
 expect "the key of the MOK list" check 0
 rm "$FAKE_MOKUTIL"/enrolled/*
 enrol new db
-expect "a driver built before the personal key" check 1
+expect "a driver built with an older key" check 1
 cp "$PIXODROME_ROOT/new.serial" "$modules/2/nvidia"
 expect "a single kernel of two" check 1
 touch "$PIXODROME_ROOT/cannot-build"
@@ -61,12 +61,47 @@ expect "a build that fails" rebuild 1
 rm "$PIXODROME_ROOT/cannot-build" "$PIXODROME_ROOT/rebuilt"
 expect "built again" rebuild 0
 [[ $(cat "$PIXODROME_ROOT/rebuilt") == 1 ]] || { echo "FAIL only the kernel 1 is to build again"; exit 1; }
-expect "the personal key signed it" check 0
+expect "the key of the firmware signed it" check 0
 : > "$modules/2/nvidia"
 expect "no signature" check 1
 rm "$FAKE_MOKUTIL"/db/* "$modules/2/nvidia"
-expect "a personal key that left the firmware" check 1
-cp "$PIXODROME_ROOT/new.pem" "$public/personal-key.pem"
-expect "without its private key, it cannot come back" check 1
-touch "$sbctl/db.key"
-expect "it will be enrolled again" check 0
+expect "a key that left the firmware" check 1
+# What an older Pixodrome left of its personal key: nothing enrols it again.
+cp "$PIXODROME_ROOT/new.pem" "$public/personal-key.pem"; touch "$sbctl/db.key"
+expect "it does not come back" check 1
+
+# In Setup Mode, the factory keys come back, and erase the personal key.
+setup_mode="$PIXODROME_ROOT/sys/firmware/efi/efivars/SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c"
+mkdir -p "${setup_mode%/*}"
+enrol new db
+printf '\6\0\0\0\1' > "$setup_mode"
+expect "Setup Mode: a key that only the firmware has" check 1
+rm "$FAKE_MOKUTIL"/db/*; enrol new enrolled
+expect "Setup Mode: a key of the MOK list" check 0
+rm "$FAKE_MOKUTIL"/enrolled/*; enrol new db
+printf '\6\0\0\0\0' > "$setup_mode"
+expect "out of Setup Mode" check 0
+
+# From the personal key to the local key: both are accepted, and only the second one is to stay.
+local_copy="$public/local-key.der" akmods="$PIXODROME_ROOT/etc/pki/akmods/certs"
+mkdir -p "$akmods"
+rm -f "$modules"/*/nvidia "$PIXODROME_ROOT/rebuilt"
+expect "no copy of the local key: no answer" check-local 126
+create own 0xC31C83243AC35ABDC2857F0423DD30B1
+openssl x509 -in "$PIXODROME_ROOT/own.pem" -outform DER -out "$local_copy"
+cp "$local_copy" "$akmods/public_key.der"
+expect "no driver built here, so none to build again" check-local 0
+enrol new db; enrol own enrolled
+cp "$PIXODROME_ROOT/new.serial" "$modules/1/nvidia"; cp "$PIXODROME_ROOT/own.serial" "$modules/2/nvidia"
+expect "the personal key signed a driver, which is accepted" check 0
+expect "but not with the local key" check-local 1
+cp "$PIXODROME_ROOT/own.serial" "$PIXODROME_ROOT/new.serial"
+shim=605dab50-e046-4300-abb6-3dd810dd8b23 variables="$PIXODROME_ROOT/sys/firmware/efi/efivars"
+mkdir -p "$variables"
+head -c 80 /dev/zero > "$variables/MokListRT-$shim"
+expect "the local key is not enrolled: nothing is built" rebuild-local 1
+[[ ! -e $PIXODROME_ROOT/rebuilt ]] || { echo "FAIL a driver was built with a key that Secure Boot refuses"; exit 1; }
+cat "$local_copy" >> "$variables/MokListRT-$shim"
+expect "built again with the local key" rebuild-local 0
+[[ $(cat "$PIXODROME_ROOT/rebuilt") == 1 ]] || { echo "FAIL only the kernel 1 is to build again"; exit 1; }
+expect "the local key signed it" check-local 0

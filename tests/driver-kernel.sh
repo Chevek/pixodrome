@@ -31,13 +31,13 @@ export PATH="$PIXODROME_ROOT/bin:$PATH"
 # The other scripts, with two fake ones. The real build is that of module-build.sh: here, it
 # fails for the kernels in the file "refuses". The real search is that of fedora-kernel.sh.
 scripts="$PIXODROME_ROOT/libexec"; mkdir "$scripts"
-cp "$here"/system/pixodrome-{driver-kernel,driver-module,default-kernel,signatures} "$scripts/"
+cp "$here"/system/pixodrome-{driver-kernel,driver-module,unfinished-driver,build-place,default-kernel,signatures} "$scripts/"
 cat > "$scripts/pixodrome-module-build" <<'END'
 #!/usr/bin/bash
 echo "module $*" >> "$PIXODROME_ROOT/done"
 case $1 in
     fetch) [[ ! -e $PIXODROME_ROOT/offline ]] || exit 1; echo 630.1 ;;
-    build) echo "Still building"; [[ ! -e $PIXODROME_ROOT/broken ]] && ! grep -qsxF "$2" "$PIXODROME_ROOT/refuses" ;;
+    build) echo "Still building"; [[ ! -e $PIXODROME_ROOT/no-space ]] || exit 28; [[ ! -e $PIXODROME_ROOT/broken ]] && ! grep -qsxF "$2" "$PIXODROME_ROOT/refuses" ;;
     headers) echo "Complete!" ;;
     built) echo "/work/$2.rpm" ;;
 esac
@@ -68,7 +68,10 @@ done'
 fake kernel-install 'echo "kernel-install $*" >> "$PIXODROME_ROOT/done"; touch "$PIXODROME_ROOT/boot/initramfs-$2.img"'
 # The room of /boot, in MiB, where the startup images take 40 MiB.
 export free=2000
-fake df 'echo Avail; echo $((free * 1024 * 1024))'
+# And that of /tmp and of the disk, where the driver is built.
+export free_tmp=9000 free_disk=9000
+fake df 'echo Avail; case "${*: -1}" in /tmp) free=$free_tmp ;; /var/tmp) free=$free_disk ;; esac; echo $((free * 1024 * 1024))'
+fake unshare 'echo "on the disk" >> "$PIXODROME_ROOT/done"; while [[ $1 != bash ]]; do shift; done; exec "${@:6}"'
 
 # A kernel that is there, with its headers. Those of Fedora have the signature of this file.
 create_key fedora-ca -addext subjectKeyIdentifier=b280c7ae6b884e0f4d2a0d8724c25eaf6c65c326
@@ -230,6 +233,44 @@ expect "Secure Boot: without the key of Fedora, no kernel of Fedora comes" faile
 trust "$mok" fedora-ca; : > "$variables/SecureBoot-$vendor"
 expect "Secure Boot, without an answer: the default kernel does not move, and nothing comes" failed "" "$fedora" "$cachyos"
 firmware 1
+
+# With the local key, a kernel of CachyOS that it signed counts too: of the current series the
+# newest (GCC), of the series 580 the LTS one. Not with a key that is only requested, nor with one
+# that only the firmware has, which this kernel refuses for a module.
+create_key local
+mkdir -p "$PIXODROME_ROOT/etc/pki/akmods/certs"; cp "$keys/local.der" "$PIXODROME_ROOT/etc/pki/akmods/certs/public_key.der"
+installed() {
+    mkdir -p "$headers/$1" "$PIXODROME_ROOT/lib/modules/$1" "$PIXODROME_ROOT/boot"
+    if [[ $1 == *cachy* ]]; then signed_by $signer; else cat "$PIXODROME_ROOT/of-fedora"; fi > "$PIXODROME_ROOT/boot/vmlinuz-$1"
+    truncate -s 40M "$PIXODROME_ROOT/boot/initramfs-$1.img"; touch "$PIXODROME_ROOT/lib/modules/$1/vmlinuz"
+}
+without_headers=7.3.9-300.fc45.x86_64
+for case in "nvidia-driver 620.85.02 $cachyos" "nvidia-driver-580xx 580.196.11 $lts"; do
+    read -r package version kernel <<< "$case"
+    driver "$package" "$version"; fake uname "echo $without_headers"
+    signer=local
+    trust "$mok" fedora-ca local
+    expect "$package, the local key is enrolled: CachyOS" "$kernel" "built $kernel,default $kernel" "$fedora" "$kernel"
+    check "$package: before the restart, there is nothing left to repair" yes
+    signer=""
+    expect "$package, a kernel that nothing signed" "$fedora" "built $fedora,default $fedora" "$fedora" "$kernel"
+    signer=local
+    trust "$mok" fedora-ca; trust "MokNew-$shim" local
+    expect "$package, the key is only requested" "$fedora" "built $fedora,default $fedora" "$fedora" "$kernel"
+    rm "$variables/MokNew-$shim"; trust "$db" local
+    expect "$package, a key that only the firmware has" "$fedora" "built $fedora,default $fedora" "$fedora" "$kernel"
+    grep -qF "only take a key confirmed on the MOK screen" "$PIXODROME_ROOT/errors" || { cat "$PIXODROME_ROOT/errors"; exit 1; }
+    fake uname "echo $kernel"
+    expect "$package, the same with CachyOS in use" "$fedora" "built $fedora,default $fedora" "$fedora" "$kernel"
+    check "$package: the kernel that will start has the driver" yes
+    no_module "$fedora"
+    check "$package: it has lost it" no
+    rm "$variables/$db"; trust "$mok" fedora-ca local
+    expect "$package, CachyOS in use, with the local key" "$kernel" "built $kernel" "$fedora" "$kernel"
+    trust "$mok" fedora-ca
+done
+driver nvidia-driver 620.85.02; fake uname "echo $without_headers"; signer=""
+
 touch "$PIXODROME_ROOT/offline"
 expect "nothing can be downloaded" failed "module fetch installed,module copied" "$cachyos"
 rm "$PIXODROME_ROOT/offline" "$PIXODROME_ROOT/latest"
@@ -287,3 +328,65 @@ driver nvidia-driver 620.85.02; with_package akmod-nvidia 620.85.02; : > "$PIXOD
 "$scripts/pixodrome-driver-kernel" replace current dnf "do" --action=install new > /dev/null
 [[ $(cat "$PIXODROME_ROOT/done") == "do --action=install new" ]] || { echo "FAIL the same driver"; exit 1; }
 echo "ok   the same driver is only repaired"
+
+# The package of the driver has akmods build its module in the background: it needs the space first.
+free_tmp=800
+replaces "without enough space in /tmp, everything that DNF starts builds on the disk" "" 0 "on the disk,do --action=install new" $in_use
+replaces "a module built before needs nothing more" "$old_driver" 0 \
+    "module fetch current,module build $in_use,module built $in_use,do --action=install /work/$in_use.rpm --action=install new,module copied" $in_use
+free_disk=800
+replaces "nor on the disk: nothing is downloaded" "$old_driver" 1 "" $in_use
+replaces "nothing comes either without a driver to lose" "" 1 "" $in_use
+driver nvidia-driver 620.85.02; with_package akmod-nvidia 620.85.02; module $in_use 620.85.02; : > "$PIXODROME_ROOT/done"
+"$scripts/pixodrome-driver-kernel" replace current dnf "do" --action=install new
+driver nvidia-driver 620.85.02
+[[ $(cat "$PIXODROME_ROOT/done") == "do --action=install new" && $("$scripts/pixodrome-driver-kernel" 2> /dev/null) == "$in_use" ]] ||
+    { echo "FAIL a driver that is there with its module"; exit 1; }
+echo "ok   a driver that is there with its module needs no space"
+expect "without the space, no other kernel is tried" failed "" $in_use "$fedora"
+grep -qF "Not enough space to build the NVIDIA driver: it takes 900 MiB, and 800 MiB are free on the disk" "$PIXODROME_ROOT/errors" ||
+    { cat "$PIXODROME_ROOT/errors"; exit 1; }
+[[ ! -e $PIXODROME_ROOT/var/lib/pixodrome/driver-not-built ]] || { echo "FAIL it counts as a kernel that has no driver"; exit 1; }
+free_disk=9000
+[[ $("$scripts/pixodrome-driver-kernel" 2> /dev/null | tail -n 1) == "$in_use" ]] || { echo "FAIL once there is space"; exit 1; }
+echo "ok   once there is space, it is tried again"
+free_tmp=9000; touch "$PIXODROME_ROOT/no-space"
+replaces "a module cut short: the old driver stays, and no other kernel is tried" "$old_driver" 1 \
+    "module fetch current,module build $in_use,module drop $in_use,module copied" $in_use "$fedora"
+rm "$PIXODROME_ROOT/no-space"
+
+# akmods alone ran out of space for the last kernel, which waits while the one in use starts.
+waits() {
+    rm -rf "${headers:?}" "${PIXODROME_ROOT:?}/"{lib,var}; mkdir -p "$headers" "$PIXODROME_ROOT/var/lib/pixodrome" "$PIXODROME_ROOT/var/cache/akmods/nvidia"
+    driver nvidia-driver 620.85.02
+    installed $in_use; module $in_use 620.85.02; installed "$fedora"
+    echo "$fedora $in_use" > "$PIXODROME_ROOT/var/lib/pixodrome/waiting-kernel"
+    log="$PIXODROME_ROOT/var/cache/akmods/nvidia/620.85.02-1-for-$fedora.failed.log"
+    echo "2026/12/29 akmodsbuild: ${1:-}" > "$log"; touch -d @1000 "$log"
+}
+finishes() {
+    local code=0
+    : > "$PIXODROME_ROOT/done"
+    "$scripts/pixodrome-driver-kernel" > "$PIXODROME_ROOT/answer" 2> "$PIXODROME_ROOT/errors" || code=$?
+    [[ $code == "$2" && $(cat "$PIXODROME_ROOT/answer") == "$in_use" && $(paste -sd , "$PIXODROME_ROOT/done") == "$3" ]] ||
+        { echo "FAIL $1: code $code, did $(paste -sd , "$PIXODROME_ROOT/done")"; cat "$PIXODROME_ROOT/errors"; exit 1; }
+    echo "ok   $1"
+}
+waits "error: unknown type name"
+check "the driver does not compile for the last kernel: there is nothing to repair" yes
+finishes "nor is it built again" 0 ""
+free_tmp=800
+waits "strip: No space left on device"
+check "its build ran out of space: there is something to repair" no
+finishes "it is built on the disk, after the kernel in use" 0 "on the disk,built $fedora"
+check "then nothing is left to repair" yes
+waits "strip: No space left on device"; free_disk=800
+finishes "the disk is full too: this fails" 1 ""
+grep -qF "it takes 900 MiB, and 800 MiB are free on the disk" "$PIXODROME_ROOT/errors" || { cat "$PIXODROME_ROOT/errors"; exit 1; }
+check "and is still to repair" no
+free_disk=9000; touch "$PIXODROME_ROOT/broken"
+waits "strip: No space left on device"
+finishes "with enough space, it does not compile: the kernel in use stays" 0 "on the disk"
+is_noted driver-not-built "$fedora 620.85.02"
+check "and this is no longer to repair" yes
+rm "$PIXODROME_ROOT/broken"

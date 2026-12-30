@@ -142,11 +142,6 @@ fn excludes_an_optional_modification_that_is_not_selected_at_first() {
 
 #[test]
 fn excludes_what_depends_on_an_undetermined_detection() {
-    let signatures = [
-        Detection::SecureBoot,
-        Detection::SetupMode,
-        Detection::PersonalKey,
-    ];
     for (fields, detections) in [
         ("when = [\"btrfs\"]", vec![Detection::Btrfs]),
         (
@@ -154,11 +149,6 @@ fn excludes_what_depends_on_an_undetermined_detection() {
             vec![Detection::GpuAmd, Detection::GpuNvidiaCurrent],
         ),
         ("when_none = [\"unknown-mok\"]", vec![Detection::UnknownMok]),
-        ("requires_if_secure_boot = [\"key\"]", signatures.to_vec()),
-        (
-            "when = [\"secure-boot\"]\nrequires_if_secure_boot = [\"key\"]",
-            signatures.to_vec(),
-        ),
     ] {
         let source = catalogue(&[
             ("key", "optional", "default = false"),

@@ -3,14 +3,19 @@
 
 mod harness;
 
-use harness::fake_computer::fake_machine::{FakeMachine, unknown_mok};
-use harness::fake_computer::{Build, Execution, FakeComputer};
-use harness::run_apply;
-use pixodrome_application::session::Restart;
-use pixodrome_cli::{Exit, Terminal};
-use pixodrome_engine::{
-    Catalogue, DRIVER_SIGNATURE_CHECK, INSTALLED_CATALOGUE, Modification, load_catalogue,
+use harness::fake_computer::fake_machine::{
+    FakeMachine, LOCAL_CERTIFICATE, enrolled_local_key, unknown_mok,
 };
+use harness::fake_computer::{Build, Execution, FakeComputer};
+use harness::{run_apply, run_command};
+use pixodrome_application::session::Restart;
+use pixodrome_cli::Exit;
+use pixodrome_engine::{
+    Answer, Catalogue, DRIVER_ELSEWHERE_CHECK, DRIVER_SIGNATURE_CHECK, Detection,
+    FORMER_KEY_KERNELS_CHECK, FORMER_LOCAL_KEY, INSTALLED_CATALOGUE, LOCAL_KEY, Modification,
+    analyse, load_catalogue,
+};
+use serde_json::{Value, json};
 
 /// The kernels and the drivers of the real catalogue, in short.
 const CATALOGUE: &str = r#"
@@ -29,7 +34,6 @@ commands = "install fonts"
 id = "fast-kernel"
 mode = "optional"
 default = true
-unsigned_kernel = true
 when_none = ["secure-boot"]
 title = "Fast Kernel"
 windows = "None"
@@ -72,9 +76,7 @@ id = "signed-driver"
 mode = "optional"
 default = false
 choice = "nvidia"
-before_secure_boot = true
 when = ["gpu-nvidia-current"]
-requires_if_secure_boot = ["driver-key"]
 title = "Signed Driver"
 windows = "Driver"
 summary = "Installs a signed driver."
@@ -87,7 +89,6 @@ commands = "install signed-driver"
 id = "fedora-default"
 mode = "optional"
 default = false
-before_secure_boot = true
 title = "Fedora by Default"
 windows = "msconfig"
 summary = "Starts the kernel of Fedora by default."
@@ -96,6 +97,17 @@ takes_effect = "restart"
 needed_to_start = true
 commands = "set fedora-default"
 "#;
+
+const ROLES: [(&str, &str); 5] = [
+    ("fast-kernel", "install-cachyos-lto"),
+    ("driver-key", "enrol-universal-blue-key"),
+    ("fast-driver", "performance-driver"),
+    ("signed-driver", "protected-driver"),
+    ("fedora-default", "fedora-by-default"),
+];
+
+const RECENT_PROCESSOR: &str = "flags : cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3 \
+    abm avx avx2 bmi1 bmi2 f16c fma movbe xsave";
 
 const CHECKS: [&str; 7] = [
     "check fonts",
@@ -119,8 +131,9 @@ fn computer_with(
 ) -> FakeComputer {
     let mut machine = firmware(
         FakeMachine::fedora("45", "GNOME")
-            .file(INSTALLED_CATALOGUE, CATALOGUE)
+            .with_roles(CATALOGUE, &ROLES)
             .pci(&[("0x1002", "0x744c", "0x030000")])
+            .file("/proc/cpuinfo", RECENT_PROCESSOR)
             .command("asks driver-key", 0, ""),
     );
     for check in CHECKS {
@@ -136,13 +149,37 @@ fn computer_with(
             done("check signed-driver").changing("check fast-driver", 1),
         )
         .when_run("set fedora-default", done("check fedora-default"))
+        // It starts the fast kernel by default.
+        .when_run(
+            "apply no-cachyos-by-default",
+            done("check no-cachyos-by-default"),
+        )
         .listing_mok_requests("[key 1]", "")
+}
+
+/// The key follows from the role: the readers of the plan still find it by the same name.
+#[test]
+fn names_the_key_that_the_driver_needs_and_why_it_comes_first() {
+    let firmware = |machine| nvidia(machine).secure_boot(true, None);
+    let shown = |options: &[&str]| {
+        let computer = computer_with(firmware, &[]);
+        run_command(None, &computer, &[&["plan"], options].concat(), "").1
+    };
+    let plan: Value = serde_json::from_str(&shown(&["--json"])).unwrap();
+    let mut retained = plan["retained"].as_array().unwrap().iter();
+    let driver = retained.find(|m| m["id"] == "signed-driver").unwrap();
+    assert_eq!(driver["requires_if_secure_boot"], json!(["driver-key"]));
+    let reason = json!({ "code": "preferred-with", "detections": ["secure-boot"] });
+    assert_eq!(driver["reason"], reason);
+    let text = shown(&[]);
+    let line = "\n   With Secure Boot or in Setup Mode, after one of: driver-key\n";
+    assert!(text.contains(line), "{text}");
 }
 
 #[test]
 fn asks_nothing_of_a_firmware_without_secure_boot() {
     let computer = computer_with(FakeMachine::without_secure_boot, &[]);
-    let (exit, output) = apply(&computer, &[], "y\n");
+    let (exit, output) = apply(&computer, &["--add", "fast-kernel"], "y\n");
     assert_eq!(exit, Exit::Success, "{output}");
     assert!(computer.executed().contains(&"install fast-kernel".into()));
     assert!(!output.contains("Keep Secure Boot"), "{output}");
@@ -172,7 +209,8 @@ const UNSIGNED: &str = "nothing signs fast-kernel for Secure Boot, which is off.
 
 #[test]
 fn the_plan_and_the_report_say_that_the_kernel_is_not_signed() {
-    let (exit, output) = apply(&computer(false), &["--yes"], "");
+    const KERNEL: &[&str] = &["--yes", "--add", "fast-kernel"];
+    let (exit, output) = apply(&computer(false), KERNEL, "");
     assert_eq!(exit, Exit::Success);
     let (plan, report) = output.split_once("Report:\n").unwrap();
     assert!(plan.contains(&format!("\nWarning: {UNSIGNED}")), "{output}");
@@ -183,11 +221,45 @@ fn the_plan_and_the_report_say_that_the_kernel_is_not_signed() {
 
     // Not of a kernel that did not come.
     let failed = computer(false).when_run("install fast-kernel", Execution::fails(1));
-    let (_, output) = apply(&failed, &["--yes"], "");
+    let (_, output) = apply(&failed, KERNEL, "");
     let (_, report) = output.split_once("Report:\n").unwrap();
     assert!(!report.contains(UNSIGNED), "{output}");
     let (_, output) = apply(&computer(true), &["--yes"], "");
     assert!(!output.contains(UNSIGNED), "{output}");
+}
+
+/// Before the plan, as it decides whether the MOK screen comes.
+#[test]
+fn says_what_is_known_of_the_local_key() {
+    let with = |change: &dyn Fn(FakeMachine) -> FakeMachine| {
+        let mut computer = computer(true);
+        let machine = std::mem::take(&mut computer.machine);
+        computer.machine = change(machine.secure_boot(true, Some(&enrolled_local_key())));
+        apply(&computer, &["--yes"], "").1
+    };
+    let enrolled = "The key that akmods made on this computer is enrolled as a MOK key";
+    let unverified = "An unknown MOK key is enrolled, perhaps the one that akmods made";
+    let replaced = "A former key of akmods is enrolled as a MOK key";
+    let cases: [(&dyn Fn(FakeMachine) -> FakeMachine, &str); 3] = [
+        (&|machine| machine.local_key(), enrolled),
+        (&|machine| machine, unverified),
+        (
+            &|machine| {
+                let machine = machine.bytes(LOCAL_KEY, b"another certificate");
+                machine.bytes(FORMER_LOCAL_KEY, LOCAL_CERTIFICATE)
+            },
+            replaced,
+        ),
+    ];
+    for (change, expected) in cases {
+        let output = with(change);
+        let (before, _) = output.split_once("Decide before applying a plan").unwrap();
+        for text in [enrolled, unverified, replaced] {
+            assert_eq!(before.contains(text), text == expected, "{output}");
+        }
+    }
+    let (_, output) = apply(&computer(true), &["--yes"], "");
+    assert!(!output.contains("akmods"), "{output}");
 }
 
 const QUESTION: &str = "
@@ -195,7 +267,7 @@ Keep Secure Boot off, or turn it on?
   k, or Enter: keep it off, and go on with this plan
   c: turn it on yourself, in the firmware settings. This plan is not applied: Pixodrome first shows what to prepare
 Your answer [K/c]: ";
-const APPLY: &str = "Apply 2 changes to this computer? [y/N] ";
+const APPLY: &str = "Apply 1 change to this computer? [y/N] ";
 
 #[test]
 fn keeping_secure_boot_as_it_is_goes_on_with_the_plan() {
@@ -228,7 +300,7 @@ fn the_question_only_comes_if_the_answer_can_be_followed() {
     silent(&computer_with(without_uefi, &[]), &[]);
     // A restart is expected.
     let computer = computer(false);
-    apply(&computer, &["--yes"], "");
+    apply(&computer, &["--yes", "--add", "fast-kernel"], "");
     silent(&computer, &[]);
 }
 
@@ -294,7 +366,7 @@ fn system_updates_come_before_what_secure_boot_needs() {
     let updates = Execution::succeeds().transaction(&["U app 2-1", "O app 1-1"]);
     let computer = computer_with(off, &["check fast-kernel"]).with_updates(updates);
     let (_, output) = apply(&computer, &[], "c\ny\ny\ny\n");
-    let all = "After the restart, still to do or to confirm: fedora-default, fonts.";
+    let all = "After the restart, still to do or to confirm: fedora-default, fonts";
     assert!(output.contains(all), "{output}");
 }
 
@@ -381,6 +453,30 @@ fn names_the_menus_that_a_source_gives() {
             assert_eq!(step(&output), expected);
             assert!(output.contains("Pixodrome has not tried it"), "{output}");
         }
+    }
+}
+
+/// Some menus have a choice next to this one that erases the keys of the user.
+#[test]
+fn the_personal_key_of_an_older_pixodrome_stays_in_the_firmware() {
+    const MSI: &str = "Micro-Star International Co., Ltd.";
+    let steps = |has_key: bool| {
+        let firmware = |m: FakeMachine| {
+            let machine = m.secure_boot(false, None).made_by(MSI, MSI, 3, "");
+            if has_key {
+                machine.personal_key()
+            } else {
+                machine
+            }
+        };
+        apply(&computer_with(firmware, &[]), &[], "c\n").1
+    };
+    let custom = "Turn \"Secure Boot\" on. Leave \"Secure Boot Mode\" on \"Custom\": \"Standard\" loads the factory keys.";
+    let erases = "\nDo not restore the factory keys, even if the firmware offers it: that would erase your personal key.";
+    for has_key in [true, false] {
+        let output = steps(has_key);
+        assert_eq!(output.contains(custom), has_key, "{output}");
+        assert_eq!(output.contains(erases), has_key, "{output}");
     }
 }
 
@@ -566,13 +662,13 @@ fn refusing(card: (&str, &str), applied: &[&str]) -> FakeMachine {
 fn about_the_kernel(machine: FakeMachine, options: &[&str]) -> String {
     let (_, output) = apply(&FakeComputer::new(machine), options, "");
     let start = output
-        .find("Warning: Secure Boot is on, and refuses")
+        .find("Warning: Secure Boot is on. Secure Boot refuses")
         .expect(&output);
     let text = &output[start..];
     text[..text.find("\n\n").unwrap()].to_owned()
 }
 
-const SCREEN: &str = "Warning: Secure Boot is on, and refuses to start kernel-cachyos-lto, which is installed: no key \
+const SCREEN: &str = "Warning: Secure Boot is on. Secure Boot refuses to start kernel-cachyos-lto, which is installed: no key \
 that it accepts signs it. If this kernel is the default one, the computer does not start by itself. The screen shows \
 \"bad shim signature\", then \"you need to load the kernel first\". Press a key, or wait: the startup menu comes. Its \
 lines look the same, except for the version: with the arrow keys, choose one without \"cachy\", then press Enter. ";
@@ -592,9 +688,10 @@ fn explains_a_refused_kernel_and_the_two_ways_on_amd_and_intel() {
                  also after updates: see kernel-fedora-default below. Without a kernel of Fedora to start, it \
                  changes nothing, and tells what to do. What you can do, as you prefer:
    - stay on the kernel of Fedora: there is nothing else to do;
-   - use the CachyOS kernel with Secure Boot, signed with a key of your own, with --add kernel-cachyos-lto. It \
-takes a step in the firmware settings, the Setup Mode, which Pixodrome explains. Once signed, this kernel is the \
-default one again;",
+   - use the CachyOS kernel with Secure Boot, signed with a key made on this computer, with --add \
+secure-boot-mok. It takes a code to type at the next start, which Pixodrome gives. After that start, run Pixodrome \
+again: it signs this kernel, which is then the default one again. Games that use Easy Anti-Cheat v2 refuse to start \
+while this key is enrolled;",
                 OFF,
                 "
    This plan does not uninstall kernel-cachyos-lto. To remove the CachyOS kernels yourself, once the kernel of \
@@ -607,14 +704,10 @@ Fedora is in use: sudo dnf remove 'kernel-cachyos*-core' 'kernel-cachyos*-devel'
     let refused = about_the_kernel(amd(), &["--refuse", "kernel-fedora-default"]);
     let menu = "This plan does not change the default kernel: you may have to choose in this menu at each start.";
     assert!(refused.contains(menu), "{refused}");
-    let dell = about_the_kernel(amd().made_by("Dell Inc.", "Dell Inc.", 3, ""), &[]);
-    let risk = "with --add secure-boot-key --add kernel-cachyos-lto. It takes a step in the firmware settings, the \
-                Setup Mode, which Pixodrome explains. This erases keys of the firmware, a risk on this computer";
-    assert!(dell.contains(risk), "{dell}");
 }
 
 #[test]
-fn proposes_protected_games_before_the_setup_mode_with_performance() {
+fn proposes_protected_games_first_with_performance() {
     let applied = [
         "rpm -q kernel-cachyos",
         "rpm -q akmod-nvidia nvidia-driver && /usr/libexec/pixodrome/pixodrome-driver-kernel check && /usr/libexec/pixodrome/pixodrome-nouveau check && /usr/libexec/pixodrome/pixodrome-default-kernel check",
@@ -625,13 +718,14 @@ fn proposes_protected_games_before_the_setup_mode_with_performance() {
         "
    - change the NVIDIA driver for the one made for Secure Boot and the kernel of Fedora, \"Protected Games\", with \
 --add nvidia-signed. Nothing replaces your driver unless you ask;
-   - keep the NVIDIA driver \"Performance\", and sign it with a key of your own, with --add nvidia-driver. It takes \
-a step in the firmware settings, the Setup Mode, which Pixodrome explains. Secure Boot still refuses \
-kernel-cachyos-gcc;",
+   - use the CachyOS kernel with Secure Boot, signed with a key made on this computer, with --add secure-boot-mok. \
+It takes a code to type at the next start, which Pixodrome gives. After that start, run Pixodrome again: it signs this \
+kernel, which is then the default one again. Games \
+that use Easy Anti-Cheat v2 refuse to start while this key is enrolled;",
         OFF,
     ];
     assert!(text.contains(&ways.concat()), "{text}");
-    // Nothing invites to the Setup Mode, and the driver stays.
+    // The driver stays, and nothing is to do in the firmware.
     let computer = FakeComputer::new(nvidia());
     let (_, output) = apply(&computer, &[], "\n\n");
     assert!(!output.contains("is to come later"), "{output}");
@@ -651,13 +745,13 @@ fn a_driver_that_secure_boot_refuses_comes_with_the_ways_out() {
     let about = |options: &[&str]| {
         let (_, output) = apply(&FakeComputer::new(machine()), options, "");
         let start = output
-            .find("Warning: Secure Boot is on, and refuses")
+            .find("Warning: Secure Boot is on. Secure Boot refuses")
             .unwrap();
         let end = output[start..].find("\n\n").unwrap();
         assert_eq!(output.matches("refuses the NVIDIA driver").count(), 1);
         output[start..start + end].to_owned()
     };
-    let refused = "Warning: Secure Boot is on, and refuses the NVIDIA driver nvidia-driver, which is \
+    let refused = "Warning: Secure Boot is on. Secure Boot refuses the NVIDIA driver nvidia-driver, which is \
                    installed: no key that it accepts signs it. The graphics card cannot use this driver, \
                    and games are slow. ";
     let off = "
@@ -667,9 +761,7 @@ Secure Boot, which it does once no restart is expected. It shows the steps.";
    - change the NVIDIA driver for the one made for Secure Boot and the kernel of Fedora, \"Protected Games\", with \
 --add nvidia-signed. Nothing replaces your driver unless you ask;
    - keep this driver, and have Secure Boot accept the key of this computer, which signs the drivers built here, with \
---add secure-boot-mok. It takes a code to type at the next start, which Pixodrome gives;
-   - keep this driver, and have Secure Boot accept the key of this computer, which signs the drivers built here, with \
---add nvidia-driver. It takes a step in the firmware settings, the Setup Mode, which Pixodrome explains;";
+--add nvidia-driver. It takes a code to type at the next start, which Pixodrome gives;";
     // True too for a driver without a signature, or signed by the key of another day.
     let rebuild = "
    If Secure Boot accepts the key of this computer and still refuses this driver, another key signed it, or none: build \
@@ -685,21 +777,19 @@ it again with sudo /usr/libexec/pixodrome/pixodrome-driver-key rebuild. It takes
 
 #[test]
 fn a_signed_kernel_that_refuses_the_nvidia_driver_is_not_said_unsigned() {
-    let ids = [
-        "kernel-cachyos-gcc",
-        "nvidia-driver",
-        "kernel-cachyos-signing",
-        "secure-boot-key",
-    ];
+    let ids = ["kernel-cachyos-gcc", "nvidia-driver"];
     let catalogue = include_str!("../../../modifications.toml");
     let catalogue = load_catalogue(catalogue).unwrap();
     let checks = ids.map(|id| check_of(&catalogue, id));
     let checks = checks.each_ref().map(String::as_str);
-    let machine = || refusing(("0x10de", "0x2b85"), &checks).personal_key();
+    let machine = || {
+        let machine = refusing(("0x10de", "0x2b85"), &checks).personal_key();
+        machine.command(FORMER_KEY_KERNELS_CHECK, 0, "")
+    };
     let (_, output) = apply(&FakeComputer::new(machine()), &[], "");
     for text in [
         "Installed on this computer, but it refuses the NVIDIA driver with Secure Boot: kernel-cachyos-gcc",
-        "Warning: Secure Boot is on. kernel-cachyos-gcc is installed, and signed with your personal key: it can \
+        "Warning: Secure Boot is on. kernel-cachyos-gcc is installed, and signed with a key of this computer: it can \
          start, but with Secure Boot it refuses the NVIDIA driver, which the graphics card then cannot use.",
         "with Secure Boot, the NVIDIA driver is refused by kernel-cachyos-gcc, which may be the default kernel",
         "This plan makes the kernel of Fedora the default one again, also after updates",
@@ -708,13 +798,18 @@ fn a_signed_kernel_that_refuses_the_nvidia_driver_is_not_said_unsigned() {
     }
     let refused = ["--refuse", "kernel-fedora-default"];
     let (_, left_out) = apply(&FakeComputer::new(machine()), &refused, "");
-    let not_ready = "kernel-cachyos-gcc is installed. Once signed, it can start, but it refuses the NVIDIA driver with Secure Boot. \
-                     Remove the CachyOS kernels";
-    assert!(left_out.contains(not_ready), "{left_out}");
+    let turned_off = apply(
+        &FakeComputer::new(machine().secure_boot(false, None)),
+        &[],
+        "",
+    )
+    .1;
+    assert!(output.contains("Pixodrome then proposes the CachyOS kernel as the default one again"));
+    let (before, _) = turned_off.split_once("Would not be applied").unwrap();
+    assert!(before.contains("kernel-cachyos-default"), "{turned_off}");
     for text in [
         "bad shim signature",
         "refuses to start",
-        "Pixodrome then proposes the CachyOS kernel",
         "No key of this computer",
         "cannot start with",
     ] {
@@ -730,34 +825,30 @@ fn a_kernel_is_said_neither_signed_nor_unsigned_if_the_key_gives_no_answer() {
     let catalogue = load_catalogue(REAL_CATALOGUE).unwrap();
     let checks = ["kernel-cachyos-gcc", "nvidia-driver"].map(|id| check_of(&catalogue, id));
     let checks = checks.each_ref().map(String::as_str);
-    let key = check_of(&catalogue, "secure-boot-key");
     let machine = |card| {
         let machine = refusing(card, &checks).personal_key();
-        machine.command(&key, 126, "")
+        machine.command(FORMER_KEY_KERNELS_CHECK, 126, "")
     };
     let affirmed = [
-        "Secure Boot is on, and refuses",
+        "Secure Boot refuses the NVIDIA driver",
         "no key that it accepts",
         "not signed for Secure Boot",
-        "signed with your personal key: it can",
+        "signed with a key of this computer: it can",
         "Secure Boot refuses to start kernel-cachyos-gcc,",
         "Secure Boot still refuses",
         "kernel-cachyos-gcc still refuses",
-        "Pixodrome then proposes the CachyOS kernel",
     ];
     let nvidia = apply(&FakeComputer::new(machine(("0x10de", "0x2b85"))), &[], "").1;
     for text in [
         "Installed on this computer, but it cannot be used with Secure Boot and the NVIDIA driver: kernel-cachyos-gcc",
         "Warning: Secure Boot is on. kernel-cachyos-gcc is installed, and cannot be used with it and the NVIDIA \
-         driver. Pixodrome could not find out whether your personal key signs it.",
+         driver. Pixodrome could not find out whether the personal key of an older Pixodrome, in the firmware, signs it.",
         "with Secure Boot, the NVIDIA driver cannot be used with kernel-cachyos-gcc, which may be the default",
         "This plan makes the kernel of Fedora the default one again, also after updates",
     ] {
         assert!(nvidia.contains(text), "{text}\n{nvidia}");
     }
     let amd = apply(&FakeComputer::new(machine(("0x1002", "0x744c"))), &[], "").1;
-    let unknown = "Pixodrome could not find out whether kernel-cachyos-gcc is installed, or whether Secure Boot would accept it";
-    assert!(amd.contains(unknown), "{amd}");
     for text in affirmed {
         assert!(!nvidia.contains(text), "{text}\n{nvidia}");
         assert!(!amd.contains(text), "{text}\n{amd}");
@@ -794,9 +885,9 @@ fn repairs_the_default_kernel_then_proposes_a_normal_restart() {
 
 /// With what starts the fast kernel by default. It and the way back to Fedora undo each other.
 fn with_defaults(machine: FakeMachine) -> FakeMachine {
-    let undoes = |id: &str| format!("conflicts = [\"{id}\"]\nundoes = [\"{id}\"]\n");
+    let conflicts = |id: &str| format!("conflicts = [\"{id}\"]\n");
     let fedora = "title = \"Fedora by Default\"\n";
-    let catalogue = CATALOGUE.replace(fedora, &format!("{}{fedora}", undoes("fast-default")));
+    let catalogue = CATALOGUE.replace(fedora, &format!("{}{fedora}", conflicts("fast-default")));
     let fast = format!(
         r#"
 [[modification]]
@@ -811,9 +902,10 @@ takes_effect = "restart"
 needed_to_start = true
 commands = "set fast-default"
 "#,
-        undoes("fedora-default")
+        conflicts("fedora-default")
     );
-    machine.file(INSTALLED_CATALOGUE, &(catalogue + &fast))
+    let roles = [&ROLES[..], &[("fast-default", "cachyos-by-default")]].concat();
+    machine.with_roles(&(catalogue + &fast), &roles)
 }
 
 /// The fast kernel is the default one, and Secure Boot is off.
@@ -956,181 +1048,59 @@ fn in_setup_mode(card: (&str, &str)) -> FakeMachine {
 const AMD: (&str, &str) = ("0x1002", "0x744c");
 const NVIDIA: (&str, &str) = ("0x10de", "0x2b85");
 
-const USAGE: &str = "The firmware is in Setup Mode. What do you want to do with this computer?\n";
-const PLAY: &str = "  p: play the games that need Easy Anti-Cheat v2, like Fortnite. No key of your own is created. Once \
-this plan is applied, restore the factory keys in the firmware settings, then turn Secure Boot on\n";
-const CACHYOS: &str = "  c: use CachyOS. This plan creates a key of your own, and installs the CachyOS kernel, signed \
-with it. Do not restore the factory keys: that would leave the Setup Mode\n";
-const PERFORMANCE: &str = "  c: use CachyOS. With your NVIDIA card, this only brings the driver \"Performance\", signed \
-with a key of your own, without the CachyOS kernel: with this card, it is not possible once Secure Boot is on. Games \
-that need Easy Anti-Cheat v2 refuse to start with this driver\n";
-const NEITHER: &str = "  n, or Enter: choose nothing for now. This plan creates no key, and brings neither the CachyOS \
-kernel nor another NVIDIA driver\n";
-
-/// The plan and what follows, for these choices and a "no" to the confirmation.
-fn declined(machine: FakeMachine, options: &[&str], answers: &str) -> String {
-    let computer = FakeComputer::new(machine);
-    let (exit, output) = apply(&computer, options, answers);
-    assert_eq!(exit, Exit::NothingApplied, "{output}");
-    assert_eq!(computer.executed(), [""; 0]);
-    output
-}
-
+/// What the first run has to change comes before the factory keys, which only the next one names.
 #[test]
-fn asks_for_the_usage_before_the_plan_which_follows_the_answer() {
-    let answers = "Your answer [p/c/N]: \n";
-    for (card, cachyos, play, performance) in [
-        (
-            AMD,
-            CACHYOS,
-            &["--add", "eac-boot-entry"][..],
-            ["--add", "kernel-cachyos-lto"],
-        ),
-        (
-            NVIDIA,
-            PERFORMANCE,
-            &["--add", "eac-boot-entry", "--add", "nvidia-signed"],
-            ["--add", "nvidia-driver"],
-        ),
-    ] {
-        let question = [USAGE, PLAY, cachyos, NEITHER, answers].concat();
-        for (answer, options) in [
-            ("p", play),
-            ("P", play),
-            ("c", &performance),
-            ("CachyOS", &performance),
-        ] {
-            let asked = declined(in_setup_mode(card), &[], &format!("{answer}\nn\n"));
-            let (before, plan) = asked.split_once(&question).expect(&asked);
-            assert_eq!(before, "");
-            assert_eq!(plan, declined(in_setup_mode(card), options, "n\n"));
+fn in_setup_mode_the_factory_keys_only_come_back_after_a_normal_restart() {
+    for with_entry in [false, true] {
+        let mut machine = in_setup_mode(AMD).command(LTO, 0, "");
+        let catalogue = load_catalogue(REAL_CATALOGUE).unwrap();
+        for m in &catalogue.modifications {
+            let done = !m.id.contains("kernel") && m.id != EAC;
+            if let (Some(check), true) = (&m.check, done && m.id != "secure-boot-mok") {
+                machine = machine.command(check.trim(), 0, "");
+            }
         }
+        let mut computer = FakeComputer::new(machine);
+        for id in [FEDORA, EAC] {
+            let mut modifications = catalogue.modifications.iter();
+            let m = modifications.find(|m| m.id == id).unwrap();
+            let check = m.check.as_ref().unwrap();
+            computer = computer.when_run(&m.commands, Execution::succeeds().changing(check, 0));
+        }
+        let refused: &[&str] = if with_entry { &[] } else { &["--refuse", EAC] };
+        // The CachyOS kernel, which nothing signs, is no longer the default one.
+        let (exit, output) = apply(&computer, refused, "y\nn\nf\n");
+        assert_eq!(exit, Exit::Success, "{output}");
+        assert!(
+            executed(&catalogue, &computer).contains(&FEDORA.into()),
+            "{output}"
+        );
+        assert!(!output.contains("What do you want to do"), "{output}");
+        assert!(!output.contains(FACTORY_KEYS), "{output}");
+        let (_, end) = output.split_once("\nReport:\n").unwrap();
+        let first = "nor restore the factory keys in the firmware settings: this computer is not \
+                     ready for it. kernel-fedora-default only counts once applied";
+        assert!(end.contains(first), "{end}");
+        assert_eq!(computer.restarts(), []);
+        // Nor before this restart.
+        let (_, output) = apply(&computer, refused, "\nn\nf\n");
+        assert!(!output.contains(FACTORY_KEYS), "{output}");
+        assert_eq!(computer.restarts(), []);
+
+        computer.start_again();
+        let (_, output) = apply(&computer, refused, "\nf\ny\n");
+        assert!(output.contains(FACTORY_KEYS), "{output}");
     }
 }
 
-/// The plan of `apply --yes`, stopped at the password.
-fn plan_with_yes(machine: FakeMachine) -> String {
-    let computer = FakeComputer::new(machine).not_authorised(126);
-    let (exit, output, _) = run_apply(None, &computer, &["--yes"], "c\n");
-    assert_eq!(exit, Exit::NothingApplied, "{output}");
-    until_the_updates(&output).into()
-}
-
-fn until_the_updates(output: &str) -> &str {
-    let updates = "\nLooking for system updates.";
-    output.split_once(updates).unwrap().0
-}
-
-#[test]
-fn without_a_usage_neither_a_key_nor_cachyos_nor_a_driver_comes() {
-    for card in [AMD, NVIDIA] {
-        let plan = plan_with_yes(in_setup_mode(card));
-        assert!(!plan.contains(USAGE), "{plan}");
-        let (retained, _) = plan.split_once("\nWould not be applied").unwrap();
-        for id in ["secure-boot-key", "kernel-cachyos", "nvidia-"] {
-            let entry = format!("\n   {id}");
-            assert!(!retained.contains(&entry), "{id}\n{plan}");
-        }
-        for answer in ["", "\n", "n\n", "y\n", "what?\n"] {
-            let output = declined(in_setup_mode(card), &[], answer);
-            let (question, asked) = output.split_once("Your answer [p/c/N]: \n").unwrap();
-            assert!(question.starts_with(USAGE), "{output}");
-            assert_eq!(until_the_updates(asked), plan);
-        }
-    }
-}
-
-#[test]
-fn a_usage_that_is_not_possible_is_not_proposed() {
-    let without_tpm = in_setup_mode(AMD).dir("/sys/class/tpm", &[]);
-    let output = declined(without_tpm, &[], "p\n");
-    let question = [USAGE, CACHYOS, NEITHER, "Your answer [c/N]: \n"].concat();
-    assert!(output.starts_with(&question), "{output}");
-    assert!(!output.contains("eac-boot-entry, optional, added"));
-
-    let refused = ["--refuse", "secure-boot-key"];
-    let output = declined(in_setup_mode(AMD), &refused, "c\n");
-    assert!(!output.contains("  c: use CachyOS"), "{output}");
-}
-
-#[test]
-fn the_usage_is_only_asked_when_it_is_to_choose() {
-    let silent = |machine: FakeMachine, options: &[&str]| {
-        let (_, output) = apply(&FakeComputer::new(machine), options, "c\n");
-        assert!(!output.contains(USAGE), "{output}");
-        output
-    };
-    let setup_mode = || in_setup_mode(AMD);
-    assert!(!plan_with_yes(setup_mode()).contains(USAGE));
-    silent(setup_mode(), &["--add", "eac-boot-entry"]);
-    silent(setup_mode(), &["--add", "kernel-cachyos-lto"]);
-    silent(setup_mode(), &["--add", "secure-boot-key"]);
-    silent(setup_mode().personal_key(), &[]);
-    silent(setup_mode().secure_boot(true, None), &[]);
-    silent(refusing(AMD, &[]).secure_boot(false, None), &[]);
-
-    let restart = r#"{"modifications":["kernel-cachyos-lto"],"unfinished":[]}"#;
-    let expected = setup_mode()
-        .command(LTO, 0, "")
-        .file(pixodrome_engine::EXPECTED_RESTART, restart);
-    let output = silent(expected, &[]);
-    // The plan still tells the two usages.
-    for text in ["a restart is still expected", "depends on what you want"] {
-        assert!(output.contains(text), "{text}\n{output}");
-    }
-}
-
-/// This changes how the computer starts: the answer says it before it is given. The entry
-/// alone is an answer too, and the plan then names what is missing.
-#[test]
-fn the_protected_games_also_change_the_default_kernel() {
-    let machine = || in_setup_mode(AMD).command(LTO, 0, "");
-    let default = "No key of your own is created. This plan also makes the kernel of Fedora the \
-                   default one again: the CachyOS kernel stays installed, but once Secure Boot is \
-                   on, it no longer starts. Once this plan is applied, restore";
-    let add = "--add eac-boot-entry --add kernel-fedora-default;";
-    let asked = declined(machine(), &[], "p\nn\n");
-    let (question, plan) = asked.split_once("Your answer [p/c/N]: \n").expect(&asked);
-    assert!(question.contains(default), "{question}");
-    assert!(plan.contains("kernel-fedora-default, optional"), "{plan}");
-    let plan = plan_with_yes(machine());
-    assert!(plan.contains(default) && plan.contains(add), "{plan}");
-
-    let output = declined(machine(), &["--add", "eac-boot-entry"], "n\n");
-    assert!(!output.contains(USAGE), "{output}");
-    assert!(!output.contains("depends on what you want"), "{output}");
-    let missing = "kernel-fedora-default is needed, and this plan leaves it out: apply it \
-                   too, with --add kernel-fedora-default";
-    assert!(output.contains(missing), "{output}");
-}
-
-#[test]
-fn the_usage_question_stands_out_in_a_terminal() {
-    let computer = FakeComputer::new(in_setup_mode(AMD).env("NO_COLOR", None));
-    let terminal = Some(Terminal { columns: 10_000 });
-    let (_, output, _) = run_apply(terminal, &computer, &[], "\n");
-    let question = format!("\u{1b}[1m{}\u{1b}[0m\n{PLAY}", USAGE.trim_end());
-    assert!(output.starts_with(&question), "{output}");
-    let prompt = "\u{1b}[1mYour answer [p/c/N]:\u{1b}[0m ";
-    assert!(output.contains(prompt), "{output}");
-}
-
-const PLAY_IN_TWO_PASSES: &str = "  p: play the games that need Easy Anti-Cheat v2, like Fortnite. No key of your own is \
-created. It takes two passes, because these games refuse the unknown MOK key of this computer. This plan has the \
-NVIDIA driver \"Protected Games\", and asks to remove the key of akmods. If the unknown key is another one, this \
-driver is not downloaded, and the present one stays. After this plan, restart, confirm the requests on the MOK \
-screen, then run Pixodrome again: if no unknown key is left, it can add the startup entry for these games. Only \
-after that, restore the factory keys in the firmware settings, then turn Secure Boot on\n";
-const ENTRY_LATER: &str = "eac-boot-entry, the startup entry for the games that need Easy Anti-Cheat v2, does not come \
-yet: these games refuse the unknown MOK key of this computer. akmods-key-removal asks to remove the key of akmods, \
-which only the next start does, once you confirm it on the MOK screen. After that start, run Pixodrome again: if no \
-unknown key is left, it can add this entry. Only then, restore the factory keys and turn Secure Boot on.\n";
-/// The same with Secure Boot on: nothing remains to do in the firmware.
-const ENTRY_LATER_ONLY: &str = "eac-boot-entry, the startup entry for the games that need Easy Anti-Cheat v2, does not \
-come yet: these games refuse the unknown MOK key of this computer. akmods-key-removal asks to remove the key of \
-akmods, which only the next start does, once you confirm it on the MOK screen. After that start, run Pixodrome again: \
+const ENTRY_LATER: &str = "eac-boot-entry, the startup entry for the games that need Easy Anti-Cheat v2, does not \
+come yet: these games refuse the unknown MOK key of this computer. akmods-key-removal asks to remove the key made \
+on this computer, which only the next start does, once you confirm it on the MOK screen. After that start, run Pixodrome again: \
 if no unknown key is left, it can add this entry.\n";
-const FACTORY_KEYS: &str = "To turn Secure Boot back on, first restore the factory keys";
+const NOT_YET: &str =
+    "Do not turn Secure Boot back on yet, nor restore the factory keys in the firmware settings";
+const FACTORY_KEYS: &str =
+    "first restore the factory keys, then turn Secure Boot on before you leave";
 const PROTECTED: &str = "nvidia-signed";
 const TERRA: &str = "nvidia-driver";
 const RPM_FUSION: &str = "nvidia-rpmfusion";
@@ -1138,18 +1108,28 @@ const RPM_FUSION: &str = "nvidia-rpmfusion";
 const DRIVER_KEY: &str = "/usr/libexec/pixodrome/pixodrome-driver-key check";
 const EAC: &str = "eac-boot-entry";
 const REMOVAL: &str = "akmods-key-removal";
+const FEDORA: &str = "kernel-fedora-default";
+const MOK: &str = "secure-boot-mok";
 const UBLUE: &str = "universal-blue-key";
 
 /// A computer in Setup Mode whose NVIDIA driver came from RPM Fusion, with the key of
 /// akmods.
 fn with_the_key_of_akmods(card: (&str, &str)) -> (Catalogue, FakeComputer) {
     let machine = in_setup_mode(card).setup_mode(Some(&unknown_mok()));
-    with_the_driver(machine, RPM_FUSION)
+    with_the_driver(with_a_refused_driver(machine), RPM_FUSION)
 }
 
 /// This machine with this NVIDIA driver, a modification or a leftover. The rest of the real
 /// catalogue is done, except the kernels. Each modification succeeds, and each driver
 /// replaces the other one.
+/// Secure Boot refuses the driver that is there, whatever kernel starts: nothing works that has to
+/// wait until the key of the next one is confirmed.
+fn with_a_refused_driver(machine: FakeMachine) -> FakeMachine {
+    machine
+        .command(DRIVER_SIGNATURE_CHECK, 1, "")
+        .command(DRIVER_ELSEWHERE_CHECK, 1, "")
+}
+
 fn with_the_driver(mut machine: FakeMachine, driver: &str) -> (Catalogue, FakeComputer) {
     let catalogue = load_catalogue(REAL_CATALOGUE).unwrap();
     let ours = |m: &Modification| {
@@ -1157,13 +1137,16 @@ fn with_the_driver(mut machine: FakeMachine, driver: &str) -> (Catalogue, FakeCo
         [EAC, UBLUE, REMOVAL].contains(&id) || m.choice.is_some() || m.id.contains("kernel")
     };
     for m in &catalogue.modifications {
-        if let (Some(check), false) = (&m.check, ours(m) || m.needs_setup_mode) {
+        if let (Some(check), false) = (&m.check, ours(m)) {
             machine = machine.command(check.trim(), 0, "");
         }
         if let (Some(request), true) = (&m.mok_request, [UBLUE, REMOVAL].contains(&m.id.as_str())) {
             machine = machine.command(request.trim(), 0, "");
         }
     }
+    // Root compares the unknown key: it is the local one.
+    let has_key = analyse(&machine).unwrap().detection(Detection::UnknownMok) == Answer::Yes;
+    machine = machine.command(&check_of(&catalogue, MOK), i32::from(!has_key), "");
     let present = check_of(&catalogue, driver);
     let mut computer = FakeComputer::new(machine.command(&present, 0, ""))
         .listing_mok_requests("[key 1]", "[key 2]");
@@ -1207,11 +1190,15 @@ fn confirm_on_the_mok_screen(catalogue: &Catalogue, computer: &FakeComputer) {
     let content = [&[6, 0, 0, 0], &list[..]].concat();
     computer.machine.change_file(LIST, Ok(&content));
     for m in &catalogue.modifications {
-        if m.id == UBLUE {
-            let check = m.check.as_ref().unwrap().trim();
-            computer.machine.change_command(check, 0, "");
+        for (id, code) in [(UBLUE, 0), (MOK, 1)] {
+            if m.id == id {
+                let check = m.check.as_ref().unwrap().trim();
+                computer.machine.change_command(check, code, "");
+            }
         }
     }
+    let accepted = DRIVER_SIGNATURE_CHECK;
+    computer.machine.change_command(accepted, 0, "");
 }
 
 #[test]
@@ -1221,12 +1208,12 @@ fn with_the_key_of_akmods_the_protected_games_come_in_two_passes() {
         (("0x10de", "0x1b81"), "nvidia-signed-580xx"),
     ] {
         let (catalogue, computer) = with_the_key_of_akmods(card);
-        let answers = "Your answer [p/c/N]: \n";
-        let (exit, output) = apply(&computer, &[], "p\ny\ny\nn\ny\n");
+        let (exit, output) = apply(&computer, &["--add", driver], "y\ny\nn\ny\n");
         assert_eq!(exit, Exit::Success, "{output}");
-        let question = [USAGE, PLAY_IN_TWO_PASSES, PERFORMANCE, NEITHER, answers].concat();
-        let output = output.strip_prefix(&question).expect(&output);
-        assert_eq!(executed(&catalogue, &computer), [UBLUE, driver, REMOVAL]);
+        assert_eq!(
+            executed(&catalogue, &computer),
+            [UBLUE, driver, FEDORA, REMOVAL]
+        );
 
         // The plan, then the end, tell what comes next. No way to the firmware before.
         let (plan, end) = output.split_once("\nReport:\n").unwrap();
@@ -1234,7 +1221,6 @@ fn with_the_key_of_akmods_the_protected_games_come_in_two_passes() {
             plan.contains(&format!("\nInformation: {ENTRY_LATER}")),
             "{plan}"
         );
-        assert!(!plan.contains("depends on what you want"), "{plan}");
         let step = format!("\nRemaining step: {ENTRY_LATER}");
         assert!(end.contains(&step), "{end}");
         assert!(!end.contains(FACTORY_KEYS), "{end}");
@@ -1248,19 +1234,37 @@ fn with_the_key_of_akmods_the_protected_games_come_in_two_passes() {
         assert!(!end.contains("into the firmware settings"), "{end}");
         assert_eq!(computer.restarts(), [Restart::Normal]);
 
-        // The entry comes at the next pass, whatever the answer, then the firmware.
+        // The entry comes at the next pass, then the firmware.
         confirm_on_the_mok_screen(&catalogue, &computer);
-        let (exit, output) = apply(&computer, &[], "\ny\nn\nf\n");
+        let accepts = |code| {
+            computer
+                .machine
+                .change_command(DRIVER_SIGNATURE_CHECK, code, "")
+        };
+        // Without an answer about the new driver, nothing says that this computer is ready.
+        accepts(126);
+        let (_, output) = apply(&computer, &["--refuse", EAC], "n\n");
+        assert!(output.contains(NOT_YET), "{output}");
+        assert!(!output.contains(FACTORY_KEYS), "{output}");
+        accepts(0);
+        let (exit, output) = apply(&computer, &[], "y\nn\ny\n");
         assert_eq!(exit, Exit::Success, "{output}");
-        let question = [USAGE, PLAY, PERFORMANCE, NEITHER, answers].concat();
-        assert!(output.starts_with(&question), "{output}");
-        let all = [UBLUE, driver, REMOVAL, EAC];
+        let all = [UBLUE, driver, FEDORA, REMOVAL, EAC];
         assert_eq!(executed(&catalogue, &computer), all);
         assert!(!output.contains("does not come yet"), "{output}");
+        let (_, end) = output.split_once("\nReport:\n").unwrap();
+        assert!(!end.contains(FACTORY_KEYS), "{end}");
+        assert!(
+            end.contains("do not restore the factory keys before"),
+            "{end}"
+        );
+        computer.start_again();
+        let (_, output) = apply(&computer, &[], "n\ny\n");
         assert!(output.contains(FACTORY_KEYS), "{output}");
+        let normal = Restart::Normal;
         assert_eq!(
             computer.restarts(),
-            [Restart::Normal, Restart::FirmwareSettings]
+            [normal, normal, Restart::FirmwareSettings]
         );
     }
 }
@@ -1268,14 +1272,13 @@ fn with_the_key_of_akmods_the_protected_games_come_in_two_passes() {
 #[test]
 fn before_the_restart_the_entry_is_still_to_come_and_the_code_can_be_renewed() {
     let (catalogue, computer) = with_the_key_of_akmods(NVIDIA);
-    apply(&computer, &[], "p\ny\nn\n");
+    apply(&computer, &["--add", PROTECTED], "y\nn\n");
     assert_eq!(computer.restarts(), []);
-    let first = [UBLUE, PROTECTED, REMOVAL];
+    let first = [UBLUE, PROTECTED, FEDORA, REMOVAL];
     assert_eq!(executed(&catalogue, &computer), first);
 
     // Neither asked again, nor sent to the firmware.
     let (_, output) = apply(&computer, &[], "y\nn\ny\n");
-    assert!(!output.contains(USAGE), "{output}");
     let step = format!("\nRemaining step: {ENTRY_LATER}");
     assert!(output.contains(&step), "{output}");
     let lost = "run this command again with the options that you used then, including --add nvidia-signed: ";
@@ -1285,7 +1288,7 @@ fn before_the_restart_the_entry_is_still_to_come_and_the_code_can_be_renewed() {
 
     // With these options, both requests are made again.
     let (_, output) = apply(&computer, &["--yes", "--add", PROTECTED], "n\n");
-    let again = [UBLUE, PROTECTED, REMOVAL, UBLUE, REMOVAL];
+    let again = [UBLUE, PROTECTED, FEDORA, REMOVAL, UBLUE, REMOVAL];
     assert_eq!(executed(&catalogue, &computer), again, "{output}");
 }
 
@@ -1298,12 +1301,14 @@ fn a_first_pass_that_fails_leads_neither_to_a_restart_nor_to_the_firmware() {
     computer = computer
         .when_run(&key.commands, Execution::fails(1))
         .listing_mok_requests("", "");
-    let (exit, output) = apply(&computer, &[], "p\ny\ny\ny\n");
+    let (exit, output) = apply(&computer, &["--add", PROTECTED], "y\ny\ny\n");
     assert_eq!(exit, Exit::Incomplete);
-    assert_eq!(executed(&catalogue, &computer), [UBLUE]);
+    // Neither the driver, nor the removal that needs it.
+    assert_eq!(executed(&catalogue, &computer), [UBLUE, FEDORA]);
     let (_, end) = output.split_once("\nReport:\n").unwrap();
     assert!(!end.contains(ENTRY_LATER), "{end}");
-    assert!(end.contains("Do not turn it back on yet"), "{end}");
+    assert!(end.contains("Better not restart yet"), "{end}");
+    assert!(!output.contains(FACTORY_KEYS), "{output}");
     assert_eq!(computer.restarts(), []);
 }
 
@@ -1323,17 +1328,23 @@ fn a_driver_that_the_plan_replaces_is_not_said_to_stay() {
         (off(), PROTECTED, TERRA),
         (old_card(), "nvidia-driver-580xx", "nvidia-signed-580xx"),
         (old_card(), "nvidia-signed-580xx", "nvidia-driver-580xx"),
-        (with_secure_boot(NVIDIA), TERRA, PROTECTED),
-        (in_setup_mode(NVIDIA), TERRA, PROTECTED),
     ] {
         let (_, computer) = with_the_driver(machine, old);
         let (_, output) = apply(&computer, &["--add", new], "\nn\n");
-        let replaced = format!(
-            "\nInformation: {old} is already applied, and the commands of {new}, retained below, \
-             replace it. If they fail, or do not start, it may still be there.\n"
-        );
+        let replaced =
+            format!("   Why not: only one of its group is possible, and this plan takes {new}\n");
         assert!(output.contains(&replaced), "{old} by {new}\n{output}");
         assert!(!output.contains(STAYS), "{old} by {new}\n{output}");
+    }
+    // With Secure Boot, on or to come back, it stays until the key of the other one is confirmed.
+    // It is said once, and nobody asks for its own key.
+    for machine in [with_secure_boot(NVIDIA), in_setup_mode(NVIDIA)] {
+        let (_, computer) = with_the_driver(machine, TERRA);
+        let (_, output) = apply(&computer, &["--add", PROTECTED], "\nn\n");
+        assert!(!output.contains(STAYS), "{output}");
+        let said = format!("so nothing replaces {TERRA}, even if you miss that screen");
+        assert_eq!(output.matches(&said).count(), 1, "{output}");
+        assert!(!output.contains(&format!("--add {TERRA}")), "{output}");
     }
     // Neither is the one of RPM Fusion, nor an entry that comes back with the next plan.
     for new in [TERRA, PROTECTED] {
@@ -1346,24 +1357,24 @@ fn a_driver_that_the_plan_replaces_is_not_said_to_stay() {
     // Without another driver, it does stay.
     let (_, computer) = with_the_driver(with_secure_boot(NVIDIA), TERRA);
     let (_, output) = apply(&computer, &[], "\nn\n");
-    assert!(output.contains(STAYS), "{output}");
+    let stays = "Nothing replaces your driver unless you ask";
+    assert!(output.contains(stays), "{output}");
 }
 
 /// Its key matters no more once it is replaced, but still does if that fails.
 #[test]
 fn a_driver_with_another_key_only_holds_the_firmware_back_while_it_is_there() {
-    const REFUSED: &str = "nvidia-driver was built on this computer with another key";
     let computer = || {
         let machine = in_setup_mode(NVIDIA).command(DRIVER_KEY, 1, "");
-        with_the_driver(machine, TERRA)
+        with_the_driver(with_a_refused_driver(machine), TERRA)
     };
     let (catalogue, replaced) = computer();
-    let (exit, output) = apply(&replaced, &[], "p\ny\ny\nn\nf\n");
+    let choice = ["--add", PROTECTED];
+    let (exit, output) = apply(&replaced, &choice, "y\ny\nn\ny\n");
     assert_eq!(exit, Exit::Success, "{output}");
     assert_eq!(executed(&catalogue, &replaced), [UBLUE, PROTECTED, EAC]);
-    assert!(!output.contains(REFUSED), "{output}");
-    assert!(output.contains(FACTORY_KEYS), "{output}");
-    assert_eq!(replaced.restarts(), [Restart::FirmwareSettings]);
+    assert!(!output.contains(FACTORY_KEYS), "{output}");
+    assert_eq!(replaced.restarts(), [Restart::Normal]);
 
     // It fails, or does not start because of its key.
     for failing in [PROTECTED, UBLUE] {
@@ -1371,14 +1382,16 @@ fn a_driver_with_another_key_only_holds_the_firmware_back_while_it_is_there() {
         let mut modifications = catalogue.modifications.iter();
         let failing = modifications.find(|m| m.id == failing).unwrap();
         let computer = computer.when_run(&failing.commands, Execution::fails(1));
-        let (exit, output) = apply(&computer, &[], "p\ny\ny\nf\n");
+        let (exit, output) = apply(&computer, &choice, "y\ny\nf\n");
         assert_eq!(exit, Exit::Incomplete, "{output}");
         assert_eq!(computer.restarts(), [], "{output}");
         let (_, end) = output.split_once("\nReport:\n").unwrap();
-        assert!(end.contains("Do not turn it back on yet"), "{end}");
-        // The next plan leaves it, and names it again.
+        assert!(end.contains("Better not restart yet"), "{end}");
+        assert!(!output.contains(FACTORY_KEYS), "{output}");
+        // Nor does the next plan.
         let (_, output) = apply(&computer, &[], "\nn\n");
-        assert!(output.contains(REFUSED), "{output}");
+        assert!(output.contains(NOT_YET), "{output}");
+        assert!(!output.contains(FACTORY_KEYS), "{output}");
         assert_eq!(computer.restarts(), []);
     }
 }
@@ -1392,14 +1405,17 @@ fn with_secure_boot_on_too_the_first_of_two_passes_announces_the_second() {
     ] {
         for old in [RPM_FUSION, TERRA] {
             let machine = with_secure_boot(card).secure_boot(true, Some(&unknown_mok()));
-            let (catalogue, computer) = with_the_driver(machine, old);
+            let (catalogue, computer) = with_the_driver(with_a_refused_driver(machine), old);
             let (exit, output) = apply(&computer, &["--add", driver], "\ny\ny\nn\n");
             assert_eq!(exit, Exit::Success, "{output}");
-            assert_eq!(executed(&catalogue, &computer), [UBLUE, driver, REMOVAL]);
+            assert_eq!(
+                executed(&catalogue, &computer),
+                [UBLUE, driver, FEDORA, REMOVAL]
+            );
             let (plan, end) = output.split_once("\nReport:\n").unwrap();
-            let told = format!("\nInformation: {ENTRY_LATER_ONLY}");
+            let told = format!("\nInformation: {ENTRY_LATER}");
             assert!(plan.contains(&told), "{plan}");
-            let step = format!("\nRemaining step: {ENTRY_LATER_ONLY}");
+            let step = format!("\nRemaining step: {ENTRY_LATER}");
             assert!(end.contains(&step), "{end}");
             let lost =
                 format!("run this command again with the same options, including --add {driver}: ");
@@ -1413,7 +1429,7 @@ fn with_secure_boot_on_too_the_first_of_two_passes_announces_the_second() {
             confirm_on_the_mok_screen(&catalogue, &computer);
             let (_, output) = apply(&computer, &[], "\ny\n");
             assert!(!output.contains("does not come yet"), "{output}");
-            let all = [UBLUE, driver, REMOVAL, EAC];
+            let all = [UBLUE, driver, FEDORA, REMOVAL, EAC];
             assert_eq!(executed(&catalogue, &computer), all);
         }
     }
@@ -1423,7 +1439,10 @@ fn with_secure_boot_on_too_the_first_of_two_passes_announces_the_second() {
 #[test]
 fn with_secure_boot_on_the_entry_is_only_announced_if_it_would_come() {
     let list = unknown_mok();
-    let on = || with_secure_boot(NVIDIA).secure_boot(true, Some(&list));
+    let on = || {
+        let machine = with_secure_boot(NVIDIA).secure_boot(true, Some(&list));
+        with_a_refused_driver(machine)
+    };
     let off = in_setup_mode(NVIDIA).secure_boot(false, Some(&list));
     let add = ["--add", PROTECTED];
     let without_entry = ["--add", PROTECTED, "--refuse", EAC];
@@ -1432,7 +1451,7 @@ fn with_secure_boot_on_the_entry_is_only_announced_if_it_would_come() {
         (on(), &without_entry),
         (on().dir("/sys/class/tpm", &[]), &add),
         (on().dir("/sys/class/iommu", &[]), &add),
-        (with_secure_boot(NVIDIA), &add),
+        (with_a_refused_driver(with_secure_boot(NVIDIA)), &add),
         (off, &add),
     ] {
         let (_, computer) = with_the_driver(machine, TERRA);
@@ -1452,18 +1471,21 @@ fn with_secure_boot_on_the_entry_is_only_announced_if_it_would_come() {
     assert_eq!(computer.restarts(), []);
 }
 
-/// Unlike in Setup Mode, the next start would already refuse this kernel.
+/// It would leave a CachyOS kernel start, that nothing would sign once the key is gone.
 #[test]
-fn with_secure_boot_on_what_the_next_start_refuses_still_holds_the_restart_back() {
+fn the_kernel_of_fedora_cannot_be_refused_next_to_the_removal_of_the_key() {
     let machine = with_secure_boot(NVIDIA).secure_boot(true, Some(&unknown_mok()));
     let machine = machine
         .personal_key()
         .command("rpm -q kernel-cachyos", 0, "");
-    let (_, computer) = with_the_driver(machine, RPM_FUSION);
-    let options = ["--add", PROTECTED, "--refuse", "kernel-fedora-default"];
-    let (_, output) = apply(&computer, &options, "\ny\ny\ny\n");
-    let (_, end) = output.split_once("\nReport:\n").unwrap();
-    assert!(end.contains(ENTRY_LATER_ONLY), "{end}");
-    assert!(end.contains("kernel-cachyos-gcc"), "{end}");
-    assert_eq!(computer.restarts(), [], "{end}");
+    let (catalogue, computer) = with_the_driver(machine, RPM_FUSION);
+    for add in [PROTECTED, REMOVAL] {
+        let options = ["--add", add, "--refuse", FEDORA];
+        let (exit, _, errors) = run_apply(None, &computer, &options, "\ny\ny\ny\n");
+        assert_eq!(exit, Exit::IncompatibleChoices);
+        let refused = format!("{add} needs {FEDORA}, which you refused.");
+        assert!(errors.contains(&refused), "{errors}");
+    }
+    assert_eq!(executed(&catalogue, &computer), [""; 0]);
+    assert_eq!(computer.restarts(), []);
 }

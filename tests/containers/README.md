@@ -11,6 +11,7 @@ Pour une vraie session, un vrai démarrage ou Secure Boot : [`tests/vm/README.md
 | Commandes du catalogue, scripts de `system/` qu'elles appellent | `leftovers.sh [44\|45] [CAS]` |
 | Contrôle des transactions DNF (ADR 0007) | `dnf-actions.sh` |
 | Application d'un plan : assistant root, `pkexec`, journal | `apply.sh` |
+| Listes que l'assistant root refuse : noyau, pilote, clés, avec le vrai catalogue | `refusals.sh` |
 | Arrêt et interruption d'une application | `stop.sh` |
 | Mise à jour préalable, installée au démarrage du conteneur | `update.sh` |
 | Module NVIDIA de Terra compilé avant le redémarrage (`system/pixodrome-module-build`) | `nvidia-update.sh [44\|45] [CAS]`, plusieurs minutes par cas |
@@ -22,37 +23,64 @@ Sans version, un script essaie les deux. `leftovers.sh` et `nvidia-update.sh` pr
 | Sujet du changement | Cas de `leftovers.sh` |
 |---|---|
 | Codecs, Mesa | `codecs_new`, `codecs_rpmfusion`, `codecs_mesa`, `mesa_freeworld` |
-| Pilote NVIDIA de Terra, remplacement de celui de RPM Fusion | `nvidia_rpmfusion`, `nvidia_rpmfusion_580xx` |
+| Pilote NVIDIA de Terra, remplacement de celui de RPM Fusion, clé locale d'abord | `nvidia_rpmfusion`, `nvidia_rpmfusion_580xx` |
 | Pilote signé, sa mise à jour | `signed_terra`, `signed_terra_580xx`, `signed_rpmfusion`, `signed_update` |
 | Changement de série NVIDIA | `series_terra`, `series_signed` |
 | Noyau par défaut, noyau du pilote, noyau LTS | `default_kernel`, `default_kernel_nvidia`, `driver_default`, `driver_default_580xx`, `driver_kernel`, `lts_580xx` |
+| Compilation du pilote avec un `/tmp` trop petit, module coupé | `small_tmp_580xx` |
 | Noyau repris dans l'archive de Fedora, noyau gardé | `kept_kernel_580xx`, `no_kernel_580xx` |
 | Noyau gardé pendant les mises à jour, par DNF seul ou par Pixodrome | `kept_kernel_dnf_580xx`, `kept_kernel_updates_580xx`, `kept_kernel_new_driver_580xx` |
-| Noyau refusé par Secure Boot, signature, entrée EAC | `refused_kernel`, `signed_default`, `driver_kernel`, `boot_states`, `eac_options` |
-| Clé personnelle, clé d'`akmods` | `secure_boot_key`, `akmods_cachyos` |
+| Noyau refusé par Secure Boot, signature, entrée EAC | `refused_kernel`, `signed_default`, `local_signing`, `driver_kernel`, `boot_states`, `eac_options` |
+| Clé locale, celle d'`akmods` ; noyau CachyOS avec Secure Boot | `akmods_cachyos`, `cachyos_local_key` |
+| Ancienne clé personnelle : passage à la clé locale | `former_personal_key`, `former_personal_key_driver` |
+| Noyau CachyOS et « Performance », tous deux signés par la clé locale | `cachyos_nvidia`, `cachyos_nvidia_580xx` |
 | Autres paquets et réglages | `lact`, `kernel_headers`, `intel_drivers`, `cachyos_settings`, `flathub` |
 | Vérification qui ne peut pas répondre | `no_answer` |
 
 | Module NVIDIA compilé d'avance | Cas de `nvidia-update.sh` |
 |---|---|
-| Série actuelle, série 580, avec les noyaux de Fedora | `current-fedora`, `580xx-fedora` |
+| Série actuelle, série 580, avec les noyaux de Fedora ; `/tmp` trop petit pour la seconde | `current-fedora`, `580xx-fedora` |
 | Les mêmes, avec un noyau CachyOS | `current-cachyos`, `580xx-cachyos-lts` |
 | Module qui ne se compile pas, noyau retenu | `current-held` |
 
 **Ne jamais lancer hors d'un conteneur** les commandes de `stop.sh`, `update.sh` et `nvidia-update.sh` : elles demandent l'extinction ou arment une mise à jour.
 
-Lancer Fedora 44 et 45 côte à côte. Pendant un travail à plusieurs branches, chaque branche ne lance que ses cas ; l'ensemble des cas touchés tourne une seule fois, après la dernière fusion.
+Chaque script lance lui-même Fedora 44 et 45 côte à côte. Pendant un travail à plusieurs branches, chaque branche ne lance que ses cas ; l'ensemble des cas touchés tourne une seule fois, après la dernière fusion.
 
 ## Mémoire, disque, inotify
 
-- Le nombre de conteneurs et de compilateurs suit la mémoire et le disque libres. Plusieurs lancements peuvent se croiser. `--jobs N` et `--compilers N` le fixent, pour `leftovers.sh` et `nvidia-update.sh`.
+- Le nombre de conteneurs et de compilateurs suit la mémoire et le disque libres, au départ. Un cas lancé seul a plus de compilateurs. Plusieurs lancements peuvent se croiser. `--jobs N` et `--compilers N` le fixent, pour `leftovers.sh` et `nvidia-update.sh`.
 - Aucun essai ne démarre son conteneur s'il reste moins de 8 Go de mémoire disponibles, ou un tiers du total si c'est moins. Le script l'écrit (« waiting: ») et abandonne après 45 minutes. La construction du RPM (`packaging/build-rpm.sh`), que plusieurs lancent d'abord, ne regarde pas la mémoire.
 - Les conteneurs avec systemd (`apply`, `stop`, `update`, `gnome-extensions`, `nvidia-update`) attendent d'eux-mêmes si `fs.inotify.max_user_instances` (128 par défaut, pour tout l'utilisateur) est presque épuisé. Ce réglage appartient au mainteneur. Épuisé, il donne « Failed to connect to system scope bus: Connection refused » : ce n'est alors ni la charge ni le code.
 - Un conteneur a le noyau de l'ordinateur qui le lance. Simuler `uname` ne suffit pas : le contrôle des transactions lit `/proc/sys/kernel/osrelease`, et refuse de retirer un noyau ou des en-têtes de cette version. `leftovers.sh` et `nvidia-update.sh` remplacent donc aussi ce fichier (`show_running_kernel`). `update.sh` se sert du vrai noyau exprès.
 - `nvidia-update.sh` garde l'ordinateur de départ en image locale jusqu'au lendemain ; `--remake` le refait.
 - `leftovers.sh` garde ses téléchargements deux semaines au plus dans `~/.cache/pixodrome-tests`. Ce dossier peut être supprimé quand rien ne tourne.
+- Des images sont gardées jusqu'au lendemain : `localhost/pixodrome-leftovers-base`, `pixodrome-leftovers-beginning` (cinq heures au plus) et `pixodrome-prepared`. Avec les ordinateurs de `nvidia-update.sh`, elles prennent environ 40 Go après le grand essai ; aucune n'est gardée sous 20 Go libres.
 - Sous 3 % de disque libre (constaté le 28/12/2026), ostree refuse d'écrire : `update.sh` échoue alors à son étape Flatpak.
 - Chaque conteneur copie `system/` et `modifications.toml` à son démarrage : ne pas les modifier pendant un essai, ou le lancer depuis un autre worktree.
+
+## Raccourcis, sur cet ordinateur seulement
+
+Les essais évitent de refaire ce qui donnerait le même résultat. Aucune étape qu'un cas veut prouver n'est sautée : `akmods`, `rpmbuild` du module, la signature, DNF, les scripts des paquets et ceux de Pixodrome tournent à chaque fois. GitHub refait tout, chaque nuit.
+
+| Raccourci | Refait quand |
+|---|---|
+| Compilation, par `ccache` | le compilateur, ses options, une source ou un en-tête change ; un échec n'est jamais gardé |
+| Liste des modules d'un noyau (`depmod`) | un module, `kmod` ou sa configuration change ; jamais partagée si un module a été compilé ici |
+| Paquets et images de démarrage moins compressés, sans recherche de fichiers en double dans les en-têtes de CachyOS | sans objet : même contenu |
+| Réponses du registre du pilote signé (`leftovers.sh`, `refusals.sh`) | à chaque conteneur ; un échec n'est jamais gardé |
+| Paquet RPM de Pixodrome, un seul pour tous les scripts | un fichier du dépôt, ses droits ou l'image qui le construit change ; `sccache` ne garde que la compilation |
+| Fedora avec les paquets dont un essai a besoin (`prepare_image` ; pas pour `package.sh`, qui essaie leur installation) | chaque jour, ou si ces paquets ou l'image de Fedora changent. L'essai relance la même commande DNF |
+| Début d'un cas de `leftovers.sh` : outils, menu de démarrage, premier noyau de Fedora (`beginnings`) | chaque jour, si ses commandes ou les listes des dépôts changent, ou dès qu'un cas échoue |
+| Image de base de `leftovers.sh` | chaque jour, ou si sa recette ou l'image de Fedora change |
+| Listes des dépôts de `leftovers.sh` | après 3 heures, ou dès qu'un cas échoue |
+
+- Tout refaire, comme GitHub : `PIXODROME_NO_SHORTCUTS=1 tests/containers/leftovers.sh …`. À lancer quand un résultat surprend, ou quand un cas échoue la nuit mais réussit ici.
+- `~/.cache/pixodrome-tests/compiled` prend quelques centaines de Mo, 5 Go au plus pour `ccache`. Il se vide comme le reste du dossier.
+- Le début gardé d'un cas ne contient rien que ce cas vérifie, et Pixodrome n'y est pas encore. Si le cas ne demande plus exactement les mêmes commandes, dans le même ordre, il échoue en le disant.
+- `~/.cache/pixodrome-tests/rpm` garde les paquets deux semaines (1,5 Mo chacun), et 1 Go de compilation au plus.
+- Un cas qui compte les compilateurs en cours doit d'abord arrêter `ccache` (exemple dans `leaves_nothing`, `nvidia-update.sh`).
+- Les raccourcis sont dans `shortcuts.sh`, `common.sh` (`find_shortcuts`, `prepare_image`), `skopeo-once.sh`, `leftovers.sh`, `leftovers/container.sh` (`find_beginning`) et `packaging/build-rpm.sh`.
 
 ## Un essai de la nuit a échoué
 
@@ -71,7 +99,7 @@ Lancer Fedora 44 et 45 côte à côte. Pendant un travail à plusieurs branches,
 ## Ajouter un cas à `leftovers.sh`
 
 1. Écrire une fonction `case_…` dans le fichier de `leftovers/` qui en traite le thème. Les outils communs sont dans `leftovers/container.sh`.
-2. L'ajouter à `all_cases` et, s'il dépasse 1 minute, à `minutes`, dans `leftovers.sh`.
+2. L'ajouter à `all_cases` et, s'il dépasse 1 minute, à `minutes`, dans `leftovers.sh`. S'il commence par des paquets qu'il n'essaie pas, l'ajouter aussi à `beginnings`.
 3. Lancer `tests/containers-common.sh`, qui contrôle que chaque cas est lancé, ici et sur GitHub.
 
 Après un changement du dépôt local pendant l'essai, `dnf5daemon-server` garde ses anciennes listes, même après `dnf clean all` : l'arrêter, puis supprimer aussi `/var/cache/dnf5daemon-server` (exemple dans `update.sh`). Un dépôt local volontairement cassé fait aussi échouer ce service : l'écarter avant.

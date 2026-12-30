@@ -31,9 +31,12 @@
 # What is downloaded is kept for the next cases and the next runs, two weeks at most, in
 # PIXODROME_TEST_CACHE (default: ~/.cache/pixodrome-tests): the packages, and the images of
 # the signed driver, about 800 MB for each series and version of Fedora. Each case has its
-# own copy of the packages, which takes no space on Btrfs or XFS. The lists of the
-# repositories are read again at every run, and dnf still checks each package that it takes
-# from there. The directory can be deleted when nothing runs.
+# own copy of the packages, which takes no space on Btrfs or XFS, and dnf still checks each package
+# that it takes from there. The directory can be deleted when nothing runs.
+#
+# On this computer, the shortcuts of shortcuts.sh are in every container. The lists of the
+# repositories are read again after three hours, or as soon as a case fails. The base image is made
+# again every day. On GitHub, or with PIXODROME_NO_SHORTCUTS=1, every run reads and makes all that.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
 # shellcheck source=tests/containers/common.sh
@@ -44,8 +47,9 @@ all_cases=(no_answer lact mesa_freeworld kernel_headers intel_drivers codecs_new
     nvidia_rpmfusion nvidia_rpmfusion_580xx
     signed_rpmfusion signed_terra signed_terra_580xx
     signed_update series_terra series_signed
-    cachyos_settings secure_boot_key akmods_cachyos
-    eac_options boot_states default_kernel default_kernel_nvidia driver_default driver_default_580xx lts_580xx kept_kernel_580xx no_kernel_580xx kept_kernel_dnf_580xx kept_kernel_updates_580xx kept_kernel_new_driver_580xx refused_kernel signed_default driver_kernel flathub)
+    cachyos_settings akmods_cachyos cachyos_local_key
+    former_personal_key former_personal_key_driver
+    eac_options boot_states default_kernel default_kernel_nvidia driver_default driver_default_580xx lts_580xx small_tmp_580xx kept_kernel_580xx no_kernel_580xx kept_kernel_dnf_580xx kept_kernel_updates_580xx kept_kernel_new_driver_580xx refused_kernel signed_default local_signing driver_kernel cachyos_nvidia cachyos_nvidia_580xx flathub)
 
 # Read whole now, as this file is: they may change during the run.
 # shellcheck source=tests/containers/leftovers/container.sh
@@ -67,7 +71,26 @@ all_cases=(no_answer lact mesa_freeworld kernel_headers intel_drivers codecs_new
 # work: a case that is not here counts as 1.
 declare -A minutes=([nvidia_rpmfusion]=2 [nvidia_rpmfusion_580xx]=3 [signed_rpmfusion]=3 [signed_terra]=4
     [signed_terra_580xx]=4 [signed_update]=3 [series_terra]=8 [series_signed]=8 [boot_states]=2
-    [default_kernel]=1 [default_kernel_nvidia]=8 [driver_default]=6 [driver_default_580xx]=5 [lts_580xx]=6 [kept_kernel_580xx]=6 [no_kernel_580xx]=8 [kept_kernel_dnf_580xx]=9 [kept_kernel_updates_580xx]=11 [kept_kernel_new_driver_580xx]=14 [refused_kernel]=3 [driver_kernel]=3)
+    [default_kernel]=1 [default_kernel_nvidia]=8 [driver_default]=6 [driver_default_580xx]=5 [lts_580xx]=6 [small_tmp_580xx]=6 [kept_kernel_580xx]=6 [no_kernel_580xx]=8 [kept_kernel_dnf_580xx]=9 [kept_kernel_updates_580xx]=11 [kept_kernel_new_driver_580xx]=14 [refused_kernel]=3 [local_signing]=5 [cachyos_local_key]=3 [former_personal_key]=3 [former_personal_key_driver]=6 [driver_kernel]=3 [cachyos_nvidia]=5 [cachyos_nvidia_580xx]=5)
+
+# What a case does first and does not try, on this computer: find_beginning in container.sh. The parts
+# are the ones of first_commands, or a kernel: first or last, then its packages. Nothing of Pixodrome
+# is active yet, so these packages come as on any Fedora. Only the tools for a case that checks a plan
+# before its first kernel, or how this kernel comes, or that has a tmpfs for /boot.
+whole=core,modules,devel-matched
+declare -A beginnings=([boot_states]=tools [default_kernel]=tools [refused_kernel]=tools [signed_default]=tools
+    [local_signing]=tools [akmods_cachyos]=tools [eac_options]=tools [kept_kernel_dnf_580xx]="tools menu"
+    [kept_kernel_updates_580xx]="tools menu" [kept_kernel_new_driver_580xx]="tools menu"
+    [driver_kernel]="tools menu first:core" [cachyos_local_key]="tools menu last:core"
+    [default_kernel_nvidia]="tools menu first:$whole" [driver_default]="tools menu first:$whole"
+    [driver_default_580xx]="tools menu first:$whole" [lts_580xx]="tools menu last:$whole"
+    [small_tmp_580xx]="tools menu last:$whole" [kept_kernel_580xx]="tools menu last:$whole"
+    [no_kernel_580xx]="tools menu last:$whole" [cachyos_nvidia]="tools menu last:$whole"
+    [cachyos_nvidia_580xx]="tools menu last:$whole" [former_personal_key_driver]="tools menu last:$whole"
+    [former_personal_key]="tools menu last:core,devel-matched"
+    [nvidia_rpmfusion]=running [nvidia_rpmfusion_580xx]=running [signed_rpmfusion]=running [cachyos_settings]=running
+    [signed_update]="running tools" [signed_terra]=running-release [signed_terra_580xx]=running-release
+    [series_terra]=running-release [series_signed]=running-release)
 
 # The cases with the longest first, and only those of the part K of N: each case goes, in
 # this order, to the part that has the least to do.
@@ -106,8 +129,8 @@ if [[ -n $list ]]; then printf '%s\n' "${tasks[@]}"; exit; fi
 [[ ${#tasks[@]} -gt 0 ]] || usage "No case in the part $part"
 
 [[ $EUID -ne 0 ]] || { echo "Not as root: the containers must be rootless." >&2; exit 2; }
-cache="${PIXODROME_TEST_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/pixodrome-tests}"
 mkdir -p "$cache/images"
+find_shortcuts
 
 cargo build --locked --quiet --manifest-path "$here/Cargo.toml" --package pixodrome-cli --package pixodrome-application \
     --target-dir "$here/target"
@@ -140,11 +163,14 @@ alone() {
     )
 }
 
-# The packages for this run, without the old ones nor what dnf knew of the repositories.
+# The packages for this run, without the old ones, and the lists of the repositories if they are
+# recent.
 take_packages() {
-    mkdir -p "$cache/packages-$version"
+    mkdir -p "$cache/packages-$version" "$cache/lists-$version"
     find "$cache/packages-$version" -name '*.rpm' -mtime +14 -delete
     copy_files "$cache/packages-$version" "$run/packages-$version" -name '*.rpm'
+    find "$cache/lists-$version" -mindepth 2 -maxdepth 2 -name repodata -mmin +180 -printf '%h\0' | xargs -0r rm -rf
+    ! has_shortcuts || cp -a --reflink=auto "$cache/lists-$version/." "$run/packages-$version"
 }
 
 packages_in() { (cd "$1" && find . -name '*.rpm' -size +0 -printf '%P\t%s %T@\n' | sort); }
@@ -159,11 +185,12 @@ keep_packages() {
         mv -f "$work/packages/$package" "$cache/packages-$version/$package"
     done < "$work/new-packages"
 }
-# The lists of a repository that no other case of this run has read, for the next ones.
+# The lists of a repository that no other case has read, for the next ones of this run, or of the
+# next runs: the first argument is their directory.
 keep_lists() {
     local repository kept
-    for repository in "$work/packages"/*/; do
-        kept="$run/packages-$version/$(basename "$repository")"
+    for repository in "${2:-$work/packages}"/*/; do
+        kept="$1/$(basename "$repository")"
         [[ -d $repository/repodata && ! -d $kept/repodata ]] || continue
         mkdir -p "$kept"
         find "$repository" -mindepth 1 -maxdepth 1 ! -name packages -exec cp -a --reflink=auto -t "$kept" {} +
@@ -178,6 +205,7 @@ run_task() {
 }
 
 try_base() {
+    local recipe kept
     work="$run/$version-$name" base="$bases:$version" container="pixodrome-leftovers-$$-$version-$name"
     mkdir "$work"
     start_label
@@ -188,7 +216,26 @@ try_base() {
         touch "$run/pulled-$version"
         podman pull --quiet "$image:$version" > /dev/null
     fi
-    make_base
+    if ! has_shortcuts; then make_base; return; fi
+    # The one of this day, if it is there: made the same way, from the same image of Fedora.
+    recipe="$(
+        declare -f make_base inside
+        date +%F
+        cat "$here/tests/containers/shortcuts.sh"
+        podman image inspect --format '{{.Id}}' "$image:$version"
+    )"
+    kept="localhost/pixodrome-leftovers-base:$version-$(sha256sum <<< "$recipe" | cut -c 1-16)"
+    if podman image exists "$kept"; then podman tag "$kept" "$base"
+    else
+        make_base --change "LABEL pixodrome-day=$(date +%F)"
+        podman tag "$base" "$kept"
+    fi
+    # The lists that find_beginning looks at, read once for all the cases.
+    compgen -G "$run/packages-$version/updates-*/repodata/repomd.xml" > /dev/null ||
+        podman run --rm --name "$container" --label "pixodrome-run=$$" \
+            --volume "$run/packages-$version:/var/cache/libdnf5:z" "$base" dnf makecache >> "$work/log" 2>&1 ||
+        fail "the lists of the repositories cannot be read"
+    alone "$cache" keep_lists "$cache/lists-$version" "$run/packages-$version"
 }
 clean_base() {
     local code=$?
@@ -204,7 +251,14 @@ clean() {
     trap '' INT TERM
     podman rm --force --ignore --time 0 "$container" > /dev/null || true
     if [[ $code != 130 ]]; then alone "$cache" alone "$run" keep_packages || echo "The new packages are not kept"; fi
-    if [[ $code == 0 ]]; then alone "$run" keep_lists || echo "The lists of the repositories are not kept"; fi
+    if [[ $code == 0 ]]; then
+        alone "$run" keep_lists "$run/packages-$version" || echo "The lists of the repositories are not kept"
+        ! has_shortcuts || alone "$cache" keep_lists "$cache/lists-$version" || echo "The lists of the repositories are not kept"
+    # Perhaps because of them: a repository may have removed a package since.
+    elif [[ $code != 130 ]]; then
+        alone "$cache" rm -rf "$cache/lists-$version"
+        forget_beginning
+    fi
     end_label
     rm -rf "$work"
     exit "$code"
@@ -219,6 +273,7 @@ try_case() {
     trap 'exit 130' INT TERM
     alone "$run" copy_files "$run/packages-$version" "$work/packages"
     "case_$name"
+    [[ ${#begun[@]} == 0 ]] || fail "its beginning has more than this case"
     echo "     ends after $SECONDS s"
     [[ ${#not_tried[@]} -gt 0 ]] || return 0
     printf 'NOT TRIED %s\n' "${not_tried[@]}"
@@ -249,7 +304,7 @@ main() {
     mkdir "$run"
     trap clean_run EXIT
     remove_old_computers
-    set_bounds "$cache"
+    set_bounds "$cache" "${#tasks[@]}"
     few_processors "$compilers" > "$run/cpuinfo"
     echo "     ${#tasks[@]} cases, $at_once at the same time with $compilers compilers each"
 

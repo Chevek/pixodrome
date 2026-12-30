@@ -1,23 +1,123 @@
 #!/usr/bin/bash
-# kernel-install plugin: sign CachyOS kernels with the personal key.
-# The version of its LTS kernels has "cachylts", without "cachyos".
-# The Fedora kernel must keep its original signature only (docs/adr/0005).
-# Its number matters: before the plugin that copies the kernel to /boot, it would find
-# nothing to sign, and say nothing.
-set -eu
+# kernel-install plugin: sign the CachyOS kernels, so that Secure Boot accepts them, whether it is
+# on yet or not. The version of the LTS ones has "cachylts", without "cachyos". Those of Fedora
+# and the one of CachyOS for Easy Anti-Cheat must keep their only signature (docs/adr/0005).
+#
+#   96-pixodrome-sign.install add KERNEL ...   after its installation. Never fails: the plugins
+#                                              that come next would not run, among them the one
+#                                              that keeps this kernel from being the default one
+#   96-pixodrome-sign.install refresh          as root: all those that are installed. Fails if one
+#                                              of them is not signed
+#   96-pixodrome-sign.install install          as root: if the local key is enrolled, from now on
+#                                              signs each new kernel, even without Pixodrome
+#
+# With the local key, the one of akmods, if it is really the one that is enrolled as a MOK key. A
+# signature that another key made stays.
+#
+# The kernel in /boot is only replaced by a file next to it, once this one is known to be whole:
+# on a full disk, sbsign leaves a cut file and does not tell. The secret part of a key is only
+# read by sbsign.
+#
+# The number of this file matters. Before the plugin that copies the kernel to /boot, it would
+# find nothing to sign, and say nothing. After the one that chooses the default kernel (98), a
+# new kernel would be refused for its missing signature.
+set -uo pipefail
 
-# Also the one of CachyOS for Easy Anti-Cheat, 7.3.9-1-cachyos-eac, which a user may add.
-[[ ${1:-} == add && ${2:-} == *cachy* && $2 != *cachyos-eac* ]] || exit 0
-root="${PIXODROME_ROOT:-}"
-kernel="$root/boot/vmlinuz-$2"
-keys="$root/var/lib/sbctl/keys/db"
-[[ -f $kernel && -f $keys/db.key ]] || exit 0
+root="${PIXODROME_ROOT:-}" command="${1:-}" signatures="${0%/*}/pixodrome-signatures"
+boot="$root/boot" hooks="$root/etc/kernel/install.d"
+# Neither GRUB nor Pixodrome takes this name for a kernel.
+new="$boot/.pixodrome-signing"
 
-# Without root, the plan checks the signatures with this copy of the certificate,
-# and of nothing else: the private key stays with root.
-public="$root/var/lib/pixodrome"
-install -d -m 755 "$public"
-install -m 644 "$keys/db.pem" "$public/personal-key.pem"
+# One signature at a time. Not a lock on /boot: anyone could take that one, and hold it.
+lock_file="$root/run/pixodrome-signing.lock"
+open_lock() { umask 077 && mkdir -p "$root/run" && exec {lock}>> "$lock_file"; }
 
-sbverify --cert "$keys/db.pem" "$kernel" >/dev/null 2>&1 && exit 0
-sbsign --key "$keys/db.key" --cert "$keys/db.pem" --output "$kernel" "$kernel"
+is_to_sign() { [[ $1 == *cachy* && $1 != *cachyos-eac* ]]; }
+size() { stat -L -c %s "$1"; }
+
+# Whether the local key can sign. If not, why, in $why.
+key="$root/etc/pki/akmods/private/private_key.priv" certificate="$root/etc/pki/akmods/certs/public_key.der"
+is_ready() {
+    # This name is that of the personal key of an older Pixodrome, which is not a MOK key.
+    if [[ ! -e $certificate || "$(readlink "$certificate")" == pixodrome-db.der ]]; then why="akmods has none of its own"
+    elif ! as PEM > /dev/null; then why="its certificate cannot be read"
+    elif [[ ! -r $key ]]; then why="its secret part cannot be read"
+    elif why="$("$signatures" enrolled <(as DER) 2>&1)"; then return 0
+    else why="${why#pixodrome-signatures: }"; fi
+    return 1
+}
+# The certificate in this form, and nothing else that its file would have.
+as() { openssl x509 -inform DER -in "$certificate" -outform "$1" 2> /dev/null; }
+
+# sbverify computes the signature again, but it crashes on a file that is not whole.
+is_signed() {
+    "$signatures" signed "$1" <(as DER) 2> /dev/null && sbverify --cert <(as PEM) "$1" > /dev/null 2>&1
+}
+
+complain() { echo "pixodrome: the kernel $version is not signed with the local key: $why" >&2; }
+
+# Signs this kernel in the file next to it, and only then takes its place.
+sign() {
+    local version="$1" kernel="$boot/vmlinuz-$1" source="$root/lib/modules/$1/vmlinuz"
+    local why="" from said tool lock
+    [[ -f $kernel ]] || return 0
+    for tool in openssl sbsign sbverify; do
+        command -v "$tool" > /dev/null || { why="$tool is missing"; complain; return 1; }
+    done
+    is_ready || { complain; return 1; }
+    ! is_signed "$kernel" || return 0
+
+    # The one of its package: the copy in /boot may be cut, and a good signature would hide it.
+    # Unless this copy is longer: it already has a signature, which must stay.
+    from="$kernel"
+    if [[ -f $source && $(size "$kernel") -le $(size "$source") ]]; then from="$source"; fi
+    { open_lock && flock --timeout 60 "$lock"; } || { why="another program is signing"; complain; return 1; }
+    trap 'rm -f "$new"' EXIT
+    rm -f "$new"
+    # With the rights of the present one. cp also tells what this file system cannot keep.
+    if ! said="$(cp --attributes-only --preserve=all "$kernel" "$new" 2>&1)"; then why="$(head -n 1 <<< "$said")"
+    elif ! said="$(sbsign --key "$key" --cert <(as PEM) --output "$new" "$from" 2>&1)"; then
+        why="$(grep -vE '^(warning:|Signing |Image was already )' <<< "$said" | head -n 1)"
+    elif ! is_signed "$new"; then
+        why="the signed file is not whole. It needs $(($(size "$from") / 1000000 + 1)) MB in /boot, where there is perhaps no room"
+    # On the disk before it takes the place of the other: the computer may stop at any time.
+    elif why="$({ sync "$new" && mv -f "$new" "$kernel"; } 2>&1)"; then
+        sync --file-system "$boot"
+        echo "pixodrome: the kernel $version is signed with the local key"
+        return 0
+    fi
+    complain
+    return 1
+}
+
+# What a signature left if the computer stopped in the middle, unless another one goes on.
+clean() {
+    local lock
+    [[ -e $new ]] || return 0
+    ! { open_lock && flock --nonblock "$lock"; } || rm -f "$new"
+}
+
+case "$command" in
+    add | remove)
+        (clean) || true
+        if [[ $command == add ]] && is_to_sign "${2:-}"; then (sign "$2") || true; fi
+        exit 0
+        ;;
+    refresh)
+        failed=0
+        for kernel in "$boot"/vmlinuz-*; do
+            version="${kernel##*/vmlinuz-}"
+            if is_to_sign "$version"; then (sign "$version") || failed=1; fi
+        done
+        exit "$failed"
+        ;;
+    install)
+        [[ -e $root/etc/pki/akmods/certs/public_key.der ]] || exit 0
+        # Without it, the key cannot be recognised, and the kernel would come unsigned.
+        command -v openssl > /dev/null || dnf install -y openssl || exit
+        is_ready || exit 0
+        dnf install -y sbsigntools openssl && mkdir -p "$hooks" && install -m 755 "$0" "$signatures" "$hooks/"
+        ;;
+    # For a command of kernel-install that this version does not know.
+    *) exit 0 ;;
+esac

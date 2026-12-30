@@ -12,9 +12,19 @@ trap 'rm -rf "${PIXODROME_ROOT:?}"' EXIT
 export PATH="$PIXODROME_ROOT/bin:$PATH"
 fake uname 'echo 7.3.9-300.fc45.x86_64'
 fake pgrep 'exit 1'
-fake akmods 'echo "built $2" >> "$PIXODROME_ROOT/done"; [[ ! -e $PIXODROME_ROOT/broken ]] || exit 0
+# akmods writes its log during the build: the one of a case, written just before, takes this date. One case has an old log.
+fake akmods 'find "$PIXODROME_ROOT/var/cache/akmods" -name "*.log" -mmin -60 -exec touch {} + 2> /dev/null || true
+    if [[ $1 == --force ]]; then echo -n "again, " >> "$PIXODROME_ROOT/done"; shift 2; fi
+    echo "built $2" >> "$PIXODROME_ROOT/done"; [[ ! -e $PIXODROME_ROOT/broken ]] || exit 0
+    if [[ -e $PIXODROME_ROOT/next ]]; then mkdir -p "$PIXODROME_ROOT/lib/modules/$2/extra/nvidia"; cp "$PIXODROME_ROOT/next" "$PIXODROME_ROOT/lib/modules/$2/extra/nvidia/nvidia.ko"; fi
     mkdir -p "$PIXODROME_ROOT/lib/modules/$2"; echo "620.85.02 akmods" > "$PIXODROME_ROOT/lib/modules/$2/nvidia"'
 fake_akmods_units
+# The free space of /tmp and of the disk, in MiB.
+export free_tmp=9000 free_disk=9000
+fake df 'echo Avail; case "${*: -1}" in /tmp) echo $((free_tmp * 1024 * 1024)) ;; *) echo $((free_disk * 1024 * 1024)) ;; esac'
+# What unshare would mount, without root.
+fake unshare 'echo "on the disk" >> "$PIXODROME_ROOT/done"; while [[ $1 != bash ]]; do shift; done
+[[ $5 == /var/tmp ]] || exit 9; exec "${@:6}"'
 
 old=7.3.9-300.fc45.x86_64 new=7.3.10-300.fc45.x86_64
 script="$here/system/pixodrome-driver-module"
@@ -83,13 +93,72 @@ expect "a second time" yes build $new
 touch "$PIXODROME_ROOT/broken"
 expect "akmods succeeds even if it built nothing" no build $old
 
-# What the plan and pixodrome-nouveau ask.
+rm "$PIXODROME_ROOT/broken"
+
+# A module that is cut short, although modinfo answers.
+did() { [[ $(paste -sd , "$PIXODROME_ROOT/done") == "$2" ]] || { echo "FAIL $1: $(paste -sd , "$PIXODROME_ROOT/done")"; exit 1; }; echo "ok   $1"; : > "$PIXODROME_ROOT/done"; }
+: > "$PIXODROME_ROOT/done"
+modules="$PIXODROME_ROOT/lib/modules/$new/extra/nvidia"
+write_module "$modules/nvidia.ko"; write_module "$modules/nvidia-uvm.ko"
+expect "whole modules" yes check $new
+for bytes in 0 63 64 191; do
+    write_module "$modules/nvidia-uvm.ko" $bytes
+    expect "one that stops after $bytes bytes" no check $new
+done
+xz --keep "$modules/nvidia.ko"; expect "a whole compressed one" yes whole "$modules/nvidia.ko.xz"
+truncate -s -8 "$modules/nvidia.ko.xz"; expect "a compressed file that is cut short" no whole "$modules/nvidia.ko.xz"
+rm "$modules/nvidia.ko.xz"; xz "$modules/nvidia-uvm.ko"
+expect "a module cut short, then compressed" no check $new
+expect "nor is it among those of the plan" no whole "$modules/"*
+with_package "kmod-nvidia-$new" 620.85.02
+expect "akmods, which believes that it is up to date, will not build it at startup" no rebuildable $new
+rm "$modules/nvidia-uvm.ko.xz"; write_module "$modules/nvidia.ko" 100
+write_module "$PIXODROME_ROOT/next"
+expect "the next try builds it again" yes build $new
+did "although akmods believes that it is up to date" "again, built $new"
+expect "it is whole" yes check $new
+expect "once more" yes build $new
+did "nothing is built twice" ""
+
 code() {
     local what="$1" wanted="$2" status=0; shift 2
-    "$script" "$@" > /dev/null 2>&1 || status=$?
+    "$script" "$@" > "$PIXODROME_ROOT/output" 2>&1 || status=$?
     [[ $status == "$wanted" ]] || { echo "FAIL $what: expected $wanted, got $status"; exit 1; }
     echo "ok   $what"
 }
+write_module "$modules/nvidia.ko" 100; write_module "$PIXODROME_ROOT/next" 100
+code "a new one that is cut short is not a success" 28 build $new
+grep -q "cut short" "$PIXODROME_ROOT/output" || { echo "FAIL no reason"; exit 1; }
+: > "$PIXODROME_ROOT/done"; write_module "$PIXODROME_ROOT/next"
+driver nvidia-driver-580xx 620.85.02; with_package "kmod-nvidia-580xx-$new" 620.85.02
+free_tmp=2999
+code "/tmp is too small for the series 580" 0 build $new
+did "the build is done on the disk" "on the disk,again, built $new"
+write_module "$modules/nvidia.ko" 100; free_disk=2999
+code "so is the disk" 28 build $new
+grep -qF "it takes 3000 MiB, and 2999 MiB are free on the disk" "$PIXODROME_ROOT/output" || { echo "FAIL no reason"; exit 1; }
+did "nothing is built" ""
+log="$PIXODROME_ROOT/var/cache/akmods/nvidia-580xx/620.85.02-1-for-$new.log"
+mkdir -p "${log%/*}"; echo "akmodsbuild: strip: No space left on device" > "$log"
+write_module "$PIXODROME_ROOT/next" 100; free_disk=3000
+code "the disk is full during the build" 28 build $new
+grep -qxF "pixodrome: built in /var/tmp" "$log" || { echo "FAIL its log does not tell where it was"; exit 1; }
+expect "what akmods left is cut short" yes cut-short $new
+rm "$log" "$PIXODROME_ROOT/next"; rm -r "$modules"; no_module $new; touch "$PIXODROME_ROOT/broken"
+echo "akmodsbuild: strip: No space left on device" > "${log%.log}.failed.log"
+code "the build fails for want of space: that is not a driver that does not compile" 28 build $new
+grep -qF "ran out of space" "$PIXODROME_ROOT/output" || { echo "FAIL no reason"; exit 1; }
+touch -d @1000 "${log%.log}.failed.log"
+code "it fails now for another reason" 1 build $new
+[[ -z $("$script" failures noted) && $("$script" failures) == "$new" ]] || { echo "FAIL failures"; exit 1; }
+rm "${log%.log}.failed.log" "$PIXODROME_ROOT/broken"; write_module "$PIXODROME_ROOT/next"
+write_module "$modules/nvidia.ko" 100; : > "$PIXODROME_ROOT/done"; free_disk=2999
+driver nvidia-driver 620.85.02
+code "the current series takes less" 0 build $new
+did "in /tmp" "built $new"
+free_tmp=9000 free_disk=9000; rm -r "$modules" "$PIXODROME_ROOT/next"
+
+# What the plan and pixodrome-nouveau ask.
 mkdir -p "$PIXODROME_ROOT/boot"; touch "$PIXODROME_ROOT/boot/vmlinuz-"{$old,$new,0-rescue-1234}
 module $old 620.85.02
 [[ $("$script" kernels | xargs) == "$new $old" ]] || { echo "FAIL the kernels that have the module"; exit 1; }

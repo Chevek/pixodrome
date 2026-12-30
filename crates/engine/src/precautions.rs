@@ -2,13 +2,16 @@
 //! starts and shows something. The changes are ordinary modifications: the root helper
 //! receives their identifiers, as for any plan.
 
+use crate::decided::Passes;
+use crate::decision::{Entries, Facts, KernelVerdict, LocalKey, kernel_once_on};
+use crate::plan::{check_choices, settle, tell};
 use crate::resolution::alternatives;
-use crate::secure_boot::{driver_for_secure_boot, kernels_not_accepted, way_back_to_fedora};
+use crate::secure_boot::{driver_for_secure_boot, installed_kernels};
 use crate::states::{Presence, Signer};
 use crate::suitability::{lift_of, may_have_its_hardware, suits};
 use crate::{
-    Analysis, Answer, Catalogue, Choices, Detection, Leftover, Modification, NotReady,
-    NotReadyReason, Plan, State, Warning, compute_plan, default_kernel,
+    Analysis, Answer, Catalogue, Choices, Leftover, Modification, Plan, Role, State, Warning,
+    cachyos, default_kernel,
 };
 
 #[derive(Debug)]
@@ -50,26 +53,27 @@ pub fn precautions<'a>(
         Warning::RestartExpected(expected) => Some(expected.clone()),
         _ => None,
     });
-    let has_key = analysis.detection(Detection::PersonalKey) == Answer::Yes;
     let mut wanted = Vec::new();
-    if has_key {
-        not_ready(catalogue, analysis, plan)?;
-    }
-    wanted.extend(driver_to_prepare(catalogue, analysis)?);
-    wanted.extend(kernel_to_prepare(catalogue, analysis)?);
+    let driver = driver_to_prepare(catalogue, analysis)?;
+    wanted.extend(driver);
+    wanted.extend(kernel_to_prepare(catalogue, analysis, driver)?);
 
-    // As if Secure Boot was already on: what it needs comes too.
+    // The decision as if Secure Boot was already on: what it needs comes too.
     let analysis = &analysis.if_secure_boot_was(true);
     let choices = Choices {
         added: wanted.iter().map(|m| m.id.clone()).collect(),
         refused: choices.refused.clone(),
     };
     let unavailable = |m: &&Modification| Obstacle::Unavailable { id: m.id.clone() };
-    let mut plan = compute_plan(catalogue, analysis, &choices).map_err(|_| {
+    let choices = cachyos::follow_hardware(&choices, catalogue, analysis);
+    let settled = check_choices(catalogue, &choices)
+        .and_then(|()| settle(Passes::AllAtOnce, catalogue, analysis, &choices));
+    let settled = settled.map_err(|_| {
         let refused = wanted.iter().find(|m| choices.refused.contains(&m.id));
         let first = refused.or(wanted.first()).map(unavailable);
         first.unwrap_or(Obstacle::NotReady { ids: Vec::new() })
     })?;
+    let mut plan = tell(catalogue, analysis, settled, None);
     let is_retained = |id: &String| plan.retained.iter().any(|r| r.modification.id == *id);
     if let Some(missing) = wanted.iter().find(|m| !is_retained(&m.id)) {
         return Err(unavailable(missing));
@@ -101,7 +105,9 @@ pub fn precautions<'a>(
     let retained = || plan.retained.iter().map(|retained| retained.modification);
     let mut restart_first = retained().any(|m| m.mok_request.is_some());
     if let Some(expected) = &mut expected {
-        let is_undone = |id: &String| retained().any(|m| m.undoes.contains(id));
+        let modification = |id: &String| catalogue.modifications.iter().find(|m| m.id == *id);
+        let is_undone =
+            |id: &String| modification(id).is_some_and(|other| retained().any(|m| m.undoes(other)));
         expected.unfinished.retain(|id| !is_undone(id));
         let mut ids = expected.unfinished.clone();
         ids.retain(|id| !retained().any(|m| m.id == *id));
@@ -109,7 +115,7 @@ pub fn precautions<'a>(
             return Err(Obstacle::Unfinished { ids });
         }
         // The default kernel alone can wait for the start with Secure Boot.
-        let default = way_back_to_fedora(catalogue).map(|m| &m.id);
+        let default = catalogue.with_role(Role::FedoraByDefault).map(|m| &m.id);
         restart_first |= expected.mok_screen.is_some()
             || expected.modifications.iter().any(|id| Some(id) != default);
     }
@@ -123,26 +129,40 @@ pub fn precautions<'a>(
     })
 }
 
-/// The kernel that starts by default has to be signed, if another one is installed.
+/// The kernel that starts by default has to be signed, if another one is installed. Next to the
+/// driver "Protected Games", which is only for the kernel of Fedora, a signature is not enough.
 fn kernel_to_prepare<'a>(
     catalogue: &'a Catalogue,
     analysis: &Analysis,
+    driver: Option<&Modification>,
 ) -> Result<Option<&'a Modification>, Obstacle> {
-    let kernels = catalogue.modifications.iter().filter(|m| m.unsigned_kernel);
+    let kernels = catalogue
+        .modifications
+        .iter()
+        .filter(|m| m.is_cachyos_kernel());
     undetermined(kernels, analysis)?;
-    let leftovers = catalogue.leftovers.iter().filter(|l| l.unsigned_kernel);
+    let leftovers = catalogue.leftovers.iter().filter(|l| l.is_cachyos_kernel());
     first_present(leftovers, analysis)?;
-    let ids = kernels_not_accepted(catalogue, analysis);
+    let ids = match driver.is_some_and(Modification::is_driver_for_secure_boot) {
+        true => installed_kernels(catalogue, analysis),
+        // A doubt is enough to want the kernel of Fedora by default first.
+        false => match facts_of(catalogue, analysis).and_then(|facts| kernel_once_on(&facts)) {
+            None | Some(KernelVerdict::Usable | KernelVerdict::Working) => Vec::new(),
+            Some(KernelVerdict::Refused(_) | KernelVerdict::Unknown) => {
+                installed_kernels(catalogue, analysis)
+            }
+        },
+    };
     if ids.is_empty() {
         return Ok(None);
     }
-    let default = way_back_to_fedora(catalogue);
+    let default = catalogue.with_role(Role::FedoraByDefault);
     default.map(Some).ok_or(Obstacle::NotReady { ids })
 }
 
 /// The driver that Secure Boot accepts, if another one is there, or if its key may be
-/// missing. Nothing for a driver that the personal key has signed, nor for the free one,
-/// which comes with the kernel.
+/// missing. Nothing for a driver that the enrolled local key, or the personal key of an
+/// older Pixodrome, has signed, nor for the free one, which comes with the kernel.
 pub(crate) fn driver_to_prepare<'a>(
     catalogue: &'a Catalogue,
     analysis: &Analysis,
@@ -176,13 +196,11 @@ pub(crate) fn driver_to_prepare<'a>(
         if applied.is_driver_for_secure_boot() {
             return Ok(Some(applied));
         }
-        if analysis.detection(Detection::PersonalKey) == Answer::Yes {
-            let ids = vec![applied.id.clone()];
-            return match analysis.signer(applied) {
-                Some(Signer::Accepted) => Ok(None),
-                Some(Signer::Another) => Err(Obstacle::NotReady { ids }),
-                Some(Signer::Undetermined) | None => Err(Obstacle::Undetermined { ids }),
-            };
+        let has_its_key = facts_of(catalogue, analysis).is_some_and(|facts| {
+            facts.keys.local == LocalKey::Enrolled || facts.keys.personal == Answer::Yes
+        });
+        if has_its_key && analysis.signer(applied) == Some(Signer::Accepted) {
+            return Ok(None);
         }
     }
     let first = driver_for_secure_boot(catalogue, applied, |m| {
@@ -201,34 +219,8 @@ pub(crate) fn driver_to_prepare<'a>(
     })
 }
 
-/// With the personal key in the firmware, the plan signs what needs it, and says what
-/// it cannot sign.
-fn not_ready(catalogue: &Catalogue, analysis: &Analysis, plan: &Plan) -> Result<(), Obstacle> {
-    let mut ids = Vec::new();
-    for warning in &plan.warnings {
-        if let Warning::NotReadyForSecureBoot { modifications, .. } = warning {
-            // The others are for `driver_to_prepare` and `kernel_to_prepare`.
-            let is_final = |m: &&NotReady| {
-                use NotReadyReason::{Incompatible, OtherKey, RefusesDriver, ToDo};
-                matches!(m.reason, ToDo | Incompatible | RefusesDriver | OtherKey)
-            };
-            let modifications = modifications.iter().filter(is_final);
-            ids.extend(modifications.map(|m| m.id.clone()));
-        }
-    }
-    let modifications = catalogue.modifications.iter();
-    ids.extend(
-        modifications
-            .filter(|m| m.needed_to_start && analysis.signer(m) == Some(Signer::Another))
-            .filter(|m| !ids.contains(&m.id))
-            .map(|m| m.id.clone())
-            .collect::<Vec<_>>(),
-    );
-    if ids.is_empty() {
-        Ok(())
-    } else {
-        Err(Obstacle::NotReady { ids })
-    }
+fn facts_of(catalogue: &Catalogue, analysis: &Analysis) -> Option<Facts> {
+    Some(Facts::new(&Entries::new(catalogue)?, analysis))
 }
 
 /// Fails if it is unknown whether one of these is on the machine.

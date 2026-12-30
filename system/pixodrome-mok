@@ -5,6 +5,8 @@
 #   pixodrome-mok [--enroll KEY]... [--delete KEY]...     KEY: a certificate, in DER
 #   pixodrome-mok --trusted KEY     exit 0: Secure Boot trusts it, and still will after
 #                                   the restart; 1: no; 126: no answer. Without root
+#   pixodrome-mok --enrolled KEY    exit 0: the list of shim has it, even if "db" has it too,
+#                                   or if a request to forget it waits; 1: no
 #
 # The code comes on the input, one line, never as an argument: anyone could read it
 # in the list of the processes. It is never written on the output.
@@ -24,6 +26,14 @@ die() { echo "pixodrome-mok: $*" >&2; exit 1; }
 # The exit codes of mokutil do not say enough: only its text counts.
 answer() { mokutil --test-key "$1" || true; }
 
+# The firmware has no room for the list of shim, and only root can read the copy of the kernel:
+# mokutil then says that no key is enrolled.
+is_list_hidden() {
+    local list="${PIXODROME_ROOT:-}/sys/firmware/efi"
+    [[ -e $list/mok-variables/MokListRT && ! -r $list/mok-variables/MokListRT &&
+        ! -e $list/efivars/MokListRT-605dab50-e046-4300-abb6-3dd810dd8b23 ]]
+}
+
 # As mokutil writes the fingerprint of a certificate: aa:bb:cc...
 fingerprint() { sha1sum < "$1" | cut -c 1-40 | fold -w 2 | paste -sd :; }
 
@@ -34,6 +44,16 @@ waits_for_deletion() {
     [[ ! -e $deletions || -r $deletions ]] || return 126
     waiting="$(mokutil --list-delete)" || return 126
     grep -qiF "$(fingerprint "$1")" <<< "$waiting"
+}
+
+# mokutil looks at the "db" base first, and then does not tell that the list of shim has the key
+# too: only its full list does.
+is_enrolled() {
+    case "$(answer "$1")" in
+        *"already enrolled"*) ;;
+        *"already in db"*) grep -qiF "$(fingerprint "$1")" <<< "$(mokutil --list-enrolled)" ;;
+        *) return 1 ;;
+    esac
 }
 
 # Records a request, for which mokutil asks for the code twice. Its questions are hidden:
@@ -50,9 +70,16 @@ if [[ ${1:-} == --trusted ]]; then
         *"already enrolled"*)
             status=0; waits_for_deletion "$2" || status=$?
             case $status in 0) exit 1 ;; 1) exit 0 ;; *) exit 126 ;; esac ;;
-        *"is not enrolled"* | *"already in the enrollment request"*) exit 1 ;;
+        *"is not enrolled"* | *"already in the enrollment request"*)
+            if is_list_hidden; then exit 126; fi
+            exit 1 ;;
         *) exit 126 ;;
     esac
+fi
+
+if [[ ${1:-} == --enrolled ]]; then
+    [[ -r ${2:-} ]] && is_enrolled "$2" || exit 1
+    exit 0
 fi
 
 enroll=() delete=() fingerprints=() kept=()
@@ -67,7 +94,7 @@ while [[ $# -gt 0 ]]; do
                 *) enroll+=("$2") ;;
             esac ;;
         --delete)
-            [[ "$(answer "$2")" == *"already enrolled"* ]] || die "$2 is not enrolled: there is nothing to forget"
+            is_enrolled "$2" || die "$2 is not enrolled: there is nothing to forget"
             delete+=("$2") ;;
         *) die "unknown argument: $1" ;;
     esac

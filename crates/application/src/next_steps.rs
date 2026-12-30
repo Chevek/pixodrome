@@ -2,7 +2,8 @@
 //! shows it after the report.
 
 use pixodrome_engine::{
-    ExpectedRestart, Machine, MokScreen, Plan, State, TakesEffect, UndeterminedReason, Warning,
+    ExpectedRestart, Machine, MokScreen, OlderKernelPossible, Plan, StartingKernel, State,
+    TakesEffect, UndeterminedReason, Warning,
 };
 
 use crate::session::Restart;
@@ -20,19 +21,19 @@ pub struct NextSteps<'a> {
     /// Those that the next start needs, but that did not succeed: a kernel without
     /// its signature or a driver without its key may not start.
     pub unfinished: Vec<&'a str>,
-    /// What to say about the settings of the firmware: [`Warning::SetupModeNeeded`],
-    /// [`Warning::TurnSecureBootBackOn`], [`Warning::SecureBootStillOff`], or
-    /// [`Warning::CheckSecureBootAfterRestart`] and, in Setup Mode,
-    /// [`Warning::EacEntryLater`], where nothing is to be done yet. To turn Secure Boot back on, only once nothing is
-    /// unfinished and without `not_ready`.
+    /// What to say about the settings of the firmware: [`Warning::TurnSecureBootBackOn`]. Only once
+    /// nothing is unfinished, without `not_ready`, and not before `after_restart` either: what this
+    /// application changed is only judged after it.
     pub firmware: Option<&'a Warning>,
     /// [`Warning::NotReadyForSecureBoot`], if something is not: what Secure Boot would
-    /// refuse, and whether that prevents any restart or only turning it back on. `None` if
-    /// the EAC entry waits for this restart in Setup Mode: the next analysis tells it then.
+    /// refuse once it is back on.
     pub not_ready: Option<&'a Warning>,
-    /// [`Warning::EacEntryLater`] with Secure Boot on, if it waits for this restart: to say
-    /// that Pixodrome is to run again after it. It changes nothing to the restarts.
+    /// [`Warning::EacEntryLater`], if it waits for this restart: to say
+    /// that Pixodrome is to run again after it. It changes nothing to the restart.
     pub eac_entry_later: Option<&'a Warning>,
+    /// What waits for the local key, if the plan has [`Warning::LocalKeyFirst`]: to say how the
+    /// next pass applies it, with the same choices.
+    pub next_pass: Option<NextPass<'a>>,
     /// The kernels that this application installed without a signature: to say that
     /// Secure Boot would refuse them, as [`Warning::UnsignedKernels`] does.
     pub unsigned_kernels: Option<Warning>,
@@ -42,9 +43,9 @@ pub struct NextSteps<'a> {
     /// [`Warning::KernelKept`], if this application ran the driver and an older kernel of
     /// Fedora is now kept for it.
     pub kept_kernel: Option<Warning>,
-    /// The restarts to propose, never to do without an answer. Empty if there is
+    /// The restart to propose, never to do without an answer. None if there is
     /// no reason to restart, or if it is not safe yet.
-    pub restarts: Vec<Restart>,
+    pub restart: Option<Restart>,
     /// The requests of an earlier application that wait for the MOK screen, with the
     /// code that it gave: Pixodrome does not know it any more. `None` if this
     /// application has its own code, which replaces that one.
@@ -54,6 +55,58 @@ pub struct NextSteps<'a> {
     /// left to run, as Secure Boot is off and does not need the key yet: that
     /// screen can be left without the code.
     pub gives_new_mok_code: bool,
+}
+
+/// From [`Warning::LocalKeyFirst`].
+#[derive(Debug)]
+pub struct NextPass<'a> {
+    pub key: &'a str,
+    pub waiting: &'a [String],
+    pub kept: &'a [String],
+    /// What the computer starts until then, or `None`: not to affirm.
+    pub starts_on: Option<StartingKernel>,
+    pub start: NextPassStart,
+}
+
+/// When the next pass can come.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NextPassStart {
+    /// The user has to restart, and to confirm the key on the MOK screen.
+    AfterMokScreen,
+    /// At once: Secure Boot accepts the key.
+    Now,
+    /// The request did not succeed: only another one can lead to it.
+    OnceKeyIsAskedFor,
+}
+
+impl<'a> NextPass<'a> {
+    fn new(plan: &'a Plan, report: &Report) -> Option<Self> {
+        plan.warnings.iter().find_map(|warning| {
+            let Warning::LocalKeyFirst {
+                key,
+                waiting,
+                kept,
+                starts_on,
+                ..
+            } = warning
+            else {
+                return None;
+            };
+            let step = report.steps.iter().find(|step| step.id == *key);
+            let start = match step.map(|step| &step.outcome) {
+                Some(Outcome::AwaitingRestart) => NextPassStart::AfterMokScreen,
+                Some(Outcome::Applied | Outcome::AlreadyDone) => NextPassStart::Now,
+                _ => NextPassStart::OnceKeyIsAskedFor,
+            };
+            Some(Self {
+                key,
+                waiting,
+                kept,
+                starts_on: *starts_on,
+                start,
+            })
+        })
+    }
 }
 
 impl<'a> NextSteps<'a> {
@@ -70,6 +123,9 @@ impl<'a> NextSteps<'a> {
         let mut after_restart = earlier(|expected| &expected.modifications);
         let mut unfinished = earlier(|expected| &expected.unfinished);
         let mut new_session = Vec::new();
+        let next_pass = NextPass::new(plan, report);
+        // What is there does not need this key.
+        let is_for_later = |id| next_pass.as_ref().is_some_and(|next| next.key == id);
         for retained in &plan.retained {
             let id = retained.modification.id.as_str();
             let Some(step) = report.steps.iter().find(|step| step.id == id) else {
@@ -83,63 +139,29 @@ impl<'a> NextSteps<'a> {
             let effect = match (modification.takes_effect, waits) {
                 (Some(TakesEffect::Restart), Some(true)) => &mut after_restart,
                 (Some(TakesEffect::NewSession), Some(true)) => &mut new_session,
-                (_, None) if modification.needed_to_start => &mut unfinished,
+                (_, None) if modification.needed_to_start && !is_for_later(id) => &mut unfinished,
                 _ => continue,
             };
             if !effect.contains(&id) {
                 effect.push(id);
             }
         }
-        // The EAC entry comes before the factory keys, and the MOK screen before both.
         let entry_later = plan.warnings.iter().find(|warning| match warning {
             Warning::EacEntryLater { after, .. } => after_restart.contains(&after.as_str()),
             _ => false,
         });
-        let firmware = plan.warnings.iter().find(|warning| {
-            matches!(
-                warning,
-                Warning::SetupModeNeeded { .. }
-                    | Warning::TurnSecureBootBackOn { .. }
-                    | Warning::CheckSecureBootAfterRestart { .. }
-                    | Warning::SecureBootStillOff { .. }
-            )
-        });
-        let before_factory_keys = entry_later.filter(|warning| {
-            matches!(
-                warning,
-                Warning::EacEntryLater {
-                    setup_mode: true,
-                    ..
-                }
-            )
-        });
-        let firmware = before_factory_keys.or(firmware);
+        let mut warnings = plan.warnings.iter();
+        let firmware = warnings.find(|w| matches!(w, Warning::TurnSecureBootBackOn { .. }));
         let mut warnings = plan.warnings.iter();
         let not_ready = warnings.find(|w| matches!(w, Warning::NotReadyForSecureBoot { .. }));
-        // Judged again after this restart: only then is Secure Boot to be turned on.
-        let not_ready = not_ready.filter(|_| before_factory_keys.is_none());
-        let opens_firmware = !matches!(
-            firmware,
-            None | Some(
-                Warning::CheckSecureBootAfterRestart { .. } | Warning::EacEntryLater { .. }
-            )
-        );
-        let refused_at_next_start = matches!(
-            not_ready,
-            Some(Warning::NotReadyForSecureBoot {
-                at_next_start: true,
-                ..
-            })
-        );
-        let mut restarts = Vec::new();
-        if unfinished.is_empty() && report.driver_build.is_none() {
-            if !after_restart.is_empty() && !refused_at_next_start {
-                restarts.push(Restart::Normal);
-            }
-            if opens_firmware && not_ready.is_none() {
-                restarts.push(Restart::FirmwareSettings);
-            }
-        }
+        let restart = if !unfinished.is_empty() || report.driver_build.is_some() {
+            None
+        } else if !after_restart.is_empty() {
+            Some(Restart::Normal)
+        } else {
+            let is_ready = firmware.is_some() && not_ready.is_none();
+            is_ready.then_some(Restart::FirmwareSettings)
+        };
         let is_installed = |kernel: &&String| {
             let mut steps = report.steps.iter();
             steps.any(|step| step.id == **kernel && waits(&step.outcome).is_some())
@@ -161,8 +183,15 @@ impl<'a> NextSteps<'a> {
             _ => false,
         });
         let protected_games = plan.warnings.iter().find_map(|warning| match warning {
-            Warning::OlderKernelPossible {
+            Warning::OlderKernelPossible(OlderKernelPossible {
                 protected_games, ..
+            })
+            | Warning::DriverModuleMissing {
+                older_kernel:
+                    Some(OlderKernelPossible {
+                        protected_games, ..
+                    }),
+                ..
             }
             | Warning::KernelKept {
                 protected_games, ..
@@ -201,11 +230,12 @@ impl<'a> NextSteps<'a> {
             unfinished,
             firmware,
             not_ready,
-            eac_entry_later: entry_later.filter(|_| before_factory_keys.is_none()),
+            eac_entry_later: entry_later,
+            next_pass,
             unsigned_kernels,
             default_kernel,
             kept_kernel,
-            restarts,
+            restart,
             earlier_mok_screen,
             gives_new_mok_code,
         }
@@ -217,7 +247,7 @@ impl<'a> NextSteps<'a> {
 /// while a driver is being built. Needs no root.
 pub fn without_application(plan: &Plan, machine: &dyn Machine) -> Report {
     let mut report = Report::default();
-    if !NextSteps::new(plan, &report).restarts.is_empty() {
+    if NextSteps::new(plan, &report).restart.is_some() {
         report.driver_build = background::now(machine);
     }
     report

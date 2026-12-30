@@ -44,7 +44,7 @@ tests/vm/machine.sh ssh root@45-kde-off mokutil --sb-state
 
 **Ouvrir ses réglages** : `systemctl reboot --firmware-setup`, ou « EFI Firmware Setup » dans le menu bleu « Please select boot device ». Tout se fait au clavier, dans « Device Manager », « Secure Boot Configuration ». Pour finir : `Échap` jusqu'au premier écran, puis « Reset ».
 
-**Activer ou désactiver Secure Boot** : « Attempt Secure Boot », sans toucher aux clés (vérifié le 26/12/2026).
+**Activer ou désactiver Secure Boot** : « Attempt Secure Boot », sans toucher aux clés (vérifié le 26/12/2026). Un message apparaît ensuite, parfois en retard : le fermer par une lettre, car Entrée ou Espace peut inverser la case de nouveau (vu le 29/12/2026). Relire la case avant de quitter.
 
 **Passer en Setup Mode** (vérifié le 25/12/2026, `edk2-ovmf` 20261117-3) :
 
@@ -56,9 +56,9 @@ tests/vm/machine.sh ssh root@45-kde-off mokutil --sb-state
 
 2. « Secure Boot Mode » : « Custom Mode ».
 3. « Custom Secure Boot Options », « PK Options », « Delete Pk », puis `Y`.
-4. Ne pas décocher « Attempt Secure Boot » : Secure Boot se réactive seul au redémarrage qui suit l'enrôlement de la clé. Un vrai firmware peut demander de le réactiver à la main.
+4. Ne pas décocher « Attempt Secure Boot » : Secure Boot se réactive seul au redémarrage qui suit le retour de PK. Un vrai firmware peut demander de le réactiver à la main.
 
-**Revenir aux clés d'usine** (vérifié le 27/12/2026) : « Custom Mode », « Custom Secure Boot Options », « PK Options », « Enroll PK », « Enroll PK Using File », le volume, `PK.cer`, « Commit Changes and Exit ». Secure Boot est de nouveau actif, avec les mêmes certificats. Seul le propriétaire de PK diffère, donc le PCR 7 aussi.
+**Revenir aux clés d'usine** (vérifié le 27/12/2026) : « Custom Mode », « Custom Secure Boot Options », « PK Options », « Enroll PK », « Enroll PK Using File », le volume, `PK.cer` (cinq fois « bas », une capture avant Entrée), « Commit Changes and Exit ». Secure Boot est de nouveau actif, avec les mêmes certificats. Seul le propriétaire de PK diffère, donc le PCR 7 aussi.
 
 **Ne jamais choisir « Reset Secure Boot Keys »** : ce firmware n'a pas de clés d'usine en réserve. La commande efface PK, KEK, db et dbx sans rien remettre.
 

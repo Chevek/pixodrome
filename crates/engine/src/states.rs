@@ -1,5 +1,5 @@
 //! Whether each modification is already applied, and each leftover present,
-//! according to its check. The checks only read the system: they never change it and never run as root.
+//! according to its check. The checks only read the system: they never change it. Only the root helper runs them as root.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, ErrorKind};
@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::suitability::is_relevant;
+use crate::driver_module::is_driver;
+use crate::suitability::{is_relevant, may_have_its_hardware};
 use crate::{Analysis, Catalogue, CommandOutput, Leftover, Machine, Modification, UnknownCode};
 
 /// Enough for a check that asks a registry over a slow network.
@@ -76,6 +77,9 @@ pub(crate) struct States {
     incomplete: BTreeSet<String>,
     /// For those that the machine does not have and declare a `check_older_kernel`.
     older_kernels: BTreeMap<String, OlderKernel>,
+    /// The drivers that cannot come here for sure, with whether the machine has them: only for the
+    /// decision, which has to know which one is there.
+    drivers_apart: BTreeMap<String, (State, bool)>,
 }
 
 /// A modification brings a kernel older than those of the machine, or perhaps.
@@ -116,19 +120,22 @@ pub(crate) enum Signer {
 }
 
 /// Whether a leftover is on the machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Presence {
     Found,
     Absent,
     Undetermined(UndeterminedReason),
 }
 
-/// The check of a leftover succeeds if it is present.
+/// The check of a leftover succeeds if it is present. A modification whose update is unknown is
+/// there all the same.
 impl From<State> for Presence {
     fn from(state: State) -> Self {
+        let is_applied = state.is_applied();
         match state {
-            State::Done | State::UpdateAvailable => Self::Found,
             State::ToDo => Self::Absent,
-            State::Undetermined { reason } => Self::Undetermined(reason),
+            State::Undetermined { reason } if !is_applied => Self::Undetermined(reason),
+            State::Done | State::UpdateAvailable | State::Undetermined { .. } => Self::Found,
         }
     }
 }
@@ -163,6 +170,30 @@ impl States {
         })
     }
 
+    /// As the decision knows it, with whether the machine has it.
+    pub(crate) fn for_decision(&self, id: &str) -> (State, bool) {
+        let apart = self.drivers_apart.get(id).cloned();
+        apart.unwrap_or_else(|| (self.get(id), self.is_applied(id)))
+    }
+
+    fn set_apart(mut self, is_apart: impl Fn(&str) -> bool) -> Self {
+        let ids: Vec<_> = self
+            .answers
+            .keys()
+            .filter(|id| is_apart(id))
+            .cloned()
+            .collect();
+        for id in ids {
+            let known = (self.get(&id), self.is_applied(&id));
+            self.answers.remove(&id);
+            self.incomplete.remove(&id);
+            self.signers.remove(&id);
+            self.older_kernels.remove(&id);
+            self.drivers_apart.insert(id, known);
+        }
+        self
+    }
+
     pub(crate) fn signer(&self, id: &str) -> Option<Signer> {
         self.signers.get(id).copied()
     }
@@ -174,27 +205,6 @@ impl States {
     /// Whether the machine has it, even in an older version or incomplete.
     pub(crate) fn is_applied(&self, id: &str) -> bool {
         self.get(id).is_applied() || self.incomplete.contains(id)
-    }
-
-    /// A check compares signatures with the last known certificate. If its key is to
-    /// enrol, it may be created again, and all that it signs is to sign again.
-    fn forget_what_an_absent_key_signed(&mut self, catalogue: &Catalogue) {
-        for key in catalogue
-            .modifications
-            .iter()
-            .filter(|m| m.needs_setup_mode)
-        {
-            if self.get(&key.id) == State::Done {
-                continue;
-            }
-            for signed in &catalogue.modifications {
-                if signed.requires.contains(&key.id)
-                    && let Some(state) = self.answers.get_mut(&signed.id)
-                {
-                    *state = State::ToDo;
-                }
-            }
-        }
     }
 }
 
@@ -247,6 +257,7 @@ struct Check<'a> {
     /// Without it, the modification is to do.
     script: Option<&'a str>,
     needs_root: bool,
+    without_root: Option<&'a str>,
     reports_updates: bool,
     signer: Option<&'a str>,
     in_place: Option<&'a str>,
@@ -259,6 +270,7 @@ impl<'a> From<&'a Modification> for Check<'a> {
             id: &modification.id,
             script: modification.check.as_deref(),
             needs_root: modification.check_needs_root,
+            without_root: modification.check_without_root.as_deref(),
             reports_updates: modification.check_reports_updates,
             signer: modification.check_signer.as_deref(),
             in_place: modification.check_in_place.as_deref(),
@@ -273,6 +285,7 @@ impl<'a> From<&'a Leftover> for Check<'a> {
             id: &leftover.id,
             script: Some(&leftover.check),
             needs_root: false,
+            without_root: None,
             reports_updates: false,
             signer: None,
             in_place: None,
@@ -300,40 +313,15 @@ pub(crate) fn check_states(
     let relevant = catalogue
         .modifications
         .iter()
-        .filter(|modification| is_relevant(modification, catalogue, analysis))
+        .filter(|m| is_relevant(m, catalogue, analysis) || is_apart(m, catalogue, analysis))
         .map(Check::from);
     let leftovers = catalogue.leftovers.iter().map(Check::from);
     let queue = Mutex::new(relevant.chain(leftovers));
     let next = || queue.lock().ok()?.next();
+    let run = |script: &str, limit| machine.run(script, limit);
     let work = || -> Vec<_> {
         std::iter::from_fn(next)
-            .map(|check| {
-                let state = run(machine, &check);
-                let in_place = check.in_place.filter(|_| state == State::ToDo);
-                let is_incomplete = in_place.is_some_and(|script| {
-                    interpret(machine.run(script, LIMIT), false) == State::Done
-                });
-                let is_there = state.is_applied() || is_incomplete;
-                let signer = check.signer.filter(|_| is_there);
-                let signer =
-                    signer.map(
-                        |script| match interpret(machine.run(script, LIMIT), false) {
-                            State::Done => Signer::Accepted,
-                            State::ToDo => Signer::Another,
-                            _ => Signer::Undetermined,
-                        },
-                    );
-                let older_kernel = check.older_kernel.filter(|_| !is_there);
-                let older_kernel =
-                    older_kernel.and_then(|script| OlderKernel::read(machine.run(script, LIMIT)));
-                Checked {
-                    id: check.id.to_owned(),
-                    state,
-                    signer,
-                    is_incomplete,
-                    older_kernel,
-                }
-            })
+            .map(|check| check.look(&run, false))
             .collect()
     };
     let results: Vec<_> = thread::scope(|scope| {
@@ -343,40 +331,115 @@ pub(crate) fn check_states(
             .flat_map(|worker| worker.join().unwrap_or_else(|panic| resume_unwind(panic)))
             .collect()
     });
-    let mut states = States::default();
-    for checked in results {
-        let Checked {
-            id,
+    States::from_iter(results).set_apart(|id| is_one_apart(id, catalogue, analysis))
+}
+
+/// The decision about the driver has to know which one is there, also where none can come for sure:
+/// the card is in no list, for example.
+pub(crate) fn is_apart(
+    modification: &Modification,
+    catalogue: &Catalogue,
+    analysis: &Analysis,
+) -> bool {
+    modification.role.is_some()
+        && is_driver(modification)
+        && may_have_its_hardware(modification, analysis)
+        && !is_relevant(modification, catalogue, analysis)
+}
+
+fn is_one_apart(id: &str, catalogue: &Catalogue, analysis: &Analysis) -> bool {
+    let mut modifications = catalogue.modifications.iter();
+    modifications.any(|m| m.id == id && is_apart(m, catalogue, analysis))
+}
+
+/// The same for the entries of the decision only, in turn, for the root helper: root also answers the
+/// checks that need it, and what it left for everyone is never read.
+pub(crate) fn check_states_as_root(
+    catalogue: &Catalogue,
+    analysis: &Analysis,
+    run: &RunCheck,
+) -> States {
+    let modifications = catalogue.modifications.iter().filter(|m| {
+        let is_looked_for = is_relevant(m, catalogue, analysis) || is_apart(m, catalogue, analysis);
+        m.role.is_some() && is_looked_for
+    });
+    let leftovers = catalogue.leftovers.iter().filter(|l| l.role.is_some());
+    let checks = modifications.map(Check::from);
+    let checks = checks.chain(leftovers.map(Check::from));
+    let states: States = checks.map(|check| check.look(run, true)).collect();
+    states.set_apart(|id| is_one_apart(id, catalogue, analysis))
+}
+
+impl FromIterator<Checked> for States {
+    fn from_iter<T: IntoIterator<Item = Checked>>(results: T) -> Self {
+        let mut states = States::default();
+        for checked in results {
+            let Checked {
+                id,
+                state,
+                signer,
+                is_incomplete,
+                older_kernel,
+            } = checked;
+            if let Some(older_kernel) = older_kernel {
+                states.older_kernels.insert(id.clone(), older_kernel);
+            }
+            if is_incomplete {
+                states.incomplete.insert(id.clone());
+            }
+            if let Some(signer) = signer {
+                states.signers.insert(id.clone(), signer);
+            }
+            states.answers.insert(id, state);
+        }
+        states
+    }
+}
+
+impl Check<'_> {
+    /// All that the entry has to ask.
+    fn look(&self, run: &RunCheck, is_root: bool) -> Checked {
+        let ask = |script| interpret(run(script, LIMIT), false);
+        let state = self.state(run, is_root);
+        let in_place = self.in_place.filter(|_| state == State::ToDo);
+        let is_incomplete = in_place.is_some_and(|script| ask(script) == State::Done);
+        let is_there = state.is_applied() || is_incomplete;
+        let signer = self.signer.filter(|_| is_there);
+        let signer = signer.map(|script| match ask(script) {
+            State::Done => Signer::Accepted,
+            State::ToDo => Signer::Another,
+            _ => Signer::Undetermined,
+        });
+        let older_kernel = self.older_kernel.filter(|_| !is_there);
+        let older_kernel = older_kernel.and_then(|script| OlderKernel::read(run(script, LIMIT)));
+        Checked {
+            id: self.id.to_owned(),
             state,
             signer,
             is_incomplete,
             older_kernel,
-        } = checked;
-        if let Some(older_kernel) = older_kernel {
-            states.older_kernels.insert(id.clone(), older_kernel);
         }
-        if is_incomplete {
-            states.incomplete.insert(id.clone());
-        }
-        if let Some(signer) = signer {
-            states.signers.insert(id.clone(), signer);
-        }
-        states.answers.insert(id, state);
     }
-    states.forget_what_an_absent_key_signed(catalogue);
-    states
+
+    fn state(&self, run: &RunCheck, is_root: bool) -> State {
+        let Some(script) = self.script else {
+            return State::ToDo;
+        };
+        if self.needs_root && !is_root {
+            return ask_without_root(self.without_root, run);
+        }
+        interpret(run(script, LIMIT), self.reports_updates)
+    }
 }
 
-fn run(machine: &dyn Machine, check: &Check) -> State {
-    let Some(script) = check.script else {
-        return State::ToDo;
-    };
-    if check.needs_root {
-        return State::Undetermined {
+/// What a `check_without_root` says of a check that needs root. Root answers the rest.
+fn ask_without_root(script: Option<&str>, run: &RunCheck) -> State {
+    match script.map(|script| interpret(run(script, LIMIT), false)) {
+        Some(state @ (State::Done | State::ToDo)) => state,
+        _ => State::Undetermined {
             reason: UndeterminedReason::NeedsRoot,
-        };
+        },
     }
-    interpret(machine.run(script, LIMIT), check.reports_updates)
 }
 
 pub(crate) fn interpret(result: io::Result<CommandOutput>, reports_updates: bool) -> State {

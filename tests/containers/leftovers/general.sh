@@ -113,6 +113,7 @@ case_cachyos_settings() {
     start "$AMD"
     use_installed_kernel
     prepare "dnf install -y zram-generator-defaults systemd-oomd-defaults"
+    choices=(--add cachyos-settings)
     expect_plan "state cachyos-settings" to-do
     apply cachyos-settings
     expect_installed cachyos-settings

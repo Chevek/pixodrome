@@ -6,7 +6,9 @@ use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
-use pixodrome_engine::{DRIVER_MODULE_CHECK, INSTALLED_CATALOGUE, Machine, load_catalogue};
+use pixodrome_engine::{
+    DRIVER_MODULE_CHECK, INSTALLED_CATALOGUE, Machine, known_local_key, load_catalogue,
+};
 
 use crate::control::{Control, LIMIT};
 use crate::update::scheduled::scheduled;
@@ -220,7 +222,18 @@ fn accept(
         .ok()
         .and_then(|source| load_catalogue(&source).ok())
         .ok_or(vec![RefusalReason::InvalidCatalogue])?;
-    let steps = read_list(ids, &catalogue, &user, machine, executor)?;
+    // For the next plan, if this list is refused because akmods made another key, or because the
+    // unknown key is not the one of akmods.
+    let known = known_local_key(machine);
+    executor.publish_local_key();
+    let steps = read_list(ids, &catalogue, &user, machine, executor);
+    let steps = steps.map_err(|mut reasons| {
+        let is_about_list = reasons.iter().any(|r| matches!(r, RefusalReason::List(_)));
+        if is_about_list && known_local_key(machine) != known {
+            reasons.push(RefusalReason::RunAgain);
+        }
+        reasons
+    })?;
     // A transaction would cancel it, even one of Pixodrome: the interface proposes to restart
     // for it first, so an application that comes here all the same is a mistake. The list can
     // then only be the repair of the NVIDIA driver, if its module is missing: the user was told.

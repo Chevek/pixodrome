@@ -1,17 +1,25 @@
 //! The fake machine: the only test point of the engine and of the command.
 
+mod roles;
+
 use std::collections::HashMap;
 use std::io;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use pixodrome_engine::{
-    CommandOutput, DRIVER_MODULE_CHECK, DRIVER_SIGNATURE_CHECK, EXPECTED_RESTART,
-    FEDORA_SIGNATURE_CHECK, KEPT_KERNEL_CHECK, Machine,
+    CommandOutput, DRIVER_ELSEWHERE_CHECK, DRIVER_LOCAL_KEY_CHECK, DRIVER_MODULE_CHECK,
+    DRIVER_SIGNATURE_CHECK, EXPECTED_RESTART, FEDORA_SIGNATURE_CHECK, FORMER_KEY_KERNELS_CHECK,
+    FORMER_LOCAL_KEY, KEPT_KERNEL_CHECK, KERNEL_IN_USE_CHECK, LOCAL_KEY, MOK_KERNELS_CHECK,
+    Machine, NO_LOCAL_KEY, OTHER_KERNELS_CHECK, UNFINISHED_DRIVER_CHECK,
 };
 
 /// Where the hook of the EAC entry says which startup options prevent it.
 pub const EAC_ENTRY_BLOCKED: &str = "/var/lib/pixodrome/eac-boot-entry-blocked";
+
+/// Whether the local key is enrolled, by the copy of its certificate.
+pub const LOCAL_KEY_CHECK: &str =
+    "/usr/libexec/pixodrome/pixodrome-signatures enrolled /var/lib/pixodrome/local-key.der";
 
 const SIGNED_DRIVER: &str = "/usr/libexec/pixodrome/pixodrome-nvidia-signed";
 
@@ -42,11 +50,31 @@ impl FakeMachine {
             .unreadable("/run/ostree-booted", io::ErrorKind::NotFound)
             .unreadable(EXPECTED_RESTART, io::ErrorKind::NotFound)
             .unreadable(EAC_ENTRY_BLOCKED, io::ErrorKind::NotFound)
+            .unreadable(LOCAL_KEY, io::ErrorKind::NotFound)
+            .unreadable(FORMER_LOCAL_KEY, io::ErrorKind::NotFound)
+            .unreadable(NO_LOCAL_KEY, io::ErrorKind::NotFound)
+            .command(LOCAL_KEY_CHECK, 126, "")
             .file("/etc/default/grub", "GRUB_DEFAULT=saved\n")
+            // Without its kernels: only a CachyOS one matters here, for the local key.
+            .dir("/boot", &[])
             .command(DRIVER_MODULE_CHECK, 0, "")
             .command(KEPT_KERNEL_CHECK, 0, "")
+            .command(UNFINISHED_DRIVER_CHECK, 0, "")
             .command(DRIVER_SIGNATURE_CHECK, 126, "")
+            .command(DRIVER_LOCAL_KEY_CHECK, 126, "")
+            // Asked once the kernel in use refuses it.
+            .command(DRIVER_ELSEWHERE_CHECK, 1, "")
             .command(FEDORA_SIGNATURE_CHECK, 0, "")
+            // Only asked next to the personal key of an older Pixodrome.
+            .command(FORMER_KEY_KERNELS_CHECK, 1, "")
+            // Only asked next to an unknown MOK key.
+            .command(MOK_KERNELS_CHECK, 1, "")
+            // No choice of the user was kept.
+            .env("XDG_STATE_HOME", None)
+            .env("HOME", None)
+            // That of Fedora. Only asked in Setup Mode.
+            .command(KERNEL_IN_USE_CHECK, 0, "")
+            .command(OTHER_KERNELS_CHECK, 0, "")
             .command(&format!("{SIGNED_DRIVER} older-kernel open"), 0, "")
             .command(&format!("{SIGNED_DRIVER} older-kernel lts"), 0, "")
             .env("XDG_CURRENT_DESKTOP", Some(desktop))
@@ -142,7 +170,7 @@ impl FakeMachine {
         machine.dir(EFIVARS, &names)
     }
 
-    /// The firmware is in Setup Mode, so Secure Boot is off. The enrolled MOK
+    /// The firmware is in Setup Mode, so Secure Boot is off, until the factory keys come back. The enrolled MOK
     /// keys are as in `secure_boot`.
     pub fn setup_mode(self, mok_list: Option<&[u8]>) -> Self {
         self.secure_boot(false, mok_list).bytes(
@@ -172,6 +200,30 @@ impl FakeMachine {
         .file("/var/lib/pixodrome/personal-key.pem", "RGF0YWJhc2UgS2V5\n")
     }
 
+    /// The local key is enrolled, and root left the copy of its certificate. After
+    /// `secure_boot` or `setup_mode` with [`enrolled_local_key`].
+    pub fn local_key(self) -> Self {
+        self.bytes(LOCAL_KEY, LOCAL_CERTIFICATE)
+            .command(LOCAL_KEY_CHECK, 0, "")
+    }
+
+    /// The next start is to remove the local key, after [`Self::local_key`]. Only root can read
+    /// what this start will ask.
+    pub fn local_key_to_delete(mut self, is_root: bool) -> Self {
+        const EFIVARS: &str = "/sys/firmware/efi/efivars";
+        const DELETIONS: &str = "MokDel-605dab50-e046-4300-abb6-3dd810dd8b23";
+        let names = self.directories.get_mut(EFIVARS).unwrap();
+        names.as_mut().unwrap().push(DELETIONS.into());
+        let path = format!("{EFIVARS}/{DELETIONS}");
+        if is_root {
+            let content = [&[7, 0, 0, 0], &enrolled_local_key()[..]].concat();
+            self.bytes(&path, &content).command(LOCAL_KEY_CHECK, 1, "")
+        } else {
+            self.unreadable(&path, io::ErrorKind::PermissionDenied)
+                .command(LOCAL_KEY_CHECK, 126, "")
+        }
+    }
+
     pub fn file(self, path: &str, content: &str) -> Self {
         self.bytes(path, content.as_bytes())
     }
@@ -190,6 +242,15 @@ impl FakeMachine {
     pub fn change_file(&self, path: &str, content: Result<&[u8], io::ErrorKind>) {
         let content = content.map(<[u8]>::to_vec);
         self.files.lock().unwrap().insert(path.into(), content);
+    }
+
+    /// One more name in this directory.
+    pub fn with_name(mut self, path: &str, name: &str) -> Self {
+        let names = self.directories.get_mut(path).unwrap().as_mut().unwrap();
+        if !names.iter().any(|known| known == name) {
+            names.push(name.into());
+        }
+        self
     }
 
     pub fn dir(mut self, path: &str, names: &[&str]) -> Self {
@@ -273,12 +334,32 @@ pub fn unknown_mok() -> Vec<u8> {
         0x26, 0x16, 0xc4, 0xc1, 0x4c, 0x50, 0x92, 0x40, 0xac, 0xa9, 0x41, 0xf9, 0x36, 0x93, 0x43,
         0x28,
     ];
-    let mut list = SHA256.to_vec();
-    for size in [76_u32, 0, 48] {
+    signature_list(SHA256, &[7; 32])
+}
+
+/// Stands for the certificate that akmods made.
+#[allow(dead_code)]
+pub const LOCAL_CERTIFICATE: &[u8] = b"the certificate of the local key";
+
+/// The list of enrolled keys with the local key.
+#[allow(dead_code)]
+pub fn enrolled_local_key() -> Vec<u8> {
+    const X509: [u8; 16] = [
+        0xa1, 0x59, 0xc0, 0xa5, 0xe4, 0x94, 0xa7, 0x4a, 0x87, 0xb5, 0xab, 0x15, 0x5c, 0x2b, 0xf0,
+        0x72,
+    ];
+    signature_list(X509, LOCAL_CERTIFICATE)
+}
+
+/// An `EFI_SIGNATURE_LIST` with one signature, as shim writes them.
+fn signature_list(kind: [u8; 16], signature: &[u8]) -> Vec<u8> {
+    let signature_size = 16 + signature.len() as u32;
+    let mut list = kind.to_vec();
+    for size in [28 + signature_size, 0, signature_size] {
         list.extend(size.to_le_bytes());
     }
     list.extend([0; 16]); // the owner
-    list.extend([7; 32]);
+    list.extend(signature);
     list
 }
 

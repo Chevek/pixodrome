@@ -16,10 +16,11 @@ La source est `crates/cli/src/json.rs`, et `crates/cli/tests/json.rs` fixe le fo
 | Que dit chaque modification ? | [Une modification](#une-modification), [son état](#état-dune-modification) |
 | Pourquoi est-elle là, ou non ? | [Retenue](#pourquoi-une-modification-est-retenue), [écartée](#pourquoi-une-modification-est-écartée) |
 | Que devient un reste ? | [Un reste](#un-reste) |
-| Que dire d'un avertissement ? | [Avertissements](#avertissements), puis [Module NVIDIA manquant](#module-nvidia-manquant), [Noyau refusé](#noyau-refusé), [Usage en Setup Mode](#usage-en-setup-mode) |
+| Que dire d'un avertissement ? | [Avertissements](#avertissements), puis [Module NVIDIA manquant](#module-nvidia-manquant), [Noyau refusé](#noyau-refusé) |
 | Que montrer de Secure Boot, et que faire avant de l'activer ? | [Secure Boot](#secure-boot), [Avant d'activer Secure Boot](#avant-dactiver-secure-boot) |
 | Que dire quand il n'y a pas de plan ? | [Erreurs](#erreurs) |
 | Que veut dire une détection ? | [Détections](#détections) |
+| Un code n'est plus ici ? | [Codes retirés](#codes-retirés) |
 
 ## Lancer la commande
 
@@ -34,7 +35,7 @@ La source est `crates/cli/src/json.rs`, et `crates/cli/tests/json.rs` fixe le fo
 
 Une ligne de commande mal écrite donne le code 2 et un texte sur la sortie d'erreur, sans JSON.
 
-- `format` vaut 1. Il augmente quand un programme existant ne comprendrait plus le JSON. Un champ ou un code ajouté ne l'augmente pas : **prévoir un affichage pour un code inconnu**.
+- `format` vaut 1. Il augmente quand un programme existant ne comprendrait plus le JSON. Un champ ou un code ajouté ne l'augmente pas : **prévoir un affichage pour un code inconnu**. Un code retiré non plus : voir [Codes retirés](#codes-retirés).
 - Un code qui peut avoir des paramètres est dans `code`, avec eux à côté. Les autres sont de simples textes : `mode`, `takes_effect`, `brand`, `secure_boot.state`, `fedora_default`. Piège : `reason` est un objet partout, **sauf** dans les éléments de `not-ready-for-secure-boot`, où c'est un texte.
 - Les clés d'un objet n'ont pas d'ordre. Celui des listes compte.
 - Un champ sans valeur vaut `null`. Deux champs sont absents au lieu d'être `null` : `lifted_by` et `leftover`.
@@ -49,7 +50,7 @@ Une ligne de commande mal écrite donne le code 2 et un texte sur la sortie d'er
 | `secure_boot` | ce que Secure Boot permet et empêche ici, **à montrer avant les avertissements**. `null` sans UEFI, ou si sa présence est inconnue. Voir [Secure Boot](#secure-boot) |
 | `warnings` | à montrer avant le reste du plan. Liste souvent vide. Voir [Avertissements](#avertissements) |
 | `retained` | modifications retenues, **dans l'ordre d'application**, celles qui sont déjà faites comprises |
-| `excluded` | modifications écartées ou mises de côté, dans l'ordre du catalogue |
+| `excluded` | modifications écartées, ou en attente d'une clé, dans l'ordre du catalogue |
 | `leftovers` | restes trouvés, ou dont la présence est indéterminée, dans l'ordre du catalogue. Un reste absent n'y est pas |
 | `detections` | chaque détection vaut `yes`, `no` ou `undetermined`. Voir [Détections](#détections) |
 | `brand` | dit quels menus du firmware montrer : `asus-desktop`, `asus-laptop`, `msi-desktop`, `gigabyte-desktop`, `thinkpad`, `framework-laptop`. `null` si la marque est inconnue, ou ses menus non documentés : montrer alors la consigne générale, comme pour un code inconnu. Les chemins sont dans [secure-boot.md](../documentations/secure-boot.md) |
@@ -76,7 +77,8 @@ Les mêmes champs dans `retained` et dans `excluded`.
 | `guided` | booléen | demandera une action de l'utilisateur |
 | `requires` | liste | à appliquer avant, toutes |
 | `requires_any` | liste | à appliquer avant, au moins une |
-| `requires_if_secure_boot` | liste | au moins une si Secure Boot est actif, ou à réactiver (`setup-mode` ou `personal-key`) |
+| `requires_if_secure_boot` | liste | la clé qui signe ce qu'elle apporte, vide ou d'un seul élément, déduite du `role` : à appliquer avant si Secure Boot est actif, ou à réactiver (Setup Mode). Pas pour ce qui est déjà là et qu'une ancienne clé personnelle a signé |
+| `requires_if_nvidia` | liste | au moins une si une carte NVIDIA a un pilote du catalogue, ou peut-être |
 | `conflicts` | liste | incompatibles avec elle |
 | `commands` | texte | en root. Toujours là, même si elle est déjà faite |
 | `user_commands` | texte ou `null` | ensuite, dans la session, sans root |
@@ -105,7 +107,7 @@ Extrait, sans tous les champs :
 
 ### Champs du catalogue absents du JSON
 
-Ils servent au moteur ou à l'assistant, qui les appliquent eux-mêmes : `default`, `default_when`, `desktops`, `when`, `when_any`, `when_none`, `ruled_out_unless`, `prefers`, `prefers_when`, `needs_setup_mode`, `undoes`, `replaces`, `unsigned_kernel`, `before_secure_boot`, `needed_to_start`, `mok_request`, `check` et tous les `check_…`. Leur sens est en tête de `modifications.toml`.
+Ils servent au moteur ou à l'assistant, qui les appliquent eux-mêmes : `default`, `desktops`, `when`, `when_any`, `when_none`, `role`, `needed_to_start`, `mok_request`, `check` et tous les `check_…`. Leur sens est en tête de `modifications.toml`.
 
 Conséquence : le JSON seul ne dit pas quels redémarrages sont sans danger, car il faut `needed_to_start`. C'est `NextSteps`, en Rust, qui le décide : voir [Après le bilan](evenements-json.md#après-le-bilan).
 
@@ -125,7 +127,7 @@ Conséquence : le JSON seul ne dit pas quels redémarrages sont sans danger, car
 | Code | Sens |
 |---|---|
 | `not-checked` | la vérification n'a pas été faite |
-| `needs-root` | seul root peut le savoir. L'assistant vérifiera avant d'exécuter quoi que ce soit |
+| `needs-root` | seul root peut le savoir, ou il n'a pas encore laissé de quoi répondre. L'assistant vérifiera avant d'exécuter quoi que ce soit |
 | `missing-tool` (`tool`) | il manque cet outil. `null` s'il ne peut pas être nommé |
 | `timed-out` | plus de 15 secondes |
 | `network-unavailable` | appliquée, mais le réseau ou le serveur manque pour savoir si une mise à jour existe |
@@ -141,7 +143,7 @@ Conséquence : le JSON seul ne dit pas quels redémarrages sont sans danger, car
 | `made-for-desktop` (`desktop`) | faite pour ce bureau |
 | `detected` (`detections`) | utile à cause de ce qui a été trouvé |
 | `selected-by-default` | optionnelle, cochée au départ |
-| `already-applied` | déjà appliquée : elle reste celle de son groupe |
+| `already-applied` | déjà appliquée : elle reste celle de son groupe, ou c'est un noyau CachyOS installé |
 | `preferred-with` (`detections`) | la première de son groupe, à cause de ce qui a été trouvé |
 | `first-of-group` | la première possible de son groupe, sans autre raison |
 | `chosen` | l'utilisateur l'a ajoutée |
@@ -152,6 +154,8 @@ Conséquence : le JSON seul ne dit pas quels redémarrages sont sans danger, car
 ## Pourquoi une modification est écartée
 
 Mêmes codes dans `reason`, dans `other_reasons`, et dans la raison `replacement-excluded` d'un reste.
+
+**Le noyau CachyOS est un seul choix.** Le catalogue en a trois variantes, de même titre, mais le plan ne nomme que celle de cet ordinateur, et celles qui y sont installées. Elle n'est jamais retenue d'office, sauf si elle est installée. `--add` et `--refuse` acceptent le nom de n'importe quelle variante, et l'appliquent à celle de l'ordinateur : ne pas demander à l'utilisateur laquelle il veut.
 
 **Elle ne convient pas à l'ordinateur**
 
@@ -167,20 +171,20 @@ Mêmes codes dans `reason`, dans `other_reasons`, et dans la raison `replacement
 
 | Code | Sens |
 |---|---|
-| `awaiting-setup-mode` (`key`) | **mise de côté** : elle serait retenue si le firmware était en Setup Mode. Elle est cette clé, ou en dépend. Ni un échec, ni un refus : la montrer à part. Toujours seule raison |
-| `risky-setup-mode` (`key`) | elle est cette clé ou en dépend, et le Setup Mode est risqué sur cet ordinateur : voir `risky-setup-mode-avoided`. Toujours seule raison. Ajouter `key` la lève, pas ajouter une modification qui en dépend |
-| `key-on-request` (`key`) | elle a besoin de cette clé personnelle, qui n'est pas enrôlée, et Secure Boot est actif ou le firmware est en Setup Mode. Rien ne la retient d'office ([ADR 0008](adr/0008-cachyos-sur-demande-avec-secure-boot.md)) : la proposer comme un choix, sans la conseiller |
-| `driver-module-missing` | elle serait retenue, mais le pilote NVIDIA doit d'abord être réparé. Toujours seule raison |
+| `awaiting-local-key` (`key`) | c'est un noyau CachyOS, ou elle remplacerait un pilote en place, avant que la clé `key`, demandée par ce plan, soit confirmée : la clé locale (`secure-boot-mok`) ou celle d'Universal Blue (`universal-blue-key`). Ou elle dépend d'une telle modification. Voir l'avertissement `local-key-first`. La montrer à part. Toujours seule raison |
+| `awaiting-key-removal` (`removal`) | l'entrée EAC, qui vient d'elle-même après `removal` et un redémarrage. Dire de relancer Pixodrome alors |
+| `key-on-request` (`key`) | elle a besoin de cette clé, la clé locale, qui n'est pas enrôlée, et Secure Boot est actif ou à réactiver. L'utilisateur la confirme à l'écran MOK, en deux passages. Rien ne la retient d'office ([ADR 0008](adr/0008-cachyos-sur-demande-avec-secure-boot.md)) : la proposer comme un choix, sans la conseiller |
+| `driver-module-missing` | elle serait retenue, ou l'utilisateur la demande, mais le pilote NVIDIA doit d'abord être réparé. Toujours seule raison |
 | `undoes-before-restart` (`undone`) | elle annulerait ces modifications, qui viennent d'être appliquées et attendent le redémarrage. Jusque-là, elle ne vient que si l'utilisateur l'ajoute |
 
-Une modification mise de côté peut en écarter une autre, qui a alors `other-choice` ou `incompatible`. Celle qui est déjà faite n'est jamais mise de côté : elle reste dans `retained`, parfois sans son prérequis.
+Une modification qui attend la clé locale peut en écarter une autre, qui a alors `other-choice` ou `incompatible`. Celle qui est déjà faite n'attend jamais : elle reste dans `retained`, parfois sans son prérequis.
 
 **C'est un choix**
 
 | Code | Sens |
 |---|---|
 | `not-selected` | optionnelle, décochée au départ |
-| `not-required` | sur demande, et rien dans ce plan n'en a besoin |
+| `not-required` | sur demande, et rien dans ce plan n'en a besoin, même si l'utilisateur l'a ajoutée |
 | `refused` | l'utilisateur l'a refusée |
 | `other-choice` (`retained`) | une seule de son groupe est possible, et c'est celle-ci |
 | `no-substitute` (`preselected`) | elle pourrait remplacer celle que le refus de l'utilisateur écarte, mais seulement s'il l'ajoute : un refus n'en amène jamais une autre |
@@ -190,7 +194,7 @@ Une modification mise de côté peut en écarter une autre, qui a alors `other-c
 
 | Code | Sens |
 |---|---|
-| `incompatible` (`with`) | incompatible avec ces modifications retenues |
+| `incompatible` (`with`) | incompatible avec ces modifications retenues, ou avec ce pilote en place : voir `kernel-needs-driver` |
 | `missing-prerequisites` (`missing`) | il lui faut ces modifications, qui ne sont pas retenues |
 | `no-alternative-prerequisite` (`candidates`) | il lui faut l'une de ces modifications, et aucune n'est retenue |
 | `leftover-in-place` (`leftover`) | ce reste tient la place du groupe, ou peut-être si sa présence est indéterminée. Seul l'utilisateur peut le remplacer, en l'ajoutant |
@@ -267,49 +271,84 @@ Les tableaux suivent l'ordre de la liste, à garder à l'affichage. *Information
 
 | Code | Champs | Sens et conduite |
 |---|---|---|
-| `refused-kernels` | `kernels`, `cause`, `fedora_default`, `ways`, `remove_command` | Secure Boot est actif, et ces noyaux installés ne conviennent pas avec lui, même après ce plan. Voir [Noyau refusé](#noyau-refusé) |
-| `risky-setup-mode-avoided` | `key`, `dependents` | Ordinateur Dell ou Alienware : certains modèles ne démarrent plus une fois leurs clés Secure Boot effacées. La clé est écartée avec `dependents`, sauf si l'utilisateur l'ajoute elle-même. Expliquer le risque, ne pas inviter à passer en Setup Mode |
-| `risky-setup-mode` | `key` | Même risque, mais l'utilisateur a ajouté cette clé. Vient juste avant `setup-mode-needed`. À rappeler avec les étapes vers le Setup Mode |
-| `setup-mode-needed` | `key`, `dependents` | Secure Boot est actif, et cette clé ne peut être enrôlée qu'en Setup Mode. Elle est mise de côté avec `dependents`, dans l'ordre d'application. Expliquer l'étape, avec le chemin de `brand`, juste avant de proposer le redémarrage dans les réglages du firmware. Dire de choisir « CachyOS » au retour |
-| `usage-to-choose` | `usages` | *Information.* Setup Mode sans clé personnelle : l'utilisateur doit dire ce qu'il veut faire. Voir [Usage en Setup Mode](#usage-en-setup-mode) |
-| `eac-entry-later` | `id`, `after`, `add`, `setup_mode` | *Information.* L'entrée EAC ne peut pas encore venir, à cause d'une clé MOK inconnue. Voir le détail ci-dessous |
-| `not-ready-for-secure-boot` | `modifications`, `at_next_start`, `remove_command` | `modifications` ne convient pas avec Secure Boot, et ce plan n'y change rien. Voir le détail ci-dessous |
+| `refused-kernels` | `kernels`, `cause`, `fedora_default`, `ways`, `remove_command` | Secure Boot est actif, et ces noyaux installés ne conviennent pas avec lui, même après ce plan. En Setup Mode, `refused` les nomme dans l'avertissement sur les clés d'usine. Voir [Noyau refusé](#noyau-refusé) |
+| `kernels-unknown` | `kernels`, `fedora_default` | Rien ne dit si Secure Boot accepte ces noyaux installés : ni refusés, ni sûrs. Dire que l'ordinateur ne démarrera peut-être pas sur eux, et comment choisir le noyau Fedora dans le menu. `fedora_default` : voir [Noyau refusé](#noyau-refusé) |
+| `local-key-first` | `key`, `waiting`, `kept`, `refused_driver`, `starts_on` | *Information.* La clé d'abord, la clé locale ou celle d'Universal Blue selon `key` : `waiting` ne vient qu'au passage suivant, et rien ne remplace `kept` d'ici là. Voir le détail ci-dessous |
+| `eac-entry-later` | `id`, `after`, `add` | *Information.* L'entrée EAC ne peut pas encore venir, à cause d'une clé MOK inconnue. Voir le détail ci-dessous |
+| `protected-games-on-request` | `add` | *Information.* La clé locale est enrôlée, et les jeux à EAC v2 la refusent. Dire que l'on peut y revenir avec `add`, et que rien ne change sans demande. Voir [Revenir aux jeux protégés](../documentations/secure-boot.md#revenir-aux-jeux-protégés) |
+| `other-unknown-key` | `id`, `check_command` | *Information.* Une clé MOK inconnue est enrôlée, et ce n'est pas la clé locale, qu'il y en ait une ou non. Pixodrome ne la supprime jamais : l'entrée EAC `id` reste écartée. Montrer `check_command`, qui liste les clés |
+| `not-ready-for-secure-boot` | `modifications`, `refused`, `remove_command` | Setup Mode, et `modifications` ne convient pas encore avec Secure Boot. Voir le détail ci-dessous |
 
-Puis un seul de ces trois, au plus. Le bilan doit le rappeler : `NextSteps` le donne dans `firmware`.
+Puis, en Setup Mode et si l'ordinateur est prêt. Le bilan doit le rappeler : `NextSteps` le donne dans `firmware`.
 
 | Code | Champs | Sens et conduite |
 |---|---|---|
-| `turn-secure-boot-back-on` | `key` ou `null` | Setup Mode : Secure Boot est inactif, à réactiver dans les réglages du firmware une fois le plan appliqué. Avec `key`, déjà enrôlée : ne pas restaurer les clés d'usine, ce qui l'effacerait. Avec `null` : les restaurer d'abord |
-| `check-secure-boot-after-restart` | `key` | *Information.* Ce plan enrôle cette clé, ou une application vient de le faire. Rien à faire dans le firmware : proposer le seul redémarrage normal, puis dire de relancer Pixodrome pour vérifier. Beaucoup de firmwares réactivent seuls Secure Boot |
-| `secure-boot-still-off` | `key` | *Information.* La clé est enrôlée et l'ordinateur a redémarré, mais Secure Boot est inactif. Une fois le plan appliqué, et sans `not-ready-for-secure-boot`, montrer comment le réactiver, avec le chemin de `brand`. Dire de ne pas restaurer les clés d'usine |
+| `turn-secure-boot-back-on` | `erases` ou `null`, `refused`, `rebuild_modules_command` | Setup Mode, et l'ordinateur est **prêt** : dire de restaurer les clés d'usine dans les réglages du firmware, puis d'activer Secure Boot avant d'en sortir. `erases` : le reste `former-personal-key`, que ces clés effacent, et dont plus rien de connu n'a besoin. Le dire. `refused` : des noyaux installés que Secure Boot refusera, sans empêcher de démarrer sur celui de Fedora, avec leur `cause`, ou `null`. `rebuild_modules_command` : comme pour `former-personal-key`. Tant que l'ordinateur n'est pas prêt, `not-ready-for-secure-boot` vient à sa place |
+
+Puis, à part :
+
+| Code | Champs | Sens et conduite |
+|---|---|---|
+| `former-personal-key` | `leftover`, `signed`, `next`, `rebuild_modules_command` | *Information.* Le firmware a une ancienne clé personnelle, montrée comme le reste `leftover`. Jamais en Setup Mode, où `turn-secure-boot-back-on` la nomme. Voir le détail ci-dessous |
+
+`local-key-first`, quand un noyau CachyOS, ou un pilote qui en remplacerait un autre, attend la clé qui le signe ([pourquoi](../documentations/secure-boot.md#la-clé-locale-dabord)) :
+
+- `key` : la modification qui demande d'enrôler la clé. `universal-blue-key` vers « Protected Games », `secure-boot-mok` sinon : nommer la bonne clé. Elle est dans ce plan, avec tout ce qui n'attend pas.
+- `waiting` : ce qui attend, dans l'ordre d'application, avec ce qui en dépend. Dans `excluded`, chacune a `awaiting-local-key`.
+- `kept` : les modifications et les restes que rien ne remplace d'ici là. Un état indéterminé y compte : ne pas affirmer que le pilote est là, ni qu'il marche. Un pilote qui est aussi dans `waiting` attend sa propre mise à jour. Vide si seul un noyau CachyOS attend : dire alors `starts_on`.
+- `refused_driver` : le pilote en place, si Secure Boot le refuse et que cette clé, ou le pilote qui attend, y met fin. Sinon `null`. Dire que la carte ne peut pas s'en servir d'ici là. `nvidia-key-missing` ne vient alors pas.
+- `starts_on` : le noyau qui démarrera par défaut après ce passage, que l'écran MOK soit confirmé ou non. `fedora` ; `cachyos`, déjà installé et que Secure Boot accepte, par exemple signé par une ancienne clé personnelle ; ou `null`, si rien ne permet de le savoir (aucune règle de noyau par défaut, menu de démarrage qui n'en tient pas compte, clé inconnue qui peut être celle d'un noyau d'un autre programme) : ne nommer alors aucun noyau.
+- Dire de redémarrer, de confirmer la clé à l'écran MOK, puis de relancer Pixodrome avec les mêmes choix. Dire aussi qu'un écran manqué ne change rien : le pilote en place reste, et `starts_on` démarre.
+- Le bilan le rappelle : `NextSteps` le donne dans `next_pass`, avec le moment du passage suivant.
+
+`former-personal-key` ([marche à suivre complète](../documentations/secure-boot.md#une-ancienne-clé-personnelle--quitter-cette-clé)) :
+
+- Rien n'est urgent, et rien n'est converti d'office. Le dire.
+- `signed` : les modifications et les restes que la clé locale n'a pas signés, ou peut-être. S'il n'est pas vide, dire **de ne pas restaurer les clés d'usine** : elles effacent cette clé, et Secure Boot refuserait alors ce que nomme `signed`. Seule exception, `restore-factory-keys` avec « Protected Games » : ce sont des noyaux CachyOS, inutilisables avec ce pilote. Dire seulement qu'ils ne démarreront plus.
+- `next` : l'étape suivante, une seule à la fois. Après chacune, relancer Pixodrome.
+- `rebuild_modules_command` : pour les autres modules d'`akmods`, que Pixodrome ne connaît pas. À donner avec `restore-factory-keys`, et à lancer une fois la clé locale acceptée.
+
+| `next.code` | Conduite |
+|---|---|
+| `turn-secure-boot-on` | Secure Boot est inactif, ou son état inconnu : l'activer d'abord, par la question « garder ou changer », qui vérifie que l'ordinateur est prêt. Sans restaurer les clés d'usine |
+| `ask-for-local-key` (`add`) | proposer d'ajouter `add` aux choix. Dire que les jeux à EAC v2 refusent cette clé |
+| `confirm-local-key` | elle est demandée, par ce plan ou avant : redémarrer et la confirmer à l'écran MOK |
+| `sign-kernels` | elle est acceptée : ce plan signe les noyaux, sauf refus |
+| `rebuild-driver` (`command`) | montrer `command` entière, à lancer par l'utilisateur. Pixodrome ne l'exécute pas |
+| `keep-it` | la clé locale part, pour les jeux protégés : l'ancienne clé est alors la seule à signer les noyaux de `signed`. Dire de la laisser |
+| `restore-factory-keys` | plus rien de connu n'a besoin de l'ancienne clé : la laisser, ou restaurer les clés d'usine. Rappeler les clés de récupération BitLocker et LUKS |
 
 `eac-entry-later`, en Setup Mode ou avec Secure Boot actif :
 
 - `after`, dans ce plan ou dans une application précédente, demande de supprimer la clé d'`akmods`. Dire de redémarrer, de confirmer à l'écran MOK, puis de relancer Pixodrome : il pourra ajouter l'entrée `id` s'il ne reste aucune clé inconnue.
-- `setup_mode` à `true` : les clés d'usine et Secure Boot viennent seulement après, le dire. À `false` : Secure Boot est déjà actif, rien à faire dans le firmware.
 - `add` : ce qu'il faut ajouter aux choix pour refaire les demandes avec un nouveau code, si celui-ci est perdu.
 - Absent si autre chose écarterait encore l'entrée : TPM 2.0, IOMMU, refus.
-- Le bilan le rappelle : `NextSteps` le donne dans `firmware` en Setup Mode, sinon dans `eac_entry_later`.
+- Le bilan le rappelle : `NextSteps` le donne dans `eac_entry_later`.
+- En Setup Mode, les clés d'usine et Secure Boot viennent seulement après : `not-ready-for-secure-boot` le dit.
 
 `not-ready-for-secure-boot` :
 
-- `at_next_start` à `true` : Secure Boot est actif, ou peut se réactiver seul au prochain démarrage. Ne proposer **aucun** redémarrage normal. À `false` : dire seulement de ne pas réactiver Secure Boot.
-- `remove_command` : la commande à montrer, que Pixodrome n'exécute pas. `null` si aucun élément n'est `incompatible` ou `refuses-driver`.
+- Ne vient qu'en Setup Mode. Dire de ne pas réactiver Secure Boot, ni restaurer les clés d'usine. Un redémarrage normal reste possible.
+- `refused` : comme pour `turn-secure-boot-back-on`.
+- `remove_command` : la commande à montrer, que Pixodrome n'exécute pas. `null` si aucun élément n'est `incompatible`.
 - Un pilote que ce plan remplace n'est pas dans la liste. Si le remplacement n'aboutit pas, le bilan retient tout redémarrage, et le plan suivant le nomme.
 
 Chaque élément de `modifications` a un `id`, celui d'une modification ou d'un reste, et une `reason`, simple texte :
 
 | `reason` | Sens | Conduite |
 |---|---|---|
-| `to-do` | une signature, ou le retour au noyau Fedora, que le plan laisse de côté, et qu'il retiendrait si l'utilisateur l'ajoutait. Une signature vaut pour tous les noyaux CachyOS installés, sauf `cachyos-eac`, que Fedora n'a pas : aucun n'est alors `incompatible` | l'ajouter aux choix, sans la refuser |
-| `incompatible` | un noyau installé, inutilisable avec Secure Boot, et que ce plan ne fait pas signer, par exemple parce que la carte est NVIDIA | `remove_command`. DNF garde le noyau en cours : s'il s'agit de lui, démarrer d'abord sur celui de Fedora. Ou garder ce noyau, et ajouter `kernel-fedora-default` aux choix, sans la refuser |
-| `refuses-driver` | un noyau installé et signé, qui refuse le pilote de la carte NVIDIA avec Secure Boot | comme `incompatible`, sans dire qu'il n'est pas signé |
+| `to-do` | le retour au noyau Fedora, que le plan laisse de côté, et qu'il retiendrait si l'utilisateur l'ajoutait | l'ajouter aux choix, sans le refuser |
+| `incompatible` | un noyau installé, inutilisable avec Secure Boot, et que ce plan ne fait pas signer | `remove_command`. DNF garde le noyau en cours : s'il s'agit de lui, démarrer d'abord sur celui de Fedora. Ou garder ce noyau, et ajouter `kernel-fedora-default` aux choix, sans la refuser |
 | `other-key` | un pilote compilé ici avec une autre clé | une fois le plan appliqué : `sudo /usr/libexec/pixodrome/pixodrome-driver-key rebuild` |
 | `missing-key` | un pilote installé dont la clé n'est ni enrôlée, ni dans ce plan | ajouter cette modification aux choix |
+| `restart-first` | ce que ce plan ou une application précédente apporte, et que Secure Boot ne jugera qu'après le prochain redémarrage normal | appliquer, redémarrer normalement, relancer Pixodrome |
+| `kernel-in-use` | Secure Boot refuserait le noyau en cours, ou rien ne permet de le savoir. `id` est le retour au noyau Fedora | redémarrer et choisir le noyau Fedora dans le menu. Si un autre démarre par défaut, ajouter `id` aux choix |
+| `other-kernel` | un noyau d'un autre programme est installé, Secure Boot le refuserait ou rien ne permet de le savoir, et il démarre peut-être par défaut. `id` est le retour au noyau Fedora | ajouter `id` aux choix |
+| `default-kernel-ignored` | le noyau Fedora est par défaut, mais le menu de démarrage n'en tient peut-être pas compte, et un noyau refusé est là | corriger ce menu : voir l'avertissement du même nom |
 | `unknown-signer` | un reste : un pilote d'une autre source, dont la clé est inconnue | choisir un pilote de Pixodrome |
-| `undetermined` | présence ou signature sans réponse. Pour un noyau, aussi quand rien ne dit si la clé personnelle du firmware est la bonne, s'il y en a une, ou si elle a signé ce noyau | le dire. `kernel-fedora-default` suit alors avec `to-do`, si elle est possible |
+| `undetermined` | présence ou signature sans réponse | le dire. `kernel-fedora-default` suit alors avec `to-do`, si elle est possible |
 
-Les trois dernières ne viennent qu'avec `turn-secure-boot-back-on` ou `secure-boot-still-off`, qui mènent aux réglages du firmware, sauf `undetermined` à cause de la clé personnelle ou de la signature.
+Un doute suffit pour ne pas être prêt.
 
 ### Noyaux et entrée EAC
 
@@ -317,6 +356,7 @@ Les trois dernières ne viennent qu'avec `turn-secure-boot-back-on` ou `secure-b
 |---|---|---|
 | `unsigned-kernels` | `kernels` | Le plan installe ces noyaux sans que rien ne les signe, et Secure Boot est inactif. Activé plus tard, il les refuserait. Dire quoi faire alors : passer par « changer » dans Pixodrome, qui remet d'abord le noyau Fedora par défaut ; si c'est trop tard, choisir le noyau Fedora au démarrage, ou désactiver Secure Boot. **À répéter dans le bilan** (`NextSteps::unsigned_kernels`) |
 | `superseded-kernel` | `installed`, `by`, `remove_command` | *Information.* Le noyau CachyOS `installed` est là, mais le pilote de la série 580 ne se compile pas pour ses versions récentes. Le plan retient `by`, le noyau LTS. Dire que `installed` reste installé et dans le menu de démarrage. Montrer `remove_command`, à lancer par l'utilisateur une fois l'ordinateur démarré sur `by`. Donné tant que `installed` est là |
+| `kernel-without-driver` | `kernels`, `driver` | *Information.* Ces noyaux CachyOS sont installés, mais `driver`, « Protected Games », ne va qu'avec le noyau Fedora : dire de choisir celui-ci dans le menu. Ne vient pas si un avertissement sur Secure Boot nomme déjà ces noyaux |
 | `eac-entry-blocked` | `id`, `options` | La dernière fois, ces options de démarrage ont empêché l'entrée EAC. Voir ci-dessous |
 | `older-kernel` | `id`, `kernel`, `current` | `id`, retenue, apporte `kernel`, plus ancien que `current`, le plus récent de cet ordinateur, et le met par défaut. À dire avant l'accord, avec ce que cela coûte : des correctifs de sécurité en moins jusqu'à la prochaine mise à jour de ce pilote. `current` reste dans le menu, sans pilote NVIDIA |
 | `unknown-kernel` | `id` | La version du noyau que `id` apporte est inconnue, donc peut-être plus ancienne. À dire aussi avant l'accord |
@@ -327,7 +367,7 @@ Les trois dernières ne viennent qu'avec `turn-secure-boot-back-on` ou `secure-b
 
 ### Ancien noyau de Fedora
 
-Un seul des deux, au plus. Juste avant ceux de la carte NVIDIA.
+Un seul des deux, au plus. Juste avant ceux de la carte NVIDIA. Pendant une réparation, `older-kernel-possible` est dans [`driver-module-missing`](#module-nvidia-manquant).
 
 | Code | Champs | Sens et conduite |
 |---|---|---|
@@ -335,10 +375,25 @@ Un seul des deux, au plus. Juste avant ceux de la carte NVIDIA.
 | `kernel-kept` | `kernel`, `newest`, `driver_version`, `protected_games` | `kernel` est un [noyau gardé](../GLOSSARY.md) : le pilote `driver_version` ne s'est pas compilé pour `newest`, le dernier noyau de Fedora essayé ici, installé ou non. Dire que `kernel` ne reçoit plus de correctifs de sécurité. Donné aussi avant le redémarrage qui le démarre |
 
 - `download` : ce que cet ancien noyau peut faire télécharger en plus. `needed` : la place libre qu'il peut falloir dans `/` et dans `/boot`. En octets, et des maximums ([mesures](../documentations/nvidia.md#taille-du-noyau-repris)). Si `/boot` n'est pas une partition à part, les deux s'ajoutent.
-- `protected_games` : ce qu'il faut ajouter aux choix pour prendre plutôt « Protected Games », dont le noyau est encore suivi, à la place de tout autre pilote NVIDIA ajouté. Liste vide : impossible sur cet ordinateur, ne pas en parler.
+- `protected_games` : ce qu'il faut ajouter aux choix pour prendre plutôt « Protected Games », dont le noyau est encore suivi, à la place de tout autre pilote NVIDIA ajouté. Liste vide : impossible sur cet ordinateur ou avec les autres choix, comme le noyau CachyOS, ne pas en parler.
 - Un noyau qui attend seulement qu'`akmods` compile son module ne donne aucun avertissement, ni une réponse inconnue.
-- Aucun des deux si le plan retient « Protected Games ».
+- Aucun des deux si le plan retient « Protected Games ». Si « Performance » attend la clé locale (`local-key-first`), rien ne se compile encore : `older-kernel-possible` ne vient qu'au passage suivant.
 - Avec Secure Boot : `older-kernel-possible` ne vient que s'il accepte les noyaux de Fedora, et `kernel-kept` que s'il accepte ce noyau et son pilote, ou si la clé du pilote attend l'écran MOK. Un pilote compilé mais refusé n'est pas une compilation ratée : c'est `nvidia-key-missing`, seul.
+
+### Module NVIDIA inachevé
+
+| Code | Champs | Sens et conduite |
+|---|---|---|
+| `driver-unfinished` | `kernel`, `starts`, `state`, `cause`, `needed`, `free_on_disk`, `repair` | `kernel`, plus récent que `starts`, attend un [module inachevé](../GLOSSARY.md) : `akmods`, sans Pixodrome, l'a laissé coupé ou n'a pas pu le compiler. Dire que `starts` démarre en attendant, et que `repair` le répare : `kernel` redevient ensuite le noyau par défaut |
+
+- `state` : `cut-short`, le fichier est là mais coupé ; `not-built`, la compilation a échoué faute de place.
+- `cause` : `null` si rien ne la prouve. **Ne rien supposer alors** : dire seulement `state`. Sinon, un `code` :
+  - `tmp-too-small`, avec `size`, la taille totale de `/tmp` en octets, inférieure à `needed`. Dire que cela peut revenir à la prochaine mise à jour du noyau ou du pilote, et qu'il faudra alors relancer Pixodrome ;
+  - `tmp-full` : `/tmp` est assez grand, mais était plein ;
+  - `disk-full` : Pixodrome compilait sur le disque, qui était plein.
+- `needed` : ce que la compilation peut prendre, en octets. `free_on_disk` : `null`, ou ce qui est libre sur le disque si une nouvelle compilation n'aurait pas la place. Dire alors d'en libérer avant d'appliquer.
+- `repair` : le pilote que ce plan applique, ou `null` si l'utilisateur l'a refusé.
+- Jamais avec `older-kernel-possible`, `kernel-kept` ni `driver-module-missing`. Pour le noyau en cours, les mêmes champs, sauf `starts` et `repair`, sont dans `unfinished` de [`driver-module-missing`](#module-nvidia-manquant). Absent si le plan retient « Protected Games ».
 
 ### Carte NVIDIA
 
@@ -347,16 +402,16 @@ Un seul des deux, au plus. Juste avant ceux de la carte NVIDIA.
 | `nvidia-too-old` | aucun | Une carte est trop ancienne pour tous les pilotes du catalogue. Elle garde son pilote actuel |
 | `nvidia-two-series` | aucun | Deux cartes, de la série actuelle et de la série 580. Un seul pilote est possible : l'autre carte n'en reçoit pas |
 | `nvidia-free-driver` | aucun | Le plan n'a pas de pilote NVIDIA, et aucun n'est connu sur l'ordinateur. Sauf pilote installé par l'utilisateur, la carte utilise `nouveau`, le pilote libre de Fedora |
-| `nvidia-key-missing` | `driver`, `keys`, `planned_key`, `ways`, `rebuild_once_accepted` | Secure Boot est actif et refuse le pilote NVIDIA en place : la carte ne peut pas s'en servir. Voir [Pilote NVIDIA refusé](#pilote-nvidia-refusé). Jamais donné si une réponse manque |
+| `nvidia-key-missing` | `driver`, `keys`, `planned_key`, `replaced_by`, `ways`, `rebuild_once_accepted` | Secure Boot est actif et refuse le pilote NVIDIA en place : la carte ne peut pas s'en servir. Voir [Pilote NVIDIA refusé](#pilote-nvidia-refusé). Sans réponse du noyau, donné seulement si aucune clé qui a pu le signer n'est connue |
 
 ### Ce qui est déjà là, et reste
 
-`applied-…` suit l'ordre du catalogue, modification par modification. Pixodrome ne sait pas encore annuler une modification : le dire.
+`applied-…` suit l'ordre du catalogue, modification par modification. Pour le noyau, le pilote et la clé, `applied-incompatible` et `applied-kept` ne viennent pas : la raison dans `excluded` et l'état `done` le disent. Pixodrome ne sait pas encore annuler une modification : le dire.
 
 | Code | Champs | Sens et conduite |
 |---|---|---|
 | `leftover-incompatible` | `leftover`, `with` | Ce reste est là, et incompatible avec ces modifications, retenues à la demande de l'utilisateur. Rien dans ce plan ne le remplace |
-| `applied-replaced` | `applied`, `by` | *Information.* Les commandes de `by`, retenue et à exécuter, remplacent `applied`. Ne dire ni qu'elle reste, ni qu'elle est partie : si `by` échoue ou ne commence pas, elle peut être encore là |
+| `kernel-needs-driver` | `kernel`, `applied`, `add`, `installed` | `kernel`, le noyau CachyOS demandé, a besoin du pilote « Performance », mais « Protected Games », `applied`, est là et ne va qu'avec le noyau Fedora. Le plan garde ce pilote et laisse ce noyau de côté. Proposer d'ajouter `add`, qui contient les deux. `installed` : les noyaux CachyOS déjà là, inutilisables avec ce pilote d'ici là, souvent vide |
 | `applied-incompatible` | `applied`, `with` | `applied` est incompatible avec ces modifications retenues, et reste en place |
 | `applied-kept` | `id` | Appliquée, dans un groupe exclusif, mais impossible à retenir. Elle reste, et rien ne la remplace sauf si l'utilisateur en ajoute une autre du groupe |
 | `applied-incompatible-leftover` | `applied`, `leftovers` | `applied` est écartée, car incompatible avec ces restes. Tout reste en place |
@@ -372,31 +427,34 @@ Un seul des deux, au plus. Juste avant ceux de la carte NVIDIA.
 | `kernels` | versions des noyaux installés qui ont le module, comme `uname -r`, la plus récente d'abord. Dire comment démarrer sur la première : Fedora cache le menu de démarrage. Liste vide : aucun ne l'a, le dire. `null` : inconnu, ne pas dire qu'il n'y en a aucun |
 | `repair` | le pilote que ce plan applique, ou `null` |
 | `drivers` | sans `repair`, les pilotes que l'utilisateur peut ajouter. Liste parfois vide |
+| `older_kernel` | `null`, ou les champs de [`older-kernel-possible`](#ancien-noyau-de-fedora), si la réparation peut reprendre un noyau plus ancien |
+| `unfinished` | pourquoi il manque, si c'est établi : `kernel`, `state`, `cause`, `needed` et `free_on_disk`, comme dans [`driver-unfinished`](#module-nvidia-inachevé). Sinon `null`, et ne pas deviner |
 
 Tant que cet avertissement est là, une interface :
 
 - applique la réparation **avant** la mise à jour préalable, qui pourrait apporter un autre noyau sans module ;
-- ne propose ni cette mise à jour, ni un usage, ni un changement de Secure Boot ;
+- ne propose ni cette mise à jour, ni un changement de Secure Boot ;
 - garde les choix enregistrés pour la reprise.
 
 L'assistant ne refuse pas `--update-system` pour cette raison : si la réparation échoue, une mise à jour du système peut être la solution. Les phrases sont dans `crates/cli/src/driver_module.rs`.
 
 ## Noyau refusé
 
-`refused-kernels` : des noyaux installés ne conviennent pas avec Secure Boot actif, souvent activé après leur installation.
+`refused-kernels` : des noyaux installés ne conviennent pas avec Secure Boot actif, souvent activé après leur installation. Il ne vient pas en Setup Mode : `refused` y donne `kernels` et `cause` seulement. Écrire alors au futur, car ils démarrent encore, jusqu'aux clés d'usine.
 
 `cause`, un simple texte, la même pour tous les `kernels` :
 
 | Valeur | Sens |
 |---|---|
 | `not-signed` | aucune clé acceptée ne les signe : ils ne démarrent pas |
-| `refuses-driver` | la clé personnelle les signe, donc ils démarrent, mais ils refusent le pilote de la carte NVIDIA. Ne pas dire qu'ils ne sont pas signés, ni parler du message vu au démarrage |
-| `undetermined` | seulement avec une carte NVIDIA, ou peut-être : la vérification de la clé personnelle, ou celle de la signature, est sans réponse. C'est l'un ou l'autre des deux cas ci-dessus, donc ils ne conviennent pas. Ne dire ni qu'ils sont signés, ni qu'ils ne le sont pas |
+| `loses-key` | ce plan demande de supprimer la clé locale, ou le prochain démarrage le fera : aucune autre clé ne les signe. Dire « une fois la clé supprimée », car ceux qu'elle a signés démarrent encore d'ici là |
+| `refuses-driver` | seule une ancienne clé personnelle les signe, donc ils démarrent, mais ils refusent le pilote de la carte NVIDIA. Ne pas dire qu'ils ne sont pas signés, ni parler du message vu au démarrage |
+| `undetermined` | seulement avec une carte NVIDIA, ou peut-être : rien ne dit si l'ancienne clé personnelle les a signés. C'est l'un ou l'autre des deux cas ci-dessus, donc ils ne conviennent pas. Ne dire ni qu'ils sont signés, ni qu'ils ne le sont pas |
 
-- Sans carte NVIDIA, une clé personnelle ou une signature sans réponse ne donne pas cet avertissement : ces noyaux sont peut-être signés. Si le plan ne les signe pas, `not-ready-for-secure-boot` conseille la signature (`to-do`), ou dit qu'il ne sait pas (`undetermined`), et le noyau Fedora n'est pas remis d'office.
+- Sans carte NVIDIA, une signature sans réponse donne `kernels-unknown` à la place : ces noyaux sont peut-être signés. Le noyau Fedora n'est alors pas remis d'office.
 - `kernels` nomme des modifications, ou le reste `other-cachyos-kernel` : un noyau CachyOS hors du catalogue, ou dont le paquet principal a été retiré.
 - Le noyau par défaut ne se lit pas sans root : ne rien affirmer sur le prochain démarrage.
-- Expliquer le message vu au démarrage, pour `not-signed`, ou comme une possibilité pour `undetermined`, et le choix du noyau Fedora dans le menu : [noyaux.md](../documentations/noyaux.md).
+- Expliquer le message vu au démarrage, pour `not-signed` et `loses-key`, ou comme une possibilité pour `undetermined`, et le choix du noyau Fedora dans le menu : [noyaux.md](../documentations/noyaux.md).
 - Dire que le noyau refusé n'est pas désinstallé. `remove_command` est la commande à montrer, que Pixodrome n'exécute pas.
 
 `fedora_default`, un simple texte : ce que devient `kernel-fedora-default`.
@@ -413,43 +471,24 @@ L'assistant ne refuse pas `--update-system` pour cette raison : si la réparatio
 |---|---|
 | `protected-games` (`add`) | remplacer le pilote NVIDIA par « Protected Games ». Dire que rien n'est remplacé sans demande |
 | `stay-on-fedora` | rester sur le noyau Fedora : rien d'autre à faire |
-| `sign-driver` (`add`, `setup_mode`) | garder « Performance » et le signer. `setup_mode` à `true` : par le Setup Mode ; sinon par une clé MOK. Le noyau CachyOS reste refusé : le texte dépend de `cause` |
-| `sign-kernels` (`add`, `risky`) | signer le noyau CachyOS avec la clé personnelle, par le Setup Mode ; il redevient alors le noyau par défaut. `risky` : effacer les clés de cet ordinateur est risqué, et `add` contient donc aussi la clé |
+| `sign-driver` (`add`) | garder « Performance » et le signer, par une clé MOK. Le noyau CachyOS reste refusé : le texte dépend de `cause` |
+| `sign-kernels` (`add`) | signer le noyau CachyOS avec la clé locale, qui signe aussi « Performance ». Avec une carte NVIDIA, remplace alors `sign-driver` ; absent avec « Protected Games », ou si la suppression de la clé locale est demandée. Dire de la confirmer à l'écran MOK, puis de relancer Pixodrome, qui signe ce noyau et le remet par défaut. Dire que les jeux protégés ne démarrent pas avec cette clé |
 | `turn-secure-boot-off` | désactiver de nouveau Secure Boot, pour retrouver l'état précédent |
 
 ## Pilote NVIDIA refusé
 
-`nvidia-key-missing` nomme `driver`, une modification ou le reste `nvidia-rpmfusion`. Il n'est donné qu'une fois : `not-ready-for-secure-boot` ne répète pas ce pilote avec `other-key`.
+`nvidia-key-missing` nomme `driver`, une modification ou le reste `nvidia-rpmfusion`. Il laisse la place à un avertissement qui nomme déjà ce pilote : `not-ready-for-secure-boot` en Setup Mode, `local-key-first` avec `refused_driver`, ou `driver-module-missing`.
 
 - `keys` : les clés que Pixodrome sait faire accepter pour ce pilote. Une seule suffit. Pour un reste, ce sont celles de « Performance » : le même `akmods` compile et signe les deux.
-- `planned_key` : celle que ce plan demande déjà, ou `null`. Dire de la confirmer à l'écran MOK du prochain démarrage.
-- `ways` : les autres solutions, dans l'ordre d'affichage, avec les codes de [Noyau refusé](#noyau-refusé) : `protected-games`, `sign-driver` (parfois deux fois : par une clé MOK, puis par le Setup Mode), `turn-secure-boot-off`, et :
+- `planned_key` : celle que ce plan demande déjà, ou `null`. Dire de la confirmer à l'écran MOK du prochain démarrage. Si `replaced_by` est rempli, elle est pour le nouveau pilote, même si elle est aussi dans `keys`.
+- `replaced_by` : le pilote de ce plan qui remplace celui-ci, ou `null`. Le plan peut demander sa clé en même temps ([pourquoi](../documentations/secure-boot.md#la-clé-locale-dabord)). Dire qu'un écran MOK manqué ne fait rien perdre, et que la clé est alors redemandée.
+- `ways` : les autres solutions, dans l'ordre d'affichage, avec les codes de [Noyau refusé](#noyau-refusé) : `protected-games`, `sign-driver`, `turn-secure-boot-off`, et :
 
 | Code | Sens |
 |---|---|
-| `rebuild-driver` (`command`) | la clé d'un autre jour a signé ce pilote, et une clé de cet ordinateur est enrôlée : le compiler de nouveau avec elle, une fois qu'elle est acceptée. Pixodrome n'exécute pas `command` |
+| `rebuild-driver` (`command`) | une autre clé que celle d'aujourd'hui a signé ce pilote, ou aucune, et celle d'aujourd'hui est acceptée, ou peut-être (`local_key` à `unverified`) : le compiler de nouveau avec elle, une fois qu'elle est acceptée. Pixodrome n'exécute pas `command` |
 
-- `rebuild_once_accepted` : la commande à donner si Secure Boot, une fois la clé de cet ordinateur acceptée, refuse encore le pilote. Sans root, le plan ne sait pas quelle clé l'a signé : ce peut être celle d'aujourd'hui, une plus ancienne, une inconnue, ou aucune. Ne donc jamais écrire que demander la clé suffit. `null` si `ways` a déjà `rebuild-driver`, si aucune clé n'est proposée, ou pour « Protected Games », que rien ne compile ici.
-
-## Usage en Setup Mode
-
-`usage-to-choose` vient en Setup Mode, tant qu'aucune clé personnelle n'est enrôlée et que les choix ne suivent aucun usage. Le plan ne retient alors ni cette clé, ni ce qui en dépend (`key-on-request`), ni un nouveau pilote NVIDIA (`not-selected` pour « Protected Games »). Un pilote déjà appliqué reste.
-
-`usages` : ce que l'utilisateur peut faire, **dans l'ordre d'affichage**, sans en recommander un. La liste n'est jamais vide, et un usage impossible n'y est pas. `add` est toute la réponse : ce qu'il faut ajouter aux choix. Ne pas poser la question tant qu'un redémarrage est attendu (`restart-expected`) : l'état du firmware peut changer avec lui.
-
-| Code | Sens |
-|---|---|
-| `protected-games` (`add`, `entry`, `fedora_default`) | jouer aux jeux à EAC v2 : l'entrée EAC, avec « Protected Games » si la carte est NVIDIA. Aucune clé personnelle : ensuite, restaurer les clés d'usine, puis activer Secure Boot |
-| `cachyos` (`add`, `kernel`) | créer la clé personnelle, qui signe le noyau CachyOS. `kernel` à `false`, avec une carte NVIDIA : ce noyau ne vient pas, et la clé signe seulement « Performance ». Le dire |
-
-À dire **avant** la réponse, pour `protected-games` :
-
-- `fedora_default` à `true` : un noyau CachyOS non signé est installé. Le noyau Fedora redevient celui par défaut, et l'autre, toujours installé, ne démarrera plus une fois Secure Boot actif.
-- `entry` à `false` : il faut deux passages. L'ordinateur a une carte NVIDIA et une clé MOK inconnue, souvent celle d'`akmods`, que les jeux refusent. `add` nomme « Protected Games » sans l'entrée EAC, et `akmods-key-removal` vient avec ce pilote. Si la clé inconnue n'est pas celle d'`akmods`, le pilote n'est pas téléchargé et l'actuel reste. Une fois l'usage choisi, `eac-entry-later` prend le relais.
-
-Cet usage n'est pas proposé si l'entrée ne viendrait jamais : TPM 2.0 ou IOMMU absents ; entrée, pilote ou retrait de la clé refusés ; clé inconnue sans carte NVIDIA, car rien ne la supprime alors.
-
-Ajouter soi-même l'entrée EAC, avec « Protected Games » si la carte est NVIDIA, suffit pour que l'usage soit choisi. S'il manque `kernel-fedora-default` alors qu'un noyau CachyOS non signé est installé, `not-ready-for-secure-boot` le nomme avec `to-do`.
+- `rebuild_once_accepted` : la commande à donner si Secure Boot, une fois la clé de cet ordinateur acceptée, refuse encore le pilote. Le plan ne sait pas quelle clé l'a signé : ce peut être celle d'aujourd'hui, une plus ancienne, une inconnue, ou aucune. Ne donc jamais écrire que demander la clé suffit. `null` si `ways` a déjà `rebuild-driver`, si aucune clé n'est proposée, si un autre pilote remplace celui-ci, ou pour « Protected Games », que rien ne compile ici.
 
 ## Secure Boot
 
@@ -459,11 +498,11 @@ Ajouter soi-même l'entrée EAC, avec « Protected Games » si la carte est NVID
 |---|---|
 | `on` | actif |
 | `off` | inactif |
-| `setup-mode` | inactif, le firmware attend des clés |
+| `setup-mode` | inactif, le firmware attend des clés. Le plan est celui d'un ordinateur où Secure Boot est actif, car il est à réactiver. Montrer `on` au futur, pas `off`, et ne pas demander « garder ou changer » |
 | `undetermined` | illisible. Le dire, ne rien supposer, et montrer `on` et `off` au conditionnel |
 | `unsupported` | ce firmware ne connaît pas Secure Boot. Le dire, ne montrer que `off`, car `on` est vide, et ne pas demander « garder ou changer » |
 
-`on` et `off` : ce que vaut chaque état ici, **dans l'ordre d'affichage**. Montrer d'abord l'état actuel, puis ce que l'autre changerait. Ce qui est dit du noyau et du pilote suit les choix de l'utilisateur : ce que fait ce plan dans l'état actuel, et ce qu'il ferait dans l'autre. En Setup Mode sans clé personnelle dans le plan, `on` vaut pour un firmware qui a retrouvé ses clés d'usine.
+`on` et `off` : ce que vaut chaque état ici, **dans l'ordre d'affichage**. Montrer d'abord l'état actuel, puis ce que l'autre changerait. Ce qui est dit du noyau et du pilote suit les choix de l'utilisateur : ce que fait ce plan dans l'état actuel, et ce qu'il ferait dans l'autre. En Setup Mode, `on` vaut pour un firmware qui a retrouvé ses clés d'usine, donc sans clé personnelle.
 
 | Code | Dans | Sens |
 |---|---|---|
@@ -472,17 +511,29 @@ Ajouter soi-même l'entrée EAC, avec « Protected Games » si la carte est NVID
 | `eac-v2-possible` (`missing`, `unknown_key`) | `on` | les jeux à EAC v2, comme Fortnite, peuvent démarrer sous Linux. `missing` : `tpm2` ou `iommu` s'ils sont absents, car il les faut aussi ; liste souvent vide. `unknown_key` à `true` : une clé MOK inconnue les en empêche |
 | `eac-v2-impossible` | `off` | ils ne démarrent pas sous Linux |
 | `windows-games-possible` | `on` | certains jeux sous Windows l'exigent, comme Battlefield 6 |
-| `cachyos-signed` | `on` | la clé personnelle signe CachyOS |
-| `cachyos-on-request` | `on` | noyau Fedora ; CachyOS seulement sur demande, avec une étape dans le firmware |
-| `cachyos-without-firmware-step` | `off` | CachyOS s'installe sans étape dans le firmware |
-| `cachyos-impossible` | les deux | noyau Fedora ; pas de CachyOS avec cette carte NVIDIA. Dans `off`, avec la clé personnelle ou en Setup Mode |
-| `protected-games` | les deux | le plan a le pilote NVIDIA « Protected Games ». Avant d'activer Secure Boot, il remplace l'autre |
+| `cachyos-signed` | `on` | la clé locale signe CachyOS, ou le signerait si l'utilisateur l'ajoutait. Ou une ancienne clé personnelle a signé celui qui est là |
+| `cachyos-on-request` | `on` | noyau Fedora ; CachyOS seulement sur demande, une fois la clé locale confirmée à l'écran MOK |
+| `cachyos-without-firmware-step` | `off` | CachyOS est dans le plan, ou possible sur demande, sans étape dans le firmware |
+| `protected-games` | les deux | le plan a le pilote NVIDIA « Protected Games ». Avant d'activer Secure Boot, il remplace l'autre, sauf si la clé locale enrôlée ou une ancienne clé personnelle a signé celui-ci |
 | `performance-driver` | les deux | le plan a le pilote NVIDIA « Performance » |
 | `driver-kept` (`id`) | les deux | le plan n'a pas de pilote NVIDIA, et laisse celui-ci, modification ou reste, présent ou peut-être présent |
 | `no-driver` | les deux | le plan n'a pas de pilote NVIDIA, et aucun n'est connu sur l'ordinateur |
-| `refused-kernels-installed` (`kernels`, `cause`) | `on` | ces noyaux sont installés, et ne conviennent pas avec Secure Boot. `cause` : voir [Noyau refusé](#noyau-refusé). L'avertissement `refused-kernels`, lui, ne vient que si Secure Boot est actif |
+| `refused-kernels-installed` (`kernels`, `cause`) | `on` | ces noyaux sont installés, et ne conviennent pas avec Secure Boot. Absent si le plan les signe : `cachyos-signed` suffit alors. `cause` : voir [Noyau refusé](#noyau-refusé). L'avertissement `refused-kernels`, lui, ne vient que si Secure Boot est actif |
 
-Rien n'est dit du noyau ou du pilote si Pixodrome ne peut pas l'établir, par exemple si un noyau CachyOS installé est peut-être signé, ou si le noyau CachyOS est possible mais écarté. Les codes du pilote ne viennent qu'avec une carte NVIDIA.
+`secure_boot.local_key` : la clé locale, celle d'`akmods`, est-elle dans la liste de `shim` ?
+
+| Valeur | Sens |
+|---|---|
+| `absent` | non. Une clé MOK inconnue, s'il y en a une, en est une autre |
+| `enrolled` | oui : Pixodrome la réutilise, sans nouvel écran MOK |
+| `unverified` | une clé MOK inconnue est là, peut-être celle-ci. Le dire ainsi. La première action de l'assistant root les compare, ou constate qu'il n'y a pas de clé locale |
+| `replaced` | une ancienne clé d'`akmods` est enrôlée, mais il ne signe plus avec elle. Le dire |
+| `leaving` | elle y est encore, elle ou l'ancienne, mais le prochain démarrage demande de la supprimer. Le dire : Pixodrome ne signe plus rien avec elle. Sans root, toute suppression en attente compte, car rien ne dit laquelle |
+| `undetermined` | la liste est illisible. Ne rien supposer |
+
+Limite : `enrolled` date de la dernière action de l'assistant root. Si `akmods` a changé de clé depuis, ou si l'ancienne copie n'a pas pu être retirée (disque en lecture seule), le plan ne le voit pas. L'assistant, lui, interroge toujours la clé d'`akmods` : il refuse alors ce qui en dépend, avec `missing-prerequisite`.
+
+Rien n'est dit du noyau ou du pilote si Pixodrome ne peut pas l'établir, par exemple si un noyau CachyOS installé est peut-être signé, ou si le noyau CachyOS est possible mais refusé, ou laissé de côté à cause du pilote. Les codes du pilote ne viennent qu'avec une carte NVIDIA.
 
 Autour de ces codes, l'interface dit de choisir avant d'appliquer, sans recommander un état, et que Pixodrome ne le change jamais lui-même ([ADR 0008](adr/0008-cachyos-sur-demande-avec-secure-boot.md)). Sur CachyOS : ni chiffre, ni gain promis.
 
@@ -550,13 +601,11 @@ Les suivants ont aussi `modification` : son `id`, `#N` si elle n'en a pas, ou `n
 | `unknown-reference` | `field`, `id` | `field` nomme une modification qui n'existe pas |
 | `prerequisite-below` | `field`, `id` | ce prérequis vient après elle dans le fichier |
 | `essential-needs-refusable` | `field`, `id` | une indispensable dépend d'une modification qui peut être refusée |
-| `outside-group` | `field`, `id` | cette modification n'est pas du même groupe `choice`, ou `replaces` nomme la modification elle-même |
+| `outside-group` | `field`, `id` | un reste nomme, dans `replaced_on_request_by`, une modification d'un autre groupe `choice` |
+| `missing-role` | `role` | des entrées ont un `role`, mais aucune n'a celui-ci |
+| `duplicate-role` | `role` | une entrée plus haut dans le fichier a déjà ce `role` |
 | `one-sided-conflict` | `id` | le conflit n'est déclaré que d'un côté |
-| `undone-without-conflict` | `id` | `undoes` nomme une modification absente de `conflicts` |
-| `not-an-alternative` | `id` | `prefers` nomme une modification absente de `requires_any` et de `requires_if_secure_boot` |
-| `cannot-lift` | `id` | `ruled_out_unless` nomme une modification qui ne peut pas lever l'exclusion |
 | `missing-default`, `misplaced-default` | | `default` manque à une optionnelle, ou n'a pas sa place |
-| `default-when-without-choice` | | `default_when` sans `choice` |
 | `check-pending-without-restart` | | `check_pending` sans `takes_effect = "restart"` |
 | `needed-to-start-without-restart` | | `needed_to_start` sans `takes_effect = "restart"` |
 | `check-extensions-off-without-user-commands` | | `check_extensions_off` sans `user_commands` |
@@ -578,15 +627,16 @@ Les suivants ont aussi `modification` : son `id`, `#N` si elle n'en a pas, ou `n
 | `cpu-x86-64-v2` | niveau v2, avec ou sans v3 |
 | `cpu-x86-64-v2-only` | niveau v2 sans v3 |
 | `uefi` | le système a démarré en UEFI |
-| `secure-boot` | Secure Boot est actif. `no` en Setup Mode |
+| `secure-boot` | Secure Boot est actif, **ou le firmware est en Setup Mode** : il est alors inactif, mais à réactiver, et le plan se prépare comme s'il était actif. L'état réel est dans `secure_boot.state` |
 | `setup-mode` | le firmware accepte de nouvelles clés. Secure Boot est alors inactif, à réactiver |
-| `personal-key` | la clé personnelle est dans la base « db » du firmware. Si Secure Boot est inactif, il est à réactiver |
+| `personal-key` | l'ancienne clé personnelle est dans la base « db » du firmware. Ce qu'elle a signé convient avec Secure Boot, mais rien de nouveau ne l'est avec elle. `no` en Setup Mode, même si elle y est encore : les clés d'usine l'effaceront |
 | `tpm2` | un TPM 2.0 est là |
 | `iommu` | l'ordinateur a une unité IOMMU, même si ce démarrage ne s'en sert pas |
 | `btrfs` | le système de fichiers racine est Btrfs |
 | `unknown-mok` | au moins une clé MOK enrôlée n'est pas une clé reconnue |
-| `nvidia-with-secure-boot` | carte NVIDIA, avec Secure Boot actif ou à réactiver |
 | `default-kernel-followed` | le menu de démarrage démarre le noyau par défaut : `GRUB_DEFAULT` vaut `saved` dans `/etc/default/grub`. `no` si ce fichier n'existe pas |
+| `cachyos-with-local-key` | un noyau CachyOS, autre que celui d'Easy Anti-Cheat, est dans `/boot`, et la clé locale est enrôlée, sans suppression demandée : elle peut le signer, même si Secure Boot est inactif |
+| `removable-mok` | la clé locale, ou l'ancienne, est enrôlée, ou peut-être : `secure_boot.local_key` vaut `enrolled`, `replaced`, `unverified` ou `leaving`. L'utilisateur peut demander sa suppression |
 
 ## Données personnelles
 
@@ -599,3 +649,36 @@ Le JSON ne contient ni nom d'utilisateur, ni nom de machine, ni numéro de séri
 - `id` de `unknown` vaut `null` si la valeur n'a pas la forme d'un identifiant, un chemin par exemple.
 
 Le contenu du catalogue est repris tel quel : un catalogue personnel, donné par `--catalogue`, ne doit donc rien contenir de privé.
+
+## Codes retirés
+
+Retirés le 29/12/2026 avec la clé personnelle ([ticket nº 152](https://github.com/Chevek/pixodrome/issues/152)). Pixodrome ne les écrit plus.
+
+| Où | Code ou champ | À la place |
+|---|---|---|
+| Avertissements | `check-secure-boot-after-restart`, `secure-boot-still-off` | `former-personal-key`, avec `turn-secure-boot-on`, si l'ancienne clé est là |
+| `not-ready-for-secure-boot` | `at_next_start`, et la raison `refuses-driver` | rien : l'avertissement ne vient plus qu'en Setup Mode |
+| `secure_boot.on`, `secure_boot.off` | `cachyos-impossible` | `cachyos-on-request`, `cachyos-without-firmware-step` |
+| Modifications | `secure-boot-key`, `kernel-cachyos-signing` | `secure-boot-mok`, `kernel-cachyos-local-signing` |
+
+Retirés le 29/12/2026 avec l'ancienne décision ([ticket nº 156](https://github.com/Chevek/pixodrome/issues/156)) : une seule explication par cause.
+
+| Où | Code ou champ | À la place |
+|---|---|---|
+| `nvidia-key-missing` | `replaced_later` | `local-key-first`, avec `refused_driver` |
+| Avertissements, en Setup Mode | `refused-kernels`, `nvidia-key-missing` | `refused` et `modifications` dans `not-ready-for-secure-boot`, `refused` dans `turn-secure-boot-back-on` |
+| Avertissements, pour le noyau, le pilote et la clé | `applied-replaced`, `applied-incompatible`, `applied-kept` | la raison dans `excluded`, avec l'état `done` |
+
+Retirés le 29/12/2026 avec les champs du catalogue que `role` remplace ([ticket nº 158](https://github.com/Chevek/pixodrome/issues/158)).
+
+| Où | Code ou champ | À la place |
+|---|---|---|
+| Avertissements | `applied-replaced` | la raison dans `excluded`, avec l'état `done` |
+| Catalogue invalide | `undone-without-conflict`, `not-an-alternative`, `cannot-lift`, `default-when-without-choice` | `unknown-field` : ces champs n'existent plus |
+
+Une liste ou des choix enregistrés par une version plus ancienne peuvent encore nommer `secure-boot-key` et `kernel-cachyos-signing` :
+
+- demandées par `--add` ou `--refuse` : erreur `unknown`, comme pour tout identifiant inconnu ;
+- dans les choix à reprendre (`resume.json`) : laissées de côté, et la reprise le dit. Le reste est repris ;
+- envoyées à l'assistant root : refusées (`unknown`), et rien n'est lancé ;
+- dans le redémarrage attendu (`/run/pixodrome-restart.json`) : nommées telles quelles jusqu'au redémarrage.

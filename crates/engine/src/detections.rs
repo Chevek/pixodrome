@@ -5,6 +5,7 @@ mod brand;
 mod firmware;
 mod gpu;
 mod gpu_ids;
+mod local_key;
 mod mok;
 mod processor;
 mod security;
@@ -19,9 +20,10 @@ use serde::{Deserialize, Serialize};
 use crate::Machine;
 
 pub use brand::Brand;
-pub(crate) use brand::{detect as detect_brand, is_dell as is_made_by_dell};
-pub(crate) use firmware::lacks_secure_boot;
-pub(crate) use gpu::deduce_nvidia_with_secure_boot;
+pub(crate) use brand::detect as detect_brand;
+pub(crate) use firmware::{checks_what_starts, lacks_secure_boot};
+pub use local_key::{FORMER_LOCAL_KEY, LOCAL_KEY, LocalKey, NO_LOCAL_KEY, known_local_key};
+pub(crate) use local_key::{detect as detect_local_key, detect_other as detect_other_unknown_key};
 pub(crate) use security::active_iommu;
 
 /// A finding about the machine that makes a modification relevant.
@@ -55,14 +57,17 @@ pub enum Detection {
     CpuV2Only,
     #[serde(rename = "uefi")]
     Uefi,
+    /// Secure Boot is on, or the firmware is in Setup Mode: it is then off, but comes back on with
+    /// the factory keys, and the computer has to be ready before. [`crate::SecureBootState`] tells
+    /// one from the other.
     #[serde(rename = "secure-boot")]
     SecureBoot,
-    /// The firmware accepts new keys. Secure Boot is then off, to be turned
-    /// back on once they are enrolled.
+    /// The firmware has no key that protects the others, so Secure Boot is off, until the user
+    /// restores the factory keys.
     #[serde(rename = "setup-mode")]
     SetupMode,
-    /// The firmware has the personal key. If Secure Boot is off, it is to be
-    /// turned back on.
+    /// The firmware has the personal key of an older Pixodrome, and keeps it: never in Setup Mode,
+    /// as the factory keys erase it. What it signed is accepted, and nothing new is signed with it.
     #[serde(rename = "personal-key")]
     PersonalKey,
     #[serde(rename = "tpm2")]
@@ -74,22 +79,22 @@ pub enum Detection {
     /// At least one enrolled MOK is not a recognised key.
     #[serde(rename = "unknown-mok")]
     UnknownMok,
-    /// With Secure Boot on, or to be turned back on.
-    #[serde(rename = "nvidia-with-secure-boot")]
-    NvidiaWithSecureBoot,
     /// The startup menu starts the default kernel. If not, choosing one has no effect.
     #[serde(rename = "default-kernel-followed")]
     DefaultKernelFollowed,
+    /// The local key is enrolled, and a CachyOS kernel is there for it to sign.
+    #[serde(rename = "cachyos-with-local-key")]
+    CachyosWithLocalKey,
+    /// The local key, the one of today or the former one, is enrolled, or an unknown key that
+    /// nothing tells apart from it: root then tells, before anything is removed.
+    #[serde(rename = "removable-mok")]
+    RemovableMok,
 }
 
 impl Detection {
-    /// With one of them, what starts the computer needs its signatures: Secure
-    /// Boot is on, or to be turned back on.
-    pub(crate) const SIGNATURES: [Self; 3] = [Self::SecureBoot, Self::SetupMode, Self::PersonalKey];
-
     /// Every detection, in the order of display. The size refers to the last
     /// variant, so that a forgotten one does not compile.
-    pub const ALL: [Self; Self::DefaultKernelFollowed as usize + 1] = [
+    pub const ALL: [Self; Self::RemovableMok as usize + 1] = [
         Self::GpuAmd,
         Self::GpuIntel,
         Self::GpuIntelRecent,
@@ -108,8 +113,9 @@ impl Detection {
         Self::Iommu,
         Self::Btrfs,
         Self::UnknownMok,
-        Self::NvidiaWithSecureBoot,
         Self::DefaultKernelFollowed,
+        Self::CachyosWithLocalKey,
+        Self::RemovableMok,
     ];
 }
 
@@ -150,8 +156,8 @@ pub(crate) fn detect(machine: &dyn Machine) -> Detections {
     startup_menu::detect(machine, &mut detections);
     storage::detect(machine, &mut detections);
     gpu::detect(machine, &mut detections);
+    local_key::detect_uses(machine, &mut detections);
     // Last: it needs the answers of the others.
-    deduce_nvidia_with_secure_boot(&mut detections);
     detections
 }
 

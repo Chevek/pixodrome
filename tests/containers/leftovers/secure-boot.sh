@@ -2,57 +2,45 @@
 # The cases of leftovers.sh about keys, signatures and what Easy Anti-Cheat asks for.
 # To source, not to run.
 
-# The firmware is fake: the real sbctl creates the keys, but enrols none. No factory
-# keys in it, hence no --firmware-builtin.
-case_secure_boot_key() {
-    start "$AMD"
-    install_pixodrome
-    show_firmware 0 1
-    choices=(--add secure-boot-key)
-    apply_needs secure-boot-key
-    fake_sbctl
-    expect_plan "state secure-boot-key" to-do
-    apply secure-boot-key
-    # It would otherwise sign the kernel of Fedora too.
-    expect_removed sbctl.x86_64
-    expect "the keys were enrolled next to those of Microsoft" \
-        "[[ \$(cat /root/sbctl-enrolled) == 'enroll-keys --microsoft' ]]"
-    # shellcheck disable=SC2016
-    expect "the key stays once sbctl is gone, and akmods signs with it" \
-        'cd /etc/pki/akmods
-        cmp <(openssl x509 -inform DER -in certs/public_key.der -noout -pubkey) <(openssl pkey -in private/private_key.priv -pubout)
-        [[ $(stat -Lc "%a %G" private/private_key.priv) == "640 akmods" ]]'
-    expect_plan "state secure-boot-key" "done"
+firmware_keys=/sys/firmware/efi/efivars/db-d719b2cb-3d3a-4596-a3bc-dad00e67656f
 
-    # Every key of sbctl has the same name.
-    enrol_another_key
-    expect_plan "state secure-boot-key" to-do
-    apply secure-boot-key
-    expect_plan "state secure-boot-key" "done"
-    # sbctl creates nothing as long as its directory is there.
-    inside "rm /var/lib/sbctl/keys/db/db.key" || fail "the private key cannot be removed"
-    expect_plan "state secure-boot-key" to-do
-    apply secure-boot-key
-    expect_plan "state secure-boot-key" "done"
+# What an older Pixodrome did in Setup Mode, and that no plan does any more: a personal key in the
+# firmware, with which akmods signs. The real sbctl creates the keys, in the files of
+# this version. The firmware is fake, and mokutil does not show the new key, as the real one to
+# root until the next start.
+# shellcheck disable=SC2016
+give_personal_key() {
+    # The repository of sbctl.
+    apply terra
+    # Without sbctl afterwards: its package would sign the kernel of Fedora too.
+    inside 'keys=/var/lib/sbctl/keys/db akmods=/etc/pki/akmods
+        dnf install -y sbctl akmods mokutil openssl
+        sbctl create-keys
+        install -D -m 644 $keys/db.pem /var/lib/pixodrome/personal-key.pem
+        { printf "\47\0\0\0"; openssl x509 -in $keys/db.pem -outform DER; } > "$1"
+        dnf remove -y sbctl
+        openssl x509 -in $keys/db.pem -outform DER -out $akmods/certs/pixodrome-db.der
+        install -m 640 -g akmods $keys/db.key $akmods/private/pixodrome-db.priv
+        ln -sf pixodrome-db.der $akmods/certs/public_key.der
+        ln -sf pixodrome-db.priv $akmods/private/private_key.priv' "$firmware_keys" || fail "no personal key"
+    ok "an older Pixodrome gave a personal key"
 }
-
-# The real one, except for the firmware, which is in Setup Mode. mokutil does not show the
-# new key, as the real one to root until the next start.
-fake_sbctl() {
-    # shellcheck disable=SC2016
-    prepare 'dnf install -y sbctl openssl
-        cat > /usr/local/bin/sbctl <<"END"
+# It also signed the CachyOS kernels with it, and left what signs the next ones, which goes on until
+# this version replaces it.
+# shellcheck disable=SC2016
+sign_with_personal_key() {
+    inside 'dnf install -y sbsigntools
+        cat > /etc/kernel/install.d/96-pixodrome-sign.install <<"END"
 #!/usr/bin/bash
-case $1 in
-    status) echo "Setup Mode:	✗ Enabled" ;;
-    enroll-keys)
-        echo "$*" >> /root/sbctl-enrolled
-        { printf "\47\0\0\0"; openssl x509 -in /var/lib/sbctl/keys/db/db.pem -outform DER; } \
-            > /sys/firmware/efi/efivars/db-d719b2cb-3d3a-4596-a3bc-dad00e67656f ;;
-    *) exec /usr/bin/sbctl "$@" ;;
-esac
+[[ $1 == add ]] || exit 0
+keys=/var/lib/sbctl/keys/db
+for kernel in /boot/vmlinuz-*cachy*; do
+    sbverify --cert $keys/db.pem "$kernel" || sbsign --key $keys/db.key --cert $keys/db.pem --output "$kernel" "$kernel"
+done
 END
-        chmod +x /usr/local/bin/sbctl'
+        chmod 755 /etc/kernel/install.d/96-pixodrome-sign.install
+        /etc/kernel/install.d/96-pixodrome-sign.install add' || fail "the personal key signs nothing"
+    ok "it signed the CachyOS kernels"
 }
 
 # In place of ours, as another installation of Linux would.
@@ -61,7 +49,275 @@ enrol_another_key() {
     inside 'openssl req -new -x509 -newkey rsa:2048 -nodes -subj "/CN=Database Key" -keyout /root/another.key \
         -outform DER -out /root/another.der
         { printf "\47\0\0\0"; cat /root/another.der; } \
-            > /sys/firmware/efi/efivars/db-d719b2cb-3d3a-4596-a3bc-dad00e67656f' || fail "another key cannot be enrolled"
+            > "$1"' "$firmware_keys" || fail "another key cannot be enrolled"
+}
+
+# The CachyOS kernel with Secure Boot, on AMD: the key first, asked for again if the MOK screen is
+# missed, then the kernel, which comes signed. The real packages and signatures, but no start.
+# shellcheck disable=SC2016
+case_cachyos_local_key() {
+    local kernel default=kernel-cachyos-default key=secure-boot-mok signing=kernel-cachyos-local-signing
+    local first last old newer try certificate=/etc/pki/akmods/certs/public_key.der
+    start "$AMD"
+    install_pixodrome
+    show_firmware 1
+    kernel="$(ask cachyos)" || fail "no plan"
+    prepare_default_kernel
+    install_kernel "kernel-core-$last"
+    expect_plan "retained $key $kernel $default eac-boot-entry" eac-boot-entry
+    choices=(--add "$kernel")
+    # akmods comes with the key. The repository of the kernel is there, as once it was removed.
+    for try in first second; do
+        expect_plan "retained $key $kernel $default eac-boot-entry" "$key"
+        expect_plan warnings local-key-first
+        apply $key
+        expect "the $try request is there" "grep -qx -- '--import $certificate' /root/requests"
+        expect "no CachyOS kernel is" "refute compgen -G '/lib/modules/*cachy*'"
+        expect_default "the MOK screen may be missed" "$last"
+        inside "rm /root/requests; show-keys" || fail "the request cannot be lost"
+        # Now the firmware itself has this certificate, which mokutil then refuses to enrol: only
+        # the list of shim counts.
+        [[ $try == second ]] || inside "mkdir /root/db; cp $certificate /root/db/first.der" || fail "db cannot be shown"
+    done
+    expect "this certificate is another one of the same key" "refute cmp $certificate /root/db/first.der
+        for file in $certificate /root/db/first.der; do openssl x509 -inform DER -in \$file -noout -pubkey -serial | sha256sum; done | uniq | wc -l | grep -qx 1"
+    enrol_local_key
+    expect_plan "state $key" "done"
+    expect_plan "retained $kernel $default eac-boot-entry" "$kernel $default"
+    expect_plan warnings ""
+    apply "$kernel"
+    expect_locally_signed "the kernel, as it comes," "$newer"
+    expect_signature "Secure Boot accepts it" 0 kernel "$newer.x86_64"
+    expect_untouched "the kernel of Fedora" "$last.x86_64"
+    apply $default
+    expect_default "with its signature" "$newer"
+    choices=()
+    expect_plan "state $kernel" "done"
+    expect_plan "state $default" "done"
+    expect_plan "state $signing" "done"
+    expect_plan "retained eac-boot-entry kernel-fedora-default" ""
+    expect_plan warnings protected-games-on-request
+    back_to_the_protected_games
+}
+
+# From there, back to the entry for Easy Anti-Cheat: the kernel of Fedora by default, then the
+# local key goes, and it alone. The CachyOS kernel stays, and is refused.
+# shellcheck disable=SC2016
+back_to_the_protected_games() {
+    local removal=akmods-key-removal fedora=kernel-fedora-default former=/var/lib/pixodrome/former-local-key.der commands
+    choices=(--add "$removal")
+    expect_plan "retained $fedora $removal" "$fedora $removal"
+    expect_plan warnings "refused-kernels eac-entry-later"
+    commands="$(ask commands $removal)" || fail "no plan"
+    if as_pixodrome $removal "$commands"; then fail "the key goes while the CachyOS kernel is the default one"; fi
+    expect "nothing is asked for" "[[ ! -s /root/requests ]]"
+
+    # akmods makes another key, and another program had its own enrolled.
+    expect "akmods has another key" 'cp /etc/pki/akmods/certs/public_key.der /root/former.der
+        locale() { echo US; }; export -f locale; kmodgenca -a -f; refute cmp /etc/pki/akmods/certs/public_key.der /root/former.der
+        /usr/libexec/pixodrome/pixodrome-local-key publish; cmp /root/former.der '$former
+    expect "another program too" 'openssl req -new -x509 -newkey rsa:2048 -nodes -subj /CN=other -keyout /dev/null \
+        -outform DER -out /root/enrolled/other.der; show-keys'
+    expect_plan warnings "refused-kernels other-unknown-key"
+    apply $removal
+    expect_default "before the key goes" "$last"
+    expect "only the former local key goes" "[[ \$(< /root/requests) == '--delete $former' ]]"
+    inside "rm /root/enrolled/other.der; show-keys" || fail "the other key stays"
+
+    choices=()
+    expect_plan "retained secure-boot-mok $signing $default eac-boot-entry" ""
+    expect_plan warnings "refused-kernels eac-entry-later"
+    expect "the MOK screen is missed" "rm /root/requests; show-keys"
+    expect_default "it starts all the same" "$last"
+    choices=(--add "$removal")
+    apply $removal
+    expect "the request is made again" "[[ \$(< /root/requests) == '--delete $former' ]]"
+
+    expect "it is confirmed" "rm /root/requests /root/enrolled/akmods.der; show-keys"
+    choices=()
+    expect_plan "retained secure-boot-mok $signing $default eac-boot-entry" eac-boot-entry
+    expect_plan warnings refused-kernels
+    expect_signature "Secure Boot refuses the CachyOS kernel" 1 kernel "$newer.x86_64"
+    apply eac-boot-entry
+    expect "the entry has the kernel of Fedora" "grep -x 'version $last.x86_64' /boot/loader/entries/*-pixodrome-eac.conf"
+}
+
+# A computer that an older Pixodrome gave a personal key, on AMD: the way to the local key, as the
+# plan says it. The CachyOS kernel and the modules that the personal key signed lose nothing before
+# they have the other signature. The real packages, keys and signatures, but no start.
+# shellcheck disable=SC2016
+case_former_personal_key() {
+    local kernel default=kernel-cachyos-default key=secure-boot-mok signing=kernel-cachyos-local-signing
+    local first last old newer try certificate=/etc/pki/akmods/certs/public_key.der
+    local personal=/etc/pki/akmods/certs/pixodrome-db.der leftover=former-personal-key
+    start "$AMD"
+    install_pixodrome
+    show_firmware 1
+    kernel="$(ask cachyos)" || fail "no plan"
+    prepare_default_kernel
+    install_kernel "kernel-core-$last kernel-devel-matched-$last"
+    give_personal_key
+    show_firmware 0
+    choices=(--add "$kernel")
+    apply "$kernel"
+    sign_with_personal_key
+    apply $default
+    expect_default "signed with the personal key" "$newer"
+    # The one of Terra does not bring help2man, without which it cannot be built (29/12/2026).
+    prepare "$(rpmfusion free); dnf install -y --disablerepo=terra akmod-v4l2loopback; akmods --force --kernels '$last.x86_64'"
+    expect_module_key "akmods builds a module" "$personal"
+    choices=()
+    expect_plan "leftover $leftover" left-in-place
+    expect_plan former-key "turn-secure-boot-on $kernel"
+
+    # The factory keys are about to erase it.
+    show_firmware 0 1
+    expect_plan "leftover $leftover" left-in-place
+    expect_plan "retained $default kernel-fedora-default" kernel-fedora-default
+    show_firmware 1
+    # Every key of sbctl has the same name: this one is that of another installation.
+    inside "cp $firmware_keys /root/firmware-keys" || fail "the key of the firmware cannot be kept"
+    enrol_another_key
+    expect_plan "leftover $leftover" absent
+    expect_plan "retained $default kernel-fedora-default" kernel-fedora-default
+    inside "cp /root/firmware-keys $firmware_keys; mv /var/lib/sbctl/keys/db/db.key /root" || fail "the private key cannot go"
+    expect_plan "leftover $leftover" absent
+    inside "mv /root/db.key /var/lib/sbctl/keys/db/" || fail "the private key cannot come back"
+
+    # The firmware of the next start shows its key to mokutil too.
+    show_firmware 1
+    inside "mkdir -p /root/db; cp $personal /root/db/personal.der" || fail "db cannot be shown"
+    expect_plan "leftover $leftover" left-in-place
+    expect_plan former-key "ask-for-local-key $kernel"
+    expect_plan "retained $kernel $default" "$kernel $default"
+    expect_plan "state $default" "done"
+    keep_what_is_signed
+    for try in first second; do
+        choices=(--add "$key")
+        expect_plan "to-run $key" "$key"
+        expect_plan former-key "confirm-local-key $kernel"
+        apply $key
+        expect "the $try request is for a key of its own" "grep -qx -- '--import $certificate' /root/requests
+            [[ \$(readlink $certificate) != pixodrome-db.der ]]
+            refute cmp <(openssl x509 -inform DER -in $certificate -noout -pubkey) <(openssl x509 -inform DER -in $personal -noout -pubkey)"
+        expect "everyone can read its certificate" "cmp $certificate /var/lib/pixodrome/local-key.der"
+        [[ $try == first ]] || expect "the second request is for the same key" "cmp $certificate /root/first.der"
+        inside "cp $certificate /root/first.der" || fail "no certificate"
+        expect "nothing that the personal key signed has changed, nor this key" "sha256sum --check /root/signed"
+        expect_signature "Secure Boot accepts the kernel" 0 kernel "$newer.x86_64"
+        expect_default "nothing is confirmed yet" "$newer"
+        # An update comes before the MOK screen.
+        inside "dnf reinstall -y $kernel-core-$newer" || fail "$newer cannot be installed again"
+        expect_personally_signed "the kernel of an update" "$newer"
+        expect_default "after this update" "$newer"
+        keep_what_is_signed
+        # This screen is missed.
+        inside "rm /root/requests; show-keys" || fail "the request cannot be lost"
+        choices=()
+        expect_plan former-key "ask-for-local-key $kernel"
+    done
+
+    enrol_local_key
+    expect_plan "state $signing" to-do
+    expect_plan former-key "sign-kernels $kernel"
+    apply $signing
+    expect_locally_signed "the kernel that was there" "$newer"
+    expect_personally_signed "both signatures stay: it" "$newer"
+    expect_default "with both" "$newer"
+    expect_plan former-key restore-factory-keys
+    expect_module_key "the module is still the one of before" "$personal"
+    expect "the command of the plan builds it again" "$(ask former-modules)"
+    expect_module_key "the local key signs the module" "$certificate"
+
+    # The factory keys come back.
+    inside "rm /sys/firmware/efi/efivars/db-* /root/db/personal.der" || fail "db cannot be restored"
+    expect_signature "Secure Boot still accepts the kernel" 0 kernel "$newer.x86_64"
+    expect_plan "leftover $leftover" absent
+    expect_plan former-key ""
+    expect_plan "state $signing" "done"
+    expect_plan "state $default" "done"
+    inside "dnf reinstall -y $kernel-core-$newer" || fail "$newer cannot be installed again"
+    expect_locally_signed "the kernel of the next update" "$newer"
+    expect_default "without the personal key" "$newer"
+}
+
+# The driver "Performance", built and signed by akmods with the personal key: only the command that
+# the plan gives builds it again, and not before the local key is enrolled. Except for the CachyOS
+# kernel that is to start by default, which refuses it.
+# shellcheck disable=SC2016
+case_former_personal_key_driver() {
+    local driver=nvidia-driver key=secure-boot-mok default=kernel-cachyos-default signing=kernel-cachyos-local-signing
+    local kernel=kernel-cachyos first last old newer module certificate=/etc/pki/akmods/certs/public_key.der
+    local script=/usr/libexec/pixodrome/pixodrome-driver-key personal=/etc/pki/akmods/certs/pixodrome-db.der
+    start "0x10de 0x2b85"
+    install_pixodrome
+    podman cp "$here/system/pixodrome-driver-key" "$container:$script"
+    prepare_default_kernel
+    install_kernel "kernel-core-$last kernel-modules-$last kernel-devel-matched-$last"
+    show_running_kernel "$last.x86_64"
+    show_firmware 0
+    give_personal_key
+    choices=(--add "$driver")
+    apply "$driver"
+    # With Secure Boot off, a CachyOS kernel came next to it.
+    install_kernel "$kernel-$newer $kernel-core-$newer $kernel-devel-matched-$newer"
+    inside "akmods --kernels '$newer.x86_64'; grubby --set-default '/boot/vmlinuz-$last.x86_64'" || fail "no module for $newer"
+    for module in "$last" "$newer"; do expect_driver_key "akmods builds the driver of $module" "$personal" "$module"; done
+    show_firmware 1
+    inside "mkdir -p /root/db; cp $personal /root/db/personal.der" || fail "db cannot be shown"
+    expect_signature "Secure Boot accepts it" 0 module "$last.x86_64"
+    choices=()
+    expect_plan former-key "ask-for-local-key kernel-cachyos-gcc $driver"
+    choices=(--add "$key")
+    apply "$key"
+    expect "it is not built again before the MOK screen" "refute $script rebuild-local"
+    expect_driver_key "the driver is still the one of before" "$personal" "$last"
+    expect_signature "Secure Boot still accepts it" 0 module "$last.x86_64"
+
+    enrol_local_key
+    choices=(--add kernel-cachyos-gcc)
+    expect_plan former-key "sign-kernels kernel-cachyos-gcc $driver"
+    apply "$signing"
+    expect_locally_signed "the kernel of CachyOS" "$newer"
+    expect_signature "it refuses the driver of the personal key" 1 module "$newer.x86_64"
+    apply "$default"
+    expect_driver_key "its driver is built again" "$certificate" "$newer"
+    expect_signature "which it accepts" 0 module "$newer.x86_64"
+    expect_default "with its driver" "$newer"
+    expect_driver_key "that of Fedora is still the one of before" "$personal" "$last"
+    choices=()
+    expect_plan former-key "rebuild-driver $driver"
+    expect "the command of the plan builds it again" "$(ask former-driver)"
+    expect_driver_key "the local key signs it" "$certificate" "$last"
+    expect_plan former-key restore-factory-keys
+    inside "rm /sys/firmware/efi/efivars/db-* /root/db/personal.der" || fail "db cannot be restored"
+    expect_signature "Secure Boot accepts it without the personal key" 0 module "$last.x86_64"
+    expect_plan "leftover former-personal-key" absent
+    expect_plan "state $driver" "done"
+}
+
+# The CachyOS kernels, the module of akmods, and both halves of the personal key.
+# shellcheck disable=SC2016
+keep_what_is_signed() {
+    inside 'sha256sum /boot/vmlinuz-*cachy* $(find /lib/modules -name "v4l2loopback.ko*") /var/lib/sbctl/keys/db/db.* \
+        /etc/pki/akmods/{certs,private}/pixodrome-db.* > /root/signed' || fail "no signed file"
+}
+# shellcheck disable=SC2016
+expect_personally_signed() {
+    expect "$1 is signed with the personal key" 'sbverify --cert /var/lib/sbctl/keys/db/db.pem "$1"' "/boot/vmlinuz-$2.x86_64"
+}
+# WHAT CERTIFICATE. Of $last, the only kernel of Fedora.
+# shellcheck disable=SC2016
+expect_module_key() {
+    expect "$1, signed by $2" 'module="$(find "/lib/modules/$2" -name "v4l2loopback.ko*")"
+        serial="$(openssl x509 -inform DER -in "$1" -noout -serial | cut -d= -f2)"
+        [[ -n $serial && $(modinfo -F sig_key "$module" | tr -d :) == "$serial" ]]' "$2" "$last.x86_64"
+}
+# WHAT CERTIFICATE KERNEL
+# shellcheck disable=SC2016
+expect_driver_key() {
+    expect "$1, signed by $2" 'serial="$(openssl x509 -inform DER -in "$1" -noout -serial | cut -d= -f2)"
+        [[ -n $serial && $(modinfo -k "$2" -F sig_key nvidia | tr -d :) == "$serial" ]]' "$2" "$3.x86_64"
 }
 
 # The COPR of the LTO kernel replaces the akmods of Fedora by its own. The key must be created
@@ -101,6 +357,10 @@ expect_key_from() {
     as_pixodrome secure-boot-mok "$commands" || fail "the commands of secure-boot-mok failed"
     ok "the commands of secure-boot-mok succeed"
     expect "its new key is requested" "openssl x509 -inform DER -in $key -noout; grep -qx -- '--import $key' /root/requests"
+    # The new one, if akmods made another key since.
+    expect "everyone can read its certificate, and nothing secret" "cmp $key /var/lib/pixodrome/local-key.der
+        [[ \$(stat -c %a /var/lib/pixodrome /var/lib/pixodrome/local-key.der | xargs) == '755 644' ]]
+        refute grep -rq PRIVATE /var/lib/pixodrome"
 }
 
 # The entry for Easy Anti-Cheat without the options that contradict it: real kernels of

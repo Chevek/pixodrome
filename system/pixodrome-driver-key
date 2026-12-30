@@ -5,10 +5,15 @@
 #
 #   check      without root. Exit 0: yes, for every kernel; 1: no; 126: no answer
 #   rebuild    as root: builds again, with the current key, what "check" refuses
+#
+# The same for the local key only, before the personal key of an older Pixodrome leaves the
+# firmware: what this one signed is accepted until then.
+#
+#   check-local      without root, with the copy of its certificate
+#   rebuild-local    as root, once this key is enrolled as a MOK key
 set -u
 
 root="${PIXODROME_ROOT:-}"
-copy="$root/var/lib/pixodrome/personal-key.pem"
 
 # The kernels with a driver that is not signed by one of the keys in $trusted.
 refused() {
@@ -25,13 +30,27 @@ refused() {
 }
 
 # The serial numbers in the certificates of the firmware, as one text, without the
-# spaces, the colons and the ends of lines.
+# spaces, the colons and the ends of lines. In Setup Mode, only those of shim: the factory keys,
+# which come back, erase the others.
 read_trusted() {
-    trusted="$( { mokutil --db; mokutil --list-enrolled; } 2> /dev/null | tr -d ' :\n')"
-    # The personal key is about to be enrolled, or enrolled again.
-    if [[ -r $copy && -e $root/var/lib/sbctl/keys/db/db.key ]]; then
-        trusted+=" $(openssl x509 -in "$copy" -noout -text 2> /dev/null | tr -d ' :\n')"
+    local setup_mode="$root/sys/firmware/efi/efivars/SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c"
+    if [[ "$(od -An -t x1 -j 4 -N 1 "$setup_mode" 2> /dev/null)" == *01 ]]; then
+        trusted="$(mokutil --list-enrolled 2> /dev/null | tr -d ' :\n')"
+        return
     fi
+    trusted="$( { mokutil --db; mokutil --list-enrolled; } 2> /dev/null | tr -d ' :\n')"
+}
+
+# The same for the certificate of the local key, in this file.
+read_local() {
+    trusted="$(openssl x509 -inform DER -in "$1" -noout -serial 2> /dev/null)" || exit 126
+    trusted="${trusted#serial=}" trusted="${trusted,,}"
+}
+rebuild() {
+    local kernel
+    for kernel in $(refused); do
+        "${0%/*}/pixodrome-driver-module" rebuild "$kernel" || exit 1
+    done
 }
 
 check() {
@@ -41,13 +60,14 @@ check() {
 }
 
 command -v mokutil > /dev/null && command -v modinfo > /dev/null || exit 126
-read_trusted
 case "${1:-}" in
-    check) check ;;
-    rebuild)
-        for kernel in $(refused); do
-            akmods --force --rebuild --kernels "$kernel" || exit 1
-        done
-        check ;;
-    *) echo "Usage: pixodrome-driver-key check|rebuild" >&2; exit 2 ;;
+    check) read_trusted; check ;;
+    rebuild) read_trusted; rebuild; check ;;
+    check-local) read_local "$root/var/lib/pixodrome/local-key.der"; check ;;
+    rebuild-local)
+        key="$root/etc/pki/akmods/certs/public_key.der"
+        # Secure Boot would refuse the new driver, and the present one would be gone.
+        "${0%/*}/pixodrome-signatures" enrolled "$key" || exit 1
+        read_local "$key"; rebuild; check ;;
+    *) echo "Usage: pixodrome-driver-key check|rebuild|check-local|rebuild-local" >&2; exit 2 ;;
 esac

@@ -27,10 +27,9 @@ const SHIM_INSECURE: &str = "MokSBStateRT-605dab50-e046-4300-abb6-3dd810dd8b23";
 const NON_VOLATILE: u8 = 1;
 
 pub(super) fn detect(machine: &dyn Machine, detections: &mut Detections) {
-    let Some(efi) = names_in(machine, EFI) else {
+    let Some(uefi) = is_uefi(machine) else {
         return;
     };
-    let uefi = !efi.is_empty();
     detections.record(Detection::Uefi, Answer::from(uefi));
     if !uefi {
         detections.record(Detection::SecureBoot, Answer::No);
@@ -39,16 +38,28 @@ pub(super) fn detect(machine: &dyn Machine, detections: &mut Detections) {
         detections.record(Detection::UnknownMok, Answer::No);
         return;
     }
-    // Empty when the file system of the variables is not mounted.
-    let names = names_in(machine, VARIABLES).filter(|names| !names.is_empty());
-    let Some(names) = names else {
+    let Some(variables) = Variables::list(machine) else {
         return;
     };
-    let variables = Variables { machine, names };
-    detections.record(Detection::SecureBoot, secure_boot(&variables));
-    detections.record(Detection::SetupMode, setup_mode(&variables));
-    detections.record(Detection::PersonalKey, personal_key(&variables));
+    let setup_mode = setup_mode(&variables);
+    detections.record(Detection::SecureBoot, secure_boot(&variables, setup_mode));
+    detections.record(Detection::SetupMode, setup_mode);
+    let personal_key = match setup_mode {
+        Answer::No => personal_key(&variables),
+        // The factory keys come back, and erase it.
+        Answer::Yes => Answer::No,
+        Answer::Undetermined => match personal_key(&variables) {
+            Answer::No => Answer::No,
+            _ => Answer::Undetermined,
+        },
+    };
+    detections.record(Detection::PersonalKey, personal_key);
     detections.record(Detection::UnknownMok, mok::unknown_mok(&variables));
+}
+
+/// `None` if nothing tells.
+pub(super) fn is_uefi(machine: &dyn Machine) -> Option<bool> {
+    names_in(machine, EFI).map(|efi| !efi.is_empty())
 }
 
 /// Whether this firmware does not know Secure Boot: it would have both variables, on or
@@ -71,7 +82,14 @@ pub(super) enum Variable {
     Present { attributes: u8, value: Vec<u8> },
 }
 
-impl Variables<'_> {
+impl<'a> Variables<'a> {
+    /// `None` if they cannot be listed.
+    pub(super) fn list(machine: &'a dyn Machine) -> Option<Self> {
+        // Empty when their file system is not mounted.
+        let names = names_in(machine, VARIABLES).filter(|names| !names.is_empty())?;
+        Some(Self { machine, names })
+    }
+
     pub(super) fn read(&self, name: &str) -> Variable {
         if !self.names.iter().any(|known| known == name) {
             return Variable::Absent;
@@ -88,19 +106,38 @@ impl Variables<'_> {
     }
 }
 
-/// Follows `efi_get_secureboot` of the kernel, except that what cannot be read
-/// is undetermined.
-fn secure_boot(variables: &Variables) -> Answer {
-    match variables.read(SECURE_BOOT) {
+/// Whether the firmware checks what starts now: the Setup Mode, or what cannot be read there next to
+/// a Secure Boot that is off, is not that.
+pub(crate) fn checks_what_starts(machine: &dyn Machine) -> Answer {
+    if is_uefi(machine) == Some(false) {
+        return Answer::No;
+    }
+    let Some(variables) = Variables::list(machine) else {
+        return Answer::Undetermined;
+    };
+    if let Variable::Present { value, .. } = variables.read(SECURE_BOOT)
+        && value[0] == 0
+    {
+        return Answer::No;
+    }
+    match setup_mode(&variables) {
+        Answer::Yes => Answer::No,
+        setup_mode => secure_boot(&variables, setup_mode),
+    }
+}
+
+/// Follows `efi_get_secureboot` of the kernel, except that what cannot be read is undetermined,
+/// and that the Setup Mode counts as on. `system/pixodrome-signatures` does the same.
+fn secure_boot(variables: &Variables, setup_mode: Answer) -> Answer {
+    let is_on = match variables.read(SECURE_BOOT) {
         Variable::Absent => return Answer::No,
         Variable::Unreadable => return Answer::Undetermined,
-        Variable::Present { value, .. } if value[0] == 0 => return Answer::No,
-        Variable::Present { .. } => {}
-    }
-    match variables.read(SETUP_MODE) {
-        Variable::Absent | Variable::Unreadable => return Answer::Undetermined,
-        Variable::Present { value, .. } if value[0] == 1 => return Answer::No,
-        Variable::Present { .. } => {}
+        Variable::Present { value, .. } => value[0] != 0,
+    };
+    match setup_mode {
+        Answer::Undetermined => return Answer::Undetermined,
+        Answer::No if !is_on => return Answer::No,
+        Answer::No | Answer::Yes => {}
     }
     match variables.read(SHIM_INSECURE) {
         Variable::Absent => Answer::Yes,

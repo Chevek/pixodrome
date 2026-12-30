@@ -7,11 +7,14 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::driver_module::{MissingModule, repair};
-use crate::resolution::alternatives;
-use crate::secure_boot::signs_kernels;
-use crate::states::Presence;
-use crate::suitability::{exclude_each_other, lift_of, unsuited_reasons};
+use crate::decision::{self, Driver, Entries, Facts, Found, LocalKey, Unfit, UniversalBlueKey};
+use crate::driver_module::{DriverSignature, MissingModule, is_driver, repair};
+use crate::former_key::is_signed_by_former_key;
+use crate::local_key_first::LOCAL_KEY_REQUEST;
+use crate::resolution::{NVIDIA_DRIVERS, alternatives};
+use crate::role::LeftoverRole;
+use crate::states::{LIMIT, Presence, interpret};
+use crate::suitability::{exclude_each_other, lift_of, may_have_its_hardware, unsuited_reasons};
 use crate::{
     Analysis, Answer, Catalogue, Desktop, Detection, ExcludedReason, Leftover, Modification,
     OwnAction, RunCheck, State, Step, UndeterminedReason,
@@ -53,13 +56,29 @@ pub enum Objection {
         id: String,
         detections: Vec<Detection>,
     },
-    /// Its commands need the firmware to be in Setup Mode.
-    AwaitingSetupMode {
+    /// The local key, which this list also asks to enrol, signs it: until the user confirms
+    /// this key, it would replace a driver that works, or perhaps.
+    AwaitingLocalKey {
+        id: String,
+    },
+    /// The same for this driver, and for the key of Universal Blue that signs it.
+    AwaitingUniversalBlueKey {
         id: String,
     },
     /// They cannot be together.
     Incompatible {
         ids: [String; 2],
+    },
+    /// It cannot go with this modification or this leftover, which is on the computer or which its
+    /// next start asks for.
+    IncompatibleWithComputer {
+        id: String,
+        with: String,
+    },
+    /// The same, but nothing tells whether this one is there.
+    PerhapsIncompatibleWithComputer {
+        id: String,
+        with: String,
     },
     /// It needs one of these, neither applied nor in the list.
     MissingPrerequisite {
@@ -89,12 +108,16 @@ pub enum Objection {
 
 /// All that is wrong with this list on this machine: empty for every
 /// [`crate::Plan::ids_to_run`] of the same machine. The analysis needs no states:
-/// the few checks that matter here are run again, with the rights of the user.
+/// the few checks that matter here are run again, with the rights of the user (`run`), or of
+/// root (`run_as_root`) for those that need them and for all those about the kernel, the driver
+/// and the key. These are judged twice: by the rules of the catalogue, which name everything that is
+/// wrong, then by [`decision::check`], which knows what must never be lost.
 pub fn objections(
     ids: &[&str],
     catalogue: &Catalogue,
     analysis: &Analysis,
     run: &RunCheck,
+    run_as_root: &RunCheck,
 ) -> Vec<Objection> {
     let mut objections = Vec::new();
     let mut entries = Vec::new();
@@ -110,11 +133,14 @@ pub fn objections(
     if !objections.is_empty() {
         return objections;
     }
+    let judge = Judge::new(ids, catalogue, analysis, run_as_root);
     let review = Review {
         ids,
         catalogue,
         analysis,
         run,
+        run_as_root,
+        judge: judge.as_ref(),
         applied: RefCell::default(),
     };
     for (index, entry) in entries.iter().enumerate() {
@@ -143,12 +169,187 @@ pub fn objections(
         }
     }
     let repair = repair(catalogue, analysis, |m| ids.contains(&m.id.as_str()));
-    let others = ids.iter().filter(|id| !repair.contains(*id));
+    let always_starts = judge.as_ref().map(Judge::fedora_by_default);
+    let others = ids
+        .iter()
+        .filter(|id| !repair.contains(*id) && always_starts != Some(**id));
     let ids: Vec<_> = others.map(|id| id.to_string()).collect();
-    if !ids.is_empty() && MissingModule::find(catalogue, analysis, run).is_some() {
+    let too_early = entries.iter().filter_map(|entry| match entry {
+        Step::Modification(m) => review.comes_too_early(m).then(|| m.id.clone()),
+        Step::Leftover(..) => None,
+    });
+    let too_early: Vec<_> = too_early.collect();
+    let has_module = || MissingModule::find(catalogue, analysis, run).is_none();
+    if (!ids.is_empty() || !too_early.is_empty()) && has_module() {
+        let too_early = too_early.into_iter();
+        objections.extend(too_early.map(|id| Objection::AwaitingLocalKey { id }));
+    } else if !ids.is_empty() {
         objections.push(Objection::DriverModuleMissing { ids });
     }
+    // One reason for each of them is enough.
+    if let Some((id, objection)) = judge.and_then(|judge| judge.objection())
+        && !objections.iter().any(|objection| objection.is_about(id))
+    {
+        objections.push(objection);
+    }
     objections
+}
+
+impl Objection {
+    fn is_about(&self, wanted: &str) -> bool {
+        match self {
+            Self::Incompatible { ids } => ids.iter().any(|id| id == wanted),
+            Self::DriverModuleMissing { ids } => ids.iter().any(|id| id == wanted),
+            Self::Unknown { id }
+            | Self::Duplicate { id }
+            | Self::OtherDesktop { id, .. }
+            | Self::NotDetected { id, .. }
+            | Self::NoneDetected { id, .. }
+            | Self::RuledOut { id, .. }
+            | Self::Undetermined { id, .. }
+            | Self::AwaitingLocalKey { id }
+            | Self::AwaitingUniversalBlueKey { id }
+            | Self::IncompatibleWithComputer { id, .. }
+            | Self::PerhapsIncompatibleWithComputer { id, .. }
+            | Self::MissingPrerequisite { id, .. }
+            | Self::WrongOrder { id, .. }
+            | Self::LeftoverAbsent { id }
+            | Self::LeftoverUndetermined { id, .. } => id == wanted,
+        }
+    }
+}
+
+/// The part of the list about the kernel, the driver and the key, on the facts that root finds.
+struct Judge<'a> {
+    entries: Entries<'a>,
+    steps: Vec<decision::Step>,
+    facts: Facts,
+}
+
+impl<'a> Judge<'a> {
+    /// `None` if nothing in the list is about them.
+    fn new(
+        ids: &[&str],
+        catalogue: &'a Catalogue,
+        analysis: &Analysis,
+        run_as_root: &RunCheck,
+    ) -> Option<Self> {
+        let entries = Entries::new(catalogue)?;
+        let steps: Vec<_> = ids.iter().filter_map(|id| entries.step(id)).collect();
+        if steps.is_empty() {
+            return None;
+        }
+        let mut analysis = analysis.clone();
+        analysis.check_decision_states(catalogue, run_as_root);
+        let facts = Facts::new(&entries, &analysis);
+        Some(Self {
+            entries,
+            steps,
+            facts,
+        })
+    }
+
+    /// Unlike a kernel that Secure Boot may refuse: it can come even before the driver is repaired.
+    fn fedora_by_default(&self) -> &'a str {
+        self.id(decision::Step::FedoraByDefault)
+    }
+
+    /// Whether an earlier application asked for it, for the next start.
+    fn is_asked(&self, id: &str) -> bool {
+        let keys = &self.facts.keys;
+        match self.entries.step(id) {
+            Some(decision::Step::EnrolLocalKey) => keys.local == LocalKey::Requested,
+            Some(decision::Step::RemoveLocalKey) => keys.local == LocalKey::Leaving,
+            Some(decision::Step::EnrolUniversalBlueKey) => {
+                keys.universal_blue == UniversalBlueKey::Requested
+            }
+            _ => false,
+        }
+    }
+
+    fn id(&self, step: decision::Step) -> &'a str {
+        &self.entries.get(step).id
+    }
+
+    /// With what it is about.
+    fn objection(&self) -> Option<(&'a str, Objection)> {
+        use decision::{Refusal, Step};
+        let refusal = decision::check(&self.facts, &self.steps).err()?;
+        let place = |step: Step| self.steps.iter().position(|other| *other == step);
+        let named = |step| self.id(step).to_owned();
+        Some(match refusal {
+            Refusal::Twice(step) => (self.id(step), Objection::Duplicate { id: named(step) }),
+            Refusal::Incompatible(step, other) => {
+                let mut both = [step, other];
+                both.sort_by_key(|step| place(*step));
+                let ids = both.map(named);
+                (self.id(step), Objection::Incompatible { ids })
+            }
+            Refusal::IncompatibleWith(step, found) => {
+                (self.id(step), self.incompatible(named(step), found))
+            }
+            Refusal::NotForThisComputer(step, why) => {
+                let id = named(step);
+                let objection = match why {
+                    Unfit::Without(detection) => Objection::NotDetected {
+                        id,
+                        detections: vec![detection],
+                    },
+                    Unfit::With(detection) => Objection::RuledOut {
+                        id,
+                        detections: vec![detection],
+                    },
+                    Unfit::Unknown(detection) => Objection::Undetermined {
+                        id,
+                        detections: vec![detection],
+                    },
+                };
+                (self.id(step), objection)
+            }
+            Refusal::TooEarly(step, needed) => {
+                let id = named(step);
+                let listed = needed.iter().filter(|step| place(**step).is_some());
+                let after: Vec<_> = listed.map(|step| named(*step)).collect();
+                let objection = if after.is_empty() {
+                    let candidates = needed.iter().map(|step| named(*step)).collect();
+                    Objection::MissingPrerequisite { id, candidates }
+                } else {
+                    Objection::WrongOrder { id, after }
+                };
+                (self.id(step), objection)
+            }
+            Refusal::AwaitingKey(step) => {
+                let id = named(step);
+                let objection = match step {
+                    Step::InstallDriver(Driver::Protected(_)) => {
+                        Objection::AwaitingUniversalBlueKey { id }
+                    }
+                    _ => Objection::AwaitingLocalKey { id },
+                };
+                (self.id(step), objection)
+            }
+            Refusal::RepairFirst(step) => {
+                let ids = vec![named(step)];
+                (self.id(step), Objection::DriverModuleMissing { ids })
+            }
+        })
+    }
+
+    fn incompatible(&self, id: String, found: Found) -> Objection {
+        let entry = match found {
+            Found::Driver(driver) => self.id(decision::Step::InstallDriver(driver)),
+            Found::LocalKeyRequest => self.id(decision::Step::EnrolLocalKey),
+            Found::OtherDriver | Found::PerhapsDriver => {
+                &self.entries.leftover(LeftoverRole::OtherDriver).id
+            }
+        };
+        let with = entry.to_owned();
+        if found == Found::PerhapsDriver {
+            Objection::PerhapsIncompatibleWithComputer { id, with }
+        } else {
+            Objection::IncompatibleWithComputer { id, with }
+        }
+    }
 }
 
 struct Review<'a> {
@@ -156,6 +357,8 @@ struct Review<'a> {
     catalogue: &'a Catalogue,
     analysis: &'a Analysis,
     run: &'a RunCheck<'a>,
+    run_as_root: &'a RunCheck<'a>,
+    judge: Option<&'a Judge<'a>>,
     /// What is already known of the modifications outside the list.
     applied: RefCell<BTreeMap<&'a str, bool>>,
 }
@@ -173,16 +376,10 @@ impl<'a> Review<'a> {
             let reasons = reasons.into_iter();
             objections.extend(reasons.map(|reason| unsuited(&modification.id, reason)));
         }
-        if modification.needs_setup_mode
-            && self.analysis.detection(Detection::SetupMode) != Answer::Yes
-        {
-            let id = modification.id.clone();
-            objections.push(Objection::AwaitingSetupMode { id });
-        }
         // It ends what rules this one out, and comes after it: it needs this one.
         if let Some(lift) = lift
             && !self.ids.contains(&lift.id.as_str())
-            && !self.is_applied(&lift.id)
+            && !self.is_there(&lift.id)
         {
             objections.push(Objection::MissingPrerequisite {
                 id: modification.id.clone(),
@@ -195,6 +392,60 @@ impl<'a> Review<'a> {
         }
     }
 
+    /// Whether what this key signs would come before the local key, which the list asks for, is
+    /// enrolled: a kernel, unless the personal key of an older Pixodrome signed the one that is there,
+    /// or a driver in place of another one. A doubt keeps what is perhaps there. Judged by the decision
+    /// too (`decision/check.rs`): neither relies on the other, nor on the copy of the certificate.
+    fn comes_too_early(&self, modification: &Modification) -> bool {
+        if modification.signed_by.as_deref() != Some(LOCAL_KEY_REQUEST)
+            || !self.ids.contains(&LOCAL_KEY_REQUEST)
+            || self.is_applied(LOCAL_KEY_REQUEST)
+            // It replaces nothing: it is already there.
+            || self.presence(modification) == Presence::Found
+        {
+            return false;
+        }
+        if !is_driver(modification) {
+            return !is_signed_by_former_key(modification, self.analysis);
+        }
+        let has_another = self.catalogue.modifications.iter().any(|m| {
+            is_driver(m)
+                && m.id != modification.id
+                && may_have_its_hardware(m, self.analysis)
+                && self.presence(m) != Presence::Absent
+        });
+        let has_leftover = || {
+            let mut leftovers = self.catalogue.leftovers.iter();
+            leftovers.any(|l| {
+                l.choice.as_deref() == Some(NVIDIA_DRIVERS)
+                    && Presence::from(l.verify(self.run)) != Presence::Absent
+            })
+        };
+        // One that Secure Boot refuses does nothing already: missing the MOK screen loses nothing.
+        // Found out here, whatever the interface says.
+        let is_refused = || {
+            let signature = DriverSignature::find(self.catalogue, self.analysis, self.run);
+            signature == DriverSignature::Refused
+        };
+        (has_another || has_leftover()) && !is_refused()
+    }
+
+    fn presence(&self, modification: &Modification) -> Presence {
+        let state = self.state(modification).unwrap_or(State::ToDo);
+        let in_place = modification.check_in_place.as_deref();
+        let in_place = in_place.filter(|_| state == State::ToDo);
+        match in_place.map(|script| interpret((self.run)(script, LIMIT), false)) {
+            Some(State::Done) => Presence::Found,
+            _ => state.into(),
+        }
+    }
+
+    /// What its check says now, to root if it needs root.
+    fn state(&self, modification: &Modification) -> Option<State> {
+        let as_root = modification.check_needs_root;
+        modification.verify(if as_root { self.run_as_root } else { self.run })
+    }
+
     /// What is wrong if none of these candidates comes before.
     fn prerequisite(
         &self,
@@ -205,7 +456,7 @@ impl<'a> Review<'a> {
         let place = |id: &String| self.ids.iter().position(|listed| listed == id);
         let is_met = |id: &'a String| match place(id) {
             Some(place) => place < index,
-            None => self.is_applied(id),
+            None => self.is_there(id),
         };
         if candidates.is_empty() || candidates.iter().any(is_met) {
             return None;
@@ -221,26 +472,23 @@ impl<'a> Review<'a> {
         })
     }
 
-    /// Whether a modification outside the list is on the machine. One that only
-    /// root can check does not count: a plan always has it to run. Nor does what a key
-    /// signed, if this key is to enrol: it is then to sign again. Nor does what signs the
-    /// kernels, if it is to update: it perhaps does not sign the next one.
+    /// Applied, or asked for by an earlier application if it waits for the MOK screen: the decision
+    /// then tells what this is enough for.
+    fn is_there(&self, id: &'a str) -> bool {
+        self.is_applied(id) || self.judge.is_some_and(|judge| judge.is_asked(id))
+    }
+
+    /// Whether a modification outside the list is on the machine. One that only root can check
+    /// is asked to root, never to what root left for everyone (`check_without_root`): that is
+    /// enough for a plan, but it may be out of date. Without an answer, it does not count.
     fn is_applied(&self, id: &'a str) -> bool {
         if let Some(known) = self.applied.borrow().get(id) {
             return *known;
         }
         let mut modifications = self.catalogue.modifications.iter();
-        let modification = modifications.find(|m| m.id == id && !m.check_needs_root);
-        let state = modification.and_then(|m| m.verify(self.run));
-        let signs = modification.is_some_and(|m| signs_kernels(m, self.catalogue));
-        let mut applied =
-            state.is_some_and(|state| state == State::Done || !signs && state.is_applied());
-        if applied && let Some(modification) = modification {
-            let keys = self.catalogue.modifications.iter();
-            applied = keys
-                .filter(|key| key.needs_setup_mode && modification.requires.contains(&key.id))
-                .all(|key| self.is_applied(&key.id));
-        }
+        let modification = modifications.find(|m| m.id == id);
+        let state = modification.and_then(|m| self.state(m));
+        let applied = state.is_some_and(|state| state.is_applied());
         self.applied.borrow_mut().insert(id, applied);
         applied
     }

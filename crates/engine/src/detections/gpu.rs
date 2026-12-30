@@ -48,24 +48,6 @@ pub(crate) fn detect(machine: &dyn Machine, detections: &mut Detections) {
     }
 }
 
-/// Undetermined as soon as one of the answers it depends on is. A card without
-/// a driver in the catalogue does not count. Secure Boot counts too if it is only
-/// to be turned back on.
-pub(crate) fn deduce_nvidia_with_secure_boot(detections: &mut Detections) {
-    let current = detections.get(Detection::GpuNvidiaCurrent);
-    let series_580 = detections.get(Detection::GpuNvidia580xx);
-    let secure_boot = Detection::SIGNATURES.map(|d| detections.get(d));
-    let undetermined = secure_boot.contains(&Answer::Undetermined);
-    let answer = if undetermined || [current, series_580].contains(&Answer::Undetermined) {
-        Answer::Undetermined
-    } else if [current, series_580].contains(&Answer::Yes) && secure_boot.contains(&Answer::Yes) {
-        Answer::Yes
-    } else {
-        Answer::No
-    };
-    detections.record(Detection::NvidiaWithSecureBoot, answer);
-}
-
 /// What this PCI device proves or leaves open; nothing if it is not a card.
 fn findings(machine: &dyn Machine, path: &str) -> Vec<(Detection, Answer)> {
     let Some(class) = read_number(machine, &format!("{path}/class")) else {

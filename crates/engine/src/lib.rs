@@ -23,56 +23,82 @@
 /// The catalogue that the package installs, which only root can change.
 pub const INSTALLED_CATALOGUE: &str = "/usr/share/pixodrome/modifications.toml";
 
+// The fake machine of the tests names this crate from outside: `decision/simulated.rs` uses it too.
+#[cfg(test)]
+extern crate self as pixodrome_engine;
+
 mod analysis;
+mod cachyos;
 mod catalogue;
+mod decided;
+mod decision;
 mod default_kernel;
 mod detections;
 mod driver_module;
 mod eac;
 mod expected_restart;
+mod former_key;
 mod kept_kernel;
+mod local_key_first;
+mod local_key_removal;
 mod machine;
 mod plan;
 mod precautions;
-mod refused_kernels;
 mod resolution;
 mod review;
+mod role;
 mod secure_boot;
+mod setup_mode;
 mod states;
 mod suitability;
+mod unfinished_driver;
 mod unknown_code;
-mod usages;
 
 pub use analysis::{Analysis, Desktop, Refusal, SUPPORTED_FEDORA, analyse, analyse_for};
 pub use catalogue::{
     ActionKind, Catalogue, CatalogueError, Disposition, Leftover, Mode, Modification, OwnAction,
     Place, Rule, Step, TakesEffect, Violation, load_catalogue,
 };
-pub use default_kernel::{FOLLOW_DEFAULT_KERNEL, SHOW_DEFAULT_ENTRY};
-pub use detections::{Answer, Brand, Detection};
+pub use default_kernel::{
+    FOLLOW_DEFAULT_KERNEL, SHOW_DEFAULT_ENTRY, asks_for_fedora, with_fedora_kept,
+};
+pub use detections::{
+    Answer, Brand, Detection, FORMER_LOCAL_KEY, LOCAL_KEY, LocalKey, NO_LOCAL_KEY, known_local_key,
+};
 pub use driver_module::{
-    DRIVER_MODULE_CHECK, DRIVER_MODULE_KERNELS, DRIVER_SIGNATURE_CHECK, REBUILD_DRIVER,
+    DRIVER_ELSEWHERE_CHECK, DRIVER_MODULE_CHECK, DRIVER_MODULE_KERNELS, DRIVER_SIGNATURE_CHECK,
+    REBUILD_DRIVER,
 };
 pub use eac::{
     ContraryOption, EacCheck, EacCondition, EacState, EacSubject, FaultyModule, ModuleSignature,
     Startup, check_eac,
 };
 pub use expected_restart::{EXPECTED_RESTART, ExpectedRestart, MokRequest, MokScreen};
+pub use former_key::{
+    DRIVER_LOCAL_KEY_CHECK, FORMER_KEY_KERNELS_CHECK, FORMER_PERSONAL_KEY, FormerKeyStep,
+    MOK_KERNELS_CHECK, REBUILD_DRIVER_LOCALLY, REBUILD_OTHER_MODULES,
+};
 pub use kept_kernel::{
     FEDORA_SIGNATURE_CHECK, KEPT_KERNEL_CHECK, KeptKernel, OLDER_KERNEL_ROOM, OlderKernelRoom,
     kept_kernel,
 };
+pub use local_key_first::LOCAL_KEY_REQUEST;
+pub use local_key_removal::{LIST_ENROLLED_KEYS, LOCAL_KEY_REMOVAL};
 pub use machine::{CommandOutput, Machine, System};
 pub use plan::{
     ChoiceError, Choices, Excluded, ExcludedReason, FedoraDefault, LeftInPlaceReason,
-    LeftoverOutcome, NotReady, NotReadyReason, Plan, PlannedLeftover, REMOVE_SUPERSEDED_KERNEL,
-    Retained, RetainedReason, Usage, Warning, WayOut, compute_plan,
+    LeftoverOutcome, NotReady, NotReadyReason, OlderKernelPossible, Plan, PlannedLeftover,
+    REMOVE_SUPERSEDED_KERNEL, Retained, RetainedReason, StartingKernel, Warning, WayOut,
+    compute_plan,
 };
 pub use precautions::{Obstacle, Precautions, precautions};
 pub use review::{Objection, objections};
+pub use role::{LeftoverRole, Role};
 pub use secure_boot::{
     KernelRefusal, REMOVE_REFUSED_KERNELS, RefusedKernels, SecureBoot, SecureBootEffect,
-    SecureBootState,
+    SecureBootState, refused_kernels,
 };
+pub use setup_mode::{KERNEL_IN_USE_CHECK, OTHER_KERNELS_CHECK};
 pub use states::{RunCheck, State, UndeterminedReason};
+pub use unfinished_driver::{OutOfSpace, UNFINISHED_DRIVER_CHECK, UnfinishedDriver};
 pub use unknown_code::UnknownCode;

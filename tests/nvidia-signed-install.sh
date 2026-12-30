@@ -97,13 +97,11 @@ again="options post;preset nvidia-suspend.service;"
 mkdir -p "$root/enrolled" "$root/etc/pki/akmods/certs"
 akmods="$root/etc/pki/akmods/certs/public_key.der"
 ublue="$here/system/keys/ublue-secure-boot.der"
+# Nothing asks it about one key: if "db" has this key too, it does not tell that shim has it.
 fake mokutil 'enrolled="'"$root"'/enrolled"
 case $1 in
     --export) [[ ! -e "'"$root"'/no-firmware" ]] || { echo "EFI variables are not supported on this system" >&2; exit 1; }
         i=0; for key in "$enrolled"/*; do [[ ! -e $key ]] || cp "$key" "MOK-000$((i += 1)).der"; done ;;
-    --test-key) for key in "$enrolled"/*; do
-            [[ ! -e $key || "$(cat "$key" | sha256sum)" != "$(cat "$2" | sha256sum)" ]] || { echo "$2 is already enrolled"; exit 1; }
-        done; echo "$2 is not enrolled" ;;
     *) exit 1 ;;
 esac'
 export PIXODROME_SHARE="$here/system"
@@ -347,7 +345,17 @@ accepts "the key of akmods"
 echo another > "$root/enrolled/another"
 refuses "the key of akmods and another unknown key" "another unknown key is enrolled"
 rm "$root/enrolled/another"
-rm "$root/enrolled/akmods" "$akmods"
+# akmods has made another key since: the one that is enrolled can still be removed.
+former="$root/var/lib/pixodrome/former-local-key.der"
+mv "$akmods" "$former"; echo new > "$akmods"
+accepts "the former key of akmods"
+cp "$akmods" "$root/enrolled/new"
+accepts "both keys of akmods"
+echo another > "$root/enrolled/another"
+refuses "both keys of akmods and another unknown key" "another unknown key is enrolled"
+rm "$root/enrolled/another" "$root/enrolled/new" "$akmods"
+accepts "the former key, and akmods has none"
+rm "$root/enrolled/akmods" "$former"
 accepts "no key"
 cp "$ublue" "$root/enrolled/ublue"
 accepts "the key of Universal Blue"

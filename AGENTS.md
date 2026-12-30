@@ -35,10 +35,11 @@ Application qui prépare Fedora pour le jeu, le multimédia et la création de c
 
 **Comprendre ou diagnostiquer un sujet**
 
+- Ce que le moteur décide selon la carte, le noyau et Secure Boot, et le sens de chaque paramètre : `docs/decisions-materiel.md`, produit par `tools/decision-map.py` (`--compare COPIE` : ce qu'un autre catalogue changerait). Avant de changer une de ces décisions : `documentations/recherche-decisions-materiel.md`
 - DNF, dépôts, codecs, Flathub, extensions GNOME, polices : `documentations/fedora.md`
 - Pilote NVIDIA, ses séries, ses modules, sa signature ; listes de cartes graphiques : `documentations/nvidia.md`
 - Noyau par défaut, noyaux CachyOS : `documentations/noyaux.md`
-- Clé personnelle, Setup Mode, clés et écran MOK, état de Secure Boot : `documentations/secure-boot.md`
+- Clé locale, Setup Mode, clés et écran MOK, état de Secure Boot, ancienne clé personnelle : `documentations/secure-boot.md`
 - Easy Anti-Cheat, son entrée de démarrage, son contrôle : `documentations/eac.md`
 - Mise à jour préalable, module compilé d'avance, redémarrage, rappel et reprise : `documentations/mises-a-jour.md`
 - Preuves et options écartées, avant de rouvrir une décision : `documentations/recherche-*.md`
@@ -70,7 +71,7 @@ Application qui prépare Fedora pour le jeu, le multimédia et la création de c
 - Avant toute spec ou toute nouvelle étape : `docs/feuille-de-route.md` (décisions déjà validées)
 - Nommer quelque chose, écrire un message ou un ticket : `GLOSSARY.md`, avec le terme anglais du code
 - Relecture d'une branche ou d'une PR : `CODING_STANDARDS.md`
-- Avant de lancer des sous-agents sur plusieurs branches : `docs/agents/travail-en-parallele.md`
+- Avant de lancer des sous-agents, ou de choisir quand lancer les essais longs d'une spec : `docs/agents/travail-en-parallele.md`. L'orchestrateur transmet à ses agents le lien vers ces règles d'essais, sans les réécrire ni en ajouter.
 
 Un changement corrige dans la même PR le document de son sujet, et `docs/architecture.md` s'il déplace un rôle. Une décision du mainteneur entre aussitôt dans `docs/feuille-de-route.md`, avec sa date. Quand un essai apprend quelque chose que la documentation officielle ne dit pas, ajoute-le au fichier concerné.
 

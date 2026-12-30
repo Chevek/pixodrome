@@ -7,8 +7,20 @@ Pour l'agent qui coordonne. Il donne à chaque sous-agent son ticket, la branche
 - Une branche d'intégration `spec-N`, et une branche `spec-N-ticket-M` par ticket, chacune dans son worktree.
 - Seul le coordinateur pousse, ouvre une PR, change les tickets et tient `docs/feuille-de-route.md` à jour.
 - Avant de lancer des travaux lourds ensemble, compter leur mémoire : 6 Go par machine virtuelle, 2 Go par conteneur. Quelqu'un se sert de l'ordinateur.
-- Après la dernière fusion, lancer une fois tous les essais touchés.
 - Notes partagées hors du dépôt, dans `~/.cache/pixodrome-notes/spec-N/`, un fichier court par ticket. Après la fusion, porter dans la documentation ce qui n'est que là, puis supprimer le dossier.
+
+## Quand lancer les essais longs
+
+Conteneurs et machines virtuelles, toujours sur cet ordinateur. Attendre les conteneurs prenait 47 % du temps d'un ticket (mesuré le 29/12/2026 sur 23 tickets).
+
+| Moment | Qui | Quoi |
+|---|---|---|
+| Ticket | son sous-agent | tests rapides, puis le seul cas concerné, une fois, sur Fedora 44 (sur 45 si le changement ne concerne qu'elle). Aucun conteneur si le comportement ne change pas |
+| Lot de 4 à 6 tickets, et avant la PR | le coordinateur, en arrière-plan | relecture et corrections d'abord ; ensuite tous les cas touchés, sur 44 et 45 |
+| Fin de la spec | le coordinateur | les parcours en machine virtuelle, après les dernières corrections |
+
+- Le ticket suivant démarre pendant les essais du précédent ; un échec revient à l'agent qui a écrit le code. Pour le démarrage, les clés et Secure Boot, attendre que les essais aient réussi.
+- Un dépôt extérieur en panne (Terra) : noter le cas et le relancer avec le lot.
 
 ## Consignes de chaque sous-agent
 
@@ -23,7 +35,7 @@ Pour l'agent qui coordonne. Il donne à chaque sous-agent son ticket, la branche
 
 - Personne ne répond pendant le travail : décider d'après la spec et les ADR, et noter la décision dans le rapport.
 - Corriger dans la même branche la documentation que le ticket rend fausse.
-- Lancer seulement les essais longs que le changement concerne, une fois, sur le code final (`tests/containers/README.md`). Après une fusion de `spec-N`, nommer dans le rapport ce qui n'a pas été relancé.
+- Essais longs : la ligne « Ticket » de « Quand lancer les essais longs », sur le code final ; `tests/containers/README.md` aide à choisir le cas. Après une fusion de `spec-N`, nommer dans le rapport ce qui n'a pas été relancé.
 
 ### Sécurité
 

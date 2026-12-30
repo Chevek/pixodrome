@@ -20,7 +20,8 @@
 # A case is a series of the driver, then the kernels: fedora alone, or with cachyos or
 # cachyos-lts. In current-held, the module does not build, for the new kernel, then for the
 # current one too: their headers are broken on purpose, since a real incompatibility ends
-# one day. There is no card here, only its line in the list of the devices: nothing says
+# one day. In 580xx-fedora, /tmp is as small as on a computer with 6 GB of memory: the module is
+# built on the disk. There is no card here, only its line in the list of the devices: nothing says
 # that the modules load. The older driver is made of empty packages, except for its module,
 # which is a real one. The kernel in use is a fake answer of uname and of /proc.
 #
@@ -34,7 +35,8 @@ image=registry.fedoraproject.org/fedora
 all_versions=(44 45)
 # On 27/12/2026, the 580 series did not build for the newest kernel of CachyOS: only for its
 # LTS one.
-all_cases=(current-fedora 580xx-fedora current-cachyos 580xx-cachyos-lts current-held)
+# The longest first, so that none runs alone at the end; the last two find the computers of the others.
+all_cases=(580xx-cachyos-lts current-cachyos current-held 580xx-fedora current-fedora)
 
 ok() { echo "ok   Fedora $version, $name: $1"; }
 fail() {
@@ -101,6 +103,10 @@ END
 
 # The computer before the update. Without systemd, so that several can be made at once.
 make_computer() {
+    if has_shortcuts; then
+        podman cp "$here/tests/containers/shortcuts.sh" "$container:/root/"
+        prepare /root/shortcuts.sh
+    fi
     prepare "dnf install -y --nogpgcheck --repofrompath 'terra,https://repos.fyralabs.com/terra\$releasever' terra-release terra-gpg-keys
         dnf install -y --setopt=install_weak_deps=False terra-release-nvidia dnf5-plugins systemd systemd-pam dbus-daemon \
             polkit util-linux procps-ng libdnf5-plugin-actions rpm-build gcc gcc-c++ make openssl kmod elfutils-libelf-devel
@@ -163,7 +169,7 @@ install_pixodrome() {
     podman cp "$programs/pixodrome-cli" "$container:/usr/bin/"
     podman cp "$programs/pixodrome-helper" "$container:/usr/libexec/pixodrome/"
     podman cp "$programs/pixodrome-transaction-check" "$container:/usr/libexec/pixodrome/"
-    for script in driver-module module-build akmods-key update-needs check-updates dnf-plan; do
+    for script in driver-module module-build build-place akmods-key update-needs check-updates dnf-plan; do
         podman cp "$here/system/pixodrome-$script" "$container:/usr/libexec/pixodrome/"
     done
     podman cp "$here/packaging/pixodrome.actions" "$container:/etc/dnf/libdnf5-plugins/actions.d/"
@@ -196,16 +202,18 @@ END
 # Refused or stopped: the computer stays as it was. In one case, as a build takes
 # a while.
 leaves_nothing() {
-    # Not enough space for the build, where only it needs so much.
-    prepare 'printf "%s\n" "#!/usr/bin/bash" "[[ \"\${*: -1}\" != /tmp ]] || { echo Avail; echo 1048576 tmpfs /tmp; exit; }" \
+    # Not enough space for the build, neither in /tmp nor on the disk, where only it needs so much.
+    prepare 'printf "%s\n" "#!/usr/bin/bash" \
+        "case \"\${*: -1}\" in /tmp | /var/tmp) echo Avail; if [[ \"\$*\" == *target* ]]; then echo 1048576 full /var/tmp; else echo 1048576; fi; exit ;; esac" \
         "exec /usr/bin/df-real \"\$@\"" > /root/df; chmod +x /root/df
         mv /usr/bin/df /usr/bin/df-real; cp /root/df /usr/bin/df'
     apply 7 y
-    shown "Not enough space on /tmp: 900.0 MiB needed, 1.0 MiB free, 899.0 MiB missing."
-    ok "says that /tmp is too small"
+    shown "Not enough space on /var/tmp: 900.0 MiB needed, 1.0 MiB free, 899.0 MiB missing."
+    ok "says that /tmp and the disk are too small"
     prepare 'mv /usr/bin/df-real /usr/bin/df'
 
-    # A user who leaves in the middle of a build.
+    # A user who leaves in the middle of a build. ccache would hardly start a compiler.
+    prepare '[[ ! -e /etc/ccache.conf ]] || echo "disable = true" >> /etc/ccache.conf'
     expect "leaving ends the build at once, with its compilers and its files" '
         runuser -u alice -- env HOME=/home/alice XDG_CURRENT_DESKTOP=GNOME pixodrome-cli apply \
             > /root/output 2>&1 < <(echo y; exec sleep 900) &
@@ -213,6 +221,7 @@ leaves_nothing() {
         cat /root/output; pgrep -u akmods -c
         pkill -KILL -x pixodrome-cli; SECONDS=0; helper_ended; echo "stopped after $SECONDS s"
         (( SECONDS < 60 )); no_build; nothing_waits'
+    prepare '[[ ! -e /etc/ccache.conf ]] || sed -i "/^disable/d" /etc/ccache.conf'
 }
 
 # Starts the updates, then the computer without them. $1 prints the kernel in use then.
@@ -304,6 +313,7 @@ try() {
         ls /var/cache/akmods/nvidia*/ > /root/built-before'
     if [[ $name == current-held ]]; then hold_back; return; fi
     [[ $name != current-fedora ]] || leaves_nothing
+    [[ $name != 580xx-fedora ]] || prepare 'mount -o remount,size=2850m /tmp; df -m /tmp'
     apply 7 $'y\ny\nn'
     shown "Building the NVIDIA driver. This can take several minutes. Do not turn off this computer."
     shown "Restarting."
@@ -313,6 +323,8 @@ try() {
         [[ $(readlink /system-update) == /usr/lib/sysimage/libdnf5/offline ]]
         ls -A "$work"; [[ $(ls -A "$work") == headers ]]
         [[ $(ls /lib/modules) == "$(kernels)" ]]
+        # A build that was stopped leaves its files in /tmp here: without rights, it has no /tmp of its own.
+        [[ -z $(find /var/tmp -maxdepth 1 -name "pixodrome-module.*" -o -maxdepth 1 -name "akmods*") ]]
         find /var/lib/dnf/offline /usr/lib/sysimage/libdnf5/offline -name "kmod-nvidia*.rpm" | tee /root/modules
         mkdir /root/kept; cd /root/kept
         while read -r package; do (set +o pipefail; rpm2cpio "$package" | cpio -idm --quiet); done < /root/modules
@@ -378,11 +390,14 @@ clean() {
 
 # The container, from an image. systemd takes over once everything is installed.
 start_container() {
+    local capabilities=SYS_PTRACE
+    # There, systemd puts a directory of the disk in place of /tmp.
+    [[ $name != 580xx-fedora ]] || capabilities+=,SYS_ADMIN
     uname -r > "$work/osrelease"
-    podman run --detach --volume "$work/journal:/var/log/journal:Z" --systemd=always --cap-add=SYS_PTRACE \
+    podman run --detach --volume "$work/journal:/var/log/journal:Z" --systemd=always --cap-add="$capabilities" \
         --volume "$work/osrelease:/proc/sys/kernel/osrelease:ro,z" \
         --label "pixodrome-run=$$" --volume "$run/cpuinfo:/proc/cpuinfo:ro,z" \
-        --tmpfs /sys/bus/pci/devices:rw,notmpcopyup --name "$container" "$1" \
+        --tmpfs /sys/bus/pci/devices:rw,notmpcopyup "${faster[@]}" --name "$container" "$1" \
         bash -c 'until [[ -e /ready ]]; do sleep 0.1; done; exec /sbin/init' >> "$work/log" 2>&1 ||
         fail "the container cannot start"
     podman cp "$work/lib.sh" "$container:/root/lib.sh"
@@ -397,6 +412,7 @@ start_computer() {
         declare -f library make_computer inside prepare start_container
         echo "$version $flavour $suffix $(date +%F)"
         cat "$here/tests/containers/older-driver.sh"
+        if has_shortcuts; then cat "$here/tests/containers/shortcuts.sh"; fi
         podman image inspect --format '{{.Id}}' "$image:$version"
     )"
     kept="localhost/pixodrome-nvidia-computer:$version-$flavour$suffix-$(sha256sum <<< "$recipe" | cut -c 1-16)"
@@ -416,8 +432,7 @@ start_computer() {
     # Without the lock for the container, which lives longer.
     start_container "$image:$version" {lock}>&-
     make_computer
-    # All of them take about 20 GB.
-    if (($(free_disk "$(podman info --format '{{.Store.GraphRoot}}')") < 20)) ||
+    if ! has_room_for_images ||
         ! podman commit --quiet --change "LABEL pixodrome-day=$(date +%F)" "$container" "$kept" >> "$work/log" 2>&1; then
         echo "The computer is not kept: the next run will make it again"
     fi
@@ -441,6 +456,11 @@ run_task() {
     older="$(podman exec "$container" cat /root/older-version)"
     show_running_kernel
     install_pixodrome
+    # With this right, systemd also tries to isolate logind, which a container does not allow.
+    [[ $name != 580xx-fedora ]] || prepare 'mkdir -p /etc/systemd/system/systemd-logind.service.d
+        printf "%s\n" "[Service]" PrivateTmp=no PrivateDevices=no ReadWritePaths= \
+            Protect{System,Home,KernelModules,KernelLogs,Clock,Hostname,ControlGroups}=no \
+            > /etc/systemd/system/systemd-logind.service.d/90-container.conf'
     wait_for_inotify || fail "systemd cannot start"
     prepare 'touch /ready; for _ in {1..600}; do [[ $(< /proc/1/comm) != systemd ]] || exit 0; sleep 0.1; done; exit 1'
     prepare 'for _ in {1..300}; do ! busctl status org.freedesktop.login1 || break; sleep 0.2; done'
@@ -461,8 +481,9 @@ clean_run() {
 run="$(mktemp -d)" locks="${XDG_RUNTIME_DIR:-/tmp}/pixodrome-computers-$UID"
 trap clean_run EXIT
 mkdir -p "$locks"
+find_shortcuts
 remove_old_computers
-set_bounds
+set_bounds "" "${#tasks[@]}"
 few_processors "$compilers" > "$run/cpuinfo"
 echo "     ${#tasks[@]} cases, $at_once at the same time with $compilers compilers each"
 for version in "${versions[@]}"; do

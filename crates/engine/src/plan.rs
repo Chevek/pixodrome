@@ -3,14 +3,19 @@
 
 use serde::Serialize;
 
-use crate::driver_module::{is_driver, repair as repair_of_driver};
-use crate::resolution::{Awaiting, Resolution, Selection, Takeover, is_preferred, is_preselected};
+use crate::cachyos;
+use crate::decided::{self, LeftOut, Passes};
+use crate::decision::Entries;
+use crate::former_key::FormerKeyStep;
+use crate::local_key_first::NextPass;
+use crate::resolution::{Resolution, Selection, Takeover};
+use crate::role::Role;
 use crate::states::Presence;
 use crate::suitability::is_relevant;
 use crate::{
     ActionKind, Analysis, Answer, Catalogue, ContraryOption, Desktop, Detection, Disposition,
     ExpectedRestart, KeptKernel, Leftover, Mode, Modification, OwnAction, RefusedKernels,
-    SecureBoot, State, UndeterminedReason,
+    SecureBoot, State, UndeterminedReason, UnfinishedDriver,
 };
 
 /// What the user decided, by identifier.
@@ -94,6 +99,10 @@ pub enum Warning {
         repair: Option<String>,
         /// Without a repair, those that the user can add.
         drivers: Vec<String>,
+        /// What the repair may bring.
+        older_kernel: Option<OlderKernelPossible>,
+        /// Why it is missing, if this is proven: it is the one of the kernel in use.
+        unfinished: Option<UnfinishedDriver>,
     },
     /// Earlier applications wait for a restart, which has not happened. Whether it
     /// is safe also depends on the drivers being built, which the plan does not know.
@@ -109,30 +118,25 @@ pub enum Warning {
         /// Its commands fail until then, without changing anything.
         kernel_choice: Option<String>,
     },
-    /// This key can only be enrolled while the firmware is in Setup Mode, and
-    /// Secure Boot is on. It is set aside with these modifications, which depend
-    /// on it, until the user has changed that in the settings of the firmware.
-    SetupModeNeeded {
+    /// The key comes first, in this plan, the local one or that of Universal Blue: until the user
+    /// confirms it on the MOK screen,
+    /// Secure Boot would refuse what it signs. So `waiting` replaces nothing yet, and `kept`
+    /// stays on this computer, or perhaps was not there. A new analysis then retains
+    /// `waiting`, with the same choices.
+    LocalKeyFirst {
         key: String,
-        dependents: Vec<String>,
+        /// In the order of application, with what depends on them. Never empty.
+        waiting: Vec<String>,
+        /// Modifications and leftovers.
+        kept: Vec<String>,
+        /// The driver that is there, if Secure Boot refuses it until this key is confirmed. In place
+        /// of [`Warning::NvidiaKeyMissing`].
+        refused_driver: Option<String>,
+        /// What starts by default after this pass, even if the MOK screen is missed. `None` if
+        /// nothing tells: not to affirm.
+        starts_on: Option<StartingKernel>,
     },
-    /// Reaching the Setup Mode could keep this computer from starting, because of
-    /// its maker. This key is left out with these modifications, which depend on
-    /// it, unless the user adds the key itself.
-    RiskySetupModeAvoided {
-        key: String,
-        dependents: Vec<String>,
-    },
-    /// The same risk, but the user added this key. Always before
-    /// [`Warning::SetupModeNeeded`].
-    RiskySetupMode { key: String },
-    /// The firmware is in Setup Mode without a personal key, and the user did not say what
-    /// this computer is for. The plan retains neither this key, nor what depends on it,
-    /// nor a new driver for an NVIDIA card. Never empty: a usage that is not possible here
-    /// is left out.
-    UsageToChoose { usages: Vec<Usage> },
-    /// In Setup Mode or with Secure Boot on, the EAC entry `id` cannot come yet, because of
-    /// an unknown MOK key.
+    /// The EAC entry `id` cannot come yet, because of an unknown MOK key.
     /// `after`, in this plan or in an earlier application, asks to remove the one of akmods:
     /// the computer has to restart, the user to confirm it on the MOK screen, then a new
     /// analysis retains the entry, if no other unknown key is left. `add` makes the same
@@ -141,30 +145,41 @@ pub enum Warning {
         id: String,
         after: String,
         add: Vec<String>,
-        /// The factory keys, then Secure Boot, come after that. If not, Secure Boot is
-        /// already on, and nothing remains to do in the firmware.
-        setup_mode: bool,
     },
-    /// The firmware is in Setup Mode, so Secure Boot is off: to be turned back on
-    /// after the application. Without a personal key, which would then be already
-    /// done, the firmware first needs its factory keys.
-    TurnSecureBootBackOn { key: Option<String> },
-    /// This plan enrols this personal key, or an earlier application has just done
-    /// it. Many firmwares then turn Secure Boot back on by themselves at the next
-    /// start: only a normal restart is needed, then a new analysis, which gives
-    /// [`Warning::SecureBootStillOff`] if this one did not.
-    CheckSecureBootAfterRestart { key: String },
-    /// This personal key is enrolled and the computer has restarted, but Secure
-    /// Boot is off: to be turned back on in the settings of the firmware. This is
-    /// an information, which prevents nothing.
-    SecureBootStillOff { key: String },
-    /// These cannot be used with Secure Boot, and this plan leaves them so. Always
-    /// just before what to do about Secure Boot, which has to wait.
+    /// Secure Boot is on, and the local key keeps the games that need Easy Anti-Cheat v2 from
+    /// starting. The user can go back to them: `add` asks to remove this key, after what comes
+    /// first. An information: nothing is to be done.
+    ProtectedGamesOnRequest { add: Vec<String> },
+    /// Another unknown MOK key is enrolled besides the local one. Pixodrome never removes it: the
+    /// EAC entry `id` stays out, even without the local key.
+    /// [`LIST_ENROLLED_KEYS`](crate::LIST_ENROLLED_KEYS) shows it.
+    OtherUnknownKey { id: String },
+    /// The firmware is in Setup Mode, and this computer is ready for Secure Boot: the user has to
+    /// restore the factory keys, then to turn Secure Boot back on, if they have not done it.
+    /// Otherwise, [`Warning::NotReadyForSecureBoot`] takes its place.
+    TurnSecureBootBackOn {
+        /// These keys erase that one, the personal key of an older Pixodrome, shown as this leftover.
+        erases: Option<String>,
+        /// Those that Secure Boot then refuses, although the computer starts without them.
+        refused: Option<RefusedKernels>,
+    },
+    /// The firmware has the personal key of an older Pixodrome, shown as this leftover. An
+    /// information: what it signed goes on starting, and nothing is converted by itself. But
+    /// restoring the factory keys erases it.
+    FormerPersonalKey {
+        leftover: String,
+        /// What is there, or perhaps, and that the local key did not sign: Secure Boot would refuse
+        /// it without the personal key. Modifications and leftovers.
+        signed: Vec<String>,
+        next: FormerKeyStep,
+    },
+    /// In Setup Mode: the factory keys must not come back yet, as Secure Boot would refuse these, or
+    /// perhaps.
     NotReadyForSecureBoot {
         modifications: Vec<NotReady>,
-        /// Secure Boot is on, or may turn itself back on: not to restart yet. If not,
-        /// it stays off until the user turns it on.
-        at_next_start: bool,
+        /// Those that Secure Boot will refuse, even after this plan. In place of
+        /// [`Warning::RefusedKernels`], which comes once it is on.
+        refused: Option<RefusedKernels>,
     },
     /// This plan installs these kernels, and Secure Boot is off: nothing signs them, so
     /// they will not start if the user turns it on later. To say in the report too.
@@ -183,6 +198,19 @@ pub enum Warning {
         /// What the user can do next, in the order to show. None is retained by itself.
         ways: Vec<WayOut>,
     },
+    /// Secure Boot is on, and nothing tells whether it accepts these CachyOS kernels, which are
+    /// there, or perhaps. In place of [`Warning::RefusedKernels`]: never told as a refusal, nor as
+    /// safe.
+    KernelsUnknown {
+        kernels: Vec<String>,
+        fedora_default: FedoraDefault,
+    },
+    /// These CachyOS kernels stay installed, next to the driver "Protected Games", which is only for
+    /// the kernel of Fedora: the card has no driver with them.
+    KernelWithoutDriver {
+        kernels: Vec<String>,
+        driver: String,
+    },
     /// The last time that the EAC entry was to be made, these startup options, which only
     /// the user can remove, prevented it. This modification is retained all the same: they
     /// may have changed since, and applying it looks again.
@@ -200,20 +228,21 @@ pub enum Warning {
     /// This modification of the plan brings its kernel, whose version is unknown: it may be
     /// older than those of this computer.
     UnknownKernel { id: String },
-    /// The plan runs this driver, which is built on this computer. If it cannot be for a
-    /// recent kernel, an older one of Fedora comes, and becomes the default one: see
-    /// [`crate::OLDER_KERNEL_ROOM`] for what it takes. An information: only the build tells.
-    OlderKernelPossible {
-        driver: String,
-        /// What to add to the choices for the driver that comes with its own kernel. Empty if
-        /// it is not possible here.
-        protected_games: Vec<String>,
-    },
+    /// Not next to [`Warning::DriverModuleMissing`], which says it.
+    OlderKernelPossible(OlderKernelPossible),
     /// This older kernel of Fedora stays the default one, and no longer receives security
     /// fixes. In place of [`Warning::OlderKernelPossible`].
     KernelKept {
         kept: KeptKernel,
         protected_games: Vec<String>,
+    },
+    /// Another kernel than the one in use waits for its module, that `akmods` alone left unfinished:
+    /// an older one starts meanwhile. In place of the two above, as it only has to be built again.
+    /// For the kernel in use, [`Warning::DriverModuleMissing`] says it.
+    DriverUnfinished {
+        unfinished: UnfinishedDriver,
+        /// The driver that this plan applies, which builds it again. `None` if the user refuses it.
+        repair: Option<String>,
     },
     /// No driver of the catalogue suits an NVIDIA card of this machine.
     NvidiaTooOld,
@@ -230,21 +259,32 @@ pub enum Warning {
         driver: String,
         /// Those that Pixodrome can have accepted, of which one is enough.
         keys: Vec<String>,
-        /// The one of them that this plan asks for.
+        /// The one of them that this plan asks for. Or another one, that signs the driver which
+        /// is to replace this one: `replaced_by`.
         planned_key: Option<String>,
+        /// The driver of this plan whose commands replace it.
+        replaced_by: Option<String>,
         /// What else the user can do.
         ways: Vec<WayOut>,
         /// For a driver built on this computer: what to run if Secure Boot still refuses it once
-        /// it accepts the key of this computer. Another key signed it then, or none, and only root
-        /// can tell before. `None` if [`WayOut::RebuildDriver`] already says it.
+        /// it accepts the key of this computer. Another key signed it then, or none, and the
+        /// plan cannot tell before. `None` if [`WayOut::RebuildDriver`] already says it, or if
+        /// another driver replaces this one.
         rebuild_once_accepted: Option<&'static str>,
     },
     /// It is applied and cannot be with these retained modifications. It stays
     /// on the system: nothing can be undone yet.
     AppliedIncompatible { applied: String, with: Vec<String> },
-    /// It is applied, and the commands of this retained modification of its group are to
-    /// run: they replace it, if they succeed.
-    AppliedReplaced { applied: String, by: String },
+    /// The user asks for this CachyOS kernel, but `applied`, the driver "Protected Games", is
+    /// only for the kernel of Fedora: the plan leaves the kernel out. Adding all of `add`, the
+    /// kernel included, replaces this driver.
+    KernelNeedsDriver {
+        kernel: String,
+        applied: String,
+        add: Vec<String>,
+        /// Those that are there, as in [`Warning::KernelWithoutDriver`], which this replaces.
+        installed: Vec<String>,
+    },
     /// It is applied, in a group of exclusive choices, but the plan cannot
     /// retain it. It stays on the system, and only the user can replace it.
     AppliedKept { id: String },
@@ -263,6 +303,25 @@ pub enum Warning {
     },
     /// The user refused it, but it is applied. It stays on the system too.
     AppliedRefused { id: String },
+}
+
+/// The plan runs this driver, which is built on this computer. If it cannot be for a recent kernel,
+/// an older one of Fedora comes, and becomes the default one: see [`crate::OLDER_KERNEL_ROOM`] for what
+/// it takes. An information: only the build tells.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OlderKernelPossible {
+    pub driver: String,
+    /// What to add to the choices for the driver that comes with its own kernel. Empty if it is not
+    /// possible here.
+    pub protected_games: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StartingKernel {
+    Fedora,
+    /// One that is already there, and that Secure Boot accepts.
+    Cachyos,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -284,57 +343,15 @@ pub enum WayOut {
     StayOnFedora,
     /// Replace the driver for the NVIDIA card with the one made for Secure Boot.
     ProtectedGames { add: Vec<String> },
-    /// Sign these kernels with the personal key, through the Setup Mode.
-    SignKernels {
-        add: Vec<String>,
-        /// The Setup Mode could keep this computer from starting.
-        risky: bool,
-    },
+    /// Have the local key enrolled, on the MOK screen of the next start: the next plan signs these
+    /// kernels with it.
+    SignKernels { add: Vec<String> },
     /// Keep the present driver for the NVIDIA card, and sign it. The kernels stay refused.
-    SignDriver {
-        add: Vec<String>,
-        /// With the personal key, through the Setup Mode. If not, with a MOK key.
-        setup_mode: bool,
-    },
+    SignDriver { add: Vec<String> },
     /// Build this driver again with the present key: the key of another day signed it.
     RebuildDriver { command: &'static str },
-    /// Back to what the computer was before.
+    /// Back to what the computer was before. Not in Setup Mode.
     TurnSecureBootOff,
-}
-
-/// What the user can do with a computer in Setup Mode, in the order to show. `add` names
-/// what to add to the choices: this is the whole answer, which the root helper receives
-/// like any other plan.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "code", rename_all = "kebab-case")]
-pub enum Usage {
-    /// Play the games that need Easy Anti-Cheat v2. Then come the factory keys, and
-    /// Secure Boot: no personal key.
-    ProtectedGames {
-        add: Vec<String>,
-        /// Whether the EAC entry comes with this plan. If not, because of an unknown MOK
-        /// key: the plan asks to remove the one of akmods, see [`Warning::EacEntryLater`].
-        entry: bool,
-        /// Whether the kernel of Fedora also becomes the default one again: the factory keys
-        /// sign no CachyOS kernel, and one is installed.
-        fedora_default: bool,
-    },
-    /// Enrol the personal key, which signs the CachyOS kernel.
-    Cachyos {
-        add: Vec<String>,
-        /// Whether this kernel comes. If not, because of the NVIDIA card, the key signs
-        /// its driver "Performance".
-        kernel: bool,
-    },
-}
-
-impl Usage {
-    /// What to add to the choices.
-    pub fn add(&self) -> &[String] {
-        match self {
-            Self::ProtectedGames { add, .. } | Self::Cachyos { add, .. } => add,
-        }
-    }
 }
 
 /// What is on the machine, or will be once the plan is applied, is needed to start it,
@@ -354,11 +371,7 @@ pub enum NotReadyReason {
     ToDo,
     /// This kernel is installed, and Secure Boot would not let it start.
     Incompatible,
-    /// This kernel is installed and signed, but refuses the driver of the NVIDIA card with
-    /// Secure Boot.
-    RefusesDriver,
-    /// This driver was built here before the personal key: the firmware has no key that
-    /// signs it.
+    /// This driver was built here with another key, which the firmware does not have.
     OtherKey,
     /// This driver is applied, but no key that it needs is enrolled, nor would be.
     MissingKey,
@@ -367,6 +380,18 @@ pub enum NotReadyReason {
     UnknownSigner,
     /// Whether it is applied, or whether a key of the firmware signed it, is unknown.
     Undetermined,
+    /// In Setup Mode: this plan or an earlier application changes it, and only a normal restart,
+    /// with its MOK screen if there is one, shows whether that succeeded.
+    RestartFirst,
+    /// In Setup Mode: Secure Boot would refuse the kernel in use, or perhaps. The computer has to start
+    /// on the one of Fedora first, that this modification makes the default one.
+    KernelInUse,
+    /// In Setup Mode: Secure Boot would refuse a kernel that another program installed, or perhaps, and
+    /// this one may start by default. This modification puts the one of Fedora in its place.
+    OtherKernel,
+    /// In Setup Mode: a kernel would be refused, and the startup menu may start it whatever this
+    /// modification does. See [`Warning::DefaultKernelIgnored`].
+    DefaultKernelIgnored,
 }
 
 #[derive(Debug)]
@@ -388,7 +413,8 @@ pub enum RetainedReason {
     Essential,
     UsefulToEveryone,
     SelectedByDefault,
-    /// Already applied, it stays the first of its group of exclusive choices.
+    /// Already applied, it stays the first of its group of exclusive choices. Or it is an
+    /// installed CachyOS kernel.
     AlreadyApplied,
     /// These detections make it the first of its group.
     PreferredWith {
@@ -456,21 +482,19 @@ pub enum ExcludedReason {
     NotSelected,
     /// Applied on demand, and nothing retained needs it.
     NotRequired,
-    /// It would be retained, but this key can only be enrolled while the firmware
-    /// is in Setup Mode, and it is this key or depends on it. It is set aside, and
-    /// this is its only reason.
-    AwaitingSetupMode {
+    /// It would be retained, but this key, the local one or that of Universal Blue, which this plan asks to enrol, is not confirmed
+    /// yet, and it is a CachyOS kernel, or would replace something that works: see
+    /// [`Warning::LocalKeyFirst`]. Or it depends on what waits so. This is its only reason.
+    AwaitingLocalKey {
         key: String,
     },
-    /// It is this key or depends on it, and reaching the Setup Mode could keep this
-    /// computer from starting. Only adding the key itself lifts this, which is its
-    /// only reason.
-    RiskySetupMode {
-        key: String,
+    /// It comes by itself once this modification, which removes the local key, is done and the
+    /// computer has restarted.
+    AwaitingKeyRemoval {
+        removal: String,
     },
-    /// It needs this personal key, which nothing enrols unless the user asks for this
-    /// modification. Secure Boot is on, and the key takes the Setup Mode, or the firmware
-    /// is in Setup Mode, see [`Warning::UsageToChoose`].
+    /// It needs this key, the local key, which nothing enrols unless the user asks for this
+    /// modification. The MOK screen confirms it: it takes two passes.
     KeyOnRequest {
         key: String,
     },
@@ -509,7 +533,8 @@ pub enum ExcludedReason {
     UnsupportedReplacement {
         leftover: String,
     },
-    /// These retained modifications cannot be with it.
+    /// These retained modifications cannot be with it. Or this driver, which is there, see
+    /// [`Warning::KernelNeedsDriver`].
     Incompatible {
         with: Vec<String>,
     },
@@ -601,6 +626,37 @@ pub enum LeftInPlaceReason {
     UndeterminedDetections { detections: Vec<Detection> },
 }
 
+/// What the plan is made of, before each modification has its reason.
+pub(crate) struct Settled<'a> {
+    /// All that comes, also in the next pass.
+    pub(crate) selection: Selection<'a>,
+    /// What would come if the user added nothing.
+    pub(crate) without_additions: Selection<'a>,
+    pub(crate) next_pass: Option<NextPass<'a>>,
+    /// What comes now, also what waits for the driver to work.
+    pub(crate) wanted: Selection<'a>,
+    pub(crate) ready: Selection<'a>,
+    /// What the user has to know, before what depends on the leftovers.
+    pub(crate) warnings: Vec<Warning>,
+    /// Those of `ready`, in the order of application.
+    pub(crate) order: Vec<&'a Modification>,
+    /// The first of each group that a refusal leaves empty.
+    pub(crate) given_up: Vec<&'a Modification>,
+    pub(crate) refused_kernels: Option<RefusedKernels>,
+    /// Secure Boot checks them, and nothing tells whether it accepts them.
+    pub(crate) are_kernels_unknown: bool,
+    /// What only comes because of them.
+    pub(crate) repair: Option<&'a Modification>,
+    /// Those that this computer can follow.
+    pub(crate) choices: Choices,
+    /// The others, and what needs them.
+    pub(crate) left_out: Vec<LeftOut>,
+    /// What the decision only brings later, and what it waits for, where nothing else is in its way.
+    pub(crate) postponed: Vec<(String, ExcludedReason)>,
+    /// [`Warning::KernelNeedsDriver`].
+    pub(crate) kernel_needs_driver: bool,
+}
+
 /// Pure: the same inputs always give the same plan, without any access to the
 /// system. The plan can thus follow each choice without a new analysis.
 pub fn compute_plan<'a>(
@@ -608,35 +664,116 @@ pub fn compute_plan<'a>(
     analysis: &Analysis,
     choices: &Choices,
 ) -> Result<Plan<'a>, ChoiceError> {
+    let choices = &cachyos::follow_hardware(choices, catalogue, analysis);
     check_choices(catalogue, choices)?;
+    let settled = settle(Passes::AsNeeded, catalogue, analysis, choices)?;
+    // What it changes once the driver works.
+    let secure_boot = SecureBoot::new(catalogue, &analysis.with_its_driver(), choices);
+    Ok(tell(catalogue, analysis, settled, secure_boot))
+}
+
+/// What comes, now and after the next restart.
+pub(crate) fn settle<'a>(
+    passes: Passes,
+    catalogue: &'a Catalogue,
+    analysis: &Analysis,
+    choices: &Choices,
+) -> Result<Settled<'a>, ChoiceError> {
+    match Entries::new(catalogue) {
+        Some(entries) => decided::settle(&entries, catalogue, analysis, choices, passes),
+        None => settle_alone(catalogue, analysis, choices),
+    }
+}
+
+/// For a catalogue that says nothing of the kernel, the driver and the key.
+fn settle_alone<'a>(
+    catalogue: &'a Catalogue,
+    analysis: &Analysis,
+    choices: &Choices,
+) -> Result<Settled<'a>, ChoiceError> {
     let resolution = Resolution::new(catalogue, analysis, choices);
     let (without_additions, _) = resolution.preselect(resolution.essentials.clone());
     let (selection, given_up) = resolution.preselect(resolution.follow_choices()?);
+    Ok(Settled {
+        postponed: Vec::new(),
+        order: resolution.in_order(&selection).collect(),
+        without_additions,
+        next_pass: None,
+        given_up,
+        refused_kernels: None,
+        are_kernels_unknown: false,
+        repair: None,
+        choices: choices.clone(),
+        left_out: Vec::new(),
+        kernel_needs_driver: false,
+        warnings: resolution.warnings(&selection, None, Vec::new()),
+        wanted: selection.clone(),
+        ready: selection.clone(),
+        selection,
+    })
+}
 
-    let awaiting = resolution.awaiting_setup_mode(&selection);
-    let ready = selection.without(&awaiting);
-    let refused_kernels = resolution.kernels_left_refused(&ready);
-    let repair = resolution.repair(refused_kernels.as_ref(), &ready);
-    let (selection, ready) = match repair {
-        Some(repair) => (selection.with(repair), ready.with(repair)),
-        None => (selection, ready),
-    };
-
-    // Until the driver works, only what repairs it.
-    let wanted = ready;
-    let to_run = |m: &Modification| wanted.contains(&m.id) && analysis.state(m).to_run();
-    let ready = match &analysis.missing_module {
-        Some(_) => {
-            let repair = repair_of_driver(catalogue, analysis, to_run);
-            wanted.keeping(|m| !to_run(m) || repair.contains(m.id.as_str()))
+/// These reasons, and what the plan retains, or finds there, and that cannot be with this
+/// modification. `repair` only takes a place that the kernel lost: leaving it out changes nothing.
+fn with_rivals(
+    mut reasons: Vec<ExcludedReason>,
+    others: Vec<ExcludedReason>,
+    repair: Option<&Modification>,
+) -> Vec<ExcludedReason> {
+    let is_leftover = |r: &ExcludedReason| matches!(r, ExcludedReason::LeftoverIncompatible { .. });
+    if !reasons.iter().any(is_leftover) {
+        reasons.extend(others.iter().find(|r| is_leftover(r)).cloned());
+    }
+    let rivals = others.into_iter().find_map(|reason| match reason {
+        ExcludedReason::Incompatible { mut with } => {
+            with.retain(|id| repair.is_none_or(|repair| repair.id != *id));
+            (!with.is_empty()).then_some(with)
         }
-        None => wanted.clone(),
-    };
+        _ => None,
+    });
+    let named = reasons.iter_mut().find_map(|reason| match reason {
+        ExcludedReason::Incompatible { with } => Some(with),
+        _ => None,
+    });
+    match (named, rivals) {
+        (Some(named), Some(mut rivals)) => {
+            rivals.retain(|id| !named.contains(id));
+            named.extend(rivals);
+        }
+        (None, Some(with)) => reasons.push(ExcludedReason::Incompatible { with }),
+        (_, None) => {}
+    }
+    reasons
+}
 
+/// Each modification with its reason, then what the user has to know.
+pub(crate) fn tell<'a>(
+    catalogue: &'a Catalogue,
+    analysis: &Analysis,
+    settled: Settled<'a>,
+    secure_boot: Option<SecureBoot>,
+) -> Plan<'a> {
+    let Settled {
+        selection,
+        without_additions,
+        next_pass,
+        wanted,
+        ready,
+        order,
+        given_up,
+        refused_kernels,
+        are_kernels_unknown: _,
+        repair,
+        choices,
+        left_out,
+        postponed,
+        kernel_needs_driver,
+        mut warnings,
+    } = settled;
+    let resolution = Resolution::new(catalogue, analysis, &choices);
     let is_retained = |m: &Modification| ready.contains(&m.id);
-    let retained: Vec<_> = resolution
-        .in_order(&selection)
-        .filter(|modification| is_retained(modification))
+    let retained: Vec<_> = order
+        .into_iter()
         .map(|modification| Retained {
             modification,
             reason: match selection.choice_behind(&modification.id) {
@@ -652,7 +789,10 @@ pub fn compute_plan<'a>(
                 {
                     RetainedReason::RefusedKernels(refused.clone())
                 }
-                _ if modification.on_demand || only_as_a_prerequisite(modification) => {
+                _ if modification.on_demand
+                    || !resolution.is_preselected(modification)
+                        && modification.choice.is_none() =>
+                {
                     RetainedReason::NeededBy {
                         modifications: resolution.dependents(modification, &selection),
                     }
@@ -666,21 +806,28 @@ pub fn compute_plan<'a>(
         .modifications
         .iter()
         .filter(|modification| !is_retained(modification))
+        .filter(|modification| !cachyos::is_for_others(modification, catalogue, analysis))
         .filter_map(|modification| {
-            let mut keys = awaiting.iter().filter(|a| a.contains(&modification.id));
-            let reasons = match keys.next() {
-                Some(Awaiting { key, .. }) => {
-                    let id = key.id.clone();
-                    vec![if resolution.is_risk_avoided(key) {
-                        ExcludedReason::RiskySetupMode { key: id }
-                    } else {
-                        ExcludedReason::AwaitingSetupMode { key: id }
-                    }]
+            let left_out = left_out.iter().find(|(id, _)| *id == modification.id);
+            let reasons = if let Some(next) = next_pass.as_ref().filter(|n| n.has(modification)) {
+                let key = next.key.id.clone();
+                vec![ExcludedReason::AwaitingLocalKey { key }]
+            } else if wanted.contains(&modification.id) {
+                vec![ExcludedReason::DriverModuleMissing]
+            } else if let Some((_, reasons)) = left_out {
+                let others =
+                    resolution.excluded_reasons(modification, &selection, &ready, &given_up);
+                let is_removal = |m: &Modification| m.role == Some(Role::RemoveLocalKey);
+                let gives_way = kernel_needs_driver && !ready.modifications().any(is_removal);
+                with_rivals(reasons.clone(), others, repair.filter(|_| gives_way))
+            } else {
+                let reasons =
+                    resolution.excluded_reasons(modification, &selection, &ready, &given_up);
+                let is_it = |(id, _): &&(String, ExcludedReason)| *id == modification.id;
+                match postponed.iter().find(is_it) {
+                    Some((_, reason)) if is_silent(&reasons) => vec![reason.clone()],
+                    _ => reasons,
                 }
-                None if wanted.contains(&modification.id) => {
-                    vec![ExcludedReason::DriverModuleMissing]
-                }
-                None => resolution.excluded_reasons(modification, &selection, &ready, &given_up),
             };
             let mut reasons = reasons.into_iter();
             Some(Excluded {
@@ -693,7 +840,6 @@ pub fn compute_plan<'a>(
         })
         .collect();
     let leftovers = planned_leftovers(&resolution, &ready, &excluded);
-    let mut warnings = resolution.warnings(&ready, &awaiting, refused_kernels);
     warnings.extend(leftovers.iter().filter_map(|planned| {
         let LeftoverOutcome::Uncertain { by, .. } = &planned.outcome else {
             return None;
@@ -701,31 +847,25 @@ pub fn compute_plan<'a>(
         let (leftover, by) = (planned.leftover.id.clone(), by.clone());
         Some(Warning::UnsupportedReplacement { leftover, by })
     }));
-    if let Some(missing) = &analysis.missing_module {
-        // It comes once the driver works, and its answer would change nothing before.
-        warnings.retain(|warning| !matches!(warning, Warning::UsageToChoose { .. }));
-        let mut drivers = retained.iter().filter(|r| r.to_run());
-        let repair = drivers.find(|r| is_driver(r.modification));
-        let repair = repair.map(|retained| retained.modification.id.clone());
-        let possible = catalogue
-            .modifications
-            .iter()
-            .filter(|m| repair.is_none() && is_driver(m) && resolution.possible(&m.id).is_some());
-        let missing = Warning::DriverModuleMissing {
-            kernels: missing.kernels.clone(),
-            drivers: possible.map(|m| m.id.clone()).collect(),
-            repair,
-        };
-        warnings.insert(0, missing);
-    }
-    Ok(Plan {
-        // What it changes once the driver works.
-        secure_boot: SecureBoot::new(catalogue, &analysis.with_its_driver(), choices),
+    Plan {
+        secure_boot,
         warnings,
         retained,
         excluded,
         leftovers,
-    })
+    }
+}
+
+/// Nothing keeps it out, except that nobody asked for it.
+fn is_silent(reasons: &[ExcludedReason]) -> bool {
+    matches!(
+        reasons,
+        [ExcludedReason::NotSelected]
+            | [ExcludedReason::RuledOut {
+                lifted_by: Some(_),
+                ..
+            }]
+    )
 }
 
 /// In the order of the catalogue, without those that are absent.
@@ -790,11 +930,7 @@ fn found_outcome<'a>(
             (Disposition::ReplacedOnRequestBy(ids), None) => {
                 let mut waiting = excluded.iter().filter(|e| {
                     ids.contains(&e.modification.id)
-                        && matches!(
-                            e.reason,
-                            ExcludedReason::AwaitingSetupMode { .. }
-                                | ExcludedReason::RiskySetupMode { .. }
-                        )
+                        && matches!(e.reason, ExcludedReason::AwaitingLocalKey { .. })
                 });
                 if let Some(by) = ids.iter().find(|id| selection.contains(id)) {
                     LeftInPlaceReason::ReplacementDone { by: by.clone() }
@@ -884,7 +1020,7 @@ fn own_outcome(action: &OwnAction, refused: bool, analysis: &Analysis) -> Leftov
 }
 
 /// What is wrong with the choices on every machine.
-fn check_choices(catalogue: &Catalogue, choices: &Choices) -> Result<(), ChoiceError> {
+pub(crate) fn check_choices(catalogue: &Catalogue, choices: &Choices) -> Result<(), ChoiceError> {
     let has_own_action = |id: &str| {
         let mut leftovers = catalogue.leftovers.iter();
         leftovers.any(|leftover| leftover.id == id && leftover.own_action().is_some())
@@ -908,21 +1044,21 @@ fn check_choices(catalogue: &Catalogue, choices: &Choices) -> Result<(), ChoiceE
     Ok(())
 }
 
-/// Whether nothing but a modification that prefers it retains it without being
-/// asked.
-fn only_as_a_prerequisite(modification: &Modification) -> bool {
-    !is_preselected(modification) && modification.choice.is_none()
-}
-
 /// Why it is retained without being asked for.
 fn preselection_reason(modification: &Modification, analysis: &Analysis) -> RetainedReason {
+    if cachyos::is_installed(modification, analysis) {
+        return RetainedReason::AlreadyApplied;
+    }
     if modification.choice.is_some() {
         if analysis.state(modification).is_applied() {
             return RetainedReason::AlreadyApplied;
         }
-        if is_preferred(modification, analysis) {
+        let secure_boot = Detection::SecureBoot;
+        if modification.is_driver_for_secure_boot()
+            && analysis.detection(secure_boot) == Answer::Yes
+        {
             return RetainedReason::PreferredWith {
-                detections: modification.default_when.clone(),
+                detections: vec![secure_boot],
             };
         }
         if modification.mode == Mode::Optional && !modification.default {

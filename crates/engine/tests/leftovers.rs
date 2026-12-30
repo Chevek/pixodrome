@@ -438,8 +438,8 @@ fn a_leftover_driver_without_answer_is_not_replaced_either() {
         leftovers,
         [undetermined("foreign", UndeterminedReason::TimedOut)]
     );
-    // Perhaps there is no driver at all.
-    assert_eq!(warnings, [Warning::NvidiaFreeDriver]);
+    // Only the decision speaks of the driver, for a catalogue that has its entries.
+    assert_eq!(warnings, []);
 }
 
 #[test]

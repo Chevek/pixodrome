@@ -4,7 +4,7 @@
 use std::io::{self, Write};
 
 use pixodrome_engine::{
-    KernelRefusal, RefusedKernels, SecureBoot, SecureBootEffect, SecureBootState,
+    KernelRefusal, LocalKey, RefusedKernels, SecureBoot, SecureBootEffect, SecureBootState,
 };
 
 use crate::style::{Style, Styles};
@@ -16,7 +16,13 @@ pub fn write_secure_boot(
     styles: Styles,
     part: &SecureBoot,
 ) -> io::Result<()> {
-    let SecureBoot { state, on, off } = part;
+    let SecureBoot {
+        state,
+        on,
+        off,
+        local_key,
+    } = part;
+    let nothing = Vec::new();
     let (title, now, other) = match state {
         SecureBootState::On => (
             "Secure Boot is on.",
@@ -30,8 +36,8 @@ pub fn write_secure_boot(
         ),
         SecureBootState::SetupMode => (
             "Secure Boot is off: the firmware is in Setup Mode.",
-            ("Now that it is off", off, false),
-            ("If you turn it on", on, false),
+            ("Once it is on again", on, false),
+            ("", &nothing, false),
         ),
         SecureBootState::Undetermined => (
             "Secure Boot: undetermined. Pixodrome could not read it in the firmware, and assumes \
@@ -65,11 +71,47 @@ pub fn write_secure_boot(
     if *state == SecureBootState::Unsupported {
         return Ok(());
     }
+    if let Some(text) = about_local_key(*local_key) {
+        writeln!(output, "   {text}")?;
+    }
+    if *state == SecureBootState::SetupMode {
+        return writeln!(
+            output,
+            "   It is to be turned back on, once the factory keys are back in the firmware. \
+             Pixodrome prepares this computer as if it were on, then says when to restore them: \
+             not before, or this computer could no longer start."
+        );
+    }
     writeln!(
         output,
         "   Decide before applying a plan, because it depends on this. Both are possible: \
          Pixodrome recommends neither, and never changes it itself."
     )
+}
+
+/// Nothing if there is nothing to know: no such key, or a list that cannot be read.
+fn about_local_key(key: LocalKey) -> Option<&'static str> {
+    Some(match key {
+        LocalKey::Enrolled => {
+            "The key that akmods made on this computer is enrolled as a MOK key: Pixodrome uses it \
+             again, and asks for nothing on the MOK screen."
+        }
+        LocalKey::Unverified => {
+            "An unknown MOK key is enrolled, perhaps the one that akmods made on this computer. \
+             Pixodrome compares them the next time it changes something: if it is this one, it \
+             asks for nothing on the MOK screen."
+        }
+        LocalKey::Replaced => {
+            "A former key of akmods is enrolled as a MOK key, but akmods no longer signs with it. It \
+             stays enrolled."
+        }
+        LocalKey::Leaving => {
+            "The next start asks to remove the key that akmods made on this computer, on the MOK \
+             screen. Pixodrome no longer signs anything with it, unless you miss that screen: it is \
+             then still enrolled."
+        }
+        LocalKey::Absent | LocalKey::Undetermined => return None,
+    })
 }
 
 fn sentence(effect: &SecureBootEffect, is_change: bool) -> String {
@@ -107,19 +149,17 @@ fn sentence(effect: &SecureBootEffect, is_change: bool) -> String {
         }
         SecureBootEffect::CachyosOnRequest => {
             "The kernel is the one of Fedora. The CachyOS kernel only comes in addition, if you \
-             ask for it, with a step in the firmware settings"
+             ask for it, once you have confirmed a key made on this computer, on a blue screen at \
+             the next start"
                 .into()
         }
         SecureBootEffect::CachyosSigned => {
-            "The CachyOS kernel can start, because your personal key signs it".into()
-        }
-        SecureBootEffect::CachyosImpossible => {
-            "The kernel is the one of Fedora: the CachyOS kernel is not possible with your NVIDIA \
-             card"
-                .into()
+            "The CachyOS kernel can start, because a key of this computer signs it".into()
         }
         SecureBootEffect::CachyosWithoutFirmwareStep => {
-            "The CachyOS kernel is installed without a step in the firmware settings".into()
+            "The CachyOS kernel only comes in addition, if you ask for it, without a step in the \
+             firmware settings"
+                .into()
         }
         SecureBootEffect::ProtectedGames => {
             "Pixodrome chooses the NVIDIA driver \"Protected Games\"".into()
@@ -134,6 +174,9 @@ fn sentence(effect: &SecureBootEffect, is_change: bool) -> String {
         SecureBootEffect::RefusedKernelsInstalled(RefusedKernels { kernels, cause }) => {
             let why = match cause {
                 KernelRefusal::NotSigned => "not signed for Secure Boot, so it cannot start",
+                KernelRefusal::LosesKey => {
+                    "Secure Boot refuses it once the key of this computer is removed"
+                }
                 KernelRefusal::RefusesDriver => "it refuses the NVIDIA driver with Secure Boot",
                 KernelRefusal::Undetermined => {
                     "it cannot be used with Secure Boot and the NVIDIA driver"

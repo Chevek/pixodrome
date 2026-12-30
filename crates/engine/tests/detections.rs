@@ -6,7 +6,8 @@ use std::io::ErrorKind;
 
 use fake_machine::FakeMachine;
 use pixodrome_engine::{
-    Answer, Brand, Choices, Detection, ExcludedReason, analyse, compute_plan, load_catalogue,
+    Answer, Brand, Choices, Detection, ExcludedReason, FORMER_LOCAL_KEY, LOCAL_KEY, LocalKey,
+    NO_LOCAL_KEY, analyse, compute_plan, known_local_key, load_catalogue,
 };
 
 fn answer(machine: &FakeMachine, detection: Detection) -> Answer {
@@ -186,15 +187,23 @@ fn finds_whether_secure_boot_is_on() {
     let set_up = ("SetupMode", GLOBAL, 6, &[0][..]);
     for (variables, expected) in [
         (vec![on, set_up], Answer::Yes),
-        // Read on a PC whose keys were erased.
+        // The Setup Mode, where the factory keys come back: read on a PC whose keys were erased.
         (
             vec![
                 ("SecureBoot", GLOBAL, 6, &[0]),
                 ("SetupMode", GLOBAL, 6, &[1]),
             ],
+            Answer::Yes,
+        ),
+        (vec![on, ("SetupMode", GLOBAL, 6, &[1])], Answer::Yes),
+        (
+            vec![
+                ("SetupMode", GLOBAL, 6, &[1]),
+                ("SecureBoot", GLOBAL, 6, &[0]),
+                ("MokSBStateRT", SHIM, 6, &[1]),
+            ],
             Answer::No,
         ),
-        (vec![on, ("SetupMode", GLOBAL, 6, &[1])], Answer::No),
         // The user turned off the validation in shim: the kernel follows it,
         // unless the variable outlives a reboot, as only a forgery does.
         (
@@ -362,6 +371,212 @@ fn without_shim_no_key_is_enrolled() {
     assert_eq!(answer(&full, Detection::UnknownMok), Answer::Undetermined);
 }
 
+/// What the analysis says of the local key, with these keys in the list of shim and these
+/// copies of the certificate of akmods: the one of today, then the former one.
+fn local_key_with(list: &[u8], copies: [Option<&[u8]>; 2]) -> LocalKey {
+    let machine = with_variables(&[("MokListRT", SHIM, 6, list)]);
+    let copies = [LOCAL_KEY, FORMER_LOCAL_KEY].into_iter().zip(copies);
+    let machine = copies.fold(machine, |machine, (path, copy)| match copy {
+        Some(copy) => machine.bytes(path, copy),
+        None => machine,
+    });
+    analyse(&machine).unwrap().local_key()
+}
+
+/// Another key made on this computer.
+fn newer_key() -> Vec<u8> {
+    let mut key = local_key();
+    key[100] ^= 1;
+    key
+}
+
+#[test]
+fn recognises_the_local_key_by_the_copy_of_its_certificate() {
+    let fedora = enrolled(X509, FEDORA_KEY);
+    let (local, newer) = (local_key(), newer_key());
+    let with_local = [&fedora[..], &enrolled(X509, &local)].concat();
+    let with_newer = [&fedora[..], &enrolled(X509, &newer)].concat();
+    let with_both = [&with_local[..], &enrolled(X509, &newer)].concat();
+    let (local, newer) = (Some(&local[..]), Some(&newer[..]));
+    for (case, list, copies, expected) in [
+        ("no key", &fedora, [None, None], LocalKey::Absent),
+        ("not enrolled", &fedora, [local, None], LocalKey::Absent),
+        ("enrolled", &with_local, [local, None], LocalKey::Enrolled),
+        ("no copy", &with_local, [None, None], LocalKey::Unverified),
+        ("another", &with_newer, [local, None], LocalKey::Absent),
+        (
+            "made again",
+            &with_local,
+            [newer, local],
+            LocalKey::Replaced,
+        ),
+        ("both", &with_both, [newer, local], LocalKey::Enrolled),
+        ("personal", &with_local, [None, local], LocalKey::Replaced),
+        ("removed", &fedora, [newer, local], LocalKey::Absent),
+    ] {
+        assert_eq!(local_key_with(list, copies), expected, "{case}");
+    }
+}
+
+/// Root found no key of `akmods`: the unknown one is another key, which Pixodrome never removes.
+#[test]
+fn an_unknown_key_is_another_one_where_akmods_has_none() {
+    let list = enrolled(X509, &local_key());
+    let machine = with_variables(&[("MokListRT", SHIM, 6, &list)]);
+    let of = |machine: &FakeMachine| {
+        let (local, other) = known_local_key(machine);
+        (local, other, answer(machine, Detection::RemovableMok))
+    };
+    let perhaps = (LocalKey::Unverified, Answer::Undetermined, Answer::Yes);
+    assert_eq!(of(&machine), perhaps);
+    let looked = || machine.copy().bytes(NO_LOCAL_KEY, b"");
+    let another = (LocalKey::Absent, Answer::Yes, Answer::No);
+    assert_eq!(of(&looked()), another);
+    // A copy that cannot be read says the contrary.
+    let hidden = looked().unreadable(LOCAL_KEY, ErrorKind::PermissionDenied);
+    assert_eq!(of(&hidden), perhaps);
+    // akmods made one since then, and lost it: the copy of the former one still counts.
+    let former = looked().bytes(FORMER_LOCAL_KEY, &local_key());
+    let replaced = (LocalKey::Replaced, Answer::No, Answer::Yes);
+    assert_eq!(of(&former), replaced);
+}
+
+/// The CachyOS kernel does not accept the modules that such a key signed.
+#[test]
+fn a_local_key_only_in_the_firmware_is_not_enrolled() {
+    const DATABASE: &str = "d719b2cb-3d3a-4596-a3bc-dad00e67656f";
+    let key = local_key();
+    let machine = with_variables(&[
+        ("MokListRT", SHIM, 6, &enrolled(X509, FEDORA_KEY)),
+        ("db", DATABASE, 0x27, &enrolled(X509, &key)),
+    ])
+    .bytes(LOCAL_KEY, &key)
+    .dir("/var/lib/sbctl/keys/db", &[]);
+    assert_eq!(analyse(&machine).unwrap().local_key(), LocalKey::Absent);
+}
+
+#[test]
+fn what_cannot_be_read_never_says_that_the_local_key_is_absent() {
+    let of = |machine: &FakeMachine| analyse(machine).unwrap().local_key();
+    let key = local_key();
+    assert_eq!(of(&fedora().bytes(LOCAL_KEY, &key)), LocalKey::Undetermined);
+    let list = enrolled(X509, &key);
+    let truncated = &list[..list.len() - 1];
+    assert_eq!(
+        local_key_with(truncated, [Some(&key), None]),
+        LocalKey::Undetermined
+    );
+    // The first part has an unknown key, and the second one cannot be read.
+    let half = with_variables(&[
+        ("MokListRT", SHIM, 6, &enrolled(X509, &newer_key())),
+        ("MokListRT1", SHIM, 6, truncated),
+    ])
+    .bytes(LOCAL_KEY, &key);
+    assert_eq!(of(&half), LocalKey::Undetermined);
+    let hidden = with_variables(&[("MokListRT", SHIM, 6, &list)]);
+    for error in [ErrorKind::PermissionDenied, ErrorKind::NotFound] {
+        let hidden = hidden.copy().unreadable(LOCAL_KEY, error);
+        assert_eq!(of(&hidden), LocalKey::Unverified);
+    }
+    let hidden = hidden
+        .bytes(LOCAL_KEY, &newer_key())
+        .unreadable(FORMER_LOCAL_KEY, ErrorKind::PermissionDenied);
+    assert_eq!(of(&hidden), LocalKey::Unverified);
+}
+
+/// Until the next start, shim still has it.
+#[test]
+fn a_local_key_that_the_next_start_may_remove_is_leaving() {
+    let (key, newer) = (local_key(), newer_key());
+    let list = enrolled(X509, &key);
+    let to_delete = |deleted: &[u8]| {
+        with_variables(&[
+            ("MokListRT", SHIM, 6, &list),
+            ("MokDel", SHIM, 7, &enrolled(X509, deleted)),
+        ])
+    };
+    let of = |machine: FakeMachine| {
+        let analysis = analyse(&machine).unwrap();
+        (
+            analysis.local_key(),
+            analysis.detection(Detection::RemovableMok),
+        )
+    };
+    let leaving = (LocalKey::Leaving, Answer::Yes);
+    assert_eq!(of(to_delete(&key).bytes(LOCAL_KEY, &key)), leaving);
+    let former = |machine: FakeMachine| {
+        machine
+            .bytes(LOCAL_KEY, &newer)
+            .bytes(FORMER_LOCAL_KEY, &key)
+    };
+    assert_eq!(of(former(to_delete(&key))), leaving);
+    // Only root can read this request: until the restart, it counts as the one for this key.
+    let hidden = to_delete(&key).bytes(LOCAL_KEY, &key).unreadable(
+        &format!("/sys/firmware/efi/efivars/MokDel-{SHIM}"),
+        ErrorKind::PermissionDenied,
+    );
+    assert_eq!(of(hidden), leaving);
+    // Another key.
+    let another = to_delete(&newer).bytes(LOCAL_KEY, &key);
+    assert_eq!(of(another), (LocalKey::Enrolled, Answer::Yes));
+    assert_eq!(
+        of(former(to_delete(&newer))),
+        (LocalKey::Replaced, Answer::Yes)
+    );
+}
+
+/// Signed as soon as this key is enrolled, whether Secure Boot is on or not.
+#[test]
+fn the_local_key_signs_the_cachyos_kernels_that_are_there() {
+    const FEDORA: &str = "vmlinuz-7.3.9-300.fc45.x86_64";
+    const LTS: &str = "vmlinuz-6.18.70-1.cachylts1.fc45.x86_64";
+    const EAC: &str = "vmlinuz-7.3.9-1-cachyos-eac";
+    let signs = |machine: &FakeMachine| answer(machine, Detection::CachyosWithLocalKey);
+    let key = local_key();
+    let list = enrolled(X509, &key);
+    let with_key = with_variables(&[("MokListRT", SHIM, 6, &list)]).bytes(LOCAL_KEY, &key);
+    for (names, expected) in [
+        (&[FEDORA, LTS][..], Answer::Yes),
+        (&[FEDORA], Answer::No),
+        // Its only signature must stay.
+        (&[FEDORA, EAC], Answer::No),
+        // Neither a kernel nor what a signature left in the middle.
+        (&["initramfs-7.4.0-1.cachyos1.fc45.x86_64.img"], Answer::No),
+        (&[".pixodrome-signing"], Answer::No),
+    ] {
+        assert_eq!(signs(&with_key.copy().dir("/boot", names)), expected);
+    }
+    let hidden = with_key
+        .copy()
+        .unreadable_dir("/boot", ErrorKind::PermissionDenied);
+    assert_eq!(signs(&hidden), Answer::Undetermined);
+
+    let there = |machine: FakeMachine| machine.dir("/boot", &[FEDORA, LTS]);
+    let with = |variables: &[(&str, &str, u8, &[u8])]| there(with_variables(variables));
+    let fedora_only = enrolled(X509, FEDORA_KEY);
+    let not_enrolled = with(&[("MokListRT", SHIM, 6, &fedora_only)]).bytes(LOCAL_KEY, &key);
+    assert_eq!(signs(&not_enrolled), Answer::No);
+    let made_again = with(&[("MokListRT", SHIM, 6, &list)])
+        .bytes(LOCAL_KEY, &newer_key())
+        .bytes(FORMER_LOCAL_KEY, &key);
+    assert_eq!(signs(&made_again), Answer::No);
+    let leaving = [
+        ("MokListRT", SHIM, 6, &list[..]),
+        ("MokDel", SHIM, 6, &list),
+    ];
+    assert_eq!(signs(&with(&leaving).bytes(LOCAL_KEY, &key)), Answer::No);
+    let another_leaves = [
+        ("MokListRT", SHIM, 6, &list[..]),
+        ("MokDel", SHIM, 6, &fedora_only),
+    ];
+    let another_leaves = with(&another_leaves).bytes(LOCAL_KEY, &key);
+    assert_eq!(signs(&another_leaves), Answer::Yes);
+    // An unknown key, perhaps this one: the next action of root tells.
+    let unverified = [("MokListRT", SHIM, 6, &list[..])];
+    assert_eq!(signs(&with(&unverified)), Answer::Undetermined);
+    assert_eq!(signs(&with_variables(&unverified)), Answer::No);
+}
+
 #[test]
 fn a_machine_without_uefi_has_neither_secure_boot_nor_enrolled_keys() {
     // The fake machine panics if the variables of the firmware are read.
@@ -376,6 +591,7 @@ fn a_machine_without_uefi_has_neither_secure_boot_nor_enrolled_keys() {
     ] {
         assert_eq!(answer(&machine, detection), Answer::No, "{detection:?}");
     }
+    assert_eq!(analyse(&machine).unwrap().local_key(), LocalKey::Absent);
 }
 
 const CATALOGUE: &str = include_str!("../../../modifications.toml");
@@ -436,17 +652,11 @@ fn says_what_the_eac_entry_lacks() {
 
 #[test]
 fn an_old_processor_receives_no_cachyos_kernel() {
-    for (id, level) in [
-        ("kernel-cachyos-lto", Detection::CpuV3),
-        ("kernel-cachyos-gcc", Detection::CpuV3),
-        ("kernel-cachyos-lts", Detection::CpuV2),
-    ] {
-        let detections = vec![level];
-        assert_eq!(
-            why_not(with_processor(V1_FLAGS), id),
-            Some(ExcludedReason::NotDetected { detections })
-        );
-    }
+    let detections = vec![Detection::CpuV2];
+    assert_eq!(
+        why_not(with_processor(V1_FLAGS), "kernel-cachyos-lts"),
+        Some(ExcludedReason::NotDetected { detections })
+    );
 }
 
 #[test]
@@ -502,26 +712,6 @@ fn the_key_of_another_installation_is_not_the_personal_key() {
     assert_eq!(answer(gone), Answer::No);
     let unknown = first().unreadable_dir(keys, hidden);
     assert_eq!(answer(unknown), Answer::Undetermined);
-}
-
-#[test]
-fn combines_the_graphics_card_with_secure_boot() {
-    let combined = |card: &str, secure_boot: u8, setup_mode: u8| {
-        let machine = with_variables(&[
-            ("SecureBoot", GLOBAL, 6, &[secure_boot]),
-            ("SetupMode", GLOBAL, 6, &[setup_mode]),
-        ])
-        .pci(&[("0x10de", card, "0x030000")]);
-        answer(&machine, Detection::NvidiaWithSecureBoot)
-    };
-    // An RTX 5090, a GTX 1070, then a GTX 780 that no driver supports.
-    assert_eq!(combined("0x2b85", 1, 0), Answer::Yes);
-    assert_eq!(combined("0x1b81", 1, 0), Answer::Yes);
-    assert_eq!(combined("0x1004", 1, 0), Answer::No);
-    assert_eq!(combined("0x2b85", 0, 0), Answer::No);
-    // Secure Boot is to be turned back on.
-    assert_eq!(combined("0x2b85", 0, 1), Answer::Yes);
-    assert_eq!(combined("0x1004", 0, 1), Answer::No);
 }
 
 /// grub2-mkconfig runs this file as a shell script: the last value counts.

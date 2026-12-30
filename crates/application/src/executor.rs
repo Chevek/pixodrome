@@ -52,6 +52,12 @@ pub trait Executor: Sync {
     /// one. Everyone can read it.
     fn remember_update(&self, armed: &str) -> io::Result<()>;
 
+    /// Lets everyone read the certificate of the local key, in [`pixodrome_engine::LOCAL_KEY`],
+    /// and never its private key. Before each action, as `akmods` may have made another key,
+    /// or the user enrolled this one. A failure stops nothing: root never
+    /// judges from the copy, but asks for the key of `akmods` itself.
+    fn publish_local_key(&self);
+
     /// Creates the log of this application, that only root can read.
     fn create_log(&self) -> io::Result<Box<dyn Write + Send>>;
 
@@ -181,6 +187,11 @@ const LOCK: &str = "/run/pixodrome.lock";
 /// The package owns it, and removes the logs with itself.
 pub const LOGS: &str = "/var/log/pixodrome";
 
+const PUBLISH_LOCAL_KEY: &str = "/usr/libexec/pixodrome/pixodrome-local-key publish";
+
+/// Much more than it takes.
+const PUBLISH_LIMIT: Duration = Duration::from_secs(15);
+
 /// How long to wait for the last lines once the commands have ended. A program
 /// left in the background, as `akmods` is, may keep their output open.
 const LAST_LINES: Duration = Duration::from_secs(1);
@@ -262,6 +273,12 @@ impl Executor for RootSystem {
             fs::create_dir_all(directory)?;
         }
         write_for_everyone(ARMED_UPDATE, armed)
+    }
+
+    fn publish_local_key(&self) {
+        let mut launcher = Command::new("/usr/bin/env");
+        launcher.env_clear().current_dir("/");
+        let _ = System::run_through(Some(launcher), PUBLISH_LOCAL_KEY, PUBLISH_LIMIT);
     }
 
     fn create_log(&self) -> io::Result<Box<dyn Write + Send>> {

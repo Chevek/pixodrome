@@ -11,13 +11,13 @@ fail() {
     exit 1
 }
 
-# What every case starts from, made again at every run: Fedora as it is today, with
-# a group that the image lacks, but that every real machine has and that the
-# commands of the catalogue upgrade.
+# What every case starts from: Fedora as it is today, with a group that the image lacks, but that
+# every real machine has and that the commands of the catalogue upgrade. The arguments are options
+# of "podman commit".
 make_base() {
     # Not "podman build": one that is interrupted leaves its containers.
     podman run --detach --init --name "$container" --label "pixodrome-run=$$" \
-        --volume "$run/packages-$version:/var/cache/libdnf5:z" "$image:$version" sleep infinity > "$work/log" 2>&1 ||
+        --volume "$run/packages-$version:/var/cache/libdnf5:z" "${faster[@]}" "$image:$version" sleep infinity > "$work/log" 2>&1 ||
         fail "the base cannot start"
     # Nothing runs the services here. The rest works without them.
     # shellcheck disable=SC2016
@@ -28,31 +28,127 @@ make_base() {
         chmod +x /usr/local/bin/systemctl
         dnf install -y --setopt=install_weak_deps=False @core libdnf5-plugin-actions
         mkdir -p /usr/libexec/pixodrome' || fail "the base cannot be made"
-    podman commit --quiet "$container" "$base" >> "$work/log" 2>&1 || fail "the base cannot be kept"
+    if has_shortcuts; then
+        podman cp "$here/tests/containers/shortcuts.sh" "$container:/root/"
+        inside '/root/shortcuts.sh; install -d -m 1777 /var/cache/inspected' || fail "the base cannot be made"
+    fi
+    podman commit --quiet "$@" "$container" "$base" >> "$work/log" 2>&1 || fail "the base cannot be kept"
 }
 
-# A new container whose only graphics card is this one: "VENDOR DEVICE".
+# A new container whose only graphics card is this one: "VENDOR DEVICE". Then more options
+# of podman, if any.
 start() {
     # --init: something must reap akmods, or it would seem to run for ever.
     # Neither the graphics cards, the firmware, the TPM nor the IOMMU of this machine can be
     # seen: the results must not depend on it.
     uname -r > "$work/osrelease"
+    find_beginning
     podman run --detach --rm --init --name "$container" --label "pixodrome-run=$$" \
         --volume "$work/osrelease:/proc/sys/kernel/osrelease:ro,z" \
         --volume "$run/cpuinfo:/proc/cpuinfo:ro,z" --volume "$cache/images:/var/cache/images:z" \
-        --volume "$work/packages:/var/cache/libdnf5:z" \
+        --volume "$work/packages:/var/cache/libdnf5:z" "${faster[@]}" \
         --security-opt unmask=/sys/firmware --tmpfs /sys/firmware:rw,notmpcopyup \
         --tmpfs /sys/class/tpm:rw,notmpcopyup --tmpfs /sys/class/iommu:rw,notmpcopyup \
-        --tmpfs /sys/bus/pci/devices:rw,notmpcopyup "$base" sleep infinity > "$work/log"
+        --tmpfs /sys/bus/pci/devices:rw,notmpcopyup "${@:2}" "$from" sleep infinity 6>&- > "$work/log"
+    # As the installer of Fedora writes it: the startup menu follows the default kernel.
+    [[ ${#begun[@]} -gt 0 ]] ||
+        inside 'mkdir -p /etc/default; echo GRUB_DEFAULT=saved > /etc/default/grub' || fail "no startup menu"
+    make_beginning
     podman cp "$cli" "$container:/usr/local/bin/pixodrome-cli"
     podman cp "$here/modifications.toml" "$container:/opt/modifications.toml"
     podman cp "$control" "$container:/usr/libexec/pixodrome/"
     podman cp "$here/packaging/pixodrome.actions" "$container:/etc/dnf/libdnf5-plugins/actions.d/"
     inside 'mkdir /sys/class/tpm/tpm0 /sys/class/iommu/ivhd0
         echo 2 > /sys/class/tpm/tpm0/tpm_version_major' || fail "the TPM and the IOMMU cannot be shown"
-    # As the installer of Fedora writes it: the startup menu follows the default kernel.
-    inside 'mkdir -p /etc/default; echo GRUB_DEFAULT=saved > /etc/default/grub' || fail "no startup menu"
     show_card "$1"
+}
+
+# Most cases begin with the same packages, that they do not try: the beginning of this case, in
+# beginnings, is made by the first one that needs it. It is kept as an image until the next day, or
+# until the lists of the repositories change. Then "once" does not run these commands again, but
+# only if the image has the very same ones, in the same order. Sets from, the image where the
+# case starts, and begun, what this image has.
+find_beginning() {
+    local lists=("$work/packages"/{fedora,updates}-*/repodata/repomd.xml) found
+    from="$base" begun=() beginning=""
+    has_shortcuts && has_room_for_images || return 0
+    [[ -n ${beginnings[$name]:-} && -e ${lists[0]} && -e ${lists[-1]} ]] || return 0
+    beginning="localhost/pixodrome-leftovers-beginning:$version-$({
+        echo "${beginnings[$name]}"
+        declare -f start make_beginning beginning_commands first_commands versions_of
+        podman image inspect --format '{{.Id}}' "$base"
+        cat "${lists[@]}"
+    } | sha256sum | cut -c 1-16)"
+    # The cases that run side by side wait for the one that makes it.
+    exec 6> "$run/lock-${beginning##*:}"
+    flock 6
+    # By its number: a case that fails takes its name away, below.
+    found="$(podman image inspect --format '{{.Id}} {{index .Labels "pixodrome-begun"}}' "$beginning" 2> /dev/null)" || return 0
+    exec 6>&-
+    read -ra begun <<< "$found"
+    from="${begun[0]}" begun=("${begun[@]:1}")
+}
+make_beginning() {
+    local commands done=()
+    [[ -n $beginning && $from == "$base" ]] || return 0
+    mapfile -d '' -t commands < <(beginning_commands)
+    for commands in "${commands[@]}"; do
+        inside "$commands" || fail "the beginning cannot be made"
+        done+=("$(sum_of "$commands")")
+    done
+    podman commit --quiet --change "LABEL pixodrome-day=$(date +%F)" --change "LABEL pixodrome-begun=\"${done[*]}\"" \
+        "$container" "$beginning" >> "$work/log" 2>&1 || fail "the beginning cannot be kept"
+    begun=("${done[@]}")
+    exec 6>&-
+}
+# Perhaps the case fails because of it: the next one makes it again.
+forget_beginning() { [[ -z ${beginning:-} ]] || podman untag "$beginning" > /dev/null 2>&1 || true; }
+sum_of() { sha256sum <<< "$1" | cut -d ' ' -f 1; }
+# The commands of each part of a beginning, as the case gives them to "once".
+beginning_commands() {
+    local part packages package release commands
+    for part in ${beginnings[$name]}; do
+        case $part in
+            tools | menu | running) commands="$(first_commands "$part")" ;;
+            running-release) commands="$(first_commands running "$of_the_release")" ;;
+            *)  # The first or the last version of the kernel, then its packages.
+                if [[ $part == first:* ]]; then release="$(versions_of kernel-core | head -n 1)"
+                else release="$(versions_of kernel-core | tail -n 1)"; fi
+                packages=""
+                for package in $(tr , ' ' <<< "${part#*:}"); do packages+=" kernel-$package-$release"; done
+                commands="$(first_commands kernel "${packages# }")" ;;
+        esac
+        printf '%s\0' "$commands"
+    done
+}
+of_the_release="--setopt=updates.excludepkgs=kernel*"
+# shellcheck disable=SC2016,SC2028  # for the container
+first_commands() {
+    case $1 in
+        tools) echo 'dnf install -y skopeo mokutil grubby' ;;
+        # grub2-editenv looks for the device of its file, which it calls "overlay" here, or "tmpfs".
+        menu) echo 'dnf install -y --setopt=install_weak_deps=False grub2-tools systemd-udev
+            mkdir -p /etc/dracut.conf.d /etc/kernel /boot/grub2 /boot/loader/entries
+            echo dracut_rescue_image=no > /etc/dracut.conf.d/99-no-rescue.conf
+            systemd-machine-id-setup; echo "root=UUID=test ro" > /etc/kernel/cmdline
+            printf "GRUB_DEFAULT=saved\nGRUB_ENABLE_BLSCFG=true\n" > /etc/default/grub
+            touch /overlay /tmpfs; grub2-editenv /boot/grub2/grubenv create' ;;
+        kernel) echo "dnf install -y --setopt=install_weak_deps=False $2" ;;
+        # No rescue entry: the kernel of the release of Fedora 44 lacks a file for it.
+        running) echo 'mkdir -p /etc/dracut.conf.d
+            echo "dracut_rescue_image=no" > /etc/dracut.conf.d/99-no-rescue.conf
+            dnf install -y --setopt=install_weak_deps=False '"${2:-}"' kernel-core kernel-devel
+            kernel="$(ls /usr/src/kernels)"
+            test -d "/lib/modules/$kernel"' ;;
+    esac
+}
+once() {
+    local commands
+    commands="$(first_commands "$@")"
+    [[ ${#begun[@]} -gt 0 ]] || { inside "$commands"; return; }
+    [[ ${begun[0]} == "$(sum_of "$commands")" ]] ||
+        fail "the beginning of this case is not the one of its image: $commands"
+    begun=("${begun[@]:1}")
 }
 
 # Replaces the graphics card of the container.
@@ -86,13 +182,13 @@ install_pixodrome() {
     local file
     podman exec "$container" mkdir -p /usr/libexec/pixodrome /usr/share/pixodrome /root/enrolled
     podman cp "$here/system/keys" "$container:/usr/share/pixodrome/keys"
-    for file in pixodrome-{nvidia-signed,mok,akmods-key,personal-key,driver-kernel,fedora-kernel,driver-module,module-build,dnf-plan,default-kernel,kept-kernel,signatures,nouveau} 96-pixodrome-sign.install \
+    for file in pixodrome-{nvidia-signed,mok,akmods-key,local-key,local-key-removal,personal-key,driver-kernel,fedora-kernel,driver-module,module-build,build-place,dnf-plan,default-kernel,kept-kernel,unfinished-driver,signatures,nouveau} 96-pixodrome-sign.install \
         96-pixodrome-nvidia-titles.install 97-pixodrome-eac.install 98-pixodrome-{driver,fedora}-default.install; do
         podman cp "$here/system/$file" "$container:/usr/libexec/pixodrome/"
     done
+    once tools || fail "the tools cannot be installed"
     # shellcheck disable=SC2016
-    inside 'dnf install -y skopeo mokutil grubby
-        # In place of the real tools: the checks only look there.
+    inside '# In place of the real tools: the checks only look there.
         mv /usr/bin/skopeo /usr/bin/skopeo.real
         cat > /usr/bin/skopeo <<"END"
 #!/usr/bin/bash
@@ -103,7 +199,7 @@ if [[ -e /root/old-image ]]; then
     printf "%s\n" sha256:old "$KERNEL_VERSION" "{\"nvidia_akmod_evr\":\"3:100-1\"}"
     exit
 fi
-[[ " $* " == *" copy "* ]] || exec /usr/bin/skopeo.real "$@"
+[[ " $* " == *" copy "* ]] || exec /usr/local/bin/skopeo-once "$@"
 source="${*: -2:1}" target="${*: -1}"
 kept="/var/cache/images/${source##*:}"
 exec 7> "$kept.lock"
@@ -118,6 +214,7 @@ END
         # The container has no boot entry.
         printf "#!/usr/bin/bash\n%s\n" "if [[ \$1 == --default-kernel ]]; then cut -d= -f2 /root/default-kernel; else echo \"\$*\" > /root/default-kernel; fi" > /usr/bin/grubby
         chmod +x /usr/bin/{skopeo,grubby}' || fail "Pixodrome cannot be installed"
+    podman cp "$here/tests/containers/skopeo-once.sh" "$container:/usr/local/bin/skopeo-once"
     podman cp "$here/tests/fake-mokutil" "$container:/usr/bin/mokutil"
     install_show_keys
     # The build of a module in a service of its own: here, only its user and its directory.
@@ -161,44 +258,38 @@ certificates() {
     for key; do
         # Some tests enrol a file that is no certificate.
         [[ -e $key && $(od -An -t x1 -N 2 "$key" | tr -d " ") == 3082 ]] || continue
-        size="$(stat -c %s "$key")"
+        size="$(stat -Lc %s "$key")"
         printf "\xa1\x59\xc0\xa5\xe4\x94\xa7\x4a\x87\xb5\xab\x15\x5c\x2b\xf0\x72"
         number $((size + 44)); number 0; number $((size + 16)); head -c 16 /dev/zero; cat "$key"
     done
 }
-{
-    certificates /root/fedora-ca.der /root/enrolled/*
-    [[ ! -e /root/unknown-key ]] || cat /root/unknown-key
-} > "MokListRT-$shim"
-mapfile -t requested < <(sed -n "s/^--import //p" /root/requests 2> /dev/null)
-if [[ ${#requested[@]} -gt 0 ]]; then certificates "${requested[@]}" > "MokNew-$shim"; else rm -f "MokNew-$shim"; fi
+certificates /root/fedora-ca.der /root/enrolled/* > "MokListRT-$shim"
+# What the next start will ask, that only root can read.
+umask 077
+for request in "import MokNew" "delete MokDel"; do
+    read -r option variable <<< "$request"
+    mapfile -t requested < <(sed -n "s/^--$option //p" /root/requests 2> /dev/null)
+    if [[ ${#requested[@]} -gt 0 ]]; then certificates "${requested[@]}" > "$variable-$shim"; else rm -f "$variable-$shim"; fi
+done
 END
         chmod +x /usr/local/bin/show-keys' || fail "the keys cannot be shown"
 }
 
-# Secure Boot is on, the key of akmods is enrolled, and the firmware lists the
-# fingerprint of an unknown key.
+# Secure Boot is on, and the key of akmods is enrolled.
 show_unknown_key() {
-    # shellcheck disable=SC2016
-    inside 'cp /etc/pki/akmods/certs/public_key.der /root/enrolled/akmods.der
-        {
-            printf "\x26\x16\xc4\xc1\x4c\x50\x92\x40\xac\xa9\x41\xf9\x36\x93\x43\x28"
-            printf "\x4c\0\0\0\0\0\0\0\x30\0\0\0"
-            head -c 16 /dev/zero; head -c 32 /dev/zero | tr "\0" "\7"
-        } > /root/unknown-key' || fail "the unknown key cannot be shown"
     show_firmware 1
+    enrol_local_key
+}
+
+# The user confirmed the key of akmods on the MOK screen: shim lists its certificate.
+enrol_local_key() {
+    inside 'cp /etc/pki/akmods/certs/public_key.der /root/enrolled/akmods.der; show-keys' || fail "the key cannot be enrolled"
 }
 
 # Installs a kernel, and shows it as the running one instead of the one of the
 # host: akmods builds the modules for it, and modinfo looks for them there.
 use_installed_kernel() {
-    # No rescue entry: the kernel of the release of Fedora 44 lacks a file for it.
-    # shellcheck disable=SC2016
-    inside 'mkdir -p /etc/dracut.conf.d
-        echo "dracut_rescue_image=no" > /etc/dracut.conf.d/99-no-rescue.conf
-        dnf install -y --setopt=install_weak_deps=False "$@" kernel-core kernel-devel
-        kernel="$(ls /usr/src/kernels)"
-        test -d "/lib/modules/$kernel"' "$@" || fail "the kernel cannot be installed"
+    once running "$@" || fail "the kernel cannot be installed"
     show_running_kernel "$(podman exec "$container" ls /usr/src/kernels)"
 }
 show_running_kernel() {
@@ -206,7 +297,7 @@ show_running_kernel() {
     echo "$1" > "$work/osrelease"
     # shellcheck disable=SC2016
     inside 'kernel="$1"
-        cp /usr/bin/uname /usr/bin/uname.real
+        [[ -e /usr/bin/uname.real ]] || cp /usr/bin/uname /usr/bin/uname.real
         printf "#!/usr/bin/bash\nif [[ \$* == -r ]]; then echo %s; else exec /usr/bin/uname.real \"\$@\"; fi\n" "$kernel" > /tmp/uname
         # A module that is only the name of its signer has the key of Universal Blue.
         cat > /tmp/modinfo <<"END"
@@ -230,10 +321,10 @@ refute='refute() { if "$@"; then echo "succeeds: $*"; return 1; fi; }'
 inside() { podman exec --interactive --env TARGET_USER=root "$container" bash -e -c "$refute; $1" bash "${@:2}" >> "$work/log" 2>&1 <<< bcdfgh; }
 
 # The same for the commands of the catalogue: the identifier that declares what may be
-# removed, then the commands.
+# removed, then the commands. And what may be removed, if an earlier plan said it.
 as_pixodrome() {
     local removes last status=0
-    removes="$(ask removes "$1")" || fail "no plan"
+    removes="${3-$(ask removes "$1")}" || fail "no plan"
     last="$(podman exec "$container" dnf history list --json)"
     # shellcheck disable=SC2016
     inside 'rm -rf /run/control; mkdir -p -m 700 /run/control
@@ -299,12 +390,12 @@ elif kind == "leftover-commands":
 elif kind == "retained":
     # Those that are retained among these, in the order of the plan.
     print(*(id for id in retained if id in sys.argv[3:]))
+elif kind == "cachyos":
+    # The one that this computer can have: the plan shows no other.
+    print(*(entry["id"] for entry in plan["excluded"] if entry["title"] == "CachyOS Kernel"))
 elif kind == "blocked":
     blocked = [w for w in plan["warnings"] if w["code"] == "eac-entry-blocked"]
     print(*(word for w in blocked for word in [w["id"], *(o["option"] for o in w["options"])]))
-elif kind == "usage":
-    usages = [u for w in plan["warnings"] if w["code"] == "usage-to-choose" for u in w["usages"]]
-    print(*(id for usage in usages if usage["code"] == wanted for id in usage["add"]))
 elif kind == "state":
     print(retained[wanted]["state"]["code"])
 elif kind == "to-run":
@@ -314,15 +405,31 @@ elif kind == "to-run":
         needed.add(id := left.pop())
         left += retained[id]["requires"]
         # One of several is enough: those that are retained.
-        left += [other for other in retained[id].get("requires_if_secure_boot", []) if other in retained]
+        for field in ("requires_if_secure_boot", "requires_if_nvidia"):
+            left += [other for other in retained[id].get(field, []) if other in retained]
     print(*(id for id, entry in retained.items() if id in needed and entry["to_run"]))
+elif kind == "former-key":
+    # What comes next to do without the personal key, then what it signed.
+    print(*(word for w in plan["warnings"] if w["code"] == "former-personal-key" for word in [w["next"]["code"], *w["signed"]]))
+elif kind == "former-modules":
+    # Already root here.
+    print(*(w["rebuild_modules_command"].replace("sudo ", "") for w in plan["warnings"] if w["code"] == "former-personal-key"))
+elif kind == "former-driver":
+    print(*(w["next"]["command"].removeprefix("sudo ") for w in plan["warnings"] if w["code"] == "former-personal-key"))
 elif kind == "later":
     print(*(w["after"] for w in plan["warnings"] if w["code"] == "eac-entry-later"))
 elif kind == "applied":
     excluded = {entry["id"]: entry for entry in plan["excluded"]}
     print("yes" if (excluded[wanted]["state"] or {}).get("code") in ("done", "update-available") else "no")
 elif kind == "replaced":
-    print(*(w["by"] for w in plan["warnings"] if w["code"] == "applied-replaced" and w["applied"] == wanted))
+    # It is there, and this plan installs another one of its group.
+    entry = next((e for e in plan["excluded"] if e["id"] == wanted), {})
+    # Without its module, its state is "to-do", and this warning tells that it is there.
+    is_incomplete = any(w["code"] == "driver-module-missing" for w in plan["warnings"])
+    is_there = is_incomplete or (entry.get("state") or {}).get("code") in ("done", "update-available")
+    reasons = [entry["reason"], *entry["other_reasons"]] if is_there else []
+    others = [reason["retained"] for reason in reasons if reason["code"] == "other-choice"]
+    print(*(by for by in others if by in retained and retained[by]["to_run"]))
 elif kind == "staying":
     print(*(id for w in plan["warnings"] if w["code"] == "applied-incompatible" and w["applied"] == wanted for id in w["with"]))
 elif kind == "warnings":
@@ -343,23 +450,25 @@ expect_plan() {
     ok "$1: $2"
 }
 
-# In Setup Mode, the plan retains neither the personal key nor what it signs by itself: adds
-# what the plan names for CachyOS.
-choose_cachyos() {
-    local add id
-    expect_plan "retained secure-boot-key kernel-cachyos-signing" ""
-    add="$(ask usage cachyos)" || fail "no plan"
-    [[ -n $add ]] || fail "the plan does not offer CachyOS"
-    for id in $add; do choices+=(--add "$id"); done
-    expect_plan "retained secure-boot-key kernel-cachyos-signing" "secure-boot-key kernel-cachyos-signing"
+# Adds the CachyOS kernel, which is never selected at first, to the choices, and names it in
+# $kernel.
+# shellcheck disable=SC2034
+add_cachyos_kernel() {
+    kernel="$(ask cachyos)" || fail "no plan"
+    [[ $kernel == kernel-cachyos-* ]] || fail "one CachyOS kernel expected, got '$kernel'"
+    expect_plan "retained $kernel cachyos-settings kernel-cachyos-default" ""
+    choices+=(--add "$kernel")
+    expect_plan "retained $kernel" "$kernel"
 }
 
-# Runs the commands of a modification, after those of what it needs.
+# Runs the commands of a modification, after those of what it needs. They are those of one plan, as
+# in an application: once its key is requested, the next plan makes some drivers wait.
 apply() {
-    local commands
-    apply_needs "$1"
+    local commands removes
     commands="$(ask commands "$1")" || fail "no plan"
-    as_pixodrome "$1" "$commands" || fail "the commands of $1 failed"
+    removes="$(ask removes "$1")" || fail "no plan"
+    apply_needs "$1"
+    as_pixodrome "$1" "$commands" "$removes" || fail "the commands of $1 failed"
     ok "the commands of $1 succeed"
     expect "dnf check finds no problem" "dnf check"
 }

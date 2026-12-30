@@ -185,6 +185,8 @@ pub fn remaining(steps: &NextSteps, report: &Report) -> Option<Vec<String>> {
             ids.push(id.to_string());
         }
     }
+    let waiting = steps.next_pass.iter().flat_map(|next| next.waiting);
+    ids.extend(waiting.cloned());
     let to_confirm = steps.earlier_mok_screen.is_some()
         || steps.firmware.is_some()
         || steps.eac_entry_later.is_some();

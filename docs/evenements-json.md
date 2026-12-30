@@ -135,6 +135,7 @@ Les codes de `reasons`, dans `refused`. L'assistant s'arrête à la première ca
 | `other-update-scheduled` | les deux | une mise à jour est déjà programmée pour le prochain démarrage, et DNF l'annulerait. Dire de redémarrer d'abord. Une application est refusée quelle que soit cette mise à jour, même la nôtre, sauf pour réparer le pilote NVIDIA. Une mise à jour préalable ne l'est pas pour celles que DNF garde (GNOME Software, la nôtre) : elle les remplace |
 | `transactions-not-controlled` | les deux | le contrôle des transactions ne bloque pas un retrait imprévu : greffon `libdnf5-plugin-actions` absent, désactivé ou sans réponse ([ADR 0007](adr/0007-transactions-controlees-sans-confirmation.md)) |
 | `log-not-writable` | les deux | le journal ne peut pas être créé |
+| `run-again` | application | toujours en dernier, après ce qui ne va pas dans la liste : root vient de laisser à tous ce qu'il est seul à pouvoir lire de la clé locale, et le plan de cette liste ne le savait pas. Dire de relancer Pixodrome avec les mêmes choix : le nouveau plan en tient compte |
 
 Ce qui ne va pas dans la liste. `unknown` et `duplicate` cachent les autres.
 
@@ -144,8 +145,11 @@ Ce qui ne va pas dans la liste. `unknown` et `duplicate` cachent les autres.
 | `duplicate` | `id` | présent deux fois |
 | `other-desktop` | `id`, `desktops` | faite pour un autre bureau |
 | `not-detected`, `none-detected`, `ruled-out`, `undetermined` | `id`, `detections` | ne convient pas à la machine, avec le [sens du plan](plan-json.md#pourquoi-une-modification-est-écartée). `ruled-out` et `undetermined` valent aussi pour les conditions d'un reste |
-| `awaiting-setup-mode` | `id` | ses commandes exigent le Setup Mode |
+| `awaiting-local-key` | `id` | c'est un noyau CachyOS, ce qui le met par défaut, ou ce qui remplacerait un pilote en place, avant que la clé locale, demandée par cette liste ou par une précédente, soit confirmée |
+| `awaiting-universal-blue-key` | `id` | « Protected Games » remplacerait un pilote qui marche, ou peut-être, avant que la clé d'Universal Blue soit confirmée. Un pilote que root constate refusé par Secure Boot n'attend pas, ni la mise à jour de ce même pilote, que la même clé signe |
 | `incompatible` | `ids`, deux | ces deux-là ne vont pas ensemble |
+| `incompatible-with-computer` | `id`, `with` | ne va pas avec cette modification ou ce reste, qui est sur la machine ou que le prochain démarrage demande |
+| `perhaps-incompatible-with-computer` | `id`, `with` | ne va pas avec ce reste, et rien ne dit s'il est sur la machine |
 | `missing-prerequisite` | `id`, `candidates` | il lui faut une de ces modifications, ni appliquée ni dans la liste |
 | `wrong-order` | `id`, `after` | doit venir après une de celles-ci |
 | `leftover-absent` | `id` | ce reste n'est pas sur la machine |
@@ -224,7 +228,7 @@ La réparation du pilote NVIDIA reste possible, mais annule ce qui est programm�
 
 | Fonction | Conduite |
 |---|---|
-| `update::conditions::update_needs` | montrer `download`, en octets, avant l'accord. Si `shortages` n'est pas vide, dire où (`mount`), combien il faut (`needed`) et ce qui est libre (`free`), et ne pas lancer l'assistant. La compilation du module NVIDIA y est comptée, avec sa place dans `/tmp`. `None` : taille inconnue, le dire et continuer |
+| `update::conditions::update_needs` | montrer `download`, en octets, avant l'accord. Si `shortages` n'est pas vide, dire où (`mount`), combien il faut (`needed`) et ce qui est libre (`free`), et ne pas lancer l'assistant. La compilation du module NVIDIA y est comptée, avec sa place dans `/tmp`, ou dans `/var/tmp` si `/tmp` est trop petit. `None` : taille inconnue, le dire et continuer |
 | `update::conditions::is_metered` | demander l'accord de télécharger sur cette connexion. Un état inconnu rend `false` : pas de question |
 | `update::conditions::is_on_battery` | à `update-ready` : conseiller de brancher l'ordinateur, sans bloquer |
 | `firmware_updates` | mises à jour du firmware que le bureau connaît : `device`, `installed`, `available`. Les annoncer seulement, Pixodrome ne les installe pas. Une liste vide ne prouve pas qu'il n'y en a aucune |
@@ -332,22 +336,23 @@ L'interface :
 4. dit quoi faire s'il est perdu : voir ci-dessous ;
 5. sans bilan (application interrompue), montre aussi le code, comme incertain.
 
-**Code perdu.** Si `NextSteps::gives_new_mok_code` vaut `true`, relancer la même application, avec les mêmes choix, refait les demandes avec un nouveau code. Avec `eac-entry-later`, nommer les choix de son `add` : la question sur l'usage n'est pas reposée avant le redémarrage. S'il vaut `false`, Secure Boot est inactif : choisir « Continue boot » à l'écran MOK, et la clé sera redemandée une fois Secure Boot actif.
+**Code perdu.** Si `NextSteps::gives_new_mok_code` vaut `true`, relancer la même application, avec les mêmes choix, refait les demandes avec un nouveau code. Avec `eac-entry-later`, nommer les choix de son `add`. S'il vaut `false`, Secure Boot est inactif : choisir « Continue boot » à l'écran MOK, et la clé sera redemandée une fois Secure Boot actif.
 
 Les phrases et les étapes de l'écran sont dans `crates/cli/src/apply.rs`, fonction `write_mok_screen`.
 
 ## Après le bilan
 
-`NextSteps` (`crates/application/src/next_steps.rs`) croise le plan et le bilan, et dit quoi montrer et quels redémarrages proposer. **Une interface ne le décide pas elle-même.**
+`NextSteps` (`crates/application/src/next_steps.rs`) croise le plan et le bilan, et dit quoi montrer et quel redémarrage proposer. **Une interface ne le décide pas elle-même.**
 
 | Champ | Ce que l'interface en fait |
 |---|---|
-| `restarts` | les redémarrages à proposer : `Normal`, `FirmwareSettings`, les deux, ou aucun |
+| `restart` | le redémarrage à proposer : `Normal`, `FirmwareSettings`, ou aucun (`None`) |
 | `after_restart`, `new_session` | ce qui attend un redémarrage, ou la prochaine session |
 | `unfinished` | ce dont le démarrage a besoin et qui n'a pas abouti. Déconseiller de redémarrer, dire d'appliquer de nouveau **sans refuser la modification** : la refuser ne lève pas la prudence |
 | `not_ready` | l'avertissement `not-ready-for-secure-boot`. Dire quoi faire pour chaque élément |
-| `firmware` | l'avertissement du plan sur Secure Boot, à rappeler |
-| `eac_entry_later` | l'avertissement du même nom, avec Secure Boot actif : dire de relancer Pixodrome après le redémarrage |
+| `firmware` | l'avertissement du plan sur Secure Boot, à rappeler. `turn-secure-boot-back-on` avec `after_restart` non vide : dire de redémarrer normalement, puis de relancer Pixodrome, et de **ne pas** restaurer les clés d'usine avant |
+| `eac_entry_later` | l'avertissement du même nom : dire de relancer Pixodrome après le redémarrage |
+| `next_pass` | ce qui attend une clé, la clé locale ou celle d'Universal Blue (`key`), selon l'avertissement `local-key-first`. `starts_on` : le noyau qui démarre d'ici là, comme dans cet avertissement. `start` dit quand relancer avec les mêmes choix : `AfterMokScreen`, après le redémarrage et l'écran MOK ; `Now`, tout de suite, car Secure Boot accepte déjà la clé ; `OnceKeyIsAskedFor`, la demande n'a pas abouti et elle est à refaire. Cet échec n'est pas dans `unfinished` : ni le pilote en place ni le noyau de Fedora n'ont besoin de cette clé |
 | `unsigned_kernels` | l'avertissement `unsigned-kernels`, avec les seuls noyaux installés : le bilan doit le répéter |
 | `default_kernel` | l'avertissement `default-kernel-ignored` ou `default-kernel-unknown`, si cette application a lancé le pilote ou le choix qu'il nomme : le bilan doit le répéter, car un autre noyau peut démarrer |
 | `kept_kernel` | l'avertissement `kernel-kept`, fait du `kept_kernel` du bilan et du `protected_games` du plan : dire quel noyau est gardé, sans attendre l'analyse suivante |
@@ -355,16 +360,13 @@ Les phrases et les étapes de l'écran sont dans `crates/cli/src/apply.rs`, fonc
 | `earlier_mok_screen` | des demandes attendent l'écran MOK avec le code d'une application précédente. Voir [Redémarrage refusé](#redémarrage-refusé) |
 | `gives_new_mok_code` | voir [Le code MOK](#le-code-mok) |
 
-Quand `restarts` est vide :
+Quand `restart` est vide :
 
 - rien n'attend de redémarrage ;
 - ou un redémarrage pourrait laisser la machine sans affichage ou incapable de démarrer : pilote non compilé (`driver_build`), ou `unfinished` non vide, c'est-à-dire une modification marquée `needed_to_start` dans le catalogue (pilote, noyau, clé de signature). L'échec d'une autre, un réglage de la mémoire par exemple, n'empêche rien ;
-- ou `not_ready` l'interdit : jamais de redémarrage dans les réglages du firmware tant qu'il est là, ni de redémarrage normal si `at_next_start` vaut `true`.
+- ou `not_ready` l'interdit : jamais de redémarrage dans les réglages du firmware tant qu'il est là.
 
-Deux cas où seul le redémarrage normal est proposé, même si le firmware doit suivre :
-
-- la clé personnelle vient d'être enrôlée : `firmware` vaut `check-secure-boot-after-restart` ;
-- en Setup Mode, le retrait de la clé d'`akmods` attend l'écran MOK : `firmware` vaut `eac-entry-later`, et `not_ready` attend l'analyse suivante. Avec Secure Boot actif, `not_ready` compte toujours, car le prochain démarrage refuserait déjà ce qu'il nomme.
+En Setup Mode, si quelque chose attend le redémarrage, seul le redémarrage normal est proposé : ce que cette application a changé n'est jugé qu'après lui. Les clés d'usine ne sont proposées qu'au passage suivant, si `not_ready` est alors vide.
 
 ### Demander le redémarrage
 
@@ -408,6 +410,12 @@ Les choix de l'utilisateur, gardés avant un redémarrage pour les reprendre apr
 | `added`, `refused` | les choix, par identifiant |
 
 Ni commande ni code MOK. L'utilisateur, ou un programme à lui, peut modifier ce fichier : seuls des identifiants de forme simple sont acceptés, et l'assistant juge la liste comme d'habitude.
+
+**Le noyau Fedora par défaut** est un autre choix retenu, dans un fichier vide du même dossier, `fedora-kernel` (`crates/application/src/kernel_choice.rs`). Le système ne le distingue pas de ce que Pixodrome fait de lui-même quand Secure Boot refuserait un noyau, et là, CachyOS reprend sa place une fois signé.
+
+- `kernel_choice::with_kept` : à appeler avant tout calcul d'un plan. Ajoute `kernel-fedora-default` aux choix, sauf si l'utilisateur demande CachyOS ou refuse Fedora, ou si CachyOS a été remis par défaut depuis.
+- `kernel_choice::keep` : à appeler une fois le plan accepté, même s'il n'y a rien à appliquer. Retient ce choix, ou l'oublie. Il n'a pas de durée. Un échec est à dire.
+- Il est propre à chaque utilisateur, et l'assistant root ne le lit pas.
 
 **Le rappel** vient de `/etc/profile.d/pixodrome.sh` (`packaging/pixodrome.sh`), qui lance `pixodrome-cli reminder` dans un terminal interactif si le fichier existe et appartient à l'utilisateur. bash et zsh le lisent, pas fish.
 

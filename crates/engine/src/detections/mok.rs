@@ -10,6 +10,8 @@ use super::{Answer, names_in};
 /// `MokListRT`, then `MokListRT1` and so on when the list is long.
 const LIST: &str = "MokListRT";
 const SHIM_VENDOR: &str = "-605dab50-e046-4300-abb6-3dd810dd8b23";
+/// What the user will be asked to remove at the next start.
+const DELETIONS: &str = "MokDel-605dab50-e046-4300-abb6-3dd810dd8b23";
 /// The copies that the kernel keeps for root.
 const COPIES: &str = "/sys/firmware/efi/mok-variables";
 
@@ -29,7 +31,40 @@ const X509: [u8; 16] = [
 /// The fingerprint that shim writes when nothing is enrolled.
 const NOTHING: [u8; 32] = [0; 32];
 
+/// Whether a key that no list knows is enrolled.
 pub(super) fn unknown_mok(variables: &Variables) -> Answer {
+    has_key(variables, |kind, signature| !is_recognised(kind, signature))
+}
+
+/// The same, besides these certificates, in DER.
+pub(super) fn unknown_mok_besides(variables: &Variables, certificates: &[Vec<u8>]) -> Answer {
+    has_key(variables, |kind, signature| {
+        let is_one_of_them = certificates.iter().any(|known| signature == &known[..]);
+        !is_recognised(kind, signature) && !(*kind == X509 && is_one_of_them)
+    })
+}
+
+/// Whether this certificate, in DER, is enrolled.
+pub(super) fn has_certificate(variables: &Variables, certificate: &[u8]) -> Answer {
+    has_key(variables, |kind, signature| {
+        *kind == X509 && signature == certificate
+    })
+}
+
+/// Whether the next start may remove this certificate.
+pub(super) fn is_to_delete(variables: &Variables, certificate: &[u8]) -> Answer {
+    match variables.read(DELETIONS) {
+        Variable::Absent => Answer::No,
+        Variable::Unreadable => Answer::Undetermined,
+        Variable::Present { value, .. } => contains(&value, |kind, signature| {
+            *kind == X509 && signature == certificate
+        })
+        .map_or(Answer::Undetermined, Answer::from),
+    }
+}
+
+/// Whether one of the enrolled keys is what this looks for.
+fn has_key(variables: &Variables, is_wanted: impl Fn(&[u8; 16], &[u8]) -> bool) -> Answer {
     let parts: Vec<_> = variables
         .names
         .iter()
@@ -44,13 +79,13 @@ pub(super) fn unknown_mok(variables: &Variables) -> Answer {
     }
     let mut answer = Answer::No;
     for part in parts {
-        let recognised = match variables.read(part) {
-            Variable::Present { value, .. } => all_recognised(&value),
+        let found = match variables.read(part) {
+            Variable::Present { value, .. } => contains(&value, &is_wanted),
             Variable::Absent | Variable::Unreadable => None,
         };
-        match recognised {
-            Some(true) => {}
-            Some(false) => return Answer::Yes,
+        match found {
+            Some(false) => {}
+            Some(true) => return Answer::Yes,
             None => answer = Answer::Undetermined,
         }
     }
@@ -65,8 +100,8 @@ fn is_part_of_list(name: &str) -> bool {
 
 /// Reads a sequence of `EFI_SIGNATURE_LIST`: a type, three sizes, a header,
 /// then signatures of the same size, each after the identifier of its owner.
-/// `None` if it is malformed before any unknown key.
-fn all_recognised(mut lists: &[u8]) -> Option<bool> {
+/// `None` if it is malformed before what this looks for.
+fn contains(mut lists: &[u8], is_wanted: impl Fn(&[u8; 16], &[u8]) -> bool) -> Option<bool> {
     const OWNER: usize = 16;
     while !lists.is_empty() {
         let (kind, rest) = lists.split_first_chunk::<16>()?;
@@ -80,13 +115,13 @@ fn all_recognised(mut lists: &[u8]) -> Option<bool> {
             return None;
         }
         for signature in signatures.chunks_exact(signature_size) {
-            if !is_recognised(kind, &signature[OWNER..]) {
-                return Some(false);
+            if is_wanted(kind, &signature[OWNER..]) {
+                return Some(true);
             }
         }
         lists = &lists[list_size..];
     }
-    Some(true)
+    Some(false)
 }
 
 fn read_size(bytes: &[u8]) -> Option<(usize, &[u8])> {

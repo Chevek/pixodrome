@@ -8,10 +8,9 @@ Ailleurs : [les résultats déjà obtenus](resultats-machine-virtuelle.md), [ce 
 
 | Ce qui change | Essai |
 |---|---|
-| Parcours général : question, mot de passe, bilan, redémarrage | C (le plus court), ou B avec KDE |
-| Clé personnelle, signature du noyau CachyOS, passage en Setup Mode | A, B |
-| Question sur l'usage en Setup Mode | B (CachyOS), K (jeux protégés) |
-| Extensions GNOME | A, C |
+| Parcours général : question, mot de passe, bilan, redémarrage | C (le plus court), ou V avec Secure Boot |
+| Setup Mode : préparation, puis clés d'usine | AA, K (jeux protégés), N (NVIDIA) |
+| Extensions GNOME | C |
 | Échec, `Ctrl+C`, journal, relance | D |
 | Code et écran MOK | E |
 | Remplacement d'un paquet : LACT | F |
@@ -26,6 +25,12 @@ Ailleurs : [les résultats déjà obtenus](resultats-machine-virtuelle.md), [ce 
 | Mise à jour préalable, `--resume`, rappel dans le terminal | R |
 | Module NVIDIA compilé avant le redémarrage, réparation du module | T |
 | Noyau retenu, Flatpak, connexion limitée, batterie | U |
+| Clé locale et noyau CachyOS, en deux passages | V |
+| Mise à jour du noyau CachyOS par DNF seul, `/boot` plein | W |
+| CachyOS et « Performance » avec Secure Boot, module chargé, noyau de l'archive | X |
+| Retour aux jeux protégés depuis la clé locale | Y |
+| Noyau gardé, puis retour au plus récent | AB |
+| Clé locale venue d'ailleurs, recréée ou seulement dans « db », ancienne clé personnelle, Secure Boot activé après coup | Z |
 
 ## Règles communes
 
@@ -40,49 +45,15 @@ Ailleurs : [les résultats déjà obtenus](resultats-machine-virtuelle.md), [ce 
 
 Dans chaque essai, les lignes à puce sont ce qu'on doit voir.
 
-## A. Clé personnelle, noyau signé, extensions
+## A et B. Clé personnelle
 
-Machine : `45-gnome-secure-boot`.
-
-1. `pixodrome-cli plan` :
-   - il commence par « Secure Boot is on », et ne retient ni le noyau CachyOS, ni `secure-boot-key` (ADR 0008).
-2. `pixodrome-cli apply --add kernel-cachyos-lto` :
-   - `secure-boot-key` et le noyau CachyOS sont dans « To come later », pas dans « Would not be applied » ; un avertissement explique pourquoi.
-   - Répondre `y` : la fenêtre de mot de passe de GNOME apparaît, une seule fois.
-   - Bilan sans échec. Les étapes disent de relancer la même commande, ou de choisir « CachyOS » au retour.
-3. « Restart now into the firmware settings? » : `y`. Si la question propose aussi un redémarrage normal, c'est `f`. Passer en Setup Mode.
-4. De retour dans la session :
-   - GSConnect et AppIndicator sont actives ;
-   - `mokutil --sb-state` parle du Setup Mode.
-5. `pixodrome-cli apply`, sans option :
-   - avant le plan, « What do you want to do with this computer? » propose `p`, `c` ou Entrée. Répondre `c`.
-   - La clé, le noyau CachyOS et sa signature sont retenus. Bilan sans échec.
-   - Il dit qu'il n'y a rien à faire dans le firmware pour l'instant. Seul le redémarrage normal est proposé, sans réponse `f`. Répondre `y`.
-6. Après le redémarrage :
-   - `mokutil --sb-state` : « SecureBoot enabled ». `uname -r` contient `cachyos`.
-   - `pixodrome-cli plan` : plus rien à faire. `pixodrome-cli apply`, Entrée : « Nothing to apply », sans étape dans le firmware.
-7. Secure Boot resté inactif : décocher « Attempt Secure Boot », démarrer, puis `pixodrome-cli apply` :
-   - « Nothing to apply », puis les étapes pour réactiver Secure Boot, sans parler d'échec. Répondre `y`, et recocher « Attempt Secure Boot ».
-   - De retour, `pixodrome-cli apply` : plus rien à faire.
-
-## B. KDE, clé dès le premier passage
-
-Machine : `45-kde-setup-mode`.
-
-1. `pixodrome-cli apply`, Entrée à la question sur l'usage :
-   - le plan ne retient ni `secure-boot-key`, ni le noyau CachyOS. Répondre `n`.
-2. Relancer, répondre `c`, puis `y` :
-   - la fenêtre de mot de passe de KDE apparaît, bilan sans échec ;
-   - seul le redémarrage normal est proposé. Répondre `y`.
-3. Après le redémarrage :
-   - Secure Boot actif, noyau `cachyos`, plus rien à faire.
-4. Relire le plan et le bilan sur fond clair, puis sur fond sombre.
+Retirés le 29/12/2026 : Pixodrome n'enrôle plus cette clé, et ne signe plus avec elle ([ticket nº 152](https://github.com/Chevek/pixodrome/issues/152)). Pour ce que devient une clé déjà là, voir Z.
 
 ## C. Fedora sans Secure Boot
 
 Machine : `44-gnome-off`.
 
-1. `pixodrome-cli apply` :
+1. `pixodrome-cli apply --add kernel-cachyos-lto` :
    - le plan dit que ce firmware n'a pas Secure Boot, et la question « garder ou changer » n'est pas posée ;
    - bilan sans échec. Redémarrer.
 2. Après le redémarrage :
@@ -141,13 +112,13 @@ Machine : `45-gnome-secure-boot` ou `44-kde-secure-boot`. Une machine `off` ne c
    - il n'est pas appliqué, et aucun mot de passe n'est demandé. Le texte parle de BitLocker, puis donne les étapes numérées. Répondre `y`.
 2. Décocher « Attempt Secure Boot », puis démarrer :
    - `mokutil --sb-state` : « SecureBoot disabled » ;
-   - `pixodrome-cli plan` commence par « Secure Boot is off » et retient le noyau CachyOS, sans étape dans le firmware.
+   - `pixodrome-cli plan` commence par « Secure Boot is off » et ne retient pas le noyau CachyOS : il est possible sur demande, sans étape dans le firmware.
 
 ## H. Secure Boot : de « inactif » à « actif », avec le noyau CachyOS
 
 La même machine, après G.
 
-1. Appliquer :
+1. `pixodrome-cli apply --add kernel-cachyos-lto` :
    - le plan **et** le bilan disent que rien ne signe le noyau CachyOS, et quoi faire. Redémarrer.
 2. `uname -r` contient `cachyos`. `pixodrome-cli apply`, répondre `c` :
    - il avertit que ce noyau ne démarrerait pas, et propose de remettre d'abord le noyau Fedora par défaut. Répondre `n`.
@@ -165,7 +136,7 @@ La même machine, après G.
 
 Machine : `45-kde-secure-boot`, avec Secure Boot désactivé comme dans G, et `card … nvidia` avant chaque commande. L'essai montre l'ordre des étapes et l'écran MOK, pas que le pilote affiche une image.
 
-1. Appliquer : « Performance » et le noyau `kernel-cachyos-gcc` sont installés. Redémarrer.
+1. `pixodrome-cli apply --add kernel-cachyos-gcc` : « Performance » et ce noyau sont installés. Redémarrer.
 2. `pixodrome-cli apply`, répondre `c` :
    - il propose, dans cet ordre, la clé d'Universal Blue, « Protected Games » et le noyau Fedora par défaut, puis annonce la suite : redémarrer, accepter la clé, relancer. Répondre `y`.
    - Le code s'affiche. À la fin, seul le redémarrage **normal** est proposé. Noter le code, confirmer qu'il est noté, puis redémarrer.
@@ -179,7 +150,7 @@ Machine : `45-kde-secure-boot`, avec Secure Boot désactivé comme dans G, et `c
 
 Machine : `45-gnome-secure-boot` ou `44-kde-secure-boot`, avec Secure Boot désactivé.
 
-1. Appliquer, redémarrer :
+1. `pixodrome-cli apply --add kernel-cachyos-lto`, redémarrer :
    - `uname -r` contient `cachyos`.
 2. Sans Pixodrome : `systemctl reboot --firmware-setup`, cocher « Attempt Secure Boot », puis ne rien toucher :
    - l'écran affiche « bad shim signature », puis « you need to load the kernel first » ;
@@ -194,18 +165,15 @@ Machine : `45-gnome-secure-boot` ou `44-kde-secure-boot`, avec Secure Boot désa
    - Fedora démarre seul, sans message d'erreur.
 6. `sudo dnf reinstall -y kernel-cachyos-lto-core`, redémarrer :
    - c'est encore le noyau Fedora qui démarre.
-7. Facultatif : `pixodrome-cli apply --add kernel-cachyos-lto`, passer en Setup Mode, relancer la même commande, redémarrer :
-   - la question sur l'usage n'est pas posée, car `--add` y répond ;
-   - le noyau CachyOS démarre seul, « SecureBoot enabled ».
 
 ## K. Jeux protégés, du Setup Mode à l'entrée EAC
 
 Machine : `45-gnome-secure-boot`.
 
 1. Copier PK, puis passer en Setup Mode.
-2. `pixodrome-cli apply`, répondre `p`, puis `y` :
-   - bilan sans échec, `eac-boot-entry` appliqué. Ni clé personnelle, ni `sbctl`, ni noyau CachyOS.
-   - Le texte dit de restaurer les clés d'usine. Répondre `f` : les réglages du firmware s'ouvrent.
+2. `pixodrome-cli apply`, puis `y` :
+   - le plan est celui d'un Secure Boot actif, sans question sur l'usage. Bilan sans échec, `eac-boot-entry` appliqué. Ni clé personnelle, ni `sbctl`, ni noyau CachyOS.
+   - Seul le redémarrage normal est proposé. Redémarrer, puis `pixodrome-cli apply` : « Nothing to apply », et le texte dit de restaurer les clés d'usine. Répondre `y` : les réglages du firmware s'ouvrent.
 3. Remettre PK, puis démarrer sans rien toucher :
    - l'entrée habituelle démarre, « SecureBoot enabled » ;
    - `pixodrome-cli eac` dit que ce n'est pas l'entrée EAC : 5 conditions manquent sur 15, code 9.
@@ -246,16 +214,17 @@ Machine : `44-gnome-secure-boot`.
 Machine : `45-gnome-secure-boot`, avec `card … nvidia` avant chaque commande.
 
 1. Installer `akmods`, créer sa clé (`kmodgenca -a`), l'enrôler (`mokutil --import`, puis l'écran MOK). Copier PK, passer en Setup Mode.
-2. `pixodrome-cli apply`, répondre `p` :
-   - la question annonce les deux passages. Le plan retient « Protected Games », la clé d'Universal Blue et le retrait de celle d'`akmods`, pas encore l'entrée EAC.
+2. `pixodrome-cli apply --add nvidia-signed` :
+   - le plan retient « Protected Games », la clé d'Universal Blue et le retrait de celle d'`akmods`, pas encore l'entrée EAC, qu'il annonce pour le passage suivant. Il dit de ne pas restaurer les clés d'usine.
    - Bilan sans échec, un code, les gestes à faire à l'écran MOK, et le redémarrage normal seulement.
 3. Suivre ces gestes à la lettre : « Enroll MOK », puis « Delete MOK », puis « Reboot » :
    - l'écran MOK s'ouvre en Setup Mode et suit les étapes affichées. La clé d'`akmods` n'est plus là, celle d'Universal Blue y est.
-4. `pixodrome-cli apply` et `p` :
-   - seule l'entrée EAC est retenue. Ensuite, les clés d'usine à restaurer.
+4. `pixodrome-cli apply`, redémarrer normalement, puis `pixodrome-cli apply` de nouveau :
+   - la première fois, seule l'entrée EAC est retenue. La seconde, les clés d'usine sont à restaurer, si Secure Boot accepterait le pilote.
 5. Remettre PK et redémarrer :
    - Secure Boot est actif, la clé d'Universal Blue est toujours enrôlée, et le noyau accepte de charger le module `nvidia`, qui s'arrête faute de vraie carte.
-6. **Jamais essayé** : redémarrer cette machine sur l'entrée EAC, avec ce pilote. Sans le pilote, sur une machine neuve où la clé d'Universal Blue était enrôlée à la main, les 15 conditions étaient remplies.
+6. Redémarrer sur l'entrée EAC (`grub2-reboot Fedora-pixodrome-eac`), remettre la carte, `modprobe nvidia`, puis `pixodrome-cli eac` dans la session :
+   - le module est accepté, et les 15 conditions sont remplies.
 
 ## O. Entrée EAC : options de TuneD, entrée abîmée par `grubby`
 
@@ -313,14 +282,14 @@ Machines : `44-kde-off` et `45-kde-off`. Avec le catalogue réduit de P, et un d
 
 Machines : `44-gnome-off`, `44-kde-off`, `45-gnome-off`, `45-kde-off`. Avec le vrai catalogue, une machine vieillie, Firefox compris, et un dépôt local pour l'étape 4 (« Préparer une situation » dans `tests/vm/README.md`).
 
-1. `pixodrome-cli apply --refuse coding-fonts --refuse warehouse` :
+1. `pixodrome-cli apply --add kernel-cachyos-lto --refuse coding-fonts --refuse warehouse` :
    - les mises à jour sont exigées avant l'application, avec leur taille. Répondre `y`, puis le mot de passe.
    - À la fin, `y`, garder les choix, puis confirmer dans la fenêtre du bureau.
 2. Ne rien faire :
    - la mise à jour s'installe, l'ordinateur redémarre seul une seconde fois, avec le nouveau noyau.
 3. Ouvrir Ptyxis ou Konsole :
    - « Pixodrome can continue: pixodrome-cli apply --resume (or --forget to give up) ».
-   - `pixodrome-cli apply --resume` dit que les mises à jour sont installées, garde les deux refus, puis applique tout sans échec.
+   - `pixodrome-cli apply --resume` dit que les mises à jour sont installées, garde les choix, puis applique tout sans échec.
    - Après le redémarrage, le noyau CachyOS démarre et le rappel ne s'affiche plus.
 4. Échec au redémarrage : `touch /fails` avant de redémarrer :
    - `--resume` dit que la mise à jour a échoué **pendant le redémarrage**, nomme le paquet en cause, et exige de recommencer.
@@ -341,9 +310,9 @@ Machine : `45-kde-off`, préparée comme pour R. Q avec le vrai catalogue et de 
 
 Machine : `45-gnome-off`, vieillie comme pour R, avec `card … nvidia` avant chaque commande et un pilote de Terra plus ancien.
 
-1. `pixodrome-cli apply`, et `Ctrl+C` pendant la compilation :
+1. `pixodrome-cli apply --add kernel-cachyos-gcc`, et `Ctrl+C` pendant la compilation :
    - elle s'arrête en quelques secondes, avec ses compilateurs. `/tmp` est vide (`PrivateTmp`), les en-têtes du noyau à venir sont retirés, rien n'est programmé.
-2. Relancer, aller au bout, redémarrer :
+2. Relancer la même commande, aller au bout, redémarrer :
    - le module du nouveau pilote est là pour les deux noyaux dès le premier démarrage. `akmods` ne compile rien : moins d'une seconde.
    - `--resume` applique le reste, dont le noyau CachyOS, qui démarre avec son module.
 3. Retirer le module du noyau en cours, sans redémarrer, car `akmods` le referait au démarrage : `sudo dnf remove "kmod-nvidia-$(uname -r)*"`. `pixodrome-cli apply` :
@@ -362,3 +331,99 @@ Machine : `44-gnome-off`, préparée comme pour T, avec les en-têtes du nouveau
    - il annonce les Flatpak, puis demande une seconde fois à cause de la connexion limitée ;
    - les deux Flatpak sont mis à jour, le noyau retenu est compilé cette fois, et la batterie est signalée avant le redémarrage ;
    - le nouveau noyau est là au redémarrage, avec son module.
+
+## V. Clé locale et noyau CachyOS, en deux passages
+
+Machine : `45-gnome-secure-boot` ou `44-kde-secure-boot`. Pour V à Z, relever après chaque démarrage `uname -r`, `mokutil --sb-state` et `cat /sys/kernel/security/lockdown`.
+
+1. `pixodrome-cli apply --add kernel-cachyos-lto` :
+   - seule la clé est demandée (`secure-boot-mok`) ; le noyau attend le passage suivant, et le noyau de Fedora reste par défaut.
+2. Redémarrer et choisir « Continue boot » à l'écran MOK :
+   - Fedora démarre, aucune clé n'est enrôlée. `pixodrome-cli apply --resume` donne un nouveau code.
+3. Redémarrer, confirmer la clé, puis `pixodrome-cli apply --resume` :
+   - le noyau CachyOS est installé, signé et mis par défaut. Il démarre, « SecureBoot enabled ».
+
+## W. Mise à jour du noyau CachyOS
+
+La machine de V.
+
+1. Installer par `dnf install` une version plus ancienne, si le dépôt en a encore une (`dnf repoquery kernel-cachyos-lto` ; `--showduplicates` n'existe pas dans DNF 5), démarrer dessus, puis `dnf upgrade`, sans Pixodrome :
+   - le nouveau noyau est signé (`sbverify --list`), par défaut, et démarre.
+2. Remplir `/boot`, puis recommencer :
+   - plein avant la transaction, RPM la refuse en entier ;
+   - plein au moment de signer, DNF réussit, le nouveau noyau reste sans signature et l'ancien reste par défaut. Une fois la place libérée, `apply` le signe. Pour le remplir à ce moment, un crochet d'essai `/etc/kernel/install.d/95-fill.install` qui crée un gros fichier dans `/boot` ;
+   - le refaire avec l'entrée EAC installée et Fedora par défaut : le noyau non signé ne prend pas la place, et Fedora démarre.
+3. Les deux noyaux signés, `pixodrome-cli apply --add kernel-fedora-default`, redémarrer, puis `apply`, puis `dnf upgrade` d'un noyau CachyOS plus ancien :
+   - Fedora démarre, il n'y a rien à appliquer, et la mise à jour ne change pas le noyau par défaut.
+
+## X. CachyOS et « Performance » avec Secure Boot
+
+Machine : celle de V avec `card … nvidia`, ou `44-kde-secure-boot` avec `card … nvidia-580`. Pour la série 580, une machine de 6 Go n'a pas assez de place dans `/tmp` : la compilation doit se faire sur le disque, sans rien régler.
+
+1. `--add nvidia-driver` (ou `nvidia-driver-580xx` et `kernel-cachyos-lts`), redémarrer, remettre la carte, puis en root `modprobe nvidia` :
+   - il échoue avec « No such device », et `dmesg` ne parle pas de clé : le noyau accepte la signature, aucune carte ne répond.
+   - Témoins, avec `insmod` : le même module sans signature (`strip --strip-debug`), puis signé par une autre clé (`sign-file`), sont refusés, « Key was rejected by service ».
+2. Avec la série 580, si le pilote ne se compile pas pour le dernier noyau de Fedora :
+   - un noyau de l'archive arrive avec son module et démarre avec Secure Boot, verrouillage `integrity`.
+
+## Y. Retour aux jeux protégés depuis la clé locale
+
+La machine de X, puis celle de V sans carte.
+
+1. Avec la carte, `--add nvidia-signed` ; sans carte, `--add akmods-key-removal` :
+   - le noyau de Fedora est mis par défaut avant la demande de suppression.
+2. Redémarrer sans rien confirmer :
+   - Fedora démarre, la clé est toujours dans la liste. Avec la carte, le pilote signé attend la clé d'Universal Blue.
+3. Reprendre et confirmer ce qui est demandé. Si « Performance » marche, il y a deux passages : « Enroll MOK » pour la clé d'Universal Blue, puis `--resume` et « Delete MOK ». Sans pilote en place, les deux demandes viennent ensemble, avec le même code :
+   - `mokutil --list-enrolled` ne montre plus la clé, Fedora démarre, GRUB refuse le noyau CachyOS, et l'entrée EAC est proposée, ou déjà là. Avec la carte, démarrer dessus : le module est accepté, les 15 conditions sont remplies.
+4. Les deux demandes ensemble (clé locale enrôlée, carte, aucun pilote), n'en confirmer qu'une, sur une copie de la machine pour chaque cas :
+   - Fedora démarre, et `--resume` ne redemande que l'autre. Si seule la suppression est confirmée, le module est refusé jusque-là.
+
+## Z. Clés locales hors du parcours ordinaire
+
+Chaque point part d'une machine neuve, ou d'une copie (`qemu-img snapshot`, machine éteinte, avec ses clés et son TPM).
+
+1. **Enrôlée hors de Pixodrome** : `kmodgenca -a`, `mokutil --import`, confirmer, puis demander CachyOS :
+   - aucun écran MOK. Le second passage se fait sans redémarrer.
+2. **Recréée** : `kmodgenca -a -f`, puis `dnf reinstall` du noyau CachyOS :
+   - le noyau réinstallé reste sans signature, et l'ancien démarre par défaut. Le plan dit `replaced`, demande la nouvelle clé, puis signe.
+3. **Seulement dans « db »**, puis dans « db » et dans la liste de `shim` :
+   - dans « db » seule, CachyOS démarre et refuse son module ; `--add secure-boot-mok` renouvelle le certificat, puis le module se charge.
+   - Dans les deux, `akmods-key-removal` demande bien la suppression.
+4. **Ancienne clé personnelle** : clé enrôlée par une version de Pixodrome d'avant le 29/12/2026 (essai A de son dépôt), puis `--add secure-boot-mok`, écran manqué puis confirmé, puis retirer la clé personnelle de « db » (« DB Options », « Delete Signature ») :
+   - CachyOS démarre à chaque étape, et c'est lui que le plan et le bilan annoncent, pas le noyau de Fedora.
+5. **Secure Boot activé après coup** : J, étapes 1 à 4, puis `--add kernel-cachyos-lto`, confirmer la clé, `--resume` :
+   - Fedora est par défaut tant que la clé n'est pas confirmée ; ensuite, le noyau déjà là est signé et démarre.
+   - Avec la réponse `c` à la place de l'activation à la main, Fedora est mis par défaut avant le redémarrage.
+
+## AA. Du Setup Mode aux clés d'usine, avec un noyau CachyOS
+
+Machine : `45-gnome-secure-boot`.
+
+1. Copier PK, puis passer en Setup Mode. Installer un noyau CachyOS à la main (`dnf copr enable bieszczaders/kernel-cachyos-lto`, puis `dnf install kernel-cachyos-lto`), le mettre par défaut avec `grubby`, et démarrer dessus :
+   - il démarre, car Secure Boot est inactif.
+2. `pixodrome-cli apply` :
+   - aucune question sur l'usage. Le plan annonce que Secure Boot refusera ce noyau, retient `kernel-fedora-default`, et dit de ne pas encore restaurer les clés d'usine.
+   - Bilan sans échec. Seul le redémarrage normal est proposé.
+3. Après ce redémarrage, sur le noyau Fedora, `pixodrome-cli apply` :
+   - « Nothing to apply », puis les clés d'usine à restaurer. Facultatif : remettre PK et démarrer, Fedora démarre seule ; puis revenir en Setup Mode.
+4. `pixodrome-cli apply --add secure-boot-mok`, redémarrer, confirmer la clé à l'écran MOK, puis `pixodrome-cli apply` :
+   - la clé est enrôlée en Setup Mode. Le noyau CachyOS est signé, et revient par défaut.
+   - À chaque passage, les clés d'usine ne sont pas encore conseillées.
+5. Redémarrer normalement, puis `pixodrome-cli apply` :
+   - `uname -r` contient `cachyos`, et l'ordinateur est prêt : les clés d'usine sont à restaurer.
+6. Remettre PK, vérifier que « Attempt Secure Boot » est coché, démarrer sans rien toucher :
+   - « SecureBoot enabled », et le noyau CachyOS signé démarre seul.
+
+## AB. Le noyau gardé, puis le retour au plus récent
+
+Machine : `44-gnome-secure-boot`, avec `card … nvidia-580` avant chaque commande.
+
+1. Abîmer les en-têtes de tous les noyaux sauf 7.2.x, comme `break_headers` dans `tests/containers/leftovers/nvidia.sh`, puis `pixodrome-cli apply --add nvidia-driver-580xx` :
+   - le module ne se compile pas pour le dernier noyau. Un noyau de l'archive arrive avec son module, par défaut, et le bilan dit lequel et pourquoi.
+2. Redémarrer et confirmer la clé :
+   - `uname -r` donne ce noyau, qui accepte le module (étape 1 de X). `apply` ne change rien au noyau.
+3. Réparer les en-têtes, puis `dnf reinstall` du dernier noyau, comme une mise à jour, et attendre la fin d'`akmods`. Avec 6 Go de mémoire, agrandir d'abord `/tmp` (`mount -o remount,size=7G /tmp`), sinon le module reste [inachevé](nvidia.md#le-module-inachevé--akmods-seul-et-un-tmp-trop-petit), et le plan doit le dire et le réparer (pas encore essayé en machine virtuelle) :
+   - le module est compilé, et ce noyau redevient celui par défaut, sans Pixodrome.
+4. Redémarrer :
+   - le dernier noyau démarre et accepte le module. `pixodrome-kept-kernel` n'écrit rien, et `apply` répond « Nothing to apply ».

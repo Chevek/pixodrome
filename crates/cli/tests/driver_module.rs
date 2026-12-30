@@ -9,9 +9,7 @@ use harness::{run_apply, run_command};
 use pixodrome_application::RefusalReason;
 use pixodrome_application::session::{self, Ending};
 use pixodrome_cli::Exit;
-use pixodrome_engine::{
-    DRIVER_MODULE_CHECK, DRIVER_MODULE_KERNELS, EXPECTED_RESTART, INSTALLED_CATALOGUE, Objection,
-};
+use pixodrome_engine::{DRIVER_MODULE_CHECK, DRIVER_MODULE_KERNELS, EXPECTED_RESTART, Objection};
 
 const CATALOGUE: &str = r#"
 format = 1
@@ -79,9 +77,14 @@ const NOTHING: &str = "\nNothing can be applied until the NVIDIA driver works.";
 
 /// The driver is there without its module. `kernels` have it.
 fn machine(kernels: &str) -> FakeMachine {
+    let roles = [
+        ("performance", "performance-driver"),
+        ("games", "protected-driver"),
+    ];
     FakeMachine::fedora("45", "GNOME")
-        .file(INSTALLED_CATALOGUE, CATALOGUE)
+        .with_roles(CATALOGUE, &roles)
         .pci(&[("0x10de", "0x2b85", "0x030000")])
+        .secure_boot(false, None)
         .command(DRIVER_MODULE_CHECK, 1, "")
         .printing_command(DRIVER_MODULE_KERNELS, kernels)
         .command("check terra", 0, "")
@@ -253,9 +256,10 @@ fn an_unknown_answer_or_a_restart_to_come_blocks_nothing() {
     let waiting = machine("")
         .file(EXPECTED_RESTART, expected)
         .command("check performance", 0, "");
-    for machine in [unknown, waiting] {
+    // Only the first one is asked about Secure Boot.
+    for (machine, answers) in [(unknown, "k\ny\n"), (waiting, "y\n")] {
         let computer = computer(machine);
-        let (_, output) = apply(&computer, &[], "y\n");
+        let (_, output) = apply(&computer, &[], answers);
         assert!(
             computer.executed().contains(&"install fonts".into()),
             "{output}"
@@ -273,6 +277,15 @@ fn the_plan_in_json_has_its_codes() {
         "kernels": [OLD],
         "repair": "performance",
         "drivers": [],
+        // Told with the repair, which may bring it.
+        "older_kernel": {
+            "code": "older-kernel-possible",
+            "driver": "performance",
+            "download": 500 << 20,
+            "needed": { "/": 2_u64 << 30, "/boot": 400 << 20 },
+            "protected_games": ["games"],
+        },
+        "unfinished": null,
     });
     assert_eq!(plan["warnings"][0], missing);
 }

@@ -18,6 +18,10 @@ written="$(sed -n 's/^case_\([a-z0-9_]*\)().*/\1/p' "$trials"/leftovers/*.sh | s
 diff <(echo "$written") "$work/all" || fail "a case of leftovers.sh is not in all_cases"
 ok "leftovers.sh runs every case that is written"
 
+twice="$(grep -hoE '^[a-z0-9_]+\(\)' "$trials"/leftovers.sh "$trials"/leftovers/*.sh | sort | uniq -d)"
+[[ -z $twice ]] || fail "two functions of leftovers.sh have the same name, and only the last one counts: $twice"
+ok "each function of leftovers.sh has its own name"
+
 for parts in 1 2 3 4 7; do
     for ((part = 1; part <= parts; part++)); do "$trials/leftovers.sh" --list --part "$part/$parts" 44; done |
         cut -d ' ' -f 2 | sort | diff "$work/all" - || fail "$parts parts are not all the cases, once each"
@@ -39,6 +43,12 @@ sed -n 's/.*trial: nvidia-update, fedora: \([0-9]*\), case: \([^ ]*\) .*/\1 \2/p
     diff <("$trials/nvidia-update.sh" --list | sort) - || fail "GitHub does not try each case of nvidia-update.sh"
 ok "GitHub tries each case of leftovers.sh and of nvidia-update.sh"
 
+# A subshell for each: the cache is a directory of this test.
+shortcuts() { (cache="$work/cache"; export GITHUB_ACTIONS="$1" PIXODROME_NO_SHORTCUTS="$2"; find_shortcuts; echo "${#faster[@]}"); }
+[[ $(shortcuts true "") == 0 && $(shortcuts "" 1) == 0 && ! -e $work/cache ]] || fail "GitHub has the shortcuts"
+[[ $(shortcuts "" "") != 0 && -d $work/cache/compiled/ccache ]] || fail "this computer does not have the shortcuts"
+ok "GitHub makes everything again, without the shortcuts"
+
 processors="$(grep -c ^processor /proc/cpuinfo)"
 [[ $(few_processors 1 | grep -c processor) == 1 ]] || fail "one processor is not shown alone"
 [[ $(few_processors 999 | grep -c processor) == "$processors" ]] || fail "all the processors are not shown"
@@ -51,6 +61,38 @@ at_once=2
 run_tasks 3 2 1 4
 [[ ${failed[*]} == 2 && -e $work/done-1 && -e $work/done-3 && -e $work/done-4 ]] || fail "the failed tasks are ${failed[*]}"
 ok "the task that fails is known, and the others end"
+
+# Both versions run, each with its own files, and one that fails is enough to fail.
+clean() { rm -rf "$work"; }
+try_version() { echo "$container" >> "$work/names"; cat "$work/names" > "$results/$1"; [[ $1 != "$broken" ]] || exit 1; }
+versions_end() {
+    local results="$work/results-$1" broken="$1" container=trial
+    mkdir "$results"
+    (try_versions 44 45) || echo failed
+    [[ $(cat "$results"/4[45]) == $'trial-44\ntrial-45' ]] || echo "not each version: $(cat "$results"/*)"
+}
+[[ -z $(versions_end none) && $(versions_end 44) == failed && $(versions_end 45) == failed ]] ||
+    fail "a version that fails is not known: $(versions_end 46)"
+ok "the versions run side by side, and the one that fails is known"
+
+# A few cases have the processors for them.
+bounds() {
+    local count="$1" left="$2" at_once="" compilers=""
+    nproc() { echo "$count"; }
+    available_memory() { echo "$left"; }
+    # Not those of this computer: GitHub has less memory, and no podman.
+    reserve() { echo 8; }
+    # shellcheck disable=SC2032  # set_bounds calls it
+    podman() { echo /; }
+    free_disk() { echo 500; }
+    set_bounds "$work" "${3:-}"
+    echo "$at_once $compilers"
+}
+[[ $(bounds 32 28) == "8 10" && $(bounds 32 28 1) == "1 32" && $(bounds 32 28 3) == "3 26" ]] ||
+    fail "a few cases do not have more compilers: $(bounds 32 28), $(bounds 32 28 1), $(bounds 32 28 3)"
+[[ $(bounds 32 10) == "4 "* && $(bounds 4 15) == "2 4" && $(bounds 4 15 1) == "1 4" ]] ||
+    fail "a small computer does too much: $(bounds 32 10), $(bounds 4 15), $(bounds 4 15 1)"
+ok "the cases side by side follow the memory, and a few of them have more compilers"
 
 # Another program takes the memory.
 memory() { printf '%s\n' "MemTotal: 31457280 kB" "MemAvailable: $(($1 * 1048576)) kB" > "$work/meminfo"; }

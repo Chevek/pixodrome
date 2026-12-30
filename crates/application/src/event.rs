@@ -173,6 +173,9 @@ pub enum RefusalReason {
     OtherUpdateScheduled,
     /// The log of this application cannot be created.
     LogNotWritable,
+    /// Last, after the others: root has just left for everyone what only it could tell of the local
+    /// key, and the plan of this list did not know it. The next plan does.
+    RunAgain,
     /// With its own code, beside those above.
     #[serde(untagged)]
     List(Objection),

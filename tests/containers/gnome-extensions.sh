@@ -5,8 +5,6 @@
 # apart from the other tests. Nothing reaches the session of this machine.
 #
 #   tests/containers/gnome-extensions.sh [44|45]...     default: both
-#
-# Its files stay in target/tmp/gnome-extensions-VERSION, written again at each run.
 # shellcheck disable=SC2016  # expanded in the container
 set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -15,10 +13,14 @@ here="$(cd "$(dirname "$0")/../.." && pwd)"
 versions=("$@")
 [[ $# -gt 0 ]] || versions=(44 45)
 
-container="pixodrome-gnome-extensions-$$"
-clean() { podman rm --force --ignore --time 0 "$container" > /dev/null; }
+work="$(mktemp -d)" container="pixodrome-gnome-extensions-$$"
+clean() {
+    podman rm --force --ignore --time 0 "$container" > /dev/null
+    rm -rf "$work"
+}
 trap clean EXIT
 trap 'exit 130' INT TERM
+find_shortcuts
 
 ok() { echo "ok   Fedora $version: $1"; }
 fail() {
@@ -79,12 +81,10 @@ active() {
 
 try_version() {
     version="$1"
-    work="$here/target/tmp/gnome-extensions-$version"
     # In the session of alice, whose message bus has a known place.
     session=(XDG_CURRENT_DESKTOP=GNOME HOME=/home/alice XDG_RUNTIME_DIR=/home/alice/runtime
         DBUS_SESSION_BUS_ADDRESS=unix:path=/home/alice/runtime/bus)
     as_alice="cd /; as_alice() { runuser -u alice -- env ${session[*]} \"\$@\"; }"
-    mkdir -p "$work"
     : > "$work/log"
     # The three extensions of the catalogue, exactly as they are there.
     python3 -I -c '
@@ -97,8 +97,11 @@ print("format = 1\n\n" + "".join(re.split(r"(?m)^# ──", e)[0] for e in wante
 ' "$here/modifications.toml" > "$work/catalogue.toml"
 
     wait_for_memory "Fedora $version" || fail "the memory is short"
+    prepare_image "$version" "dnf upgrade -y --refresh
+        dnf install -y --setopt=install_weak_deps=False $(requirements) systemd systemd-pam dbus-daemon \
+            diffutils gnome-shell gnome-shell-extension-user-theme" || fail "the image cannot be prepared"
     podman run --detach --rm --systemd=always --cap-add=SYS_PTRACE --name "$container" \
-        "registry.fedoraproject.org/fedora:$version" \
+        "$image" \
         bash -c 'until [[ -e /ready ]]; do sleep 0.1; done; exec /sbin/init' \
         >> "$work/log" 2>&1 || fail "the container cannot start"
     podman cp "$rpm" "$container:/root/pixodrome.rpm"
@@ -207,12 +210,10 @@ END
     apply 8 --refuse gsconnect --refuse appindicator --add caffeine
     shown "(caffeine): failed: its commands succeeded, but its check says that it is still to do"
     ok "a setting that could not be written is a failure"
-    clean
 }
 
-"$here/packaging/build-rpm.sh" "$here/target/rpm"
-packages=("$here"/target/rpm/pixodrome-*.x86_64.rpm)
-# Their names end with the time of the build.
-rpm="${packages[-1]}"
-for version in "${versions[@]}"; do try_version "$version"; done
+# The same package for both, as in package.sh.
+"$here/packaging/build-rpm.sh" "$work/rpm"
+rpm="$(echo "$work"/rpm/pixodrome-*.x86_64.rpm)"
+try_versions "${versions[@]}"
 echo "ok   everything, $(date +%F)"

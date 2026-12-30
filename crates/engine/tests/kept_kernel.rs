@@ -3,10 +3,10 @@
 
 mod fake_machine;
 
-use fake_machine::{FakeMachine, unknown_mok};
+use fake_machine::{FakeMachine, enrolled_local_key, unknown_mok};
 use pixodrome_engine::{
     Catalogue, Choices, DRIVER_SIGNATURE_CHECK, FEDORA_SIGNATURE_CHECK, KEPT_KERNEL_CHECK,
-    KeptKernel, Warning, analyse, compute_plan, load_catalogue,
+    KeptKernel, OlderKernelPossible, Warning, analyse, compute_plan, load_catalogue,
 };
 
 const RADEON_RX_7900: (&str, &str, &str) = ("0x1002", "0x744c", "0x030000");
@@ -67,10 +67,10 @@ fn told(machine: &FakeMachine, added: &[&str], refused: &[&str]) -> Vec<Warning>
 }
 
 fn possible(driver: &str, protected_games: &[&str]) -> Vec<Warning> {
-    vec![Warning::OlderKernelPossible {
+    vec![Warning::OlderKernelPossible(OlderKernelPossible {
         driver: driver.into(),
         protected_games: protected_games.iter().map(|id| id.to_string()).collect(),
-    }]
+    })]
 }
 
 fn kept(protected_games: &[&str]) -> Vec<Warning> {
@@ -151,12 +151,11 @@ fn a_kept_kernel_is_not_announced_as_only_possible() {
 #[test]
 fn the_other_way_follows_the_keys() {
     let list = unknown_mok();
-    let machine = with_driver(FOUND).secure_boot(true, Some(&list));
-    let told = told(&machine, &[], &[]);
-    assert!(
-        matches!(&told[..], [Warning::KernelKept { protected_games, .. }] if *protected_games == [SIGNED]),
-        "{told:?}"
-    );
+    let unknown = with_driver(FOUND).secure_boot(true, Some(&list));
+    let local = with_driver(FOUND).secure_boot(true, Some(&enrolled_local_key()));
+    for machine in [unknown, local.local_key()] {
+        assert_eq!(told(&machine, &[], &[]), kept(&[SIGNED]));
+    }
 }
 
 /// With Secure Boot, "Performance" only comes if the user adds it. The other way is not to

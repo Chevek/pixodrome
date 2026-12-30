@@ -100,16 +100,6 @@ Se dit d'une modification optionnelle retenue sans que l'utilisateur l'ait deman
 _En anglais_: preselected, « selected at first » à l'écran
 _Avoid_: par défaut, recommandée
 
-**Mise de côté**:
-Se dit d'une modification écartée pour une seule raison : elle est la **clé personnelle**, ou en dépend, et cette clé attend le **Setup Mode**. Le plan explique l'étape, et la retient de nouveau ensuite.
-_En anglais_: set aside (`awaiting-setup-mode`)
-_Avoid_: reportée, bloquée, en échec
-
-**Usage** (en Setup Mode):
-Ce que l'utilisateur veut faire de l'ordinateur quand le firmware est en Setup Mode sans clé personnelle : jouer aux jeux protégés, ou utiliser CachyOS. L'un mène aux **clés d'usine**, l'autre à la clé personnelle ; sans réponse, le plan ne retient ni l'un ni l'autre.
-_En anglais_: usage
-_Avoid_: profil, mode, scénario
-
 ### L'état d'une modification
 
 **État**:
@@ -238,6 +228,10 @@ Partie du pilote NVIDIA que le noyau charge. Il ne vaut que pour une version du 
 _En anglais_: module
 _Avoid_: pilote
 
+**Module inachevé**:
+**Module** du **pilote de Terra** qu'`akmods` seul, sans Pixodrome, a laissé coupé, ou n'a pas pu compiler faute de place. Le noyau concerné attend, et un plus ancien démarre. Pixodrome le compile de nouveau, sur le disque s'il le faut. Pas un **noyau gardé** : là, le pilote ne se compile pas.
+_En anglais_: unfinished driver
+
 **Module compilé d'avance**:
 Module du pilote de Terra, compilé avant que la mise à jour préalable ou un changement de pilote soit installé, pour que le premier démarrage l'ait déjà.
 _En anglais_: module built before the updates
@@ -266,19 +260,29 @@ _En anglais_: refused kernel
 _Avoid_: noyau bloqué, noyau non signé, noyau incompatible
 
 **Setup Mode**:
-État du firmware qui accepte de nouvelles clés Secure Boot, nécessaire pour enrôler la clé personnelle. On l'obtient en effaçant la clé PK, souvent dans un menu « Custom Mode », qui n'est pas cet état. Secure Boot est alors inactif.
+État du firmware qui accepte de nouvelles clés Secure Boot, une fois la clé PK effacée. Secure Boot est alors inactif, mais à réactiver : le plan le compte comme actif, et ne conseille de restaurer les **clés d'usine** qu'une fois l'ordinateur **prêt**. Pixodrome n'y conduit jamais. Le menu « Custom Mode » n'est pas cet état.
 _En anglais_: Setup Mode
 _Avoid_: mode configuration, mode installation, Custom Mode
 
 **Clé personnelle**:
-Clé Secure Boot propre à la machine, enregistrée dans la base « db » du firmware, qui signe le noyau CachyOS et les modules compilés localement.
+Ancienne clé Secure Boot propre à la machine, enregistrée dans la base « db » du firmware par une version d'avant le 29/12/2026. Plus rien ne la crée ni ne signe avec elle. Là où elle est déjà, ce qu'elle a signé démarre encore, et le plan la montre comme un **reste**.
 _En anglais_: personal key
 _Avoid_: MOK, clé akmods
 
+**Clé locale**:
+Unique clé propre à l'ordinateur, qui signe ce qui y est fabriqué : celle d'`akmods`, enrôlée comme **clé MOK**. Elle remplace la **clé personnelle**. Son certificat est public, sa clé secrète reste à root.
+_En anglais_: local key
+_Avoid_: clé personnelle, clé d'akmods seule, clé MOK seule
+
 **Clés d'usine**:
-Clés Secure Boot que le fabricant a mises dans le firmware. Les restaurer met fin au Setup Mode sans clé personnelle.
+Clés Secure Boot que le fabricant a mises dans le firmware. Les restaurer met fin au Setup Mode, et efface la clé personnelle s'il y en a une.
 _En anglais_: factory keys
 _Avoid_: clés par défaut, clés Microsoft
+
+**Prêt** (pour Secure Boot):
+Se dit de l'ordinateur quand rien de ce qui démarrerait ne serait refusé par Secure Boot, et que rien n'est inconnu ni en attente d'un redémarrage.
+_En anglais_: ready
+_Avoid_: compatible, préparé
 
 **Clé reconnue**:
 Clé de signature acceptée par Epic pour Easy Anti-Cheat v2, comme celles de Fedora et d'Universal Blue. Une clé personnelle n'en est jamais une.
@@ -286,7 +290,7 @@ _En anglais_: recognised key
 _Avoid_: clé officielle, clé de confiance
 
 **Clé MOK**:
-Clé ajoutée par l'utilisateur à la liste de `shim`, le programme de démarrage de Fedora, sans toucher au firmware. **Inconnue**, elle n'est pas une clé reconnue, et Easy Anti-Cheat v2 la refuse même inutilisée ; c'est souvent celle d'`akmods`.
+Clé ajoutée par l'utilisateur à la liste de `shim`, le programme de démarrage de Fedora, sans toucher au firmware. **Inconnue**, elle n'est pas une clé reconnue, et Easy Anti-Cheat v2 la refuse même inutilisée ; c'est souvent la **clé locale**.
 _En anglais_: MOK key
 _Avoid_: clé personnelle, clé du firmware
 

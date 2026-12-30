@@ -11,7 +11,7 @@ trap 'rm -rf "${PIXODROME_ROOT:?}"' EXIT
 export PATH="$PIXODROME_ROOT/bin:$PATH"
 # Next to a fake program that knows the repositories.
 libexec="$PIXODROME_ROOT/libexec"; mkdir "$libexec"
-ln -s "$here"/system/pixodrome-{module-build,driver-module,dnf-plan,akmods-key} "$libexec/"
+ln -s "$here"/system/pixodrome-{module-build,driver-module,build-place,dnf-plan,akmods-key} "$libexec/"
 printf '%s\n' '#!/usr/bin/bash' '[[ $1 == options ]] && printf "%s\n" --setopt=installonly_limit=0 "--setopt=from=$2"' > "$libexec/pixodrome-fedora-kernel"
 chmod +x "$libexec/pixodrome-fedora-kernel"
 script="$libexec/pixodrome-module-build"
@@ -55,17 +55,25 @@ case "$1" in
         sed -i "/^$name\$/d" "$PIXODROME_ROOT/packages"; name="${name#*-devel-}"; rmdir "${kernels:?}/${name:?}"; done ;;
 esac'
 fake rpmkeys 'cat "$PIXODROME_ROOT/signature"'
-fake rpm2cpio 'true'
-fake cpio 'mkdir -p usr/src/akmods; echo new > usr/src/akmods/new.src.rpm'
+fake rpm2cpio 'cat "$1"'
+# The package of a module is this module here, and any other one is empty.
+fake cpio 'cat > file; if [[ -s file ]]; then mkdir -p lib/modules; mv file lib/modules/nvidia.ko
+else rm file; mkdir -p usr/src/akmods; echo new > usr/src/akmods/new.src.rpm; fi'
+# The free space of /tmp and of the disk, in MiB.
+export free_tmp=9000 free_disk=9000
+fake df 'echo Avail; case "${*: -1}" in /tmp) free=$free_tmp ;; *) free=$free_disk ;; esac; echo $((free * 1024 * 1024))'
 fake chown 'true'
 # As the one of the akmods of CachyOS, which refuses a language without a country.
 fake locale 'true'
 fake kmodgenca '[[ $(locale country_ab2) == ?? ]] || exit 7; echo key >> "$PIXODROME_ROOT/calls"'
 fake systemctl 'true'
 # akmodsbuild: a kernel without its link, or that is broken, gets nothing.
-fake systemd-run 'while [[ $1 != --kernels ]]; do shift; done
+fake systemd-run 'case " $* " in *" --property=PrivateTmp=yes "*) ;; *) place=" on the disk"
+    for word; do [[ $word != --property=BindPaths=*:/tmp ]] || { directory="${word#*=*=}"; [[ -d ${directory%:/tmp} ]] || exit 3; }; done
+    [[ $directory == "$PIXODROME_ROOT"/var/tmp/* ]] || exit 3 ;; esac
+while [[ $1 != --kernels ]]; do shift; done
 kernel=$2 results=$4 log=$6 source=$7
-echo "built $kernel from $(cat "$source")" >> "$PIXODROME_ROOT/calls"
+echo "built $kernel from $(cat "$source")$place" >> "$PIXODROME_ROOT/calls"
 [[ $(readlink "$PIXODROME_ROOT/lib/modules/$kernel/build") == */usr/src/kernels/$kernel ]] || exit 2
 if [[ -e $PIXODROME_ROOT/broken ]]; then
     if [[ -s $PIXODROME_ROOT/broken ]]; then { echo "CC a.o"; cat "$PIXODROME_ROOT/broken"; } > "$log"
@@ -73,8 +81,9 @@ if [[ -e $PIXODROME_ROOT/broken ]]; then
     [[ ! -e $PIXODROME_ROOT/stops ]] || "$PIXODROME_ROOT/script" stop
     exit 1
 fi
-echo module > "$results/kmod-nvidia$(cat "$PIXODROME_ROOT/suffix")-$kernel-9-1.x86_64.rpm"'
+cp "$PIXODROME_ROOT/module.ko" "$results/kmod-nvidia$(cat "$PIXODROME_ROOT/suffix")-$kernel-9-1.x86_64.rpm"'
 ln -s "$script" "$PIXODROME_ROOT/script"
+write_module "$PIXODROME_ROOT/module.ko"
 
 plan() { printf '%s\n' "$@" "" "Transaction Summary:" " Installing: 9 packages" > "$PIXODROME_ROOT/plan"; }
 # Terra, its driver for this series, and these kernels with their headers and their module.
@@ -85,7 +94,7 @@ computer() {
     printf '%s\n' "akmod-nvidia$1" "nvidia-driver$1" > "$PIXODROME_ROOT/packages"
     echo 620.1 > "$PIXODROME_ROOT/version"
     echo "a.rpm: digests signatures OK" > "$PIXODROME_ROOT/signature"
-    mkdir -p "$PIXODROME_ROOT/usr/src/akmods" "$PIXODROME_ROOT/etc/pki/akmods/certs"
+    mkdir -p "$PIXODROME_ROOT/var/tmp" "$PIXODROME_ROOT/usr/src/akmods" "$PIXODROME_ROOT/etc/pki/akmods/certs"
     touch "$PIXODROME_ROOT/etc/pki/akmods/certs/public_key.der"
     echo installed > "$PIXODROME_ROOT/usr/src/akmods/old.src.rpm"
     ln -s old.src.rpm "$PIXODROME_ROOT/usr/src/akmods/nvidia$1-kmod.latest"
@@ -375,6 +384,28 @@ runs drop $used || fail "fails"; is "$(calls)" ""; [[ ! -e $work/headers ]] || f
 what="headers that cannot be downloaded"; computer -580xx $used; runs fetch installed; touch "$PIXODROME_ROOT/offline"
 ! runs headers $new || fail "succeeds"; [[ ! -e $work/headers ]] || fail "stays noted"; rm "$PIXODROME_ROOT/offline"; ok
 what="the next update forgets it"; computer "" $used; plan "${app_comes[@]}"; runs prepare || fail "fails"; [[ ! -e $work/series ]] || fail "stays"; ok
+
+what="a module that is cut short is not kept, and the next update tries again"
+computer "" $old $used; no_module $used; plan "${app_comes[@]}"; runs prepare; write_module "$PIXODROME_ROOT/module.ko" 100
+code=0; runs build $used || code=$?; is $code 28
+grep -q "is cut short" "$PIXODROME_ROOT/output" || fail "no reason"
+[[ -z $(compgen -G "$work/*nvidia*.rpm") && ! -e $work/build ]] || fail "it stays"
+again; is "$("$script" kernels)" ""; [[ ! -e $PIXODROME_ROOT/var/lib/pixodrome/driver-not-built ]] || fail "it is not tried again"
+write_module "$PIXODROME_ROOT/module.ko"; runs prepare; is "$("$script" kernels)" "build $used"; ok
+
+what="/tmp is too small: the module is built on the disk"; free_tmp=899; calls > /dev/null
+is "$("$script" space <<< "in app 0:1-1.x86_64" | head -n 1)" "room 943718400 /var/tmp"
+runs build $used || fail "is not built"; is "$(calls)" "built $used from installed on the disk"
+is "$(ls -A "$PIXODROME_ROOT/var/tmp")" ""; ok
+what="the disk too: nothing is built"; free_disk=899; runs clean; runs prepare; calls > /dev/null
+is "$("$script" space <<< "in app 0:1-1.x86_64" | head -n 1)" "room 943718400 /var/tmp"
+code=0; runs build $used || code=$?; is $code 28; is "$(calls)" ""
+grep -q "^Not enough space to build the NVIDIA driver: it takes 900 MiB, and 899 MiB are free" "$PIXODROME_ROOT/output" || fail "no reason"
+again; is "$("$script" kernels)" ""; [[ ! -e $PIXODROME_ROOT/var/lib/pixodrome/driver-not-built ]] || fail "it is not tried again"
+free_tmp=9000 free_disk=9000; ok
+what="what a build that was killed left on the disk goes away"
+mkdir "$PIXODROME_ROOT/var/tmp/pixodrome-module.1234"; runs prepare || fail "fails"
+is "$(ls -A "$PIXODROME_ROOT/var/tmp")" ""; ok
 
 what="a stop is not a failure to explain"; computer "" $used; plan "${kernel_comes[@]}"; runs prepare
 touch "$PIXODROME_ROOT/broken" "$PIXODROME_ROOT/stops"

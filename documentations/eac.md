@@ -27,7 +27,7 @@ Les arguments d'Epic et les options contraires sont écrits deux fois, dans le c
 | Noyau | Démarre avec Secure Boot | EAC v2 |
 |---|---|---|
 | Fedora | Oui, signé d'origine | Oui, par l'entrée EAC |
-| CachyOS signé par la clé personnelle | Oui | Non |
+| CachyOS signé par la clé locale | Oui | Non |
 | CachyOS non signé | Non | Non |
 | Fedora, avec un module NVIDIA compilé sur la machine (Terra, RPM Fusion) | Oui, si la clé du module est acceptée | Non |
 | Fedora, avec le module NVIDIA signé par Universal Blue | Oui, avec sa clé en MOK | Oui, selon des utilisateurs. Aucun essai ici |
@@ -49,16 +49,16 @@ Règles à ne pas défaire. Pour `intel_iommu=on` et `module.sig_enforce=1`, le 
 - **`intel_iommu=on` reste, même sur AMD.** Il n'y a aucun effet technique, mais le jeu a refusé de démarrer sans lui sur un PC AMD (Fedora 45, 27/12/2026). `amd_iommu=on` n'est pas une valeur valide.
 - **Pas de `lsm=`** : BPF est déjà dans la liste de Fedora. Celle du wiki CachyOS omet SELinux.
 - **Pas de `module.sig_enforce=1`** : le jeu marche sans lui, et le lockdown refuse déjà un module non signé.
-- **Ne jamais ajouter de signature au noyau Fedora.** Le paquet `sbctl` de Terra le ferait, par son crochet `91-sbctl.install` et son déclencheur RPM : il est retiré dès que la clé personnelle est enrôlée.
+- **Ne jamais ajouter de signature au noyau Fedora.** Le paquet `sbctl` de Terra le ferait, par son crochet `91-sbctl.install` et son déclencheur RPM : Pixodrome ne l'installe pas.
 - Sans ces conditions, le jeu affiche une erreur. Epic annonce qu'il n'y a pas de bannissement.
 
-### Une clé personnelle dans « db » gêne-t-elle ?
+### Une ancienne clé personnelle dans « db » gêne-t-elle ?
 
-Pas essayé en jeu sur Fedora, et Epic se contredit. Le guide du joueur : « Secure Boot must use keys managed by your distribution, not self-signed keys that you generate on your own machine. » La FAQ ne vise que les clés qui servent au démarrage où le jeu tourne : voir [`recherche-eac-v2.md`](recherche-eac-v2.md#ce-quepic-dit-des-clés). C'est pourtant l'organisation de Pixodrome (ADR 0005). Le contrôle en fait donc une remarque, pas une condition manquante.
+Pas essayé en jeu sur Fedora, et Epic se contredit. Le guide du joueur : « Secure Boot must use keys managed by your distribution, not self-signed keys that you generate on your own machine. » La FAQ ne vise que les clés qui servent au démarrage où le jeu tourne : voir [`recherche-eac-v2.md`](recherche-eac-v2.md#ce-quepic-dit-des-clés). Pixodrome ne crée plus cette clé, mais une version plus ancienne l'a peut-être laissée. Le contrôle en fait donc une remarque, pas une condition manquante.
 
 ## Comment l'entrée EAC est-elle faite ?
 
-`eac-boot-entry` copie `97-pixodrome-eac.install` et `pixodrome-driver-module` dans `/etc/kernel/install.d`, puis lance le crochet avec `refresh`. Ensuite, `kernel-install` le relance à chaque ajout ou retrait de noyau. Il écrit `/boot/loader/entries/Fedora-pixodrome-eac.conf`.
+`eac-boot-entry` copie `97-pixodrome-eac.install` et `pixodrome-driver-module` dans `/etc/kernel/install.d`, puis lance le crochet avec `refresh`. Ensuite, `kernel-install` le relance à chaque ajout ou retrait de noyau. Il écrit `/boot/loader/entries/Fedora-pixodrome-eac.conf`. Relancé ainsi, il prévient d'un échec sans en rendre : sinon `kernel-install` ne lancerait pas [le crochet du noyau par défaut](noyaux.md). Seul `refresh` échoue.
 
 La modification est écartée sans UEFI, sans TPM 2.0, sans IOMMU, avec une clé MOK inconnue, avec un pilote NVIDIA compilé sur la machine.
 

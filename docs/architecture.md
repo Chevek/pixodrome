@@ -35,9 +35,14 @@ Le point d'entrée pour chaque question.
 | Champs du catalogue et règles de validité | en-tête de `modifications.toml`, puis `crates/engine/src/catalogue.rs` |
 | « Déjà fait », « à faire », « indéterminé » | `crates/engine/src/states.rs` |
 | Pourquoi une modification est retenue ou écartée | `crates/engine/src/resolution.rs`, `suitability.rs` ; codes : `plan.rs` |
-| Secure Boot dans le plan | `crates/engine/src/secure_boot.rs`, `precautions.rs`, `refused_kernels.rs`, `usages.rs` |
-| Noyau ou pilote NVIDIA que Secure Boot refuse | `system/pixodrome-signatures`, appelé par `system/pixodrome-default-kernel` et `crates/engine/src/driver_module.rs` ; avertissements : `crates/engine/src/refused_kernels.rs` |
-| Noyau pour lequel le pilote NVIDIA est compilé, archive de Fedora | `system/pixodrome-driver-kernel`, `system/pixodrome-fedora-kernel` ; `documentations/nvidia.md` |
+| Le noyau CachyOS : un seul choix, sa variante, le pilote qu'il lui faut | `crates/engine/src/cachyos.rs` |
+| Ce que tout cela décide pour une carte, un noyau et un état de Secure Boot | [`decisions-materiel.md`](decisions-materiel.md), produit par `tools/decision-map.py` |
+| Secure Boot dans le plan | `crates/engine/src/secure_boot.rs`, `precautions.rs`. Leurs « comme si » (Secure Boot actif, autre réponse) appellent la décision avec d'autres faits |
+| Setup Mode : quand conseiller de restaurer les clés d'usine | `crates/engine/src/decided/readiness.rs`, `setup_mode.rs` ; phrases, `restore_factory_keys` et `not_ready` dans `crates/cli/src/text.rs` ; redémarrages, `crates/application/src/next_steps.rs` ; tests, `crates/engine/tests/setup_mode.rs` et `crates/cli/tests/secure_boot.rs` ; `documentations/secure-boot.md` |
+| Noyau ou pilote NVIDIA que Secure Boot refuse | `system/pixodrome-signatures`, appelé par `system/pixodrome-default-kernel` et `crates/engine/src/driver_module.rs` ; avertissements : `crates/engine/src/decided/explained.rs` |
+| Noyau pour lequel le pilote NVIDIA est compilé, CachyOS compris s'il l'accepte ; archive de Fedora | `system/pixodrome-driver-kernel`, qui interroge `system/pixodrome-signatures` ; `system/pixodrome-fedora-kernel` ; `documentations/nvidia.md` |
+| Où le module NVIDIA est compilé, la place demandée, un module coupé faute de place | `system/pixodrome-build-place` ; `whole` dans `system/pixodrome-driver-module` ; `documentations/nvidia.md` |
+| Module NVIDIA qu'`akmods` seul a laissé inachevé, faute de place, et sa réparation | `system/pixodrome-unfinished-driver`, `crates/engine/src/unfinished_driver.rs` ; réparation, `finish_waiting` dans `system/pixodrome-driver-kernel` ; phrases, `crates/cli/src/unfinished_driver.rs` ; tests, `tests/unfinished-driver.sh`, `crates/engine/tests/unfinished_driver.rs` et `crates/cli/tests/unfinished_driver.rs` ; `documentations/nvidia.md` |
 | Ancien noyau de Fedora annoncé, puis gardé | `system/pixodrome-kept-kernel`, `crates/engine/src/kept_kernel.rs` ; phrases : `crates/cli/src/kept_kernel.rs` ; tailles et mesures : `documentations/nvidia.md` |
 | Menu de démarrage qui ignore le noyau par défaut | `crates/engine/src/detections/startup_menu.rs`, `crates/engine/src/default_kernel.rs` ; phrases : `crates/cli/src/default_kernel.rs` ; à l'application, `system/pixodrome-default-kernel` |
 | Contrôle EAC | `crates/engine/src/eac.rs`, `eac/signatures.rs` ; phrases : `crates/cli/src/eac.rs` ; mêmes règles dans `system/97-pixodrome-eac.install` |
@@ -46,7 +51,14 @@ Le point d'entrée pour chaque question.
 | Retrait de paquet bloqué | `crates/application/src/transaction.rs`, `check.rs`, `control.rs`, `packaging/pixodrome.actions` |
 | Mise à jour préalable | `crates/application/src/update.rs` et `update/` ; écran : `crates/cli/src/update.rs`, `requirement.rs`, `scheduled.rs` |
 | Redémarrage, reprise, rappel dans le terminal | `crates/application/src/desktop_restart.rs`, `saved_choices.rs` ; écran : `crates/cli/src/resume.rs` ; `packaging/pixodrome.sh` ; tests : `tests/reminder.sh`, `crates/cli/tests/resume.rs` |
+| Choix du noyau Fedora par défaut, retenu d'un passage à l'autre | `crates/application/src/kernel_choice.rs`, `crates/engine/src/default_kernel.rs` |
 | Noyau ou pilote laissé de côté par la mise à jour | `system/pixodrome-module-build`, `crates/application/src/update/held.rs` ; écran : `crates/cli/src/held_back.rs` |
+| Clé locale : la reconnaître sans root, publier son certificat | `crates/engine/src/detections/local_key.rs`, `system/pixodrome-local-key` ; tests, `tests/local-key.sh` et `crates/application/tests/local_key.rs` |
+| Signature des noyaux CachyOS par la clé locale | `system/96-pixodrome-sign.install`, qui interroge `system/pixodrome-signatures` ; `kernel-cachyos-local-signing` dans `modifications.toml` ; tests, `tests/signing.sh` ; `documentations/noyaux.md` |
+| Une clé d'abord, pour un pilote à remplacer ou un noyau CachyOS : ce qui attend le passage suivant | décidé avec le reste (ligne suivante) ; avertissement, `crates/engine/src/decided/explained.rs` ; bilan, `NextPass` dans `crates/application/src/next_steps.rs` ; tests, `crates/engine/tests/local_key_first.rs` et `crates/cli/tests/local_key_first.rs` |
+| Décision sur le noyau, le pilote et la clé : le but et les étapes d'un côté, que le plan suit ; de l'autre, le contrôle d'une liste, que l'assistant root applique avec `review.rs` | `crates/engine/src/decision.rs` (types), `decision/decide.rs` et `decision/check.rs`, qui ne partagent aucune règle ; à lire d'abord, `decision/examples.rs`. Du plan à la décision et retour, avec les raisons et les deux passages : `crates/engine/src/decided.rs` ; ce qui est déjà là et reste, `decision/decide/kept.rs`. Règles vérifiées sur tous les ordinateurs, `decision/proof.rs` ; listes de chaque décision et de chaque plan passées au contrôle complet de root, `decision/acceptance.rs`. Faits tirés de l'analyse, `decision/facts.rs` ; choix de l'utilisateur, `decision/wish.rs` ; entrée du catalogue pour chaque étape, son `role` (`role.rs`, `decision/entries.rs`). Les avertissements sur ces sujets, un par cause, tirés des notes de la décision : `decided/explained.rs`. Aucun danger oublié, aucune cause dite deux fois : `decision/told.rs`. Ce fichier et `acceptance.rs` prennent un ordinateur sur 211 ; tous avec `PIXODROME_COMPUTERS=all` |
+| Revenir aux jeux protégés, sans la clé locale | `crates/engine/src/local_key_removal.rs` ; textes du plan, `decided/explained.rs` ; `akmods-key-removal` dans `modifications.toml`, `system/pixodrome-local-key-removal` ; tests, `crates/engine/tests/local_key_removal.rs`, `crates/cli/tests/local_key_removal.rs` et `tests/mok.sh` ; `documentations/secure-boot.md` |
+| Ancienne clé personnelle, montrée comme un reste : ce qu'elle a signé, l'étape suivante | `crates/engine/src/former_key.rs`, qui interroge `system/pixodrome-signatures cachyos` ; l'étape, `former_personal_key` dans `crates/engine/src/decided/explained.rs` ; la reconnaître, `system/pixodrome-personal-key` ; phrase, `former_personal_key` dans `crates/cli/src/text.rs` ; tests, `crates/engine/tests/former_personal_key.rs` et `crates/cli/tests/former_personal_key.rs` ; `documentations/secure-boot.md` |
 | Code de l'écran MOK | `crates/application/src/mok.rs`, `system/pixodrome-mok` ; à l'écran, `write_mok_screen` dans `crates/cli/src/apply.rs` ; tests, `tests/mok.sh` et `crates/application/tests/mok_code.rs` ; `documentations/secure-boot.md` |
 | Journal | `crates/application/src/log.rs`, `log_file.rs` |
 | Phrases du plan et du bilan | `crates/cli/src/text.rs`, `apply.rs` ; étapes dans le firmware : `firmware.rs` |
@@ -58,19 +70,24 @@ Le point d'entrée pour chaque question.
 | `/run/pixodrome.lock` | une seule application à la fois | assistant root |
 | `/run/pixodrome-restart.json` | un redémarrage est attendu | assistant root |
 | `/run/pixodrome-next-kernel` | noyau choisi par Pixodrome, que le prochain démarrage lancera : d'ici là, DNF ne retire aucun ancien noyau | `system/pixodrome-default-kernel` |
+| `/run/pixodrome-signing.lock` | une seule signature de noyau à la fois. Réservé à root : un verrou sur `/boot`, que tous peuvent lire, retiendrait la signature | `system/96-pixodrome-sign.install` |
 | `/var/log/pixodrome/` | un journal par application, et ceux de la compilation du module NVIDIA | assistant root |
 | `/var/lib/pixodrome/update.json` | dernière mise à jour armée | assistant root |
 | `/var/lib/pixodrome/held-back` | noyau ou pilote laissé de côté par cette mise à jour | `system/pixodrome-module-build` |
 | `/var/lib/pixodrome/module` | dossier de travail où le module NVIDIA est compilé | `system/pixodrome-module-build` |
+| `/var/tmp/pixodrome-module.*` | en place de `/tmp`, trop petit, pendant cette compilation | `system/pixodrome-module-build` |
 | `/var/lib/pixodrome/driver-not-built` | noyaux pour lesquels ce pilote ne se compile pas | `system/pixodrome-module-build`, `system/pixodrome-driver-kernel` |
 | `/var/lib/pixodrome/driver-kernel` | noyau mis par défaut à la place de celui en cours, faute de module | `system/pixodrome-driver-kernel` |
 | `/var/lib/pixodrome/waiting-kernel` | noyau qui attend son module NVIDIA, et celui qui démarre par défaut en attendant | `system/pixodrome-default-kernel` |
 | `/etc/dnf/repos.override.d/50-pixodrome-archive.repo` | ferme l'archive de Fedora avant qu'elle arrive | `system/pixodrome-fedora-kernel` |
 | `/var/lib/pixodrome/nvidia-signed` | le pilote signé par Universal Blue, et son noyau | `system/pixodrome-nvidia-signed` |
-| `/var/lib/pixodrome/personal-key.pem` | partie publique de la clé personnelle | catalogue, `system/96-pixodrome-sign.install` |
+| `/var/lib/pixodrome/personal-key.pem` | partie publique de l'ancienne clé personnelle | une version d'avant le 29/12/2026 ; plus rien ne l'écrit |
+| `/var/lib/pixodrome/local-key.der` | certificat de la clé locale, enrôlée ou non | `system/pixodrome-local-key` |
+| `/var/lib/pixodrome/former-local-key.der` | certificat de l'ancienne, tant qu'elle est enrôlée | `system/pixodrome-local-key` |
+| `/var/lib/pixodrome/no-local-key` | vide : `akmods` n'a pas de clé à lui | `system/pixodrome-local-key` |
 | `/var/lib/pixodrome/eac-boot-entry` | l'entrée EAC est en place | `system/97-pixodrome-eac.install` |
 | `/var/lib/pixodrome/eac-boot-entry-blocked` | pourquoi l'entrée EAC manque | `system/97-pixodrome-eac.install` |
-| `~/.local/state/pixodrome/` | choix à reprendre (`resume.json`), copies des journaux | session de l'utilisateur |
+| `~/.local/state/pixodrome/` | choix à reprendre (`resume.json`), noyau Fedora choisi par défaut (`fedora-kernel`), copies des journaux | session de l'utilisateur |
 
 Installés par le RPM : les scripts de `system/` et les deux programmes root dans `/usr/libexec/pixodrome/`, le catalogue et les clés dans `/usr/share/pixodrome/`.
 
@@ -82,6 +99,18 @@ Installés par le RPM : les scripts de `system/` et les deux programmes root dan
 2. Vérifier que le paquet existe sur chaque Fedora : `dnf repoquery`, ou `flatpak remote-info flathub ID`.
 3. Ajouter un cas à `crates/engine/tests/real_catalogue.rs` si la modification dépend de la machine ou d'une autre.
 4. Lancer `tests/containers/leftovers.sh` si ses commandes remplacent ou retirent un paquet : il affiche ce qui va dans `removes`. Aucun cas n'installe un Flatpak : le cas `flathub` n'essaie que le dépôt.
+
+### Un noyau CachyOS ou une série de cartes NVIDIA
+
+Le catalogue dit comment installer, la décision dit quand. Aucun champ du catalogue ne porte de règle sur le noyau, le pilote ou la clé : seulement `role`, le nom de l'étape. Un ancien champ (`unsigned_kernel`, `replaces`…) est refusé au chargement.
+
+1. **Un exemple d'abord**, dans `crates/engine/src/decision/examples.rs` : ce que cet ordinateur doit recevoir.
+2. **Le nom de l'étape** : une valeur de `Variant` ou de `Series` dans `crates/engine/src/decision.rs`, et un `Role` par entrée dans `role.rs`, qui dit aussi quelle clé la signe et ce qu'elle annule. Le compilateur réclame ensuite chaque endroit qui doit en décider, dans `decision/decide/steps.rs` et, écrit à part, dans `decision/check.rs`.
+3. **Ce que le compilateur ne voit pas** : les listes écrites à la main. `grep -rnE '\[(Series|Variant)::' crates/engine/src` les montre, preuve comprise : une série absente de `decision/proof/computers.rs` n'est jamais vérifiée.
+4. **L'entrée du catalogue**, avec son `role`. Chaque rôle doit avoir une entrée, une seule. Sa clé est plus haut dans le fichier, et ce qui l'exclut (`when`, `when_none`, `conflicts`) reste dans l'entrée.
+5. **Les tests** : le modèle de `crates/engine/tests/real_catalogue.rs`, qui redit les règles sans lire celles du moteur (`keys`, `lift`, `undoes`), et `the_real_catalogue_goes_along_with_its_roles` dans `crates/engine/tests/catalogue.rs`. Puis les 24 graines ([Tests](#tests)), et `tests/containers/leftovers.sh`.
+
+Une série demande aussi ses listes de cartes, ses scripts et ses phrases : [Que changer quand NVIDIA crée une nouvelle série ?](../documentations/nvidia.md#que-changer-quand-nvidia-crée-une-nouvelle-série-). Pour un noyau, ce qu'il doit accepter : `documentations/noyaux.md`.
 
 ### Une détection
 
@@ -103,10 +132,11 @@ L'assistant refuse **avant** la première commande, dans cet ordre :
 
 1. `forget_inherited` : rien de la session ne survit dans le processus root.
 2. `authorise` : l'utilisateur vient de `pkexec`, et une seule action tourne à la fois.
-3. Une nouvelle analyse de la machine, et le jugement de la liste (`request.rs`).
-4. Pour une application : aucune mise à jour programmée, de qui que ce soit, sauf pour réparer le module NVIDIA. Pour une mise à jour préalable : aucune de PackageKit, d'un outil inconnu ou pour changer de version de Fedora ; elle remplace les autres.
-5. Le contrôle DNF bloque vraiment (`Control::blocks`).
-6. Le journal s'ouvre, en dernier : une liste refusée n'en a pas.
+3. `publish_local_key` : le certificat de la clé locale est publié, pour le plan suivant. Un échec n'arrête rien : la liste est jugée avec la clé d'`akmods`, pas avec cette copie. Si la liste est refusée et que cette étape a changé ce que le plan savait, le refus dit aussi de relancer (`run-again`).
+4. Une nouvelle analyse de la machine, et le jugement de la liste (`request.rs`).
+5. Pour une application : aucune mise à jour programmée, de qui que ce soit, sauf pour réparer le module NVIDIA. Pour une mise à jour préalable : aucune de PackageKit, d'un outil inconnu ou pour changer de version de Fedora ; elle remplace les autres.
+6. Le contrôle DNF bloque vraiment (`Control::blocks`).
+7. Le journal s'ouvre, en dernier : une liste refusée n'en a pas.
 
 L'aiguillage est dans `helper::run` (`crates/application/src/helper.rs`), le côté interface dans `crates/application/src/update/session.rs`. Compléter `docs/evenements-json.md`, « Lancer l'assistant » et « Refus ». Une demande avec un paramètre contredit l'ADR 0002 : la décision revient au mainteneur.
 
@@ -143,7 +173,14 @@ Une version est retirée à sa fin de vie officielle (décision du mainteneur, 2
 
 ## Tests
 
-- Moteur : `crates/engine/tests/`, avec l'ordinateur simulé `fake_machine`. Le vrai catalogue y passe sur beaucoup de machines, dans `real_catalogue.rs`.
+- Moteur : `crates/engine/tests/`, avec l'ordinateur simulé `fake_machine`. Un petit catalogue de test qui parle du noyau, du pilote ou de la clé donne leurs rôles avec `with_roles` (`fake_machine/roles.rs`). Le vrai catalogue y passe sur beaucoup de machines, dans `real_catalogue.rs`.
+  - `tools/check.sh` tire toujours les mêmes machines. Après un changement du moteur ou des règles du catalogue, en essayer d'autres, une à deux minutes pour 24 graines :
+
+    ```sh
+    PIXODROME_SEEDS=1-24 cargo test --locked --release -p pixodrome-engine --test real_catalogue respects_every_rule
+    ```
+
+    À la fin, la liste des graines en échec ; `PIXODROME_SEEDS=7` en refait une seule. Chercher qui a tort, le code ou le modèle du test, avant de changer l'un ou l'autre, puis ajouter un test fixe, qui ne dépend d'aucune graine.
 - Application et commande : `crates/application/tests/` et `crates/cli/tests/`, avec `fake_computer`, qui simule aussi les commandes. `crates/cli/tests/harness` lance `apply` de bout en bout avec le vrai assistant.
 - Un script de `system/` : `tests/*.sh`.
 - Vraies commandes : `tests/containers/README.md`. Vraie session et vrai démarrage : `tests/vm/`.
@@ -151,6 +188,8 @@ Une version est retirée à sa fin de vie officielle (décision du mainteneur, 2
 ## Garder cette carte à jour
 
 `tests/documentation.sh`, lancé par `tools/check.sh`, échoue si un lien ou un chemin cité dans un document n'existe plus, si un commentaire nomme un document disparu, si un fichier source ne dit pas son rôle, si la table des fichiers écrits ne correspond plus au code (`/run` et `/var/lib` seulement), ou si l'en-tête de `modifications.toml` n'explique pas un champ ou une catégorie.
+
+`tests/decision-map.sh` interroge le moteur sur des ordinateurs simulés (`crates/cli/examples/decision-map.rs`), et échoue si un seul plan change sans que `docs/decisions-materiel.md` suive, ou si un nom du code n'y a pas de définition : corriger `tools/decision-map/words.toml`, puis lancer `tools/decision-map.py`. Une nouvelle différence entre ordinateurs, que le moteur se met à voir, s'ajoute à la main dans `AXES` de cet exemple.
 
 Les règles des agents ont leur propre filet :
 

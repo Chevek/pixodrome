@@ -9,7 +9,6 @@ use harness::fake_computer::fake_machine::FakeMachine;
 use harness::fake_computer::{Execution, FakeComputer};
 use harness::{run_apply, run_command};
 use pixodrome_cli::Exit;
-use pixodrome_engine::INSTALLED_CATALOGUE;
 use serde_json::{Value, json};
 
 const CATALOGUE: &str = r#"
@@ -31,7 +30,6 @@ commands = "install driver"
 id = "fedora-default"
 mode = "optional"
 default = false
-before_secure_boot = true
 title = "Fedora by Default"
 windows = "msconfig"
 summary = "Starts the kernel of Fedora by default."
@@ -42,7 +40,6 @@ commands = "set fedora-default"
 
 [[leftover]]
 id = "other-kernel"
-unsigned_kernel = true
 title = "Another Kernel"
 explanation = "A kernel that nothing signs."
 check = "check other-kernel"
@@ -57,8 +54,15 @@ const CHOICE: &str = "fedora-default cannot work";
 
 /// Where everything is to do, and the script that chooses the kernel fails.
 fn computer(settings: impl FnOnce(FakeMachine) -> FakeMachine) -> FakeComputer {
-    let machine = settings(FakeMachine::fedora("45", "GNOME"))
-        .file(INSTALLED_CATALOGUE, CATALOGUE)
+    let roles = [
+        ("driver", "performance-driver"),
+        ("fedora-default", "fedora-by-default"),
+        ("other-kernel", "other-cachyos"),
+    ];
+    let machine = settings(FakeMachine::fedora("45", "GNOME"));
+    let machine = machine
+        .with_roles(CATALOGUE, &roles)
+        .pci(&[("0x10de", "0x2b85", "0x030000")])
         .secure_boot(false, None)
         .command("check driver", 1, "")
         .command("check fedora-default", 1, "")

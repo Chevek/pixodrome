@@ -6,16 +6,22 @@ use std::io::ErrorKind;
 use serde::{Deserialize, Serialize};
 
 use crate::detections::{
-    Detections, deduce_nvidia_with_secure_boot, detect, detect_brand, is_made_by_dell,
-    lacks_secure_boot,
+    Detections, detect, detect_brand, detect_local_key, detect_other_unknown_key, lacks_secure_boot,
 };
-use crate::driver_module::{self, MissingModule};
+use crate::driver_module::{DriverSignature, MissingModule};
 use crate::eac::blocking_options;
+use crate::former_key::{
+    former_key_signs_kernels, is_driver_signed_locally, mok_keys_sign_kernels,
+};
 use crate::kept_kernel::{KeptKernel, accepts_fedora, kept_kernel};
-use crate::states::{OlderKernel, Presence, Signer, States, check_states};
+use crate::setup_mode::{accepts_kernel_in_use, accepts_other_kernels};
+use crate::states::{
+    OlderKernel, Presence, RunCheck, Signer, States, check_states, check_states_as_root,
+};
+use crate::unfinished_driver::{UnfinishedDriver, unfinished_driver};
 use crate::{
-    Answer, Brand, Catalogue, ContraryOption, Detection, ExpectedRestart, Leftover, Machine,
-    Modification, State,
+    Answer, Brand, Catalogue, ContraryOption, Detection, ExpectedRestart, Leftover, LocalKey,
+    Machine, Modification, State,
 };
 
 const OS_RELEASE: &str = "/etc/os-release";
@@ -32,22 +38,36 @@ pub struct Analysis {
     pub fedora: u32,
     pub desktop: Desktop,
     brand: Option<Brand>,
-    made_by_dell: bool,
     /// This firmware is UEFI, but does not know Secure Boot.
     pub(crate) lacks_secure_boot: bool,
     detections: Detections,
+    local_key: LocalKey,
+    other_unknown_key: Answer,
     /// By earlier applications.
     pub expected_restart: Option<ExpectedRestart>,
     /// The startup options that prevented the EAC entry. They may have changed since.
     pub(crate) eac_entry_blocked_by: Vec<ContraryOption>,
     states: States,
+    /// Whether the personal key of an older Pixodrome signed all the CachyOS kernels that are there.
+    /// Found out on the spot, never from what the interface says: root follows it too.
+    pub(crate) former_key_signs_kernels: Answer,
+    /// Whether MOK keys that stay signed every CachyOS kernel that is there.
+    pub(crate) mok_keys_sign_kernels: Answer,
     /// Without it, the driver of the NVIDIA card does nothing.
     pub(crate) missing_module: Option<MissingModule>,
     pub(crate) kept_kernel: Option<KeptKernel>,
+    pub(crate) unfinished_driver: Option<UnfinishedDriver>,
     /// Whether Secure Boot lets another kernel of Fedora come for this driver.
     pub(crate) accepts_fedora: bool,
-    /// Whether Secure Boot accepts this driver.
-    pub(crate) accepts_driver: Answer,
+    /// What Secure Boot does with this driver.
+    pub(crate) driver_signature: DriverSignature,
+    /// Only known next to the personal key: see [`crate::FormerKeyStep`].
+    pub(crate) is_driver_signed_locally: bool,
+    /// Only asked in Setup Mode: whether the kernel in use would start with the factory keys.
+    /// Never on a guess.
+    pub(crate) accepts_kernel_in_use: bool,
+    /// The same for the kernels of other programs. Yes where nobody asked.
+    pub(crate) accepts_other_kernels: Answer,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -63,51 +83,34 @@ impl Analysis {
         self.brand
     }
 
-    /// Whether this computer, once its Secure Boot keys are erased to reach the
-    /// Setup Mode, may no longer start. True of some models of Dell only, but no
-    /// complete list exists. Of no use once the firmware is in Setup Mode.
-    pub(crate) fn is_setup_mode_risky(&self) -> bool {
-        self.made_by_dell && self.detection(Detection::SetupMode) != Answer::Yes
-    }
-
     pub fn detection(&self, detection: Detection) -> Answer {
         self.detections.get(detection)
     }
 
-    /// The same machine, if Secure Boot was in this state.
+    /// Whether the key that signs what is built on this computer is enrolled as a MOK key.
+    pub fn local_key(&self) -> LocalKey {
+        self.local_key
+    }
+
+    /// Whether an unknown MOK key is enrolled that is not the one of this computer.
+    pub(crate) fn other_unknown_key(&self) -> Answer {
+        self.other_unknown_key
+    }
+
+    /// The same machine, if Secure Boot was in this state, with its factory keys.
     pub(crate) fn if_secure_boot_was(&self, on: bool) -> Self {
         let mut other = self.clone();
         let answer = if on { Answer::Yes } else { Answer::No };
         other.detections.record(Detection::SecureBoot, answer);
-        deduce_nvidia_with_secure_boot(&mut other.detections);
-        other
-    }
-
-    /// The same machine in Setup Mode, once its factory keys are back and Secure Boot is on.
-    pub(crate) fn with_factory_keys(&self) -> Self {
-        let mut other = self.clone();
         other.detections.record(Detection::SetupMode, Answer::No);
-        other.if_secure_boot_was(true)
-    }
-
-    /// The same machine, once its unknown MOK keys are gone.
-    pub(crate) fn without_unknown_mok(&self) -> Self {
-        let mut other = self.clone();
-        other.detections.record(Detection::UnknownMok, Answer::No);
         other
     }
 
-    /// Whether what depends on Secure Boot applies: it is on, or it is to be
-    /// turned back on, as the Setup Mode or an enrolled personal key tells.
-    pub(crate) fn needs_signatures(&self) -> Answer {
-        let answers = Detection::SIGNATURES.map(|d| self.detection(d));
-        if answers.contains(&Answer::Yes) {
-            Answer::Yes
-        } else if answers.contains(&Answer::Undetermined) {
-            Answer::Undetermined
-        } else {
-            Answer::No
-        }
+    /// The same machine, if nothing had to be signed.
+    pub(crate) fn without_signatures(&self) -> Self {
+        let mut other = self.clone();
+        other.detections.record(Detection::SecureBoot, Answer::No);
+        other
     }
 
     /// Checks the state of the modifications that suit this machine, and looks
@@ -115,11 +118,27 @@ impl Analysis {
     /// machine is refused before the catalogue is read.
     pub fn check_states(&mut self, machine: &dyn Machine, catalogue: &Catalogue) {
         self.states = check_states(machine, catalogue, self);
-        let run = |script: &str, limit| machine.run(script, limit);
-        self.missing_module = MissingModule::find(catalogue, self, &run);
         self.kept_kernel = kept_kernel(machine);
-        self.accepts_fedora = accepts_fedora(self, &run);
-        self.accepts_driver = driver_module::is_accepted(catalogue, self, &run);
+        self.unfinished_driver = unfinished_driver(machine);
+        self.check_kernels(catalogue, &|script, limit| machine.run(script, limit));
+    }
+
+    /// The same, for the root helper and for the decision about the kernel, the driver and the key
+    /// only. All the checks run as root: the user could change what a program of the user answers.
+    /// It comes after [`analyse_for`], and only looks at what the plan looks at.
+    pub(crate) fn check_decision_states(&mut self, catalogue: &Catalogue, run_as_root: &RunCheck) {
+        self.states = check_states_as_root(catalogue, self, run_as_root);
+        self.check_kernels(catalogue, run_as_root);
+    }
+
+    /// What is asked besides the states, of the driver and of the kernels.
+    fn check_kernels(&mut self, catalogue: &Catalogue, run: &RunCheck) {
+        self.missing_module = MissingModule::find(catalogue, self, run);
+        self.accepts_fedora = accepts_fedora(self, run);
+        self.driver_signature = DriverSignature::find(catalogue, self, run);
+        self.is_driver_signed_locally = is_driver_signed_locally(self, run);
+        self.accepts_kernel_in_use = accepts_kernel_in_use(self, run);
+        self.accepts_other_kernels = accepts_other_kernels(self, run);
     }
 
     /// The same machine, once its NVIDIA driver works.
@@ -131,6 +150,11 @@ impl Analysis {
 
     pub(crate) fn state(&self, modification: &Modification) -> State {
         self.states.get(&modification.id)
+    }
+
+    /// The same, as the decision knows it, with whether the machine has it.
+    pub(crate) fn state_for_decision(&self, modification: &Modification) -> (State, bool) {
+        self.states.for_decision(&modification.id)
     }
 
     /// Whether the machine has it. Incomplete, it is still to do, but nothing takes its
@@ -207,20 +231,30 @@ pub fn analyse_for(
     let Some(desktop) = announced.as_deref().and_then(recognise_desktop) else {
         return Err(Refusal::UnsupportedDesktop { found: announced });
     };
+    let detections = detect(machine);
+    let former_key_signs_kernels = former_key_signs_kernels(machine, &detections);
+    let mok_keys_sign_kernels = mok_keys_sign_kernels(machine, &detections);
     Ok(Analysis {
         fedora,
         desktop,
         brand: detect_brand(machine),
-        made_by_dell: is_made_by_dell(machine),
         lacks_secure_boot: lacks_secure_boot(machine),
-        detections: detect(machine),
+        detections,
+        former_key_signs_kernels,
+        mok_keys_sign_kernels,
+        local_key: detect_local_key(machine),
+        other_unknown_key: detect_other_unknown_key(machine),
         expected_restart: ExpectedRestart::read(machine),
         eac_entry_blocked_by: blocking_options(machine),
         states: States::default(),
         missing_module: None,
         kept_kernel: None,
+        unfinished_driver: None,
         accepts_fedora: false,
-        accepts_driver: Answer::Undetermined,
+        driver_signature: DriverSignature::Unknown,
+        is_driver_signed_locally: false,
+        accepts_kernel_in_use: false,
+        accepts_other_kernels: Answer::Yes,
     })
 }
 

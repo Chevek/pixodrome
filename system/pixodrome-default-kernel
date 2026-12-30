@@ -17,13 +17,18 @@
 #                                                that Pixodrome installs. Follows the choice of
 #                                                the user, fedora or cachyos. Without any, the
 #                                                last kernel installed, as Fedora does, once it
-#                                                counts. Never fails, and does nothing without
-#                                                this driver
+#                                                counts. Without this driver, does nothing, unless
+#                                                Secure Boot refuses the default kernel: another
+#                                                one takes its place. Never fails
 #   pixodrome-default-kernel fedora|cachyos refresh            as the user asks: builds the
-#                                                              missing module of the newest,
+#                                                              missing module of the newest, or
+#                                                              the one that Secure Boot refuses,
+#                                                              if its key is accepted today,
 #                                                              and fails if no kernel of this
 #                                                              kind can be the default one
 #   pixodrome-default-kernel fedora|cachyos add|remove [KERNEL]   after an update: never fails
+#   pixodrome-default-kernel fedora|cachyos is-default         changes nothing: whether the kernel
+#                                                              that starts by default is of this kind
 #   pixodrome-default-kernel set KERNEL [IN_USE]   this one, whatever it is. If it already is
 #                                                the default one, as it has just come, the
 #                                                kernel IN_USE may wait for its module, or takes
@@ -64,6 +69,9 @@ install_rule() {
     mkdir -p "$hooks" "$actions"
     install -m 755 "${helpers[@]/#/$here/}" "$hooks/"
     rule > "$driver_rule"
+    # The one of an older Pixodrome fails on a full /boot, and the plugin above would not run.
+    # The local key would keep it there: the plan no longer offers this entry.
+    [[ ! -e $hooks/97-pixodrome-eac.install ]] || install -m 755 "$here/97-pixodrome-eac.install" "$hooks/"
 }
 is_installed() {
     local name
@@ -142,6 +150,13 @@ menu_follows() {
     [[ $value == saved ]]
 }
 
+# Without a doubt: it is there, Secure Boot starts it, and the startup menu follows this setting.
+is_default() {
+    local kernel
+    kernel="$(default_kernel)" && [[ $(kind_of "$kernel") == "$choice" ]] && has_image "$kernel" &&
+        "$signatures" kernel "$kernel" && menu_follows
+}
+
 # Nothing waits if the first one is the default one.
 note_waiting() {
     if [[ -n $1 && $1 != "$2" ]]; then
@@ -173,6 +188,7 @@ find_wanted() {
 case "$choice" in
     install) install_rule; exit ;;
     check) is_installed; exit ;;
+    fedora | cachyos) if [[ $command == is-default ]]; then is_default; exit; fi ;;
 esac
 # What installed the driver: "signed", "built", or nothing. Without an answer, nothing too.
 driver="$("$driver_module" origin)" || driver=""
@@ -205,13 +221,17 @@ case "$choice" in
         choice=driver
         [[ $command == add || $command == remove ]] || { echo "usage: pixodrome-default-kernel driver add|remove [KERNEL]" >&2; exit 2; }
         # The driver of RPM Fusion has other names: Pixodrome changes nothing to it.
-        [[ -n $driver &&
-            -n $(rpm -qa --nosignature --qf '%{version}\n' nvidia-driver 'nvidia-driver-[0-9]*xx' < /dev/null) ]] || exit 0
+        # Without its own, Fedora decides alone, unless Secure Boot refuses what it has just chosen.
+        if [[ -z $driver ||
+            -z $(rpm -qa --nosignature --qf '%{version}\n' nvidia-driver 'nvidia-driver-[0-9]*xx' < /dev/null) ]]; then
+            driver="" present="$(default_kernel)" && is_there "$present" || exit 0
+            ! accepts kernel "$present" || exit 0
+        fi
         if [[ -e $hooks/98-pixodrome-fedora-default.install ]]; then choice=fedora
         elif [[ -e $actions/cachy-default.actions ]]; then choice=cachyos; fi
         ;;
     fedora | cachyos) ;;
-    *) echo "usage: pixodrome-default-kernel driver add|remove [KERNEL], fedora|cachyos refresh|add|remove [KERNEL], set KERNEL [IN_USE], install, check" >&2; exit 2 ;;
+    *) echo "usage: pixodrome-default-kernel driver add|remove [KERNEL], fedora|cachyos refresh|add|remove [KERNEL], fedora|cachyos is-default, set KERNEL [IN_USE], install, check" >&2; exit 2 ;;
 esac
 is_signed=""
 [[ $driver != signed ]] || is_signed=1
@@ -229,7 +249,7 @@ case "$choice" in
 esac
 
 # The preferred one first: the newest, or the LTS one for the series 580. The rescue entry of Fedora is not a kernel that updates bring.
-# The one of CachyOS for Easy Anti-Cheat is not signed with the personal key: Secure Boot may refuse it.
+# The one of CachyOS for Easy Anti-Cheat is not signed with the local key: Secure Boot may refuse it.
 mapfile -t kernels < <(
     for file in "$root"/boot/vmlinuz-*; do
         kernel="${file##*/vmlinuz-}"
@@ -290,12 +310,21 @@ if [[ -z $newest ]]; then
     fi
 fi
 
+# Another key signed the module that is there: the personal key of an older Pixodrome, for example,
+# which the kernels of CachyOS do not take for a module. Only if the new one is accepted.
+build_newest() {
+    if "$driver_module" check "$newest" && "$signatures" built "$newest" 2> /dev/null; then
+        "$driver_module" rebuild "$newest"
+    else
+        "$driver_module" build "$newest"
+    fi
+}
 if [[ $command != refresh ]]; then
     [[ -z $newest ]] || "$driver_module" at-startup "$newest" ||
         echo "pixodrome: akmods will not build the NVIDIA driver at startup for the kernel $newest" >&2
     if [[ -z $usable$other ]]; then look_for_rebuildable; fi
     [[ -z $rebuildable ]] || "$driver_module" at-startup "$rebuildable" || true
-elif [[ -n $newest && $usable != "$newest" && -z $is_signed ]] && "$driver_module" build "$newest"; then
+elif [[ -n $newest && $usable != "$newest" && -z $is_signed ]] && build_newest; then
     status=0
     has_module "$newest" || status=$?
     case $status in 0) usable="$newest" ;; 10) requested="$newest" ;; *) has_refused_module=1 ;; esac

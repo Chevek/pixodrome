@@ -1,0 +1,67 @@
+#!/usr/bin/bash
+# The only place that knows how much space the build of the NVIDIA module takes, and where it is
+# done: in /tmp, where akmods and akmodsbuild always write, or on the disk if /tmp is too small,
+# as it often is in memory. When /tmp is full, what signs the module cuts it short without a word,
+# and akmods says that all went well.
+#
+#   pixodrome-build-place find SERIES             without root: prints "BYTES DIRECTORY", what it
+#                                                 takes and where. 28: too little space there and
+#                                                 in /tmp, which it explains
+#   pixodrome-build-place run SERIES COMMAND...   as root: runs this command, and what it leaves in
+#                                                 the background, with this directory as its /tmp.
+#                                                 28: too little space, nothing was run
+#
+# SERIES: "current", "580xx", or "installed" for that of the installed driver.
+set -euo pipefail
+
+# On the disk. systemd removes what stays there for 30 days.
+disk=/var/tmp
+
+# Measured, with some margin: documentations/recherche-mises-a-jour.md. For one kernel, as they are
+# built one after the other.
+needed() {
+    local series="$1" MiB=$((1024 * 1024))
+    if [[ $series == installed ]]; then
+        series="$(rpm -qa --nosignature --qf '%{version}\n' nvidia-driver-580xx xorg-x11-drv-nvidia-580xx < /dev/null)" || true
+        series="${series:+580xx}"
+    fi
+    case "$series" in
+        580xx) echo $((3000 * MiB)) ;;
+        current | "") echo $((900 * MiB)) ;;
+        *) echo "pixodrome-build-place: unknown series: $series" >&2; return 2 ;;
+    esac
+}
+
+free() { df --block-size=1 --output=avail -- "$1" 2> /dev/null | tail -n 1 | tr -d ' '; }
+
+find_place() {
+    local bytes in_tmp on_disk
+    bytes="$(needed "$1")" || return
+    # Without an answer, as akmods does.
+    in_tmp="$(free /tmp)" || in_tmp=""
+    if [[ ! $in_tmp =~ ^[0-9]+$ ]] || ((in_tmp >= bytes)); then echo "$bytes /tmp"; return; fi
+    echo "$bytes $disk"
+    on_disk="$(free "$disk")" || on_disk=""
+    if [[ ! $on_disk =~ ^[0-9]+$ ]] || ((on_disk >= bytes)); then return; fi
+    echo "Not enough space to build the NVIDIA driver: it takes $((bytes >> 20)) MiB, and $((on_disk >> 20)) MiB are free on the disk," \
+        "in $disk ($((in_tmp >> 20)) MiB in /tmp). Nothing was built. Free some space on the disk, then try again." >&2
+    return 28
+}
+
+run() {
+    local place
+    place="$(find_place "$1")" || exit
+    shift
+    [[ ${place#* } != /tmp ]] || exec "$@"
+    # Only for this command: the other programs keep their /tmp. "slave": what the system mounts
+    # meanwhile, such as /boot, still appears here.
+    # shellcheck disable=SC2016
+    exec unshare --mount --propagation slave -- \
+        bash -c 'mount --bind "$1" /tmp || exit; shift; exec "$@"' bash "${place#* }" "$@"
+}
+
+case "${1:-}" in
+    find) find_place "${2:?a series}" ;;
+    run) shift; run "${1:?a series}" "${@:2}" ;;
+    *) echo "usage: pixodrome-build-place find SERIES, run SERIES COMMAND..." >&2; exit 2 ;;
+esac

@@ -1,0 +1,960 @@
+# Les mots français de la carte des décisions : chaque paramètre du matériel, des noyaux et de
+# Secure Boot, avec sa définition. tools/decision-map.py en tire docs/decisions-materiel.md et la
+# page interactive, et échoue si le code connaît un nom qui manque ici, ou l'inverse.
+#
+# axis          ce qui change d'un ordinateur simulé à l'autre (crates/cli/examples/decision-map.rs)
+# answer        ce que le plan décide, en un mot
+# drawing       un arbre : la question posée, les ordinateurs concernés, l'ordre des axes
+# life          ce qui se passe après la décision, relu à la main dans les scripts
+# notion, key, kernel : ce qui aide à comprendre, relu à la main aussi
+# detection, modification, field, warning, retained, excluded, state, script : le dictionnaire
+
+# L'ordinateur dont part chaque tableau : neuf, sans demande.
+[usual]
+card = "amd"
+processor = "v3"
+firmware = "off"
+mok = "none"
+protections = "present"
+driver = "none"
+kernel = "fedora"
+wish = "nothing"
+
+[note]
+card = "Carte"
+lists = "Listes de modifications possibles"
+warnings = "Combinaisons d'avertissements"
+
+# Les mesures de la simplification (ticket 135), dans l'ordre où l'outil les compte.
+[progress]
+head = ["Mesure", "28/12/2026, avant", "Simulé ce jour-là, à ne pas dépasser", "Aujourd'hui"]
+rows = [
+  ["Décisions possibles pour un ordinateur neuf, sans demande", "21", "8"],
+  ["Combinaisons d'avertissements, mêmes situations que ce jour-là", "230", "106"],
+  ["Combinaisons d'avertissements, avec les situations ajoutées depuis", "—", "—"],
+]
+
+# ─────────────────────────────── Axes ───────────────────────────────
+
+[axis.card]
+name = "Carte graphique"
+question = "Quelle carte ?"
+help = "Reconnue par ses numéros PCI. Toutes les cartes de l'ordinateur comptent."
+[axis.card.values]
+amd = "AMD"
+intel-opencl = "Intel depuis 2020 (Tiger Lake, Arc)"
+intel-recent = "Intel 2014-2020 (Broadwell à Ice Lake)"
+intel-old = "Intel avant 2014"
+nvidia-current = "NVIDIA actuelle (GTX 16, RTX)"
+nvidia-580 = "NVIDIA série 580 (GTX 750 à 10)"
+nvidia-too-old = "NVIDIA trop ancienne"
+nvidia-unknown = "NVIDIA absente des listes"
+nvidia-two-series = "NVIDIA actuelle et série 580"
+"amd+nvidia-current" = "AMD et NVIDIA actuelle"
+"intel+nvidia-current" = "Intel et NVIDIA actuelle"
+unreadable = "Illisible"
+
+[axis.processor]
+name = "Processeur"
+question = "Quel processeur ?"
+help = "Niveau x86-64 : les instructions que le processeur connaît. Les noyaux CachyOS en exigent."
+[axis.processor.values]
+v3 = "x86-64-v3 (depuis 2013-2015)"
+v2 = "x86-64-v2 seulement"
+older = "plus ancien que v2"
+unreadable = "Illisible"
+
+[axis.firmware]
+name = "Firmware et Secure Boot"
+question = "Quel firmware ?"
+help = "Le firmware est le programme de la carte mère qui démarre l'ordinateur. Secure Boot lui fait refuser ce qui n'est pas signé."
+[axis.firmware.values]
+bios = "BIOS ancien"
+no-secure-boot = "UEFI sans Secure Boot"
+off = "Secure Boot inactif"
+on = "Secure Boot actif"
+setup-mode = "Setup Mode"
+"off+personal-key" = "Ancienne clé personnelle, Secure Boot inactif"
+"on+personal-key" = "Ancienne clé personnelle, Secure Boot actif"
+unreadable = "Illisible"
+
+[axis.mok]
+name = "Clé MOK déjà enrôlée"
+question = "Quelle clé MOK est déjà là ?"
+help = "La clé locale est celle qu'akmods a créée ici, reconnue par la copie de son certificat. Sans cette copie, elle est inconnue, comme celle d'un autre outil. Easy Anti-Cheat v2 refuse les deux, même inutilisées."
+[axis.mok.values]
+none = "aucune"
+unknown = "une inconnue"
+local = "la clé locale"
+unreadable = "Illisible"
+
+[[axis.mok.groups]]
+name = "peu importe"
+values = ["none", "unknown", "local"]
+[[axis.mok.groups]]
+name = "une inconnue, ou la clé locale"
+values = ["unknown", "local"]
+
+[axis.protections]
+name = "TPM 2.0 et IOMMU"
+question = "TPM 2.0 et IOMMU ?"
+help = "Deux protections du matériel qu'Easy Anti-Cheat v2 exige."
+[axis.protections.values]
+present = "présents"
+missing = "absents"
+
+[axis.driver]
+name = "Pilote NVIDIA déjà en place"
+question = "Quel pilote est déjà là ?"
+help = "Pixodrome ne remplace pas un pilote en place sans demande, sauf s'il ne convient plus au matériel."
+[axis.driver.values]
+none = "aucun"
+performance = "« Performance », avec son module"
+no-module = "« Performance » sans son module"
+protected = "« Protected Games »"
+protected-without-key = "« Protected Games », clé pas encore acceptée"
+rpm-fusion = "celui de RPM Fusion"
+
+[axis.kernel]
+name = "Noyau déjà en place"
+question = "Quel noyau est déjà là ?"
+help = "En plus de celui de Fedora, qui reste toujours."
+[axis.kernel.values]
+fedora = "Fedora seul"
+kept = "un noyau Fedora gardé, plus ancien"
+unfinished = "un noyau plus récent attend, son module NVIDIA est inachevé"
+cachyos = "CachyOS, celui du catalogue"
+other-cachyos = "autre variante de CachyOS"
+
+[axis.wish]
+name = "Demande de l'utilisateur"
+question = "Que demande l'utilisateur ?"
+help = "Ce que l'interface envoie au moteur. Avec la clé locale, le plan dit lui-même quoi ajouter pour revenir aux jeux protégés."
+[axis.wish.values]
+nothing = "rien"
+protected-games = "jouer aux jeux protégés"
+cachyos = "utiliser CachyOS"
+performance = "pilote « Performance »"
+"performance+mok" = "« Performance » avec la clé locale"
+"cachyos+performance" = "CachyOS et « Performance »"
+
+# Un seul nom pour plusieurs valeurs, quand toutes mènent au même endroit : les plus grands
+# groupes d'abord.
+[[axis.card.groups]]
+name = "AMD, Intel ou NVIDIA trop ancienne"
+values = ["amd", "intel-opencl", "intel-recent", "intel-old", "nvidia-too-old"]
+[[axis.card.groups]]
+name = "NVIDIA actuelle ou série 580"
+values = ["nvidia-current", "nvidia-580", "nvidia-two-series", "amd+nvidia-current", "intel+nvidia-current"]
+[[axis.card.groups]]
+name = "AMD ou Intel"
+values = ["amd", "intel-opencl", "intel-recent", "intel-old"]
+[[axis.card.groups]]
+name = "NVIDIA actuelle"
+values = ["nvidia-current", "amd+nvidia-current", "intel+nvidia-current"]
+[[axis.card.groups]]
+name = "NVIDIA série 580"
+values = ["nvidia-580", "nvidia-two-series"]
+
+[[axis.firmware.groups]]
+name = "Secure Boot absent ou inactif"
+values = ["bios", "no-secure-boot", "off"]
+[[axis.firmware.groups]]
+name = "UEFI, Secure Boot absent ou inactif"
+values = ["no-secure-boot", "off"]
+[[axis.firmware.groups]]
+name = "Ancienne clé personnelle"
+values = ["off+personal-key", "on+personal-key"]
+
+# ───────────────────────────── Réponses ─────────────────────────────
+
+[answer]
+none = "aucun pilote à ajouter : il est dans Fedora"
+performance = "« Performance »"
+performance-kept = "« Performance » reste"
+performance-later = "« Performance » au passage suivant, l'ancien pilote d'ici là"
+protected = "« Protected Games »"
+protected-kept = "« Protected Games » reste"
+protected-later = "« Protected Games » au passage suivant, l'ancien pilote d'ici là"
+driver-left = "le pilote en place reste, sans être retenu"
+rpm-fusion-kept = "le pilote de RPM Fusion reste"
+repair = "réparation du pilote d'abord"
+repair-on-request = "pilote à réparer d'abord, sur demande : il lui faut la clé locale"
+too-old = "nouveau : carte trop ancienne"
+nouveau = "nouveau, tant que l'utilisateur ne choisit pas un pilote"
+unknown-card = "rien de proposé : carte non reconnue"
+unknown-firmware = "aucun pilote proposé : réponse illisible"
+no-key = "aucune clé à ajouter"
+universal-blue-key = "clé d'Universal Blue"
+akmods-key-removal = "suppression de la clé locale"
+secure-boot-mok = "clé locale"
+fedora = "noyau Fedora"
+older-kernel-kept = "noyau Fedora gardé"
+back-to-fedora = "noyau Fedora remis par défaut"
+kernel-left = "le noyau CachyOS reste, sans être retenu"
+cachyos-later = "CachyOS au passage suivant"
+kernel-cachyos-lto = "CachyOS LTO"
+kernel-cachyos-gcc = "CachyOS GCC"
+kernel-cachyos-lts = "CachyOS LTS"
+entry = "entrée EAC"
+entry-later = "entrée EAC au passage suivant"
+no-entry = "pas d'entrée EAC"
+
+# Les couleurs de la page, vert sinon : en rouge, l'image reste mais quelque chose est perdu ;
+# en orange, l'utilisateur doit choisir, ou agir.
+[color]
+bad = ["too-old", "unknown-card", "unknown-firmware", "repair", "repair-on-request"]
+ask = ["nouveau", "driver-left", "kernel-left", "performance-later", "protected-later", "cachyos-later"]
+
+# ────────────────────────────── Dessins ─────────────────────────────
+
+[[drawing]]
+name = "driver"
+title = "Quel pilote pour un ordinateur neuf ?"
+question = "driver"
+where = { driver = "none", kernel = "fedora", wish = "nothing" }
+order = ["card", "firmware", "mok", "processor", "protections"]
+
+[[drawing]]
+name = "keys"
+title = "Quelle clé est demandée ?"
+question = "keys"
+where = { driver = "none", kernel = "fedora", wish = "nothing" }
+order = ["card", "firmware", "mok", "processor", "protections"]
+
+[[drawing]]
+name = "cachyos"
+title = "CachyOS est demandé : quand vient-il ?"
+question = "kernel"
+where = { driver = "none", kernel = "fedora", wish = "cachyos" }
+order = ["firmware", "mok", "card", "processor", "protections"]
+
+[[drawing]]
+name = "entry"
+title = "L'entrée EAC vient-elle ?"
+question = "entry"
+where = { driver = "none", kernel = "fedora", wish = "nothing" }
+order = ["card", "firmware", "mok", "protections", "processor"]
+
+[[drawing]]
+name = "driver-in-place"
+title = "Un pilote est déjà là : que devient-il ?"
+question = "driver"
+where = { card = "nvidia-current", kernel = "fedora", wish = "nothing" }
+order = ["driver", "firmware", "mok", "protections", "processor"]
+
+[[drawing]]
+name = "kernel-in-place"
+title = "Un noyau CachyOS est déjà là : que devient-il ?"
+question = "kernel"
+where = { card = ["amd", "nvidia-current"], processor = "v3", kernel = ["cachyos", "other-cachyos"], driver = "none", wish = "nothing" }
+order = ["card", "firmware", "kernel", "mok", "protections"]
+
+# ─────────────────────── Tableaux du dictionnaire ───────────────────
+
+[table]
+detection = { head = ["Détection", "Oui si", "Ce qu'elle change"], fields = ["text", "effect"] }
+modification = { head = ["Modification", "Ce que c'est", "Quand elle vient", "Ce qui l'empêche"], fields = ["text", "comes", "blocked"] }
+field = { head = ["Champ", "Sens"], fields = ["text"] }
+retained = { head = ["Code", "Retenue parce que"], fields = ["text"] }
+excluded = { head = ["Code", "Écartée parce que"], fields = ["text"] }
+warning = { head = ["Code", "Ce que l'utilisateur apprend"], fields = ["text"] }
+state = { head = ["État", "Sens"], fields = ["text"] }
+script = { head = ["Script", "Rôle", "Qui l'appelle"], fields = ["text", "caller"] }
+notion = { head = ["Mot", "Sens"], fields = ["text"] }
+key = { head = ["Clé", "Où elle est", "Qui l'y met", "Ce qu'elle signe", "Easy Anti-Cheat v2"], fields = ["place", "by", "signs", "eac"] }
+kernel = { head = ["Noyau", "Ce qui le distingue", "Quand", "Avec Secure Boot actif", "Easy Anti-Cheat v2"], fields = ["text", "comes", "secure", "eac"] }
+
+# ────────────────── Notions, clés et noyaux (relus à la main) ───────
+
+[notion]
+"Firmware (UEFI)" = "le programme de la carte mère, qui démarre l'ordinateur avant Fedora"
+"Secure Boot" = "le firmware, puis le noyau, refusent ce qui n'est pas signé par une clé connue"
+"Setup Mode" = "la clé maîtresse du firmware est effacée : il en accepte de nouvelles ; Secure Boot est alors inactif"
+"Clés d'usine" = "celles que le fabricant a mises ; les restaurer met fin au Setup Mode, et efface une ancienne clé personnelle"
+"db" = "la liste de clés rangée dans le firmware lui-même"
+"MOK" = "une clé que l'utilisateur ajoute à côté du firmware, en la confirmant sur un écran bleu au démarrage"
+"shim" = "le petit programme signé par Microsoft que le firmware lance d'abord ; il connaît la clé de Fedora et les MOK"
+"Noyau" = "le cœur du système : il parle au matériel"
+"Module" = "un morceau ajouté au noyau ; le pilote NVIDIA en est un, à refaire pour chaque version du noyau"
+"akmods" = "l'outil de Fedora qui compile et signe ce module sur l'ordinateur"
+"Clé locale" = "la clé qu'akmods crée sur l'ordinateur, enrôlée comme clé MOK : elle signe tout ce qui est fabriqué ici, le module NVIDIA et le noyau CachyOS"
+"Passage" = "une application de Pixodrome. Ce qu'une clé signe attend souvent le passage qui suit sa confirmation : un écran MOK manqué ne fait alors rien perdre"
+"Noyau gardé" = "un noyau Fedora plus ancien que le dernier, qui reste celui par défaut parce que « Performance » ne se compile pas pour le dernier"
+"nouveau" = "le pilote libre des cartes NVIDIA, déjà dans Fedora : il affiche l'image, sans les performances"
+"Série 580, série actuelle" = "deux générations du pilote NVIDIA ; les GTX 750 à 10 s'arrêtent à la 580"
+"Terra" = "le dépôt de logiciels d'où viennent « Performance » et Mesa"
+"Universal Blue" = "le projet qui publie un module NVIDIA déjà compilé et signé, pour un noyau Fedora précis"
+"Verrou" = "DNF laisse de côté les nouvelles versions du noyau et du pilote : elles doivent avancer ensemble"
+"Easy Anti-Cheat v2" = "l'anti-triche qui demande un démarrage entièrement signé ; Fortnite est le seul jeu connu qui l'exige sous Linux (28/12/2026)"
+"Entrée EAC" = "une ligne en plus dans le menu de démarrage, avec les options que cet anti-triche exige"
+"TPM 2.0" = "une puce qui retient ce qui a démarré, pour le prouver ensuite"
+"IOMMU" = "une protection qui empêche une carte de lire toute la mémoire"
+"Signatures nécessaires" = "Secure Boot est actif, **ou** le firmware est en Setup Mode : Secure Boot est alors à réactiver, et le plan est le même"
+"Prêt" = "plus rien de ce qui démarre ne serait refusé par Secure Boot : en Setup Mode, le plan dit alors de restaurer les clés d'usine"
+"Reste" = "quelque chose de déjà installé, que Pixodrome n'installerait pas sous cette forme, comme le pilote de RPM Fusion"
+"Noyau refusé" = "un noyau installé qui ne convient pas avec Secure Boot actif : il ne démarre pas, ou il refuse le pilote NVIDIA"
+
+[key."Clés de Microsoft"]
+place = "firmware (« db »)"
+by = "le fabricant"
+signs = "shim"
+eac = "acceptée"
+[key."Clé de Fedora"]
+place = "dans shim"
+by = "Fedora"
+signs = "GRUB, le noyau Fedora"
+eac = "acceptée"
+[key."Clé d'Universal Blue"]
+place = "MOK"
+by = "l'utilisateur, à l'écran MOK, sur demande de Pixodrome"
+signs = "le module de « Protected Games », le noyau OGC"
+eac = "acceptée"
+[key."Clé locale"]
+place = "MOK"
+by = "l'utilisateur, à l'écran MOK, sur demande de Pixodrome ou d'un autre outil"
+signs = "le module compilé sur l'ordinateur, les noyaux CachyOS"
+eac = "**refusée**, même inutilisée"
+[key."Ancienne clé personnelle"]
+place = "firmware (« db »)"
+by = "une version de Pixodrome d'avant le 29/12/2026 ; plus rien ne la crée"
+signs = "ce qu'elle a déjà signé, rien de nouveau"
+eac = "Epic se contredit ; pas essayé en jeu sur Fedora"
+
+[kernel."Fedora"]
+text = "celui du système, toujours gardé"
+comes = "toujours"
+secure = "démarre"
+eac = "accepté"
+[kernel."Fedora, gardé"]
+text = "un noyau Fedora plus ancien, déjà installé ou repris dans l'archive de Fedora ; sans correctifs de sécurité"
+comes = "« Performance » ne se compile pas pour le dernier"
+secure = "démarre : même signature"
+eac = "refusé avec « Performance »"
+[kernel."CachyOS LTO"]
+text = "ordonnanceur BORE, compilé par Clang"
+comes = "sur demande : AMD ou Intel, processeur v3"
+secure = "refusé sans la clé locale"
+eac = "refusé"
+[kernel."CachyOS GCC"]
+text = "le même, compilé par GCC comme le module NVIDIA"
+comes = "sur demande : NVIDIA actuelle, processeur v3"
+secure = "refusé sans la clé locale, qui signe aussi « Performance »"
+eac = "refusé"
+[kernel."CachyOS LTS"]
+text = "version à maintenance longue, plus ancienne"
+comes = "sur demande : NVIDIA série 580, ou processeur v2"
+secure = "refusé sans la clé locale, qui signe aussi « Performance »"
+eac = "refusé"
+[kernel."Autres variantes de CachyOS"]
+text = "serveur, temps réel… déjà installées"
+comes = "jamais ; signalées comme un reste"
+secure = "comme les précédents"
+eac = "refusé"
+[kernel."OGC (Bazzite)"]
+text = "noyau de jeu signé par Universal Blue, pour du matériel que Fedora ne gère pas encore"
+comes = "**décidé (ADR 0009), pas encore dans le code**"
+secure = "démarre avec la clé d'Universal Blue"
+eac = "accepté"
+[kernel."CachyOS EAC"]
+text = "noyau de CachyOS reconnu en pratique par l'anti-triche"
+comes = "jamais : écarté (ADR 0009), sans SELinux d'office"
+secure = "demande sa propre clé dans le firmware"
+eac = "accepté en pratique"
+
+# ───────────────────────────── Détections ───────────────────────────
+
+[detection.gpu-amd]
+text = "une carte AMD est là, quel que soit son âge"
+effect = "Mesa de Terra, ROCm, LACT. Aucune règle de noyau ni de clé"
+[detection.gpu-intel]
+text = "une carte Intel est là, quel que soit son âge"
+effect = "garde les pilotes vidéo Intel déjà installés, retirés sans carte Intel"
+[detection.gpu-intel-recent]
+text = "le pilote vidéo d'Intel la connaît (depuis 2014 environ)"
+effect = "décodage vidéo"
+[detection.gpu-intel-opencl]
+text = "le moteur de calcul d'Intel la connaît (depuis 2020 environ)"
+effect = "calcul OpenCL"
+[detection.gpu-nvidia-current]
+text = "une carte de la série actuelle : GTX 16, RTX"
+effect = "deux pilotes au choix ; noyau CachyOS GCC au lieu de LTO"
+[detection.gpu-nvidia-580xx]
+text = "une carte que seul le pilote 580 connaît : GTX 750, 900, 10, Volta"
+effect = "deux pilotes à part ; noyau CachyOS LTS seulement"
+[detection.gpu-nvidia-too-old]
+text = "une carte trop ancienne pour ces pilotes"
+effect = "aucun pilote : nouveau, le pilote libre, reste"
+[detection.cpu-x86-64-v3]
+text = "le processeur a les instructions de 2013-2015 (AVX2)"
+effect = "CachyOS LTO ou GCC possible"
+[detection.cpu-x86-64-v2]
+text = "le processeur a les instructions de 2009 (SSE4.2), avec ou sans v3"
+effect = "CachyOS LTS possible"
+[detection.cpu-x86-64-v2-only]
+text = "v2 sans v3"
+effect = "CachyOS LTS au lieu de LTO"
+[detection.uefi]
+text = "l'ordinateur a démarré en UEFI, et non avec un BIOS ancien"
+effect = "nécessaire aux clés, au pilote signé et à l'entrée EAC"
+[detection.secure-boot]
+text = "Secure Boot est actif, ou le firmware est en Setup Mode et Secure Boot est à réactiver"
+effect = "tout noyau et tout module doit être signé par une clé connue ; « Protected Games » passe avant « Performance »"
+[detection.setup-mode]
+text = "la clé maîtresse du firmware est effacée : il en accepte de nouvelles"
+effect = "même plan qu'avec Secure Boot actif ; le plan dit quand restaurer les clés d'usine"
+[detection.personal-key]
+text = "l'ancienne clé personnelle est dans « db », la base de clés du firmware. Non en Setup Mode : les clés d'usine l'effaceront"
+effect = "ce qu'elle a signé convient encore ; le plan la montre comme un reste, avec l'étape suivante"
+[detection.tpm2]
+text = "une puce TPM 2.0 est là : elle retient ce qui a démarré"
+effect = "nécessaire à l'entrée EAC"
+[detection.iommu]
+text = "une unité IOMMU est là : elle empêche une carte de lire toute la mémoire"
+effect = "nécessaire à l'entrée EAC"
+[detection.btrfs]
+text = "le disque du système est en Btrfs"
+effect = "rien ici : elle sert à d'autres modifications"
+[detection.unknown-mok]
+text = "une clé MOK enrôlée n'est ni celle de Fedora ni celle d'Universal Blue. La clé locale compte aussi"
+effect = "Easy Anti-Cheat v2 la refuse : l'entrée EAC attend son retrait, et aucun pilote ne vient d'office avec Secure Boot actif"
+[detection.default-kernel-followed]
+text = "le menu de démarrage suit le noyau par défaut (`GRUB_DEFAULT=saved`)"
+effect = "sinon, un avertissement dit qu'aucun choix de noyau n'aura d'effet"
+[detection.cachyos-with-local-key]
+text = "un noyau CachyOS est là, et la clé locale est enrôlée"
+effect = "la clé locale signe ce noyau, même si Secure Boot est inactif"
+[detection.removable-mok]
+text = "la clé locale, ou celle qu'akmods avait avant, est enrôlée, ou peut-être"
+effect = "l'utilisateur peut demander sa suppression, pour les jeux protégés"
+
+# ──────────────────────────── Modifications ─────────────────────────
+
+[modification.terra]
+text = "dépôt de logiciels Terra"
+comes = "toujours"
+blocked = "rien"
+[modification.nvidia-driver]
+text = "pilote « Performance » : module compilé et signé sur l'ordinateur"
+comes = "d'office si Secure Boot est inactif ; sinon sur demande, avec la clé locale"
+blocked = "un autre pilote déjà là ; « Protected Games »"
+[modification.nvidia-driver-580xx]
+text = "le même, pour la série 580"
+comes = "comme le précédent"
+blocked = "comme le précédent"
+[modification.nvidia-signed]
+text = "pilote « Protected Games » : module compilé et signé par Universal Blue, avec son noyau Fedora"
+comes = "d'office avec Secure Boot actif ou en Setup Mode, si aucune clé MOK inconnue n'est là ; sinon sur demande"
+blocked = "démarrage en BIOS ; noyau CachyOS demandé ; une clé MOK inconnue qui n'est pas la clé locale ; un autre pilote déjà là"
+[modification.nvidia-signed-580xx]
+text = "le même, pour la série 580"
+comes = "comme le précédent"
+blocked = "comme le précédent"
+[modification.universal-blue-key]
+text = "clé MOK d'Universal Blue, reconnue par Easy Anti-Cheat v2"
+comes = "avec « Protected Games », si les signatures sont nécessaires ; sinon, ce pilote la demande lui-même"
+blocked = "—"
+[modification.akmods-key-removal]
+text = "retire la clé locale, qu'Easy Anti-Cheat v2 refuse"
+comes = "si l'utilisateur demande les jeux protégés alors qu'elle est enrôlée, ou peut-être"
+blocked = "sans le noyau Fedora par défaut ni, avec NVIDIA, le pilote signé, elle ne vient pas"
+[modification.secure-boot-mok]
+text = "la clé locale : créée par akmods, enrôlée par l'écran MOK"
+comes = "Secure Boot actif ou à réactiver, et « Performance » ou CachyOS demandé ; gardée si elle est déjà là"
+blocked = "« Protected Games », entrée EAC, suppression de cette clé"
+[modification.cuda]
+text = "calcul sur carte NVIDIA (OpenCL, outils CUDA)"
+comes = "avec « Performance »"
+blocked = "« Protected Games », qui l'inclut déjà"
+[modification.cuda-580xx]
+text = "le même, pour la série 580"
+comes = "avec « Performance »"
+blocked = "« Protected Games », qui l'inclut déjà"
+[modification.amd-codecs]
+text = "Mesa de Terra : décodage vidéo complet et Vulkan"
+comes = "avec une carte AMD"
+blocked = "—"
+[modification.rocm]
+text = "calcul sur carte AMD (ROCm, HIP, OpenCL)"
+comes = "avec une carte AMD"
+blocked = "—"
+[modification.intel-codecs]
+text = "décodage vidéo sur carte Intel"
+comes = "avec une carte Intel depuis 2014"
+blocked = "—"
+[modification.intel-opencl]
+text = "calcul sur carte Intel (OpenCL)"
+comes = "avec une carte Intel depuis 2020"
+blocked = "—"
+[modification.lact]
+text = "réglage des ventilateurs et de la puissance"
+comes = "avec une carte AMD ou NVIDIA"
+blocked = "—"
+[modification.kernel-cachyos-lto]
+text = "noyau CachyOS optimisé par Clang (ThinLTO)"
+comes = "sur demande, sans NVIDIA, processeur v3 ; avec les signatures nécessaires, une fois la clé locale confirmée"
+blocked = "carte NVIDIA prise en charge"
+[modification.kernel-cachyos-gcc]
+text = "noyau CachyOS compilé par GCC, comme le module NVIDIA"
+comes = "sur demande, avec NVIDIA actuelle, processeur v3 et « Performance » ; de même pour la clé"
+blocked = "« Protected Games »"
+[modification.kernel-cachyos-lts]
+text = "noyau CachyOS à maintenance longue"
+comes = "sur demande, avec la série 580 et « Performance », ou un processeur v2 ; de même pour la clé"
+blocked = "« Protected Games »"
+[modification.kernel-cachyos-local-signing]
+text = "signe les noyaux CachyOS avec la clé locale, à chaque mise à jour"
+comes = "d'office, si un noyau CachyOS est là et la clé locale enrôlée"
+blocked = "suppression de la clé locale"
+[modification.kernel-cachyos-default]
+text = "démarre sur CachyOS"
+comes = "avec un noyau CachyOS"
+blocked = "retour au noyau Fedora"
+[modification.kernel-fedora-default]
+text = "démarre sur le noyau Fedora"
+comes = "d'office si Secure Boot refuse le noyau CachyOS installé ; avant de supprimer la clé locale ; sinon sur demande, et ce choix tient aux passages suivants"
+blocked = "CachyOS par défaut"
+[modification.cachyos-settings]
+text = "réglages système de CachyOS"
+comes = "avec un noyau CachyOS"
+blocked = "—"
+[modification.ananicy-cpp]
+text = "priorités automatiques des programmes"
+comes = "avec un noyau CachyOS"
+blocked = "—"
+[modification.sched-ext]
+text = "autres façons de partager le processeur"
+comes = "avec un noyau CachyOS et un processeur v3"
+blocked = "—"
+[modification.ksm]
+text = "mise en commun de la mémoire identique"
+comes = "sur demande, avec un noyau CachyOS"
+blocked = "—"
+[modification.eac-boot-entry]
+text = "entrée du menu de démarrage conforme à Easy Anti-Cheat v2"
+comes = "d'office avec UEFI, TPM 2.0 et IOMMU"
+blocked = "clé MOK inconnue, clé locale comprise ; « Performance » ou pilote de RPM Fusion"
+[modification.ntsync]
+text = "synchronisation des jeux Windows par le noyau"
+comes = "toujours"
+blocked = "rien"
+
+# ───────────────────────── Champs du catalogue ──────────────────────
+
+[field]
+id = "nom stable, employé par `--add` et `--refuse`"
+title = "nom lu par l'utilisateur"
+summary = "ce que font les commandes, en une phrase"
+category = "groupe à l'écran"
+source = "page officielle qui documente ce qui est fait"
+windows = "équivalent dans Windows"
+notice = "avertissement affiché avant le choix"
+mode = "`essential` : toujours ; `auto` : d'office, refusable ; `optional` : au choix"
+default = "si elle est optionnelle : cochée au départ ou non"
+desktops = "bureaux concernés"
+when = "détections toutes nécessaires"
+when_any = "détections dont une suffit"
+when_none = "détections qui l'excluent"
+requires = "modifications à appliquer avant"
+requires_any = "modifications dont une au moins doit être retenue"
+requires_if_nvidia = "de même, seulement avec une carte NVIDIA prise en charge ou non reconnue"
+role = "l'étape de la décision que cette entrée réalise : installer ce pilote, enrôler cette clé… Il dit aussi ce qui la signe et ce qu'elle annule"
+conflicts = "modifications incompatibles"
+choice = "groupe dont une seule peut être retenue : les pilotes NVIDIA"
+on_demand = "ne vient que si une autre en a besoin"
+needed_to_start = "si elle échoue, aucun redémarrage n'est proposé"
+takes_effect = "effet au redémarrage, ou à la prochaine session"
+guided = "demande une action de l'utilisateur"
+commands = "commandes exécutées en root"
+user_commands = "commandes exécutées dans la session"
+removes = "paquets que ses commandes peuvent retirer ; tout autre retrait bloque"
+mok_request = "dit si elle fera une demande à l'écran MOK"
+check = "réussit si elle est déjà faite"
+check_needs_root = "cette vérification demande root"
+check_without_root = "ce qui répond à sa place pour le plan, avec ce que root a laissé lisible"
+check_reports_updates = "elle sait aussi dire si une mise à jour existe"
+check_pending = "réussit si la demande n'attend plus que le redémarrage"
+check_signer = "échoue si le firmware refuse la clé qui l'a signée"
+check_in_place = "réussit si elle est là, mais incomplète : un pilote sans son module"
+check_older_kernel = "dit si elle apporte un noyau plus ancien que ceux de l'ordinateur"
+check_extensions_off = "réussit si l'utilisateur a désactivé les extensions de GNOME"
+explanation = "reste : ce que c'est"
+action = "reste : ce que font ses commandes, remplacer ou retirer"
+replaced_by = "reste : la modification qui le remplace d'office"
+replaced_on_request_by = "reste : celles qui le remplacent, mais seulement sur demande"
+keeps_whole = "reste : le dépôt qui le met à jour, et que Pixodrome ne limite donc pas"
+filtered_by = "reste : la modification qui limiterait ce dépôt"
+
+# ─────────────────────────────── États ──────────────────────────────
+
+[state]
+to-do = "à faire"
+done = "déjà faite"
+update-available = "faite, une version plus récente existe"
+undetermined = "sans réponse : ni oui ni non"
+
+# ─────────────────────────────── Raisons ────────────────────────────
+
+[retained]
+essential = "elle est indispensable"
+useful-to-everyone = "elle vient sans condition de matériel"
+made-for-desktop = "elle est faite pour ce bureau"
+detected = "ce qui a été trouvé la rend utile"
+selected-by-default = "elle est cochée au départ"
+already-applied = "elle est déjà là, et reste celle de son groupe"
+preferred-with = "elle passe en premier à cause de ce qui a été trouvé"
+first-of-group = "elle est la première possible de son groupe"
+chosen = "l'utilisateur l'a demandée"
+required-by = "une demande de l'utilisateur en a besoin"
+needed-by = "une modification retenue en a besoin"
+refused-kernels = "Secure Boot refuse le noyau CachyOS installé"
+
+[excluded]
+other-desktop = "elle est faite pour un autre bureau"
+not-detected = "il manque un matériel ou un réglage nécessaire"
+none-detected = "rien de ce qui la rendrait utile n'a été trouvé"
+ruled-out = "quelque chose sur l'ordinateur l'exclut"
+undetermined = "une détection nécessaire est sans réponse"
+not-selected = "elle n'est pas cochée au départ"
+not-required = "rien n'en a besoin"
+awaiting-local-key = "elle attend que la clé demandée par ce plan soit confirmée à l'écran MOK, puis un nouveau passage"
+awaiting-key-removal = "l'entrée EAC attend que la clé locale soit partie"
+key-on-request = "il lui faut la clé locale, qui ne vient que sur demande"
+undoes-before-restart = "elle annulerait ce qui vient d'être fait et attend le redémarrage"
+driver-module-missing = "le pilote NVIDIA doit d'abord être réparé"
+refused = "l'utilisateur l'a refusée"
+other-choice = "une autre de son groupe est retenue"
+no-substitute = "l'utilisateur a refusé celle de son groupe : aucune autre ne la remplace d'office"
+other-applied = "une autre de son groupe est déjà en place"
+leftover-in-place = "le pilote de RPM Fusion tient sa place"
+unsupported-replacement = "elle ne sait pas remplacer ce qui est en place"
+incompatible = "elle est incompatible avec une modification retenue"
+leftover-incompatible = "elle est incompatible avec quelque chose de déjà installé"
+missing-prerequisites = "ce dont elle a besoin n'est pas retenu"
+no-alternative-prerequisite = "il lui en faut une parmi plusieurs (une clé, un noyau CachyOS), et aucune n'est retenue"
+
+# ──────────────────────────── Avertissements ────────────────────────
+
+[warning]
+driver-module-missing = "le noyau en cours n'a pas son module NVIDIA : réparer d'abord"
+restart-expected = "une application précédente attend un redémarrage"
+default-kernel-ignored = "le menu de démarrage ne suit pas le noyau par défaut : la commande à lancer d'abord"
+default-kernel-unknown = "impossible de savoir si ce menu le suit"
+refused-kernels = "un noyau installé ne convient pas avec Secure Boot actif : il ne démarre pas, ou refuse le pilote NVIDIA ; voici les issues"
+kernels-unknown = "rien ne dit si Secure Boot accepte un noyau installé : comment choisir celui de Fedora au démarrage"
+local-key-first = "la clé d'abord : ce qui en dépend vient au passage suivant, et rien n'est remplacé d'ici là"
+eac-entry-later = "l'entrée EAC viendra au passage suivant, une fois la clé inconnue retirée"
+protected-games-on-request = "la clé locale empêche les jeux protégés : comment y revenir"
+other-unknown-key = "une clé MOK inconnue n'est pas la clé locale : Pixodrome ne la retire jamais, et l'entrée EAC reste écartée"
+not-ready-for-secure-boot = "Setup Mode : ne pas restaurer les clés d'usine maintenant, et pourquoi"
+turn-secure-boot-back-on = "Setup Mode, et l'ordinateur est prêt : restaurer les clés d'usine, puis activer Secure Boot"
+former-personal-key = "une ancienne clé personnelle est dans le firmware : ce qu'elle a signé, et l'étape suivante pour la quitter"
+unsigned-kernels = "ce noyau ne démarrera plus si Secure Boot est activé sans repasser par Pixodrome"
+superseded-kernel = "série 580 : le noyau CachyOS installé ne convient plus au pilote ; le LTS vient à côté, l'autre reste"
+kernel-without-driver = "un noyau CachyOS est là, mais « Protected Games » ne va qu'avec celui de Fedora"
+kernel-needs-driver = "CachyOS est demandé, mais « Protected Games » est en place : il lui faut « Performance », à ajouter avec lui"
+eac-entry-blocked = "une option de démarrage empêche l'entrée EAC"
+older-kernel = "« Protected Games » apporte un noyau plus ancien"
+unknown-kernel = "impossible de savoir quel noyau « Protected Games » apporte"
+older-kernel-possible = "un noyau Fedora plus ancien sera peut-être téléchargé, si « Performance » ne se compile pas pour les récents ; sa taille maximale"
+kernel-kept = "un noyau plus ancien est gardé, pourquoi, et qu'il ne reçoit plus de correctifs de sécurité"
+driver-unfinished = "le module NVIDIA du dernier noyau est inachevé, pourquoi si c'est prouvé, quel noyau démarre en attendant, et ce qui le répare"
+nvidia-too-old = "carte trop ancienne : nouveau reste"
+nvidia-two-series = "deux cartes NVIDIA de séries différentes : une seule aura son pilote"
+nvidia-free-driver = "la carte NVIDIA reste sur nouveau, le pilote libre"
+nvidia-key-missing = "Secure Boot refuse le pilote en place ; voici les solutions"
+applied-incompatible = "une modification déjà là est incompatible avec le plan, et reste. Jamais pour un noyau, un pilote ou une clé"
+applied-kept = "une modification déjà là ne convient plus, et reste. Même exception"
+applied-refused = "l'utilisateur refuse une modification déjà là : elle reste"
+leftover-incompatible = "une demande est incompatible avec quelque chose de déjà installé"
+unsupported-replacement = "ce remplacement n'est pas encore pris en charge"
+applied-incompatible-leftover = "une modification déjà là est incompatible avec quelque chose d'installé"
+
+# ─────────────────────────────── Scripts ────────────────────────────
+
+[script."pixodrome-driver-module"]
+text = "dit si un noyau a son module NVIDIA, et lequel ; le compile"
+caller = "le moteur, et les scripts qui choisissent un noyau ou un pilote"
+[script."pixodrome-driver-kernel"]
+text = "choisit le noyau qui reçoit « Performance », au besoin un plus ancien, et remplace l'ancien pilote en une fois"
+caller = "le catalogue"
+[script."pixodrome-module-build"]
+text = "compile le module d'avance, avant une mise à jour ; fait attendre ce qui échoue"
+caller = "la mise à jour préalable, `pixodrome-driver-kernel`, `pixodrome-check-updates`, `pixodrome-update-needs`"
+[script."pixodrome-nvidia-signed"]
+text = "télécharge, vérifie, installe, verrouille et quitte « Protected Games »"
+caller = "le catalogue"
+[script."pixodrome-default-kernel"]
+text = "met par défaut un noyau qui a son module et que Secure Boot accepte"
+caller = "DNF, l'installation de chaque noyau, le catalogue, `pixodrome-driver-kernel`, `pixodrome-nvidia-signed`"
+[script."pixodrome-nouveau"]
+text = "au démarrage, lance nouveau si le module NVIDIA n'est pas chargé"
+caller = "le démarrage de l'ordinateur"
+[script."pixodrome-driver-key"]
+text = "dit si Secure Boot accepte la clé du module, ou si la clé locale l'a signé ; `rebuild` le recompile"
+caller = "le catalogue, le moteur ; `rebuild`, l'utilisateur"
+[script."pixodrome-akmods-key"]
+text = "crée la clé qui signe les modules compilés ici"
+caller = "le catalogue, `pixodrome-module-build`"
+[script."pixodrome-mok"]
+text = "fait les demandes de l'écran MOK, avec un seul code"
+caller = "le catalogue"
+[script."pixodrome-personal-key"]
+text = "dit si l'ancienne clé personnelle est encore dans le firmware"
+caller = "le catalogue, pour le reste `former-personal-key`"
+[script."pixodrome-check-updates"]
+text = "dit s'il y a des mises à jour"
+caller = "Pixodrome, avant d'appliquer"
+[script."pixodrome-update-needs"]
+text = "calcule le téléchargement et la place nécessaires"
+caller = "la mise à jour préalable"
+[script."pixodrome-dnf-plan"]
+text = "lit ce que DNF changerait"
+caller = "`pixodrome-module-build` et `pixodrome-update-needs`"
+[script."96-pixodrome-nvidia-titles.install"]
+text = "avec « Protected Games », écrit « no NVIDIA driver » dans le menu, à côté d'un noyau sans module"
+caller = "chaque installation de noyau"
+[script."96-pixodrome-sign.install"]
+text = "signe chaque noyau CachyOS avec la clé locale, si elle est enrôlée"
+caller = "chaque installation de noyau, et le catalogue"
+[script."97-pixodrome-eac.install"]
+text = "refait l'entrée EAC pour le noyau le plus récent qui convient"
+caller = "chaque installation ou retrait de noyau, et le catalogue"
+[script."98-pixodrome-fedora-default.install"]
+text = "garde le noyau Fedora par défaut"
+caller = "chaque installation ou retrait de noyau, et le catalogue"
+[script."98-pixodrome-driver-default.install"]
+text = "avec un pilote NVIDIA de Pixodrome, fait attendre un nouveau noyau tant qu'il n'a pas son module ; avec toutes les cartes, retire la place par défaut à un noyau que Secure Boot refuse"
+caller = "chaque installation ou retrait de noyau"
+[script."pixodrome-signatures"]
+text = "dit si Secure Boot accepte un noyau et son module NVIDIA, et si une clé est enrôlée"
+caller = "le moteur, le catalogue, et les scripts qui choisissent un noyau ou signent"
+[script."pixodrome-kept-kernel"]
+text = "dit quel noyau est gardé, et pourquoi"
+caller = "le moteur"
+[script."pixodrome-unfinished-driver"]
+text = "dit pour quel noyau `akmods` seul a laissé le module inachevé, et ce qui prouve qu'il manquait de place"
+caller = "le moteur, `pixodrome-driver-kernel`, `pixodrome-driver-module`, `pixodrome-kept-kernel`"
+[script."pixodrome-fedora-kernel"]
+text = "trouve un noyau Fedora qui n'est pas installé, au besoin dans l'archive"
+caller = "`pixodrome-driver-kernel`, `pixodrome-module-build`"
+[script."pixodrome-build-place"]
+text = "dit où compiler le module, et la place qu'il faut"
+caller = "`pixodrome-driver-kernel`, `pixodrome-driver-module`, `pixodrome-module-build`"
+[script."pixodrome-local-key"]
+text = "laisse à tous une copie du certificat de la clé locale, jamais de sa partie secrète"
+caller = "l'assistant root, le catalogue"
+[script."pixodrome-local-key-removal"]
+text = "demande la suppression de la clé locale, une fois que rien n'a plus besoin d'elle"
+caller = "le catalogue"
+
+# ──────────────────────────── Cycles de vie ─────────────────────────
+#
+# Relus à la main dans les scripts : ici, le moteur ne peut pas répondre à notre place.
+# « scripts » nomme ce qui les fait ; l'outil échoue si l'un d'eux n'existe plus.
+# kind = "end" : un état où l'ordinateur reste ; "bad" : l'image ou un choix est perdu.
+
+[[life]]
+name = "performance"
+title = "« Performance » : de l'installation à chaque mise à jour"
+scripts = ["pixodrome-driver-kernel", "pixodrome-module-build", "pixodrome-driver-module", "pixodrome-unfinished-driver", "pixodrome-default-kernel", "pixodrome-mok", "pixodrome-nouveau"]
+steps = [
+  ["start", "key", "Secure Boot actif sans la clé locale, et un autre pilote marche"],
+  ["key", "start", "clé confirmée : relancer Pixodrome"],
+  ["start", "build", "clé en ordre, et un autre pilote marche"],
+  ["start", "swap", "aucun autre pilote ne marche"],
+  ["build", "swap", "compilé"],
+  ["build", "kept", "échec sur tous les noyaux"],
+  ["swap", "pick", "réussie"],
+  ["swap", "kept", "échec"],
+  ["pick", "wait", "un noyau a son module"],
+  ["pick", "none", "aucun noyau ne convient"],
+  ["wait", "works", "redémarrage"],
+  ["wait", "mok", "clé locale demandée dans ce passage"],
+  ["mok", "works", "clé acceptée"],
+  ["mok", "nouveau", "demande perdue"],
+  ["works", "stale", "nouveau noyau ou nouveau pilote"],
+  ["stale", "works", "compilé en arrière-plan ou au démarrage"],
+  ["stale", "nouveau", "échec, et aucun autre noyau n'a le module"],
+  ["stale", "start", "inachevé faute de place, et un autre noyau a le module : relancer Pixodrome"],
+  ["none", "nouveau", "redémarrage"],
+  ["nouveau", "start", "relancer Pixodrome : réparation"],
+]
+[life.states]
+start = { text = "« Performance » est retenu" }
+key = { text = "Clé locale demandée ; l'ancien pilote ne change pas, même si l'écran MOK est manqué" }
+build = { text = "Module compilé d'avance, rien n'est encore remplacé" }
+swap = { text = "Une seule transaction DNF : ancien pilote retiré, nouveau posé" }
+kept = { text = "S'il y avait un pilote, il reste, l'image aussi", kind = "end" }
+pick = { text = "Choix du noyau : celui en cours, un autre, sinon un plus ancien de l'archive de Fedora" }
+none = { text = "Aucun redémarrage proposé", kind = "bad" }
+wait = { text = "Module vérifié, redémarrage proposé" }
+mok = { text = "Écran MOK au redémarrage : taper le code" }
+works = { text = "Le pilote NVIDIA affiche l'image", kind = "end" }
+stale = { text = "Le noyau qui a son module garde la place" }
+nouveau = { text = "nouveau affiche l'image, sans performances", kind = "bad" }
+
+[[life]]
+name = "kept"
+title = "Le noyau gardé : « Performance » ne se compile pas pour le dernier noyau"
+scripts = ["pixodrome-driver-kernel", "pixodrome-fedora-kernel", "pixodrome-default-kernel", "pixodrome-kept-kernel", "pixodrome-module-build"]
+steps = [
+  ["fails", "kept", "un noyau installé convient"],
+  ["fails", "archive", "aucun noyau installé, ni le dernier de Fedora"],
+  ["archive", "kept", "compilé"],
+  ["archive", "stop", "échec, ou archive injoignable"],
+  ["kept", "again", "chaque mise à jour faite par Pixodrome"],
+  ["again", "kept", "échec"],
+  ["again", "newest", "compilé"],
+  ["kept", "signed", "l'utilisateur choisit « Protected Games »"],
+]
+[life.states]
+fails = { text = "Le module ne se compile pas pour le noyau en cours" }
+archive = { text = "Archive de Fedora : dernière version des branches précédentes, deux essais au plus" }
+kept = { text = "Noyau gardé, par défaut, sans correctifs de sécurité" }
+stop = { text = "Un pilote qui marchait reste ; sinon, nouveau affiche", kind = "bad" }
+again = { text = "Nouvel essai avec le dernier noyau" }
+newest = { text = "Le dernier noyau reprend la place", kind = "end" }
+signed = { text = "Noyau d'Universal Blue, encore suivi", kind = "end" }
+
+[[life]]
+name = "protected"
+title = "« Protected Games » : un pilote et un noyau verrouillés ensemble"
+scripts = ["pixodrome-nvidia-signed", "pixodrome-mok", "pixodrome-local-key-removal", "97-pixodrome-eac.install"]
+steps = [
+  ["start", "refused", "clé MOK inconnue, autre que la clé locale"],
+  ["start", "key", "Secure Boot actif sans la clé d'Universal Blue, et un autre pilote marche"],
+  ["key", "start", "clé confirmée : relancer Pixodrome"],
+  ["start", "image", "clés en ordre, ou aucun pilote à perdre"],
+  ["image", "kept", "signature fausse, ou pas de réseau"],
+  ["image", "swap", "signature vérifiée"],
+  ["swap", "locked", "module signé présent"],
+  ["swap", "kept", "échec de la transaction"],
+  ["locked", "mok", "une clé à ajouter, ou la clé locale à supprimer"],
+  ["locked", "works", "rien à demander : redémarrage"],
+  ["mok", "works", "demandes confirmées"],
+  ["mok", "nouveau", "clé d'Universal Blue perdue, Secure Boot actif"],
+  ["nouveau", "mok", "relancer Pixodrome"],
+  ["works", "late", "Fedora publie un nouveau noyau"],
+  ["late", "image", "Universal Blue le publie : relancer Pixodrome, que rien n'annonce encore"],
+  ["works", "left", "l'utilisateur choisit « Performance »"],
+]
+[life.states]
+start = { text = "Contrôle des clés MOK" }
+refused = { text = "Rien n'est téléchargé", kind = "end" }
+key = { text = "Clé d'Universal Blue demandée ; l'ancien pilote ne change pas" }
+image = { text = "Téléchargement et contrôle de la signature" }
+kept = { text = "S'il y avait un pilote, il reste", kind = "end" }
+swap = { text = "Noyau Fedora, module et pilote installés ensemble" }
+locked = { text = "DNF ne touche plus à ce noyau ni à ce pilote" }
+mok = { text = "Écran MOK au redémarrage : taper le code" }
+works = { text = "Pilote NVIDIA en service ; entrée EAC si le matériel et les clés le permettent", kind = "end" }
+nouveau = { text = "Module refusé : nouveau affiche l'image", kind = "bad" }
+late = { text = "Noyau ancien, sans les derniers correctifs", kind = "bad" }
+left = { text = "Verrous retirés", kind = "end" }
+
+[[life]]
+name = "cachyos"
+title = "CachyOS : la clé d'abord, puis le noyau déjà signé"
+scripts = ["96-pixodrome-sign.install", "pixodrome-signatures", "pixodrome-default-kernel", "pixodrome-mok", "pixodrome-local-key-removal"]
+steps = [
+  ["ask", "key", "Secure Boot actif, ou Setup Mode, sans la clé locale"],
+  ["ask", "install", "Secure Boot inactif, ou clé locale enrôlée"],
+  ["key", "ask", "clé confirmée : relancer Pixodrome"],
+  ["key", "missed", "écran MOK manqué"],
+  ["missed", "key", "relancer Pixodrome : nouveau code"],
+  ["install", "works", "redémarrage"],
+  ["works", "update", "nouvelle version, même par DNF seul"],
+  ["update", "works", "signée si la clé est là, module NVIDIA prêt"],
+  ["update", "waits", "signature ou module en échec"],
+  ["works", "refused", "Secure Boot activé sans Pixodrome, noyau non signé"],
+  ["works", "back", "l'utilisateur demande les jeux protégés"],
+  ["works", "fedora", "l'utilisateur choisit le noyau Fedora"],
+  ["fedora", "works", "seulement s'il redemande CachyOS"],
+]
+[life.states]
+ask = { text = "L'utilisateur demande CachyOS" }
+key = { text = "Clé locale demandée ; le noyau n'est pas encore installé" }
+missed = { text = "Le noyau Fedora démarre, rien n'est perdu" }
+install = { text = "Noyau installé, déjà signé si la clé locale est là" }
+works = { text = "CachyOS par défaut", kind = "end" }
+update = { text = "Le crochet signe la nouvelle version" }
+waits = { text = "Un noyau qui convient garde la place", kind = "end" }
+refused = { text = "Le noyau est refusé : choisir Fedora au menu", kind = "bad" }
+fedora = { text = "Noyau Fedora par défaut ; CachyOS reste, et ses mises à jour n'y changent rien", kind = "end" }
+back = { text = "Noyau Fedora par défaut, puis clé locale supprimée ; CachyOS reste, mais Secure Boot le refuse", kind = "end" }
+
+[[life]]
+name = "start"
+title = "À chaque démarrage : qui affiche l'image ?"
+scripts = ["pixodrome-nouveau", "pixodrome-driver-module"]
+steps = [
+  ["boot", "refused", "Secure Boot actif, noyau non signé"],
+  ["boot", "loaded", "noyau accepté"],
+  ["loaded", "nvidia", "module présent et accepté"],
+  ["loaded", "akmods", "« Performance » : module absent"],
+  ["loaded", "nouveau", "« Protected Games » : autre noyau que le sien"],
+  ["loaded", "nouveau", "module présent, clé inconnue de Secure Boot"],
+  ["akmods", "nvidia", "compilé"],
+  ["akmods", "nouveau", "échec"],
+  ["nouveau", "repair", "relancer Pixodrome"],
+  ["refused", "loaded", "menu de démarrage : noyau Fedora"],
+]
+[life.states]
+boot = { text = "Le firmware lance shim, GRUB, puis le noyau par défaut" }
+refused = { text = "Le noyau est refusé : retour au menu", kind = "bad" }
+loaded = { text = "Le noyau cherche son module NVIDIA" }
+akmods = { text = "akmods le compile avant l'écran de connexion" }
+nvidia = { text = "Pilote NVIDIA", kind = "end" }
+nouveau = { text = "nouveau, lancé par Pixodrome", kind = "bad" }
+repair = { text = "Le plan ne répare que le pilote, si le module manque", kind = "end" }
+
+[[life]]
+name = "firmware"
+title = "Secure Boot : qui peut passer d'un état à l'autre ?"
+scripts = ["pixodrome-mok", "pixodrome-local-key-removal", "pixodrome-personal-key"]
+steps = [
+  ["off", "on", "utilisateur, une fois tout préparé"],
+  ["on", "off", "utilisateur"],
+  ["on", "local", "clé locale confirmée à l'écran MOK"],
+  ["local", "on", "clé locale supprimée, confirmé à l'écran MOK"],
+  ["on", "setup", "utilisateur seul : Pixodrome n'y conduit jamais"],
+  ["off", "setup", "utilisateur seul"],
+  ["setup", "on", "utilisateur : clés d'usine restaurées, une fois l'ordinateur prêt"],
+  ["former", "local", "clé locale confirmée, puis tout signé de nouveau"],
+]
+[life.states]
+off = { text = "Inactif : tout démarre", kind = "end" }
+on = { text = "Actif, clés d'usine : Fedora démarre, CachyOS non", kind = "end" }
+local = { text = "Actif, avec la clé locale : CachyOS signé et « Performance » marchent, pas les jeux protégés", kind = "end" }
+setup = { text = "Setup Mode : clé maîtresse effacée, Secure Boot inactif", kind = "bad" }
+former = { text = "Actif, avec une ancienne clé personnelle : ce qu'elle a signé démarre encore" }
+
+[[life]]
+name = "update"
+title = "Une mise à jour apporte un nouveau noyau Fedora : et après ?"
+scripts = ["pixodrome-check-updates", "pixodrome-module-build", "pixodrome-default-kernel", "98-pixodrome-driver-default.install"]
+steps = [
+  ["new", "normal", "AMD ou Intel"],
+  ["new", "locked", "« Protected Games »"],
+  ["new", "ahead", "« Performance », par Pixodrome"],
+  ["new", "behind", "« Performance », par DNF, Logiciels ou Discover"],
+  ["new", "alone", "pilote de RPM Fusion, sans choix de noyau"],
+  ["ahead", "ready", "compilé"],
+  ["ahead", "held", "échec"],
+  ["behind", "ready", "une fois compilé, redémarrage suivant"],
+  ["behind", "kept", "échec"],
+  ["alone", "ready", "compilé avant la connexion"],
+  ["alone", "nouveau", "échec"],
+]
+[life.states]
+new = { text = "Un nouveau noyau Fedora est publié" }
+normal = { text = "Il s'installe, rien à faire", kind = "end" }
+locked = { text = "Rien ne change : le noyau est verrouillé", kind = "end" }
+ahead = { text = "Le module est compilé avant l'installation" }
+behind = { text = "Le noyau est installé, l'ancien reste par défaut, akmods compile" }
+alone = { text = "Fedora démarre le nouveau noyau, peut-être sans module" }
+held = { text = "Le noyau attend, l'ancien reste", kind = "end" }
+kept = { text = "L'ancien noyau est gardé", kind = "end" }
+ready = { text = "Nouveau noyau, pilote NVIDIA", kind = "end" }
+nouveau = { text = "nouveau affiche l'image", kind = "bad" }

@@ -1,6 +1,6 @@
 # Ce qui reste à vérifier
 
-La seule liste de ce qui n'a pas encore été essayé dans Pixodrome, rangée par matériel nécessaire. À lire avant d'écrire « vérifié », avant de publier, ou quand un nouveau matériel est disponible. État au 28/12/2026.
+La seule liste de ce qui n'a pas encore été essayé dans Pixodrome, rangée par matériel nécessaire. À lire avant d'écrire « vérifié », avant de publier, ou quand un nouveau matériel est disponible. État au 30/12/2026.
 
 Pas ici : les pistes pour des fonctions futures, dans « Reste à essayer » ou « À essayer » de [`recherche-configuration-par-noyau.md`](recherche-configuration-par-noyau.md), [`recherche-noyaux-signes.md`](recherche-noyaux-signes.md), [`recherche-relance-apres-redemarrage.md`](recherche-relance-apres-redemarrage.md) et [`recherche-mises-a-jour.md`](recherche-mises-a-jour.md), et de [`interface-tui.md`](interface-tui.md) pour la TUI.
 
@@ -40,13 +40,17 @@ Tout ce qui reste à y voir :
 - Chaque pilote affiche une image : « Performance » et « Protected Games », série actuelle et série 580.
 - Le module compilé avant le redémarrage se charge, et la carte affiche une image dès le premier démarrage.
 - Sans module, `pixodrome-nouveau.service` charge nouveau, et la session s'ouvre pour lancer la réparation. Ensuite, ou avec un noyau retenu, la carte fonctionne avec le nouveau pilote.
-- Les mêmes, avec Secure Boot actif : module signé par la clé d'`akmods`, par la clé personnelle, puis par Universal Blue.
+- Les mêmes, avec Secure Boot actif : module signé par la clé d'`akmods`, puis par Universal Blue.
 - Une mise à jour de noyau faite par la logithèque ou hors ligne : l'ancien noyau démarre, puis le nouveau au redémarrage qui suit la compilation de son module.
 - `pixodrome-nvidia-signed check` avec un pilote en place.
+- L'écran MOK manqué pendant le passage à « Performance » : l'ancien pilote affiche encore.
 - Remplacement du pilote de RPM Fusion, et changement de série après un changement de carte.
 - Ordinateur portable à deux cartes ; deux cartes NVIDIA de séries différentes.
 - L'entrée EAC avec le pilote signé, puis un jeu.
-- **Série 580** : en conteneur seulement. `machine.sh card MACHINE nvidia-580` montre une carte de cette série depuis le 28/12/2026, mais aucune machine virtuelle ne l'a encore essayée. À y essayer : le passage du noyau CachyOS courant au noyau LTS, suivi d'un vrai redémarrage ; le démarrage sur un noyau repris dans l'archive de Fedora, aussi avec Secure Boot actif, la place qu'il prend vraiment dans `/boot`, et une mise à jour de noyau avant puis après ce démarrage.
+- Le retour à « Protected Games » depuis CachyOS et « Performance » (Y) : une image à chaque démarrage, même si une seule des deux demandes MOK est confirmée.
+- Un noyau gardé (série 580), puis le retour au plus récent (AB) : une image à chaque démarrage.
+- **CachyOS et « Performance » avec Secure Boot actif**, tous deux signés par la clé locale : l'ordinateur démarre sur ce noyau, la carte affiche, puis encore après une mise à jour du noyau et une du pilote. Série actuelle et série 580. En machine virtuelle le 29/12/2026, sans vraie carte : le noyau démarre et accepte le module.
+- **Série 580** : noyau LTS et noyaux de l'archive essayés en machine virtuelle, Fedora 44, Secure Boot actif, le 29/12/2026. Reste, en machine virtuelle : une mise à jour de noyau avant puis après le démarrage sur un noyau de l'archive.
 
 ## Vrai matériel Intel
 
@@ -56,16 +60,17 @@ Tout ce qui reste à y voir :
 ## Vrai PC AMD
 
 - L'application complète, sur le PC du mainteneur, avec son accord ce jour-là.
-- Un jeu protégé après une mise à jour du noyau (essai E de `recherche-eac-v2.md`), et avec la clé personnelle dans « db ». En machine virtuelle, les 15 conditions sont remplies avec cette clé ; ce qu'en pense EAC n'est pas connu.
+- Un jeu protégé après une mise à jour du noyau (essai E de `recherche-eac-v2.md`), et avec une ancienne clé personnelle dans « db ». En machine virtuelle, les 15 conditions sont remplies avec cette clé ; ce qu'en pense EAC n'est pas connu.
 - Accélération vidéo, Steam.
 - `ntsync` : module chargé dès l'application, puis au démarrage suivant, avec les noyaux Fedora et CachyOS.
 
 ## Vrai firmware et vrai clavier
 
-- Passage en Setup Mode avec les étapes de chaque marque, Dell compris.
-- Enrôlement avec `--firmware-builtin`, quand le firmware expose ses clés d'usine.
-- Retour aux clés d'usine, puis clé MOK gardée.
+- `/boot` plein pendant la mise à jour d'un noyau CachyOS, avec l'entrée EAC : l'ancien noyau démarre. Fait en machine virtuelle seulement (essai W).
+- Setup Mode, préparation, puis retour aux clés d'usine avec le nom de ce choix chez chaque marque : la clé MOK est gardée, et l'ordinateur démarre. Fait en machine virtuelle seulement (essai AA).
 - Écran MOK avec un vrai clavier AZERTY.
+- Noyau CachyOS avec la clé locale, écran MOK manqué puis confirmé : fait en machine virtuelle seulement (essai V).
+- Revenir aux jeux protégés depuis la clé locale, avec et sans carte NVIDIA : « Delete MOK » manqué, puis confirmé. Fait en machine virtuelle seulement (essai Y).
 - Variables du firmware pleines ; dbx rétablie par `fwupd`.
 
 ## Ordinateur portable
@@ -84,7 +89,7 @@ Tout ce qui reste à y voir :
 
 En machine virtuelle ou en conteneur :
 
-- N, étape 6 : l'entrée EAC avec le pilote d'Universal Blue installé.
+- « Performance » à la place d'un autre pilote, Secure Boot actif : manquer l'écran MOK, retrouver le même pilote, puis confirmer la clé et finir avec `apply --resume`.
 - Q, étapes 3 et 4, jusqu'au bout sur les deux versions de Fedora.
 - Sur KDE : un échec de la mise à jour de Discover au redémarrage, ou un changement de version de Fedora lancé par Discover, puis Pixodrome.
 - Une mise à jour complète de Fedora avec un vrai paquet remplacé par un autre nom : fait seulement avec de petits paquets, en conteneur.
@@ -95,9 +100,11 @@ En machine virtuelle ou en conteneur :
 - Mise à jour du RPM pendant une application, ou depuis un dépôt. Le paquet n'est pas signé.
 - `pixodrome-nouveau.service` avec le pilote signé et avec la série 580.
 - Où vont les messages des crochets de noyau : lu seulement dans la source de DNF.
-- Les titres `[no NVIDIA driver]` à l'écran de GRUB.
 - Les codes de `skopeo inspect` sur Fedora 44 (1.22.4).
-- `pixodrome-driver-key rebuild` avec la série 580.
+- `pixodrome-driver-key rebuild` et `rebuild-local` avec la série 580.
+- Quitter une ancienne clé personnelle par le retour aux clés d'usine : la clé a seulement été retirée de « db » à la main.
+- En Setup Mode, avec une carte NVIDIA (essai N), et avec une ancienne clé personnelle : vus en conteneur seulement depuis le 29/12/2026.
+- Clé locale : GCC sur Fedora 44, LTS sur Fedora 45 ; une mise à jour du noyau CachyOS par DNF avec le module NVIDIA.
 - Le verrou du noyau (`versionlock`) avec le temps, et la nouvelle tentative après le trousseau RPM occupé : simulés seulement.
 
 Sur l'ordinateur simulé seulement : processeur x86-64-v2, système sans Btrfs, disque plein pour les journaux, DaVinci Helper présent.

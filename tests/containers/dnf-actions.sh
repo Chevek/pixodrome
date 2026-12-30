@@ -16,6 +16,7 @@ here="$(cd "$(dirname "$0")/../.." && pwd)"
 . "$here/tests/containers/common.sh"
 image=registry.fedoraproject.org/fedora
 all_versions=(44 45)
+tools="dnf install -y --setopt=install_weak_deps=False rpm-build createrepo_c python3"
 
 # ───────────────────────── What runs in the container ─────────────────────────
 
@@ -73,7 +74,8 @@ fail() {
 refute='refute() { if "$@"; then echo "succeeds: $*"; return 1; fi; }'
 inside() { podman exec "$container" bash -e -o pipefail -c "$refute; $1" bash "${@:2}" >> "$work/log" 2>&1; }
 
-installed() { podman exec "$container" rpm -qa --qf '%{nevra} %{installtime}\n' | sort; }
+# With the number that RPM gives to each installation: two of them can end in the same second.
+installed() { podman exec "$container" rpm -qa --qf '%{nevra} %{dbinstance}\n' | sort; }
 
 prepare() { inside "$1" || fail "cannot prepare: $1"; }
 
@@ -164,7 +166,7 @@ expect_state() {
 
 try() {
     local actions=/etc/dnf/libdnf5-plugins/actions.d/pixodrome.actions command
-    prepare "dnf install -y --setopt=install_weak_deps=False rpm-build createrepo_c python3"
+    prepare "$tools"
     prepare "$PACKAGES"
     expect_state absent
     # Then only the packages made here: DNF needs no network any more.
@@ -296,7 +298,8 @@ try_version() {
         pulled="$image:$version"
     fi
     wait_for_memory "Fedora $version" || fail "the memory is short"
-    podman run --detach --rm --init --name "$container" "$image:$version" sleep infinity > "$work/log"
+    prepare_image "$version" "$tools" || fail "the image cannot be prepared"
+    podman run --detach --rm --init --name "$container" "$image" sleep infinity > "$work/log"
     try
 }
 

@@ -7,7 +7,7 @@ use harness::fake_computer::fake_machine::FakeMachine;
 use harness::fake_computer::{Execution, FakeComputer};
 use harness::{run_apply, run_command};
 use pixodrome_cli::Exit;
-use pixodrome_engine::{INSTALLED_CATALOGUE, KEPT_KERNEL_CHECK};
+use pixodrome_engine::KEPT_KERNEL_CHECK;
 use serde_json::{Value, json};
 
 const CATALOGUE: &str = r#"
@@ -39,9 +39,7 @@ commands = "install performance"
 id = "games"
 mode = "optional"
 default = false
-before_secure_boot = true
 choice = "nvidia"
-replaces = ["performance"]
 title = "Games"
 windows = "Driver"
 summary = "Installs another driver."
@@ -57,8 +55,13 @@ const KEPT: &str = "Pixodrome keeps 7.2.15-300.fc45.x86_64, an older version of 
 
 /// `done`: the driver is there. `found`: what is said of a kept kernel.
 fn machine(done: bool, found: &str) -> FakeMachine {
+    let roles = [
+        ("performance", "performance-driver"),
+        ("games", "protected-driver"),
+    ];
     FakeMachine::fedora("45", "GNOME")
-        .file(INSTALLED_CATALOGUE, CATALOGUE)
+        .with_roles(CATALOGUE, &roles)
+        .pci(&[("0x10de", "0x2b85", "0x030000")])
         .secure_boot(false, None)
         .command("check fonts", 1, "")
         .command("check performance", i32::from(!done), "")

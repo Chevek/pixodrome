@@ -18,7 +18,7 @@ jobs:
   checks:
     name: Fedora ${{ matrix.fedora }}
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
@@ -36,4 +36,5 @@ jobs:
         run: |
           useradd checks
           chown -R checks: .
-          runuser -u checks -- env HOME=/home/checks tools/check.sh
+          # Its four processors need more than the 10 minutes of a developer for the Rust tests.
+          runuser -u checks -- env HOME=/home/checks PIXODROME_CHECK_LIMIT=1500 tools/check.sh
