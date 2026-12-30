@@ -4,6 +4,8 @@ Un noyau verrouillé et un pilote tiré d'une image sont invisibles pour DNF, GN
 
 Au 28/12/2026, cette vérification n'est pas encore écrite : étape 6 de la [feuille de route](../feuille-de-route.md).
 
+**Étendue le 30/12/2026 (décision du mainteneur)** : la vérification quotidienne tourne chez tous les utilisateurs, et prévient aussi de la fin de vie de leur version de Fedora et de ce qu'une montée de version demande. Elle ne lance ni ne bloque aucune montée.
+
 GNOME Software et Discover gardent tout le reste, noyaux CachyOS compris : ils les proposent correctement, car ils viennent d'un dépôt activé.
 
 ## Considered Options
