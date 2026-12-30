@@ -397,8 +397,8 @@ Les choix de l'utilisateur, gardés avant un redémarrage pour les reprendre apr
 
 | Fonction | Usage |
 |---|---|
-| `saved_choices::remaining` | d'après `NextSteps` et le bilan, ce qui reste à faire ou à confirmer. `None` : ne rien proposer. Avant une application, donner `Plan::ids_to_run` |
-| `SavedChoices::save` | remplace les choix précédents. L'appeler avant de demander le redémarrage, seulement si l'utilisateur est d'accord. Un échec est à dire, sans rien empêcher |
+| `saved_choices::remaining` | d'après `NextSteps` et le bilan, ce qui reste à faire ou à confirmer. `None` : ne rien retenir. Avant une application, donner `Plan::ids_to_run` |
+| `SavedChoices::save` | remplace les choix précédents. L'appeler avant les questions sur le code MOK et sur le redémarrage, sans demander l'accord, et dire à l'utilisateur comment les reprendre ou les abandonner. Un échec est à dire, sans rien empêcher |
 | `SavedChoices::read` | rend aussi `date`, le jour en UTC, et `has_restarted`, `None` si c'est inconnu. Rend `None` si le fichier manque, a plus de 30 jours, ou n'est pas exactement ce que `save` écrit. Refaire l'analyse : ce fichier ne prouve rien |
 | `SavedChoices::forget` | à l'abandon, ou quand la reprise n'a plus rien à faire. Les garder si l'utilisateur refuse le plan, si l'application échoue, ou après la seule réparation du pilote NVIDIA |
 

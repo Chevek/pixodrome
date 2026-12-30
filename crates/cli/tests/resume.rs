@@ -116,35 +116,45 @@ fn write(computer: &FakeComputer, text: &str) {
     fs::write(path, text).unwrap();
 }
 
-const OFFER: &str = "Remember your choices, to resume them after the restart? [Y/n]";
+const SAVED: &str = "Your choices are saved for 30 days. To resume them after the restart: \
+                     pixodrome-cli apply --resume. To forget them: pixodrome-cli apply --forget.";
 const REMINDER: &str =
     "Pixodrome can continue: pixodrome-cli apply --resume (or --forget to give up)\n";
 const WITH_KEY: [&str; 5] = ["--add", "key", "--refuse", "fonts", "--yes"];
 
 #[test]
-fn keeps_the_choices_before_the_restart_unless_the_user_refuses() {
-    for (answers, kept, restarts) in [
-        ("\ny\n", true, &[Restart::Normal][..]),
-        ("y\nn\n", true, &[]),
-        ("n\ny\n", false, &[Restart::Normal]),
-        // Nobody can agree.
-        ("", false, &[]),
+fn keeps_the_choices_before_the_restart_whatever_the_answer() {
+    for (answers, restarts) in [
+        ("y\n", &[Restart::Normal][..]),
+        ("n\n", &[]),
+        // Nobody answers, or the terminal is closed.
+        ("", &[]),
     ] {
         let computer = computer();
         let (exit, output, _) = apply(&computer, &WITH_KEY, answers);
         assert_eq!(exit, Exit::Success);
-        let offer = output.find(OFFER).expect("no offer");
-        assert!(offer < output.find("Restart now?").unwrap(), "{output}");
+        let told = output.find(SAVED).expect("not told");
+        assert!(told < output.find("Restart now?").unwrap(), "{output}");
         assert!(output.contains("still to do or to confirm: key.\n"));
-        assert_eq!(saved(&computer).is_some(), kept, "{answers:?}");
+        assert!(saved(&computer).is_some(), "{answers:?}");
         assert_eq!(computer.restarts(), restarts, "{answers:?}");
     }
 }
 
 #[test]
+fn newer_choices_take_the_place_of_the_earlier_ones() {
+    let computer = computer();
+    write(&computer, &content(days_ago(2)).to_string());
+    apply(&computer, &WITH_KEY, "");
+    let found = saved(&computer).unwrap();
+    assert_eq!(found["added"], json!(["key"]));
+    assert_eq!(found["refused"], json!(["fonts"]));
+}
+
+#[test]
 fn keeps_only_identifiers_for_the_user_alone() {
     let computer = computer();
-    apply(&computer, &WITH_KEY, "y\nn\n");
+    apply(&computer, &WITH_KEY, "n\n");
     let mut found = saved(&computer).unwrap();
     let saved_at = found.as_object_mut().unwrap().remove("saved_at").unwrap();
     assert!((days_ago(0) - saved_at.as_i64().unwrap()).abs() < 60);
@@ -164,10 +174,10 @@ fn keeps_only_identifiers_for_the_user_alone() {
 }
 
 #[test]
-fn offers_nothing_after_a_success_that_only_needs_the_restart() {
+fn keeps_nothing_after_a_success_that_only_needs_the_restart() {
     let computer = computer();
     let (_, output, _) = apply(&computer, &["--yes"], "y\n");
-    assert!(!output.contains(OFFER), "{output}");
+    assert!(!output.contains(SAVED), "{output}");
     assert_eq!(computer.restarts(), [Restart::Normal]);
     assert_eq!(saved(&computer), None);
 }
@@ -175,7 +185,7 @@ fn offers_nothing_after_a_success_that_only_needs_the_restart() {
 #[test]
 fn a_failure_is_worth_resuming() {
     let computer = computer().when_run("install tool", Execution::fails(1));
-    let (exit, output, _) = apply(&computer, &["--add", "tool", "--yes"], "\ny\n");
+    let (exit, output, _) = apply(&computer, &["--add", "tool", "--yes"], "y\n");
     assert_eq!(exit, Exit::Incomplete);
     assert!(output.contains("still to do or to confirm: tool.\n"));
     assert_eq!(saved(&computer).unwrap()["added"], json!(["tool"]));
@@ -185,7 +195,7 @@ fn a_failure_is_worth_resuming() {
 fn says_when_the_choices_cannot_be_kept_and_still_restarts() {
     let computer = computer();
     fs::create_dir_all(computer.saved_choices()).unwrap();
-    let (_, output, _) = apply(&computer, &WITH_KEY, "y\ny\n");
+    let (_, output, _) = apply(&computer, &WITH_KEY, "y\n");
     assert!(output.contains("Your choices cannot be saved"), "{output}");
     assert_eq!(computer.restarts(), [Restart::Normal]);
 }
@@ -199,7 +209,7 @@ fn resumes_from_the_reminder_to_the_end() {
     let options = [
         "--add", "key", "--add", "tool", "--refuse", "fonts", "--yes",
     ];
-    apply(&computer, &options, "y\nn\n");
+    apply(&computer, &options, "n\n");
     // Only once the computer has restarted.
     assert_eq!(reminder(&computer), "");
     computer.start_again();
@@ -235,7 +245,7 @@ fn resumes_from_the_reminder_to_the_end() {
         computer.executed()[before..],
         ["install tool", "install kernel"]
     );
-    assert!(!output.contains(OFFER));
+    assert!(!output.contains(SAVED));
     assert_eq!(computer.restarts(), [Restart::Normal]);
     assert_eq!(reminder(&computer), "");
     assert_eq!(saved(&computer), None);
@@ -259,7 +269,7 @@ fn a_resumed_application_that_fails_can_be_resumed_again() {
     // No restart is proposed, so nothing is offered.
     let (exit, output, _) = apply(&computer, &["--resume"], "y\n");
     assert_eq!(exit, Exit::Incomplete);
-    assert!(!output.contains(OFFER));
+    assert!(!output.contains(SAVED));
     assert_eq!(reminder(&computer), REMINDER);
 }
 
@@ -302,7 +312,7 @@ fn leaves_out_the_choices_that_are_no_longer_valid() {
 #[test]
 fn says_that_nothing_has_changed_before_the_restart() {
     let computer = computer().when_run("install tool", Execution::fails(1));
-    apply(&computer, &["--add", "tool", "--yes"], "y\nn\n");
+    apply(&computer, &["--add", "tool", "--yes"], "n\n");
     let (_, output, _) = apply(&computer, &["--resume"], "n\n");
     let expected = "What has changed since:\n\
                     - The computer has not restarted yet.\n\

@@ -58,7 +58,7 @@ fn updates_both_installations_before_the_system() {
             Installation::System,
             Execution::succeeds().printing("Updating ours"),
         );
-    let (_, output, errors) = apply(&computer, &[], "y\ny\nn\n");
+    let (_, output, errors) = apply(&computer, &[], "y\ny\n");
 
     // Those of the user in the session, never as root.
     assert_eq!(computer.executed_in_session(), [UPDATE_USER.trim()]);
@@ -105,7 +105,7 @@ fn waits_for_every_agreement() {
 #[test]
 fn without_a_flatpak_nothing_is_shown() {
     let computer = computer();
-    let (_, output, _) = apply(&computer, &[], "y\ny\nn\n");
+    let (_, output, _) = apply(&computer, &[], "y\ny\n");
     assert!(output.contains(RESTART));
     assert!(!output.contains("Flatpak"), "{output}");
     assert_eq!(computer.executed_in_session(), [""; 0]);
@@ -123,7 +123,7 @@ fn names_those_that_fail_and_goes_on() {
     let computer = computer()
         .with_flatpaks(Installation::User, failing("org.mine.Game/x86_64/stable"))
         .with_flatpaks(Installation::System, failing("org.ours.Chat/x86_64/stable"));
-    let (_, output, _) = apply(&computer, &[], "y\ny\nn\n");
+    let (_, output, _) = apply(&computer, &[], "y\ny\n");
     let warning = "Warning: Flatpak could not update these, or look for their updates: org.mine.Game, \
          org.ours.Chat. Everything else goes on. To try again later: flatpak update\n";
     let (before, _) = output.split_once(RESTART).expect(&output);
@@ -148,7 +148,7 @@ fn names_those_whose_repository_does_not_answer() {
         .printing(&line("app/org.ours.Chat/x86_64/stable"))
         .printing("Nothing to update.");
     let computer = computer().with_flatpaks(Installation::System, flatpaks);
-    let (_, output, _) = apply(&computer, &[], "y\ny\nn\n");
+    let (_, output, _) = apply(&computer, &[], "y\ny\n");
     assert!(
         output.contains("look for their updates: org.base.Platform, org.ours.Chat. "),
         "{output}"
@@ -161,7 +161,7 @@ fn a_long_list_is_cut() {
         execution.printing(&format!("Not updated: org.app{n}/x86_64/stable"))
     });
     let computer = computer().with_flatpaks(Installation::System, flatpaks);
-    let (_, output, _) = apply(&computer, &[], "y\ny\nn\n");
+    let (_, output, _) = apply(&computer, &[], "y\ny\n");
     assert!(output.contains("org.app19 and 5 others. "), "{output}");
 }
 
@@ -172,7 +172,7 @@ fn a_flatpak_that_does_not_run_is_said_without_a_name() {
         Execution::cannot_start(std::io::ErrorKind::NotFound),
     ] {
         let computer = computer().with_flatpaks(Installation::User, flatpaks);
-        let (_, output, _) = apply(&computer, &[], "y\ny\nn\n");
+        let (_, output, _) = apply(&computer, &[], "y\ny\n");
         let warning = "Warning: Flatpak could not update the applications. Everything else";
         assert!(output.contains(warning), "{output}");
         assert_eq!(computer.restarts(), [Restart::Normal]);

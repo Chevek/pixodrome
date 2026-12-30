@@ -382,7 +382,7 @@ END
     expect "ours takes its place, and a refusal leaves nothing" "nothing_waits"
 
     # A change that DNF did not make itself: only the start can tell, and refuses the update.
-    apply 7 $'y\ny\nn'
+    apply 7 $'y\ny'
     shown "Restarting."
     prepare "rpm -e other; rm /var/tmp/restarts"
     restart_twice
@@ -392,7 +392,7 @@ END
 
     # A failure in the middle of the start.
     prepare "touch /fails; cp /root/third.repo /srv/repos/"
-    apply 7 $'y\ny\nn'
+    apply 7 $'y\ny'
     shown "Restarting."
     restart_twice
     expect "a failure of the start leaves the old version" "log_into_gnome; rpm -q app-1; rm /fails /var/tmp/restarts
@@ -404,10 +404,10 @@ END
     shown "| Transaction failed"
     not_shown "| dnf5-offline-transaction.service"
 
-    # Accepted, and the choices kept.
-    apply 7 $'y\ny\ny'
+    # Accepted: the choices are kept.
+    apply 7 $'y\ny'
     shown "Removing what was prepared"
-    shown "Saved for 30 days."
+    shown "Your choices are saved for 30 days."
     shown "Restarting."
     expect "the update is armed, and the restart asked for" '
         [[ $(readlink /system-update) == "$offline" && $(state) == "status = \"ready\"" ]]

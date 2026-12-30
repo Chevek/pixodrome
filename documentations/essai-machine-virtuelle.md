@@ -38,7 +38,7 @@ Ailleurs : [les résultats déjà obtenus](resultats-machine-virtuelle.md), [ce 
 - **Avant l'essai**, mettre à jour la Fedora neuve : `tests/vm/machine.sh update 45 gnome`. Les essais A à O datent d'avant la mise à jour préalable : s'il en reste une à installer, `pixodrome-cli apply` demande « Install the system updates first? » et n'applique rien avant elle. Répondre `y`, aller jusqu'au redémarrage, puis reprendre l'étape.
 - **Une machine neuve par essai** (`reset`), sauf « la même machine ». Une à la fois suffit ; deux ensemble vont aussi si la mémoire le permet.
 - **« Keep Secure Boot on, or turn it off? »** : Entrée garde l'état, sauf si l'étape dit `c`.
-- **« Remember your choices, to resume them after the restart? »** vient avant un redémarrage s'il reste quelque chose à faire ou à confirmer. Les essais A à O ne la citent pas : répondre `n` pour les suivre tels quels.
+- **« Your choices are saved for 30 days »** s'affiche avant un redémarrage s'il reste quelque chose à faire ou à confirmer. Les essais A à O ne citent ni cette phrase, ni le rappel qui suit dans un nouveau terminal : les ignorer.
 - **« Appliquer »** veut dire : `pixodrome-cli apply`, Entrée aux questions, `y` au plan, le mot de passe, et un bilan sans échec.
 - **La fausse carte** (`machine.sh card`) disparaît à chaque redémarrage : la relancer.
 - Les réglages du firmware virtuel, l'écran MOK et la copie de PK sont décrits dans `tests/vm/README.md`.
@@ -271,7 +271,7 @@ Machines : `44-kde-off` et `45-kde-off`. Avec le catalogue réduit de P, et un d
    - avant toute recherche et tout mot de passe, il dit que Discover a déjà programmé une mise à jour, et propose de redémarrer pour elle.
    - Répondre `n` : rien n'est changé, l'application est bloquée avec l'explication, et `/system-update` désigne toujours PackageKit.
    - Avec `--yes` : code 10, sans question.
-2. Relancer, accepter, garder les choix, fermer Konsole :
+2. Relancer, accepter, fermer Konsole :
    - la mise à jour de Discover est installée au redémarrage.
 3. `pixodrome-cli apply --resume` :
    - il trouve ce que Discover n'avait pas, même si c'est la première recherche de cet utilisateur, et le prépare.
@@ -285,7 +285,7 @@ Machines : `44-gnome-off`, `44-kde-off`, `45-gnome-off`, `45-kde-off`. Avec le v
 
 1. `pixodrome-cli apply --add kernel-cachyos-lto --refuse coding-fonts --refuse warehouse` :
    - les mises à jour sont exigées avant l'application, avec leur taille. Répondre `y`, puis le mot de passe.
-   - À la fin, `y`, garder les choix, puis confirmer dans la fenêtre du bureau.
+   - À la fin, `y`, puis confirmer dans la fenêtre du bureau. Les choix sont retenus sans question.
 2. Ne rien faire :
    - la mise à jour s'installe, l'ordinateur redémarre seul une seconde fois, avec le nouveau noyau.
 3. Ouvrir Ptyxis ou Konsole :

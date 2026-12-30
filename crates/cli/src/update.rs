@@ -171,7 +171,6 @@ const OF_UPDATE: &str = "Log of this update";
 /// The user agreed to this restart, and the updates wait for it. The choices are only kept
 /// now: a cancelled update leaves nothing to resume.
 fn restart(situation: &Situation, session: &mut Session, output: &mut dyn Write) -> io::Result<()> {
-    // Whatever happens during the question that follows, they stay scheduled.
     writeln!(
         output,
         "\n{} The next restart installs them. {UNDO}",
@@ -181,7 +180,7 @@ fn restart(situation: &Situation, session: &mut Session, output: &mut dyn Write)
     )?;
     let ids = situation.ids_to_run();
     let awaited = Awaited::OfflineUpdate;
-    resume::offer(situation, awaited, &ids, session.input, output)?;
+    resume::keep(situation, awaited, &ids, output)?;
     let notes = Notes {
         during: "The updates are installed before the login screen: do not turn off this computer.",
         waiting: "The updates stay ready: the next restart installs them.",

@@ -568,6 +568,14 @@ pub fn finish(
             steps.new_session.join(", ")
         )?;
     }
+    // Before any question: no answer can lose them.
+    if let (Some(restart), Some(remaining)) = (steps.restart, &remaining) {
+        let awaited = match restart {
+            Restart::FirmwareSettings => Awaited::Firmware,
+            Restart::Normal => Awaited::Restart,
+        };
+        resume::keep(situation, awaited, remaining, output)?;
+    }
     let lost = if situation.before_secure_boot {
         LostCode::KeyBeforeSecureBoot
     } else if steps.gives_new_mok_code {
@@ -614,13 +622,6 @@ pub fn finish(
     let Some(restart) = steps.restart else {
         return Ok(());
     };
-    if let Some(remaining) = &remaining {
-        let awaited = match restart {
-            Restart::FirmwareSettings => Awaited::Firmware,
-            Restart::Normal => Awaited::Restart,
-        };
-        resume::offer(situation, awaited, remaining, session.input, output)?;
-    }
     propose_restart(situation, restart, session, output)
 }
 

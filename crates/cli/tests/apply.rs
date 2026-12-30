@@ -591,8 +591,8 @@ fn says_what_waits_and_proposes_to_restart() {
 - Groups (groups): applied, active at your next session
 
 After the restart, still to do or to confirm: mok.
-Remember your choices, to resume them after the restart? [Y/n]\x20
-Not saved: nobody answered.
+Your choices are saved for 30 days. To resume them after the restart: pixodrome-cli apply --resume. To forget them: \
+pixodrome-cli apply --forget. A new terminal with bash or zsh recalls it.
 
 Save your work before restarting.
 Restart now?
@@ -604,18 +604,14 @@ Not restarted: do it when you are ready.
     );
     assert_eq!(computer.restarts(), []);
 
-    for (answer, restarts) in [
-        ("n\nn\n", &[][..]),
-        ("n\nf\n", &[]),
-        ("n\ny\n", &[Restart::Normal]),
-    ] {
+    for (answer, restarts) in [("n\n", &[][..]), ("f\n", &[]), ("y\n", &[Restart::Normal])] {
         let computer = effects();
         assert_eq!(apply(&computer, &["--yes"], answer).0, Exit::Success);
         assert_eq!(computer.restarts(), restarts, "{answer}");
     }
 
     let computer = effects().refusing_to_restart();
-    let (exit, output, _) = apply(&computer, &["--yes"], "n\ny\n");
+    let (exit, output, _) = apply(&computer, &["--yes"], "y\n");
     assert_eq!(exit, Exit::Success);
     assert!(output.contains("The computer did not restart (Operation inhibited by \"alice\")."));
 }
@@ -659,7 +655,7 @@ fn a_failure_that_cannot_prevent_the_start_does_not_prevent_the_restart() {
     let kernel = kernel.replace("needed_to_start = true\n", "");
     let catalogue = format!("{before}title = \"Kernel\"{kernel}");
     computer.machine = std::mem::take(&mut computer.machine).file(INSTALLED_CATALOGUE, &catalogue);
-    let (exit, output, _) = apply(&computer, &["--yes"], "n\ny\n");
+    let (exit, output, _) = apply(&computer, &["--yes"], "y\n");
     assert_eq!(exit, Exit::Incomplete);
     assert!(output.contains("Kernel (kernel): failed"), "{output}");
     assert!(!output.contains("restart yet"), "{output}");
@@ -669,7 +665,7 @@ fn a_failure_that_cannot_prevent_the_start_does_not_prevent_the_restart() {
 #[test]
 fn waits_for_the_driver_then_proposes_to_restart() {
     let computer = effects().building_a_driver(Build::Succeeds);
-    let (_, output, _) = apply(&computer, &["--yes"], "n\ny\n");
+    let (_, output, _) = apply(&computer, &["--yes"], "y\n");
     let waiting = output.find("Waiting for a driver").unwrap();
     assert!(waiting < output.find("Report:").unwrap());
     assert_eq!(computer.restarts(), [Restart::Normal]);
@@ -958,7 +954,7 @@ Your answer [y/N]: ";
 fn in_setup_mode_the_factory_keys_come_back_once_nothing_waits() {
     let computer = in_setup_mode(FONTS, 0);
     // No key comes without a request, even with --yes.
-    let (_, output, _) = apply(&computer, &["--yes"], "n\ny\n");
+    let (_, output, _) = apply(&computer, &["--yes"], "y\n");
     assert_eq!(computer.executed(), [""; 0]);
     let (_, end) = output.split_once("Nothing to apply.").unwrap();
     assert!(end.contains("first restore the factory keys"), "{output}");
@@ -971,7 +967,7 @@ fn in_setup_mode_the_factory_keys_come_back_once_nothing_waits() {
         "check = \"check fonts\"\ntakes_effect = \"restart\"",
     );
     let computer = in_setup_mode(&catalogue, 1);
-    let (_, output, _) = apply(&computer, &["--yes"], "n\nf\n");
+    let (_, output, _) = apply(&computer, &["--yes"], "f\n");
     let end = report(&output);
     assert!(
         end.contains("do not restore the factory keys before"),
@@ -1226,7 +1222,7 @@ fn mok_code(computer: &FakeComputer) -> String {
 #[test]
 fn shows_the_mok_code_at_once_then_again_with_the_steps_of_the_blue_screen() {
     let computer = with_mok_screen(true, "[key 1]");
-    let (exit, output, errors) = apply(&computer, &["--yes"], "y\nn\ny\n");
+    let (exit, output, errors) = apply(&computer, &["--yes"], "y\ny\n");
     let code = mok_code(&computer);
     assert_eq!((exit, errors.as_str()), (Exit::Success, ""));
     // The plan was shown before the code existed.
@@ -1241,6 +1237,10 @@ fn shows_the_mok_code_at_once_then_again_with_the_steps_of_the_blue_screen() {
         end,
         format!(
             "
+After the restart, still to do or to confirm: key.
+Your choices are saved for 30 days. To resume them after the restart: pixodrome-cli apply --resume. To forget them: \
+pixodrome-cli apply --forget. A new terminal with bash or zsh recalls it.
+
 At the next start, a blue screen in English will ask for this code:
 
     {code}
@@ -1259,10 +1259,6 @@ If you lose the code before restarting, run this command again with the same opt
 and makes them again with a new code.
 
 Have you written down or photographed this code? [y/N]\x20
-After the restart, still to do or to confirm: key.
-Remember your choices, to resume them after the restart? [Y/n]\x20
-Not saved.
-
 Save your work before restarting.
 Restart now?
   y: restart normally, without opening the firmware settings
@@ -1290,6 +1286,8 @@ fn does_not_propose_to_restart_before_the_code_is_noted() {
         let last = format!("before you restart the computer: {}\n", mok_code(&computer));
         assert!(output.ends_with(&last), "{output}");
         assert_eq!(computer.restarts(), []);
+        // Nothing is lost if the user restarts later.
+        assert!(computer.saved_choices().exists());
     }
 }
 
@@ -1355,7 +1353,7 @@ fn a_recalled_restart_keeps_the_instructions_of_the_blue_screen() {
     let shown = plan(&computer, &[]);
     assert!(shown.contains("a blue screen in English will ask for the code"));
     assert!(!shown.contains(&mok_code(&computer)));
-    let (_, output, _) = apply(&computer, &["--yes"], "y\nn\ny\n");
+    let (_, output, _) = apply(&computer, &["--yes"], "y\ny\n");
     let (_, end) = output.split_once("Nothing to apply.").unwrap();
     for shown in [
         "will ask for the code that Pixodrome gave you: ",
@@ -1378,7 +1376,7 @@ fn a_recalled_restart_keeps_the_instructions_of_the_blue_screen() {
     // A new application of the request replaces the code: only the new one counts.
     let computer = with_mok_screen(true, "");
     apply(&computer, &["--yes"], "");
-    let (_, output, _) = apply(&computer, &["--yes"], "y\nn\ny\n");
+    let (_, output, _) = apply(&computer, &["--yes"], "y\ny\n");
     assert!(!output.contains(HAS_CODE));
     assert_eq!(computer.restarts(), [Restart::Normal]);
 
@@ -1493,7 +1491,7 @@ fn tells_the_progress_and_the_results_apart_at_a_glance() {
 #[test]
 fn tells_the_steps_to_follow_apart_at_a_glance() {
     let mok = || with_mok_screen(true, "[key 1]");
-    let (output, _) = styled(mok, &["--yes"], "y\nn\ny\n");
+    let (output, _) = styled(mok, &["--yes"], "y\ny\n");
     assert_shows(
         &output,
         &[
@@ -1527,7 +1525,7 @@ fn tells_the_steps_to_follow_apart_at_a_glance() {
     let building = || effects().building_a_driver(Build::NeverEnds);
     let (output, _) = styled(building, &["--yes"], "");
     assert_shows(&output, &["\n\u{1b}[33mDo not restart yet\u{1b}[0m: "]);
-    let (output, _) = styled(|| effects().refusing_to_restart(), &["--yes"], "n\ny\n");
+    let (output, _) = styled(|| effects().refusing_to_restart(), &["--yes"], "y\n");
     assert_shows(
         &output,
         &["\u{1b}[31mThe computer did not restart\u{1b}[0m (Operation inhibited"],

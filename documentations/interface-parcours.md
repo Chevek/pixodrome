@@ -27,7 +27,7 @@ Ne sont pas ici : les fonctions et les champs à lire ([plan](../docs/plan-json.
 7. Mot de passe et progression
 8. Bilan
 9. Ce qui reste, code MOK compris
-10. Choix à retenir, puis redémarrage
+10. Redémarrage, une fois les choix retenus
 11. Retour dans la session
 
 La plupart des étapes n'apparaissent que si elles sont utiles. Sans rien de particulier, il reste 3, 4, 5, 6, 7, 8 et souvent 10.
@@ -86,8 +86,8 @@ Chaque modification a son titre, son équivalent Windows, sa raison, son état, 
 | 8. Bilan | le résultat de chaque modification, les derniers messages d'un échec, « tout n'est pas appliqué » s'il le faut, et où sont les journaux | `apply.rs`, `write_report` |
 | 9. Ce qui reste | redémarrage attendu et pour quoi ; étape suivante de Secure Boot, de l'entrée EAC ou du pilote qui attend une clé ; noyau que Secure Boot refuserait ; menu de démarrage qui ignore le noyau par défaut, si le pilote ou le choix concerné vient d'être lancé ; ancien noyau gardé pour le pilote NVIDIA ; **ne pas redémarrer** si un pilote se compile encore, ou si ce dont le démarrage dépend a échoué ; fermer la session si cela suffit | `apply.rs`, `finish` |
 | 9. Étapes dans le firmware | seulement si le redémarrage vers le firmware est proposé, juste avant la question. En Setup Mode, « restaurer les clés d'usine » n'est dit qu'une fois l'ordinateur prêt, jamais dans le même passage que ce qui attend un redémarrage ([règle](secure-boot.md#le-setup-mode)) | `firmware.rs` |
+| 9. Choix retenus | seulement si un redémarrage est proposé et qu'il reste quelque chose à faire ou à confirmer. Sans question : ils sont gardés 30 jours, comment les reprendre, comment les abandonner. Avant les questions qui suivent, donc aucune réponse ne les perd ([règle](mises-a-jour.md#choix-retenus-rappel-et-reprise)) | `resume.rs`, `keep` |
 | 9. Écran MOK | le code de nouveau, les étapes de cet écran en anglais, quoi faire s'il est perdu, puis : l'avez-vous noté ? Sans oui, pas de redémarrage | `apply.rs`, `write_mok_screen`, `confirm_code` |
-| 10. Choix à retenir | seulement si un redémarrage est proposé et qu'il reste quelque chose à faire ou à confirmer : les garder 30 jours ? | `resume.rs`, `offer` |
 | 10. Redémarrage | enregistrer son travail, puis : redémarrer, redémarrer dans le firmware, ou pas maintenant. Dire avant que GNOME redémarre seul après une minute, et KDE après deux. Annuler dans le bureau n'est pas un échec | `apply.rs`, `propose_restart` ; `restart.rs` |
 | 11. Retour | un nouveau terminal affiche une ligne de rappel. Ouvrir Pixodrome refait tout le parcours, depuis l'étape 2 | `resume.rs`, `write_reminder` |
 
@@ -102,7 +102,6 @@ Une interface garde le même défaut : la touche Entrée, une fenêtre fermée o
 | Télécharger sur une connexion limitée | non | jamais atteinte |
 | Appliquer | non | oui, sauf une réparation du pilote qui annulerait une mise à jour programmée : code 10 |
 | Code MOK noté | non, donc pas de redémarrage | posée quand même |
-| Retenir les choix | **oui**, sauf si personne ne peut répondre | posée quand même |
 | Redémarrer | non | posée quand même |
 
 ## Décidé pour les interfaces

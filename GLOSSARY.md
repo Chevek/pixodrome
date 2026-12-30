@@ -209,7 +209,7 @@ _En anglais_: restart expected
 _Avoid_: redémarrage en attente, redémarrage nécessaire
 
 **Choix retenus**:
-Modifications ajoutées et refusées que Pixodrome garde avant un redémarrage, avec l'accord de l'utilisateur et pour 30 jours.
+Modifications ajoutées et refusées que Pixodrome garde avant un redémarrage, pour 30 jours. L'utilisateur peut les abandonner à tout moment.
 _En anglais_: saved choices
 _Avoid_: session, sauvegarde, plan enregistré
 

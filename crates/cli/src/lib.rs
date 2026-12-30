@@ -60,7 +60,7 @@ Before that, on a computer with Secure Boot, it asks whether to keep it as it
 is: only you can change it, and Pixodrome shows how instead of applying.
 With the firmware in Setup Mode, it does not ask: it prepares this computer,
 then says when to restore the factory keys and to turn Secure Boot on.
-Before a restart, if something remains, it offers to remember your choices.
+Before a restart, if something remains, it saves your choices for 30 days.
 
   --add ID          add this modification, with all it needs
   --refuse ID       leave out this modification, and those that need it, or

@@ -203,7 +203,7 @@ fn without_an_nvidia_card_the_protected_games_come_back_in_two_passes() {
             assert!(!case.executed().contains(&REMOVAL.to_owned()));
 
             let options = ["--add", REMOVAL];
-            let (exit, output) = case.apply(&options, "\ny\ny\n\ny\n");
+            let (exit, output) = case.apply(&options, "\ny\ny\ny\n");
             assert_eq!(exit, Exit::Success, "{output}");
             assert_eq!(case.executed(), [FEDORA, REMOVAL], "{output}");
             assert_eq!(case.computer.restarts(), [Restart::Normal]);
@@ -228,7 +228,7 @@ fn without_an_nvidia_card_the_protected_games_come_back_in_two_passes() {
             // The screen is missed: the computer starts, and the request is made again.
             case.miss_the_mok_screen();
             assert!(case.has(FEDORA) && (there.is_empty() || case.has(LTO)));
-            let (exit, output) = case.apply(&["--resume"], "\ny\ny\n\ny\n");
+            let (exit, output) = case.apply(&["--resume"], "\ny\ny\ny\n");
             assert_eq!(exit, Exit::Success, "{output}");
             assert_eq!(case.executed(), [FEDORA, REMOVAL, REMOVAL], "{output}");
             case.assert_codes(2);
@@ -256,7 +256,7 @@ fn with_an_nvidia_card_the_signed_driver_comes_before_the_removal() {
         assert!(output.contains(&way), "{output}");
         assert_eq!(case.executed(), [""; 0]);
 
-        let (exit, output) = case.apply(&["--add", signed], "\ny\ny\n\ny\n");
+        let (exit, output) = case.apply(&["--add", signed], "\ny\ny\ny\n");
         assert_eq!(exit, Exit::Success, "{output}");
         let first = [signed, FEDORA, REMOVAL];
         assert_eq!(case.executed(), first, "{output}");
@@ -268,7 +268,7 @@ fn with_an_nvidia_card_the_signed_driver_comes_before_the_removal() {
 
         // The request is lost, and made again.
         case.miss_the_mok_screen();
-        let (exit, output) = case.apply(&["--add", signed], "\ny\ny\n\ny\n");
+        let (exit, output) = case.apply(&["--add", signed], "\ny\ny\ny\n");
         assert_eq!(exit, Exit::Success, "{output}");
         let again = [&first[..], &[REMOVAL]].concat();
         assert_eq!(case.executed(), again, "{output}");
@@ -288,7 +288,7 @@ fn from_performance_the_key_of_the_signed_driver_comes_first() {
     for (card, [performance, signed]) in NVIDIA {
         let mut case = case(card, &[performance], &enrolled_local_key());
         let options = ["--add", signed];
-        let (exit, output) = case.apply(&options, "\ny\ny\n\ny\n");
+        let (exit, output) = case.apply(&options, "\ny\ny\ny\n");
         assert_eq!(exit, Exit::Success, "{output}");
         assert_eq!(case.executed(), [UBLUE], "{output}");
         assert!(case.has(performance));
@@ -309,7 +309,7 @@ fn from_performance_the_key_of_the_signed_driver_comes_first() {
             assert_eq!(exit, Exit::Success, "{output}");
             output
         };
-        let output = resumed(&case, "\ny\ny\n\ny\n");
+        let output = resumed(&case, "\ny\ny\ny\n");
         let changes = format!(
             "- Still to do: {UBLUE}.\n- To come later, see below: {signed}, {FEDORA}, {REMOVAL}.\n"
         );
@@ -321,7 +321,7 @@ fn from_performance_the_key_of_the_signed_driver_comes_first() {
         case.start_with(Some(&enrolled_local_key()), true);
         let check = find(&case.catalogue, UBLUE).check.as_ref().unwrap();
         case.computer.machine.change_command(check, 0, "");
-        let output = resumed(&case, "\ny\ny\n\ny\n");
+        let output = resumed(&case, "\ny\ny\ny\n");
         let changes =
             format!("- Done now: {UBLUE}.\n- Still to do: {signed}, {FEDORA}, {REMOVAL}.\n");
         assert!(output.contains(&changes), "{output}");
@@ -331,7 +331,7 @@ fn from_performance_the_key_of_the_signed_driver_comes_first() {
 
         // That screen is missed too: only the request is made again.
         case.miss_the_mok_screen();
-        let output = resumed(&case, "\ny\ny\n\ny\n");
+        let output = resumed(&case, "\ny\ny\ny\n");
         assert_eq!(case.executed(), [&second[..], &[REMOVAL]].concat());
         assert!(!output.contains("to come later"), "{output}");
 
@@ -358,7 +358,7 @@ fn from_performance_and_a_cachyos_kernel_the_protected_games_come_back_too() {
         assert!(output.contains(&way), "{output}");
         assert_eq!(case.executed(), [""; 0]);
 
-        let (exit, output) = case.apply(&["--add", signed], "\ny\ny\n\ny\n");
+        let (exit, output) = case.apply(&["--add", signed], "\ny\ny\ny\n");
         assert_eq!(exit, Exit::Success, "{output}");
         let first = [signed, FEDORA, REMOVAL];
         assert_eq!(case.executed(), first, "{output}");
@@ -415,7 +415,7 @@ fn another_unknown_key_is_named_and_stays() {
     assert!(output.contains(&told), "{output}");
     assert!(!output.contains("You can go back to them"), "{output}");
 
-    let (_, output) = case.apply(&["--add", REMOVAL], "\ny\ny\n\ny\n");
+    let (_, output) = case.apply(&["--add", REMOVAL], "\ny\ny\ny\n");
     assert_eq!(case.executed(), [FEDORA, REMOVAL], "{output}");
     assert!(output.contains(&told), "{output}");
     assert!(!output.contains("does not come yet"), "{output}");

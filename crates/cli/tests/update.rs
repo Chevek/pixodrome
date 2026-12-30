@@ -66,7 +66,7 @@ fn apply(computer: &FakeComputer, options: &[&str], answers: &str) -> (Exit, Str
 fn installs_the_updates_during_the_restart_then_applies() {
     let computer = computer(updates());
 
-    let (exit, output, errors) = apply(&computer, &[], "y\ny\ny\n");
+    let (exit, output, errors) = apply(&computer, &[], "y\ny\n");
 
     let (_, progress) = output.split_once(FIRST).unwrap();
     let (before, after) = progress.split_once(RESTART).unwrap();
@@ -199,7 +199,7 @@ fn another_repository_that_does_not_answer_is_only_named() {
 fn a_successful_update_is_enough_for_a_day() {
     let later = |hours| {
         let computer = computer(updates()).installing_the_updates_hours_ago(hours);
-        apply(&computer, &[], "y\ny\ny\n");
+        apply(&computer, &[], "y\ny\n");
         assert!(computer.has_installed_the_updates());
         computer.publish_updates(updates());
         computer
@@ -229,7 +229,7 @@ fn a_successful_update_is_enough_for_a_day() {
 fn a_failure_during_the_restart_is_told_and_can_be_tried_again() {
     for start in [Start::Fails, Start::IsCut] {
         let computer = computer(updates()).when_the_update_starts(start);
-        apply(&computer, &[], "y\ny\ny\n");
+        apply(&computer, &[], "y\ny\n");
         assert!(!computer.has_installed_the_updates());
 
         let (exit, output, _) = apply(&computer, &["--yes"], "");
@@ -242,7 +242,7 @@ fn a_failure_during_the_restart_is_told_and_can_be_tried_again() {
 
         // What is left is removed first.
         let before = computer.executed().len();
-        let (_, output, _) = apply(&computer, &[], "y\ny\ny\n");
+        let (_, output, _) = apply(&computer, &[], "y\ny\n");
         assert!(output.contains(" failed during the restart."), "{output}");
         let again: Vec<_> = computer.executed().split_off(before);
         assert_eq!(again, [CLEAN.trim(), PREPARE.trim(), ARM]);
@@ -256,7 +256,7 @@ fn a_failure_during_the_restart_is_told_and_can_be_tried_again() {
 #[test]
 fn updates_that_the_restart_did_not_run_are_never_a_success() {
     let computer = computer(updates()).when_the_update_starts(Start::RunsNothing);
-    apply(&computer, &[], "y\ny\ny\n");
+    apply(&computer, &[], "y\ny\n");
     let (exit, output, _) = apply(&computer, &[], "n\n");
     assert!(
         output.contains(" were not installed by the restart: "),
@@ -280,6 +280,8 @@ fn an_updated_system_that_has_not_restarted_only_proposes_it() {
     assert!(output.contains(warning), "{output}");
     assert!(output.contains(question), "{output}");
     assert_eq!((exit, computer.restarts()), (Exit::Success, vec![]));
+    // The application goes on: this restart has nothing to resume.
+    assert!(!output.contains(SAVED), "{output}");
 
     let computer = changed();
     let (exit, output, _) = apply(&computer, &["--yes"], "");
@@ -290,7 +292,7 @@ fn an_updated_system_that_has_not_restarted_only_proposes_it() {
     assert_eq!(exit, Exit::Success);
 
     let computer = changed();
-    let (exit, output, _) = apply(&computer, &[], "y\ny\n");
+    let (exit, output, _) = apply(&computer, &[], "y\n");
     assert!(!output.contains(APPLY), "{output}");
     assert_eq!(exit, Exit::NothingApplied);
     assert_eq!(computer.restarts(), [Restart::Normal]);
@@ -354,7 +356,7 @@ Remove these packages, and restart now to install the updates? [y/N] ";
 #[test]
 fn a_package_that_leaves_is_shown_and_confirmed() {
     let accepted = computer(removals());
-    let (exit, output, errors) = apply(&accepted, &[], "y\ny\n\n");
+    let (exit, output, errors) = apply(&accepted, &[], "y\ny\n");
     let (before, after) = output.split_once(REMOVE).unwrap();
     assert!(
         before.contains("1 package to update, 1 to install, 2 to remove\n"),
@@ -380,7 +382,7 @@ fn a_package_that_leaves_is_shown_and_confirmed() {
 fn an_old_kernel_leaves_without_a_confirmation() {
     let packages = ["I kernel-core 7.1-1", "E kernel-core 6.8-1"];
     let computer = computer(Execution::succeeds().transaction(&packages));
-    let (_, output, _) = apply(&computer, &[], "y\ny\n\n");
+    let (_, output, _) = apply(&computer, &[], "y\ny\n");
     assert!(
         output.contains("- remove kernel-core.x86_64 6.8-1 (old kernel)"),
         "{output}"
@@ -432,13 +434,13 @@ fn what_changed_since_the_answer_is_cancelled_and_asked_again() {
 #[test]
 fn a_second_yes_accepts_the_new_preparation() {
     let another = computer(updates()).preparing_something_else_meanwhile(removals());
-    let (_, output, _) = apply(&another, &[], "y\ny\ny\n\n");
+    let (_, output, _) = apply(&another, &[], "y\ny\ny\n");
     assert!(output.contains("\nRestarting."), "{output}");
     assert!(another.has_installed_the_updates());
 
     // DNF would refuse at the start: the packages are no longer those it knew.
     let installing = computer(updates()).installing_meanwhile(&["I vim 1-1"]);
-    let (_, output, _) = apply(&installing, &[], "y\ny\ny\n\n");
+    let (_, output, _) = apply(&installing, &[], "y\ny\ny\n");
     assert_eq!(output.matches(RESTART).count(), 2, "{output}");
     assert!(installing.has_installed_the_updates());
 }
@@ -476,11 +478,12 @@ fn an_update_that_dnf_cannot_install_is_not_in_the_way() {
 }
 
 const FOR_OTHER: &str = "\nRestart now to install it? [y/N] ";
+const SAVED: &str = "Your choices are saved for 30 days.";
 
 #[test]
 fn restarts_first_for_an_update_of_discover_then_looks_at_what_remains() {
     let computer = computer(updates()).with_an_update_of(Other::Discover);
-    let (exit, output, _) = apply(&computer, &[], "y\ny\n");
+    let (exit, output, _) = apply(&computer, &[], "y\n");
     let (before, after) = output.split_once(FOR_OTHER).unwrap();
     assert!(
         before.contains("already scheduled for the next restart, by Discover"),
@@ -488,14 +491,14 @@ fn restarts_first_for_an_update_of_discover_then_looks_at_what_remains() {
     );
     // Before any search, and any password.
     assert!(!before.contains("Looking for system updates"), "{before}");
-    assert!(after.contains("Saved for 30 days."), "{after}");
+    assert!(before.contains(SAVED), "{before}");
     assert!(after.contains("\nRestarting."), "{after}");
     assert_eq!(exit, Exit::NothingApplied);
     assert_eq!(computer.restarts(), [Restart::Normal]);
     assert_eq!(computer.executed(), [""; 0]);
 
     // Discover did not have everything.
-    let (_, output, _) = apply(&computer, &["--resume"], "y\ny\ny\n");
+    let (_, output, _) = apply(&computer, &["--resume"], "y\ny\n");
     assert!(
         !output.contains(FOR_OTHER) && output.contains(FIRST),
         "{output}"
@@ -544,7 +547,7 @@ fn an_update_of_another_tool_waits_for_a_restart_that_did_not_come() {
     let computer = computer(updates())
         .with_an_update_of(Other::Discover)
         .refusing_to_restart();
-    let (exit, output, _) = apply(&computer, &[], "y\nn\n");
+    let (exit, output, _) = apply(&computer, &[], "y\n");
     assert!(
         output.contains("It stays scheduled: the next restart installs it."),
         "{output}"
@@ -556,7 +559,7 @@ fn an_update_of_another_tool_waits_for_a_restart_that_did_not_come() {
 #[test]
 fn takes_the_place_of_an_update_of_gnome_software() {
     let computer = computer(updates()).with_an_update_of(Other::Software);
-    let (exit, output, errors) = apply(&computer, &[], "y\ny\ny\n");
+    let (exit, output, errors) = apply(&computer, &[], "y\ny\n");
     assert!(!output.contains(FOR_OTHER), "{output}");
     assert!(output.contains("\nRestarting."), "{output}");
     assert_eq!((exit, errors.as_str()), (Exit::NothingApplied, ""));
@@ -569,7 +572,7 @@ fn an_update_of_gnome_software_comes_before_an_application_without_ours() {
     let up_to_date = || computer(updates()).checking_updates(0);
     let updated_today = |code| {
         let computer = computer(updates());
-        apply(&computer, &[], "y\ny\nn\n");
+        apply(&computer, &[], "y\ny\n");
         assert!(computer.has_installed_the_updates());
         computer.publish_updates(updates());
         computer.checking_updates(code)
@@ -592,11 +595,13 @@ fn an_update_of_gnome_software_comes_before_an_application_without_ours() {
         let (_, after) = output.split_once(FOR_OTHER).unwrap();
         assert!(after.starts_with("\nNothing was changed."), "{after}");
         assert_eq!(exit, Exit::NothingApplied);
+        // This update still comes first, whenever the user restarts.
+        assert!(output.contains(SAVED), "{output}");
         assert_eq!(computer.executed(), executed);
         assert_eq!(computer.restarts(), restarts);
         assert!(computer.has_an_update_of(Other::Software));
 
-        apply(&computer, &[], "y\nn\n");
+        apply(&computer, &[], "y\n");
         assert_eq!(computer.restarts().len(), restarts.len() + 1);
         assert!(!computer.has_an_update_of(Other::Software));
         let (exit, output, _) = apply(&computer, &[], "y\n");
@@ -625,12 +630,12 @@ fn the_update_of_another_tool_is_never_taken_for_ours() {
 #[test]
 fn updates_that_were_agreed_to_wait_for_a_restart_that_did_not_come() {
     let computer = computer(updates()).refusing_to_restart();
-    let (_, output, _) = apply(&computer, &[], "y\ny\nn\n");
+    let (_, output, _) = apply(&computer, &[], "y\ny\n");
     // Before the question that follows, which can be interrupted.
     let scheduled = "\nThe updates are scheduled. The next restart installs them. To cancel them \
                      instead: sudo dnf offline clean\n";
     let (_, after) = output.split_once(scheduled).unwrap();
-    assert!(after.contains("Remember your choices"), "{after}");
+    assert!(after.contains(SAVED), "{after}");
     assert!(
         output.contains(
             "The computer did not restart (Operation inhibited by \"alice\"). The updates stay ready: the next restart \
@@ -648,7 +653,7 @@ fn updates_stay_ready_after_a_restart_cancelled_in_the_desktop() {
         let mut computer = computer(updates()).desktop_answering(DesktopAnswer::Cancelled);
         computer.machine =
             std::mem::take(&mut computer.machine).env("XDG_CURRENT_DESKTOP", Some(desktop));
-        let (exit, output, _) = apply(&computer, &[], "y\ny\nn\n");
+        let (exit, output, _) = apply(&computer, &[], "y\ny\n");
         assert!(
             output.contains(
                 "or an application prevented it. The updates stay ready: the next restart \
@@ -719,7 +724,7 @@ fn a_helper_that_dies_is_never_a_success() {
 #[test]
 fn updates_that_wait_for_their_restart_are_not_prepared_again() {
     let computer = computer(updates()).refusing_to_restart();
-    apply(&computer, &[], "y\ny\nn\n");
+    apply(&computer, &[], "y\ny\n");
     let before = computer.executed();
 
     let (exit, output, _) = apply(&computer, &[], "n\n");
@@ -784,7 +789,7 @@ fn an_update_that_was_never_scheduled_has_no_result() {
 fn an_older_failure_is_over_once_the_system_was_updated_by_hand() {
     for start in [Start::Fails, Start::RunsNothing] {
         let computer = computer(updates()).when_the_update_starts(start);
-        apply(&computer, &[], "y\ny\ny\n");
+        apply(&computer, &[], "y\ny\n");
         computer.update_by_hand();
         computer.publish_updates(updates());
         let (_, output, _) = apply(&computer, &[], "n\n");

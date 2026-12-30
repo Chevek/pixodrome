@@ -192,7 +192,7 @@ fn a_kernel_that_the_former_key_signs_goes_on_starting() {
             .command(&check(LTO), 0, "")
             .command(&check(DEFAULT), default, "")
             .command(FORMER_KEY_KERNELS_CHECK, 0, "");
-        let (exit, output) = case.apply(&["--add", KEY, "--refuse", DEFAULT], "\ny\ny\n\ny\n");
+        let (exit, output) = case.apply(&["--add", KEY, "--refuse", DEFAULT], "\ny\ny\ny\n");
         assert_eq!(exit, Exit::Success, "{output}");
         let (plan, end) = output.split_once("Apply 1 change").expect(&output);
         let told = format!("Until then, {plan_says}, even if you miss that screen.");
@@ -220,7 +220,7 @@ fn the_driver_that_works_stays_until_the_local_key_is_confirmed() {
             let options = ["--add", driver, "--add", KEY];
 
             // The first pass explains both, before the agreement, and only asks for the key.
-            let (exit, output) = case.apply(&options, "\ny\ny\n\ny\n");
+            let (exit, output) = case.apply(&options, "\ny\ny\ny\n");
             assert_eq!(exit, Exit::Success, "{output}");
             assert_eq!(case.executed(), [KEY], "{output}");
             let (plan, end) = output.split_once("Apply 1 change").expect(&output);
@@ -250,7 +250,7 @@ fn the_driver_that_works_stays_until_the_local_key_is_confirmed() {
             // Without the code, the driver is still there, and the choice too.
             case.miss_the_mok_screen();
             assert!(case.has(there));
-            let (exit, output) = case.apply(&["--resume"], "\ny\ny\n\ny\n");
+            let (exit, output) = case.apply(&["--resume"], "\ny\ny\ny\n");
             assert_eq!(exit, Exit::Success, "{output}");
             let changes =
                 format!("- Still to do: {KEY}.\n- To come later, see below: {driver}, {cuda}.\n\n");
@@ -385,7 +385,7 @@ fn a_driver_that_secure_boot_refuses_is_replaced_at_once() {
             assert_eq!(told["planned_key"], KEY);
             assert_eq!(told["replaced_by"], driver);
 
-            let (exit, output) = case.apply(&options, "\ny\ny\n\ny\n");
+            let (exit, output) = case.apply(&options, "\ny\ny\ny\n");
             assert_eq!(exit, Exit::Success, "{output}");
             let (plan, _) = output.split_once("Apply 3 changes").expect(&output);
             let told = format!(
@@ -403,7 +403,7 @@ fn a_driver_that_secure_boot_refuses_is_replaced_at_once() {
 
             // The key is still to confirm: the next pass only asks for it.
             case.miss_the_mok_screen();
-            let (exit, output) = case.apply(&["--resume"], "\ny\ny\n\ny\n");
+            let (exit, output) = case.apply(&["--resume"], "\ny\ny\ny\n");
             assert_eq!(exit, Exit::Success, "{output}");
             assert_eq!(case.executed(), [KEY, driver, cuda, KEY], "{output}");
         }
@@ -441,7 +441,7 @@ fn the_cachyos_kernel_only_comes_once_the_local_key_is_confirmed() {
         let options = ["--add", LTO];
 
         // The first pass explains both, before the agreement, and only asks for the key.
-        let (exit, output) = case.apply(&options, "\ny\ny\n\ny\n");
+        let (exit, output) = case.apply(&options, "\ny\ny\ny\n");
         assert_eq!(exit, Exit::Success, "{output}");
         assert_eq!(case.executed(), [KEY], "{output}");
         let (plan, end) = output.split_once("Apply 1 change").expect(&output);
@@ -471,7 +471,7 @@ fn the_cachyos_kernel_only_comes_once_the_local_key_is_confirmed() {
 
         // The screen is missed: the key is asked for again, with another code.
         case.miss_the_mok_screen();
-        let (exit, output) = case.apply(&["--resume"], "\ny\ny\n\ny\n");
+        let (exit, output) = case.apply(&["--resume"], "\ny\ny\ny\n");
         assert_eq!(exit, Exit::Success, "{output}");
         let changes =
             format!("- Still to do: {KEY}.\n- To come later, see below: {LTO}, {DEFAULT}.\n\n");
@@ -535,7 +535,7 @@ fn a_key_made_again_is_known_from_the_next_plan() {
                      answer into account.\n";
         assert!(errors.ends_with(again), "{errors}");
 
-        let (exit, output) = case.apply(&options, "\ny\ny\n\ny\n");
+        let (exit, output) = case.apply(&options, "\ny\ny\ny\n");
         assert_eq!(exit, Exit::Success, "{output}");
         assert_eq!(case.executed(), [KEY], "{output}");
         let later = format!("Information: {LTO}, {DEFAULT} are to come later");
@@ -604,7 +604,7 @@ const NVIDIA_KERNELS: [(&str, &str, [&str; 3]); 2] = [
 fn the_cachyos_kernel_brings_performance_and_comes_after_the_local_key() {
     for (card, kernel, [driver, _, cuda]) in NVIDIA_KERNELS {
         let mut case = case_without_driver(("0x10de", card), Some(&OTHER_KEY()));
-        let (exit, output) = case.apply(&["--add", kernel], "\ny\ny\n\ny\n");
+        let (exit, output) = case.apply(&["--add", kernel], "\ny\ny\ny\n");
         assert_eq!(exit, Exit::Success, "{output}");
         assert_eq!(case.executed(), [KEY, driver, cuda], "{output}");
         for told in [
@@ -616,7 +616,7 @@ fn the_cachyos_kernel_brings_performance_and_comes_after_the_local_key() {
         assert_eq!(case.computer.restarts(), [Restart::Normal]);
 
         case.miss_the_mok_screen();
-        let (exit, output) = case.apply(&["--resume"], "\ny\ny\n\ny\n");
+        let (exit, output) = case.apply(&["--resume"], "\ny\ny\ny\n");
         assert_eq!(exit, Exit::Success, "{output}");
         assert_eq!(case.executed()[3..], [KEY], "{output}");
 
@@ -655,7 +655,7 @@ fn next_to_protected_games_the_cachyos_kernel_asks_for_performance() {
         assert!(output.contains(&both), "{output}");
 
         let options = ["--add", kernel, "--add", driver];
-        let (exit, output) = case.apply(&options, "\ny\ny\n\ny\n");
+        let (exit, output) = case.apply(&options, "\ny\ny\ny\n");
         assert_eq!(exit, Exit::Success, "{output}");
         assert_eq!(case.executed(), [KEY], "{output}");
         assert!(case.has(signed), "{output}");

@@ -1,5 +1,5 @@
 //! The choices kept for after a restart, in the state directory of the user. Every
-//! interface can offer to save them, and to resume them once the computer is back.
+//! interface saves them, and can resume them once the computer is back.
 //!
 //! The user can change this file, so it proves nothing: a new analysis says what is
 //! done, and the root helper judges the list as usual. It has neither a command nor
@@ -69,7 +69,7 @@ struct Content {
 
 impl SavedChoices {
     /// Keeps these choices, instead of the earlier ones. To call before asking for the
-    /// restart, and only if the user agrees. `remaining` is what the plan still has to
+    /// restart, and to tell the user, who can forget them. `remaining` is what the plan still has to
     /// do: [`remaining`] after an application, [`pixodrome_engine::Plan::ids_to_run`]
     /// before.
     pub fn save(
