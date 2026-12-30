@@ -15,7 +15,7 @@ Pour une vraie session, un vrai démarrage ou Secure Boot : [`tests/vm/README.md
 | Arrêt et interruption d'une application | `stop.sh` |
 | Mise à jour préalable, installée au démarrage du conteneur | `update.sh` |
 | Module NVIDIA de Terra compilé avant le redémarrage (`system/pixodrome-module-build`) | `nvidia-update.sh [44\|45] [CAS]`, plusieurs minutes par cas |
-| Vraie montée de version : dépôts, paquets gardés, plan d'après | `release-upgrade.sh [44] [CAS]`, deux minutes |
+| Vraie montée de version : dépôts, paquets gardés, plan d'après | `release-upgrade.sh [44] [CAS]`, deux à quatre minutes par cas |
 | Extensions GNOME, avec GNOME Shell sans écran | `gnome-extensions.sh` |
 | Paquet RPM : installation, mise à jour, retrait | `package.sh` |
 
@@ -48,6 +48,10 @@ Sans version, un script essaie les deux. Pour `release-upgrade.sh`, la version e
 |---|---|
 | Carte AMD et outils CachyOS : tout reste | `no_nvidia` |
 | Aucun dépôt tiers pour la nouvelle version : DNF refuse, `--allowerasing` retire Terra et RPM Fusion, le plan les propose de nouveau ; dépôt qui ne répond pas | `lost_repositories` |
+| « Performance », noyau Fedora par défaut et noyau CachyOS : le nouveau noyau Fedora attend son module | `performance` |
+| « Protected Games », Secure Boot actif : noyau et pilote de l'ancienne version, puis de la nouvelle une fois les commandes du catalogue relancées | `protected_games` |
+
+**Aucun de ces cas ne prouve un démarrage** : ni qu'un noyau démarre, ni qu'un module se charge, ni que l'écran affiche. La carte, le noyau en cours, le firmware et ses clés sont simulés ; ce qu'`akmods` ferait au démarrage est lancé à la main.
 
 **Ne jamais lancer hors d'un conteneur** les commandes de `stop.sh`, `update.sh`, `nvidia-update.sh` et `release-upgrade.sh` : elles demandent l'extinction, arment une mise à jour ou changent la version de Fedora.
 
@@ -101,7 +105,7 @@ Les essais évitent de refaire ce qui donnerait le même résultat. Aucune étap
    gh run view ID --log-failed | grep -iE 'FAIL|not tried'
    ```
 
-   Chaque tâche porte le nom du script, la version de Fedora et le cas ou la part. `FAIL` nomme la vérification manquée ; les dernières lignes de `leftovers.sh`, de `nvidia-update.sh` et de `release-upgrade.sh` nomment les cas échoués. `NOT TRIED` dans `release-upgrade.sh` : un dépôt n'a pas répondu, ou un paquet ne s'est pas téléchargé pendant la montée, qui n'est donc pas refusée ; passer à l'étape 3.
+   Chaque tâche porte le nom du script, la version de Fedora et le cas ou la part. `FAIL` nomme la vérification manquée ; les dernières lignes de `leftovers.sh`, de `nvidia-update.sh` et de `release-upgrade.sh` nomment les cas échoués. `NOT TRIED` dans `release-upgrade.sh` : un dépôt n'a pas répondu, ou un paquet ne s'est pas téléchargé pendant la montée, qui n'est donc pas refusée ; passer à l'étape 3. Dans `performance` et `protected_games`, aussi : Terra ou le registre d'Universal Blue n'a pas répondu pour les commandes du catalogue, ou Universal Blue n'a encore aucun pilote, ou aucun noyau plus récent, pour la nouvelle version. La phrase dit lequel.
 2. Relancer ici ce cas seulement, par exemple `tests/containers/leftovers.sh 45 codecs_new`. `base` n'est pas un cas : la préparation de l'image a échoué, et aucun cas de cette version n'a été essayé. Relancer alors un cas court, comme `no_answer`.
 3. Il réussit : c'était sans doute un miroir en retard ou injoignable. Le journal montre alors une erreur de téléchargement ou une dépendance introuvable de DNF, avant toute vérification. Relancer la tâche : `gh run rerun ID --failed`. Avec Terra, « checksum doesn't match » vient de miroirs en désaccord pendant une mise à jour du dépôt, parfois plusieurs heures (29/12/2026). Son adresse directe peut marcher alors que DNF échoue encore.
 4. Il échoue de nouveau : comparer avec le dernier lancement réussi. Si aucun changement du dépôt ne l'explique, un paquet a changé dehors : regarder sa version avec `dnf repoquery`.
@@ -125,7 +129,7 @@ Une commande qui retire ou remplace un paquet le déclare dans `removes`, d'apr�
 
 ## Ajouter un cas à `release-upgrade.sh`
 
-Une fonction `case_…` dans le script, son nom dans `all_cases`, et une ligne sans version dans `.github/workflows/containers.yml`. Il prépare l'ordinateur, puis appelle `upgrade`, qui s'arrête en `FAIL` si DNF refuse et en `NOT TRIED` si un dépôt ne répond pas. Les conteneurs, le plan et les commandes du catalogue sont ceux de `leftovers/container.sh` ; le lancement des cas, partagé aussi, est dans `leftovers/runs.sh`.
+Une fonction `case_…` dans le script, son nom dans `all_cases`, et une ligne sans version dans `.github/workflows/containers.yml`. Il prépare l'ordinateur, puis appelle `upgrade`, qui s'arrête en `FAIL` si DNF refuse et en `NOT TRIED` si un dépôt ne répond pas. Avec une carte NVIDIA, `start_nvidia` prépare l'ordinateur, `apply_from_network` distingue de même une panne pendant les commandes du catalogue, et `prepare_performance` et `prepare_protected_games` donnent les deux ordinateurs entiers. La montée remplace les faux outils (`uname`, `mokutil`, `skopeo`) : `upgrade` les remet. Les conteneurs, le plan et les commandes du catalogue sont ceux de `leftovers/container.sh` ; le lancement des cas, partagé aussi, est dans `leftovers/runs.sh`.
 
 ## Paquet RPM local
 

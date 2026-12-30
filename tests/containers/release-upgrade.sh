@@ -17,12 +17,21 @@
 #   lost_repositories   the same computer, when no other repository than those of Fedora has the
 #                       next version: DNF refuses, but GNOME Software and Discover remove what is in
 #                       the way. The plan must offer it again
+#   performance         an NVIDIA card with the driver of Terra, a kernel of CachyOS, and that of
+#                       Fedora by default: each new kernel waits for its module
+#   protected_games     the same card with the signed driver and Secure Boot: its kernel and itself
+#                       stay those of the version before, until its commands run again
 #
 # Two results are not the same: "FAIL", for example an upgrade that DNF refuses, and "NOT TRIED", when
-# a repository does not answer or a package cannot be downloaded. Both end the script with 1.
+# a repository or the registry of Universal Blue does not answer, a package cannot be downloaded, or
+# Universal Blue has nothing newer for the next version. Both end the script with 1.
 #
-# The transaction that a restart would run is run at once. So nothing here says that the computer
-# starts, and it has no kernel. GNOME Software and Discover are only imitated, by --allowerasing.
+# The transaction that a restart would run is run at once, and so is what akmods does at the next
+# start. So nothing here says that the computer starts: neither that a kernel starts, nor that a
+# module loads, nor that anything is displayed. The first two cases have no kernel. In the others,
+# the card, the kernel in use, the firmware and its keys are false ones; the kernels, the modules,
+# grubby and the variables of GRUB are real. GNOME Software and Discover are only imitated, by
+# --allowerasing.
 #
 # The containers, the plan and what is kept between the runs are those of leftovers.sh: its head
 # explains them. A new case is a function case_NAME here, its name in all_cases, and a line in
@@ -41,16 +50,23 @@ for version in "${accepted[@]}"; do
     [[ " ${accepted[*]} " != *" $((version + 1)) "* ]] || all_versions+=("$version")
 done
 [[ ${#all_versions[@]} -gt 0 ]] || usage "No accepted version is followed by another one: ${accepted[*]}"
-all_cases=(no_nvidia lost_repositories)
+all_cases=(no_nvidia lost_repositories performance protected_games)
 # For leftovers/runs.sh and leftovers/container.sh.
 # shellcheck disable=SC2034
-declare -A minutes=([no_nvidia]=2 [lost_repositories]=3) beginnings=()
+declare -A minutes=([no_nvidia]=2 [lost_repositories]=3 [performance]=5 [protected_games]=4)
+# shellcheck disable=SC2034
+declare -A beginnings=([performance]="tools menu last:core,modules,devel-matched" [protected_games]="tools menu last:core,modules")
 
 # Read whole now, as this file is: they may change during the run.
 # shellcheck source=tests/containers/leftovers/container.sh
 . "$here/tests/containers/leftovers/container.sh"
 # shellcheck source=tests/containers/leftovers/runs.sh
 . "$here/tests/containers/leftovers/runs.sh"
+# Only for their tools: the cases of these two are not run here.
+# shellcheck source=tests/containers/leftovers/nvidia.sh
+. "$here/tests/containers/leftovers/nvidia.sh"
+# shellcheck source=tests/containers/leftovers/kernels.sh
+. "$here/tests/containers/leftovers/kernels.sh"
 
 # ───────────────────────────── The upgrade ─────────────────────────────
 
@@ -71,22 +87,45 @@ ask_dnf() {
     }
 }
 
+# Nothing says that the upgrade fails.
+end_untried() {
+    echo "NOT TRIED Fedora $version, $name: $1"
+    tail -n 5 "$work/log"
+    exit 1
+}
+
+# The upgrade brings the real tools again in place of the false ones, which are all scripts.
+keep_false_tools() {
+    # shellcheck disable=SC2016
+    inside 'mkdir /root/false
+        for tool in uname skopeo mokutil systemd-run; do
+            if [[ -e /usr/bin/$tool && $(head -c 2 "/usr/bin/$tool" | tr -d "\0") == "#!" ]]; then cp -a "/usr/bin/$tool" /root/false/; fi
+        done' || fail "the false tools cannot be kept"
+}
+put_false_tools_back() {
+    # shellcheck disable=SC2016
+    inside 'for tool in $(ls /root/false); do
+            if cmp -s "/root/false/$tool" "/usr/bin/$tool"; then continue; fi
+            if [[ -e /usr/bin/$tool.real ]]; then mv "/usr/bin/$tool" "/usr/bin/$tool.real"; fi
+            cp -a "/root/false/$tool" /usr/bin/
+        done' || fail "the false tools cannot be put back"
+}
+
 # Upgrades the computer, with these options of DNF, and keeps what it was in before-* of $work.
 upgrade() {
     download_upgrade "$@"
     case $result in
-        no-answer)
-            echo "NOT TRIED Fedora $version, $name: a repository does not answer for Fedora $next"
-            tail -n 5 "$work/log"
-            exit 1 ;;
+        no-answer) end_untried "a repository does not answer for Fedora $next" ;;
         refused) fail "DNF refuses the upgrade to Fedora $next" ;;
     esac
     packages > "$work/before"
     enabled_repositories > "$work/before-repositories"
     ask "done" > "$work/before-done" || fail "no plan"
+    keep_false_tools
     # What the restart runs.
     inside 'export DNF_SYSTEM_UPGRADE_NO_REBOOT=1
         dnf offline reboot -y; dnf5 offline _execute' || fail "the transaction of the upgrade fails"
+    put_false_tools_back
     expect "Fedora is $next" ". /etc/os-release; [[ \$VERSION_ID == $next && \$(rpm -E %fedora) == $next ]]"
     expect_plan fedora "$next"
     expect "dnf check finds no problem" "dnf check"
@@ -149,6 +188,154 @@ forget_new_lists() {
         fail "the lists of the repositories cannot be removed"
 }
 
+# ───────────────────── The computers with an NVIDIA card ─────────────────────
+
+# Runs these commands of a modification, and sets result as download_upgrade does. What does not
+# answer may be the registry of Universal Blue too: its messages are those that pixodrome-nvidia-signed
+# knows, and those of a server that is overloaded.
+try_commands() {
+    local before
+    before="$(wc -l < "$work/log")"
+    result=ready
+    ! as_pixodrome "$1" "$2" || return 0
+    result=refused
+    tail -n "+$((before + 1))" "$work/log" > "$work/answer"
+    if grep -E "$broken_download" "$work/answer" >> "$work/log"; then result=no-answer; return; fi
+    # DNF leaves out a repository such as that of Terra, even the one that the first command names, then
+    # only says that a package is missing.
+    inside "dnf makecache --refresh '--setopt=*.skip_if_unavailable=False' \
+        --repofrompath 'wanted,https://repos.fyralabs.com/terra\$releasever'" || result=no-answer
+}
+broken_download='^Failed to download|(dial|read|write) tcp|no such host|i/o timeout|TLS handshake timeout'
+broken_download+='|context deadline exceeded|unexpected EOF|toomanyrequests|HTTP status: 5'
+expect_commands() {
+    try_commands "$1" "$2"
+    case $result in
+        no-answer) end_untried "what the commands of $1 download does not answer" ;;
+        refused) fail "the commands of $1 failed" ;;
+    esac
+    ok "the commands of $1 succeed"
+}
+# As apply, with this difference. The second argument: its commands, if they are not those of the plan.
+apply_from_network() {
+    local ids id commands own
+    ids="$(ask to-run "$1")" || fail "no plan"
+    own="${2:-$(ask commands "$1")}" || fail "no plan"
+    [[ " $ids " == *" $1 "* ]] || fail "$1 is not to run"
+    for id in $ids; do
+        commands="$own"
+        [[ $id == "$1" ]] || commands="$(ask commands "$id")" || fail "no plan"
+        expect_commands "$id" "$commands"
+    done
+    expect "dnf check finds no problem" "dnf check"
+    expect_plan "state $1" "done"
+}
+# From now on, nothing answers under this name, and what the registry has said is forgotten.
+hide_host() {
+    # shellcheck disable=SC2016
+    inside 'echo "127.0.0.1 $1" >> /etc/hosts; rm -rf /var/cache/inspected/*' "$1" || fail "$1 cannot be hidden"
+}
+show_host() {
+    # In place: the file is a mount.
+    # shellcheck disable=SC2016
+    inside 'grep -vxF "127.0.0.1 $1" /etc/hosts > /root/hosts; cat /root/hosts > /etc/hosts' "$1" || fail "$1 cannot be shown"
+}
+
+# A computer with this card, Pixodrome, the startup menu of Fedora with the real grubby, and the last
+# kernel of its version, in $last: the packages kernel-... of the second argument.
+start_nvidia() {
+    local package packages=""
+    next=$((version + 1))
+    start "$1"
+    install_pixodrome
+    once menu || fail "no startup menu"
+    prepare "rm /usr/bin/grubby; dnf reinstall -y grubby"
+    last="$(versions_of kernel-core | tail -n 1)"
+    for package in $2; do packages+=" kernel-$package-$last"; done
+    install_kernel "${packages# }"
+    restart_on "$last"
+}
+restart_on() {
+    inside "rm -f /run/pixodrome-next-kernel"
+    show_running_kernel "$1.x86_64"
+}
+
+# "Performance", and the CachyOS kernel next to that of Fedora, which the user keeps by default.
+prepare_performance() {
+    local commands driver=nvidia-driver
+    start_nvidia "$CURRENT_CARD" "core modules devel-matched"
+    show_firmware 0
+    choices=(--add "$driver")
+    hide_host repos.fyralabs.com
+    try_commands terra "$(ask commands terra)"
+    [[ $result == no-answer ]] || fail "Terra that does not answer gives: $result"
+    ok "Terra that does not answer is not a failure"
+    show_host repos.fyralabs.com
+    # Only a look at Terra can fail here.
+    commands="$(terra_commands "")" || end_untried "Terra does not answer"
+    apply_from_network "$driver" "$commands"
+    choices=(--add "$driver" --add kernel-cachyos-gcc --add kernel-fedora-default)
+    apply_from_network kernel-cachyos-gcc
+    apply_from_network kernel-fedora-default
+    expect_module "$last"
+    expect_default "before the upgrade" "$last"
+    note_lists
+}
+
+# "Protected Games" as it is once everything is done: its key is enrolled, its kernel in use, in
+# $signed, and Easy Anti-Cheat has its entry.
+prepare_protected_games() {
+    local key=universal-blue-key registry=ghcr.io
+    start_nvidia "$CURRENT_CARD" "core modules"
+    show_firmware 1
+    choices=(--add nvidia-signed)
+    expect_commands "$key" "$(ask commands "$key")"
+    inside "rm /root/requests; cp /usr/share/pixodrome/keys/ublue-secure-boot.der /root/enrolled/; show-keys" ||
+        fail "the key cannot be enrolled"
+    expect_plan "state $key" "done"
+    apply_from_network terra
+    hide_host $registry
+    try_commands nvidia-signed "$(ask commands nvidia-signed)"
+    [[ $result == no-answer ]] || fail "Universal Blue that does not answer gives, before the upgrade: $result"
+    ok "Universal Blue that does not answer is not a failure before the upgrade"
+    show_host $registry
+    apply_from_network nvidia-signed
+    signed="$(signed_kernel)"
+    restart_on "$signed"
+    apply_from_network eac-boot-entry
+    expect_signed_driver "$version" "$signed"
+    note_lists
+}
+signed_kernel() { podman exec "$container" sed -n 's/^kernel=\(.*\)\.x86_64$/\1/p' /var/lib/pixodrome/nvidia-signed; }
+# The packages that the signed driver locks, with their versions.
+signed_packages() { podman exec "$container" bash -c '. /var/lib/pixodrome/nvidia-signed; rpm -qa $locked | sort'; }
+
+# The kernel, the driver and the locks are together those of this version of Fedora.
+expect_signed_driver() {
+    [[ $2 == *".fc$1" ]] || fail "the kernel of the signed driver is $2, not one of Fedora $1"
+    expect "the driver is that of Fedora $1, with its signed module for $2" \
+        "[[ \$(modinfo -k $2.x86_64 -F signer nvidia) == 'ublue kernel' ]]
+        [[ \$(modinfo -k $2.x86_64 -F version nvidia) == \$(rpm -q --qf '%{version}' nvidia-driver) ]]
+        rpm -q --qf '%{release}\n' nvidia-driver kmod-nvidia | tee /tmp/releases; refute grep -v 'fc$1' /tmp/releases"
+    expect "the locks are those of this kernel and of this driver" \
+        "dnf versionlock list | sed -n 's/^evr = //p' | sort -u | tee /tmp/locks
+        grep -x '$2' /tmp/locks; grep -x \"\$(rpm -q --qf '%{evr}' nvidia-driver)\" /tmp/locks; refute grep -v 'fc$1' /tmp/locks"
+    expect_default "with the signed driver" "$2"
+}
+
+# Whether Universal Blue has something newer than the driver in place, as the check of the catalogue
+# sees it. Sets result: ready, no-answer, or nothing-newer.
+look_for_signed() {
+    local code=0
+    inside "/usr/libexec/pixodrome/pixodrome-nvidia-signed check open" || code=$?
+    case $code in
+        0) result=nothing-newer ;;
+        10) result=ready ;;
+        11 | 12) result=no-answer ;;
+        *) fail "the signed driver is no longer there" ;;
+    esac
+}
+
 # ───────────────────────────── The cases ─────────────────────────────
 
 # A computer with an AMD card, and what the catalogue installs for it.
@@ -195,6 +382,72 @@ case_lost_repositories() {
     for id in multimedia-codecs amd-codecs ananicy-cpp; do apply "$id"; done
     expect_repositories
     expect_still_done
+    forget_new_lists
+}
+
+case_performance() {
+    local last new driver
+    prepare_performance
+    driver="$(driver_version)"
+    upgrade
+    expect_only_removed ""
+    expect_repositories
+    new="$(podman exec "$container" rpm -q --qf '%{version}-%{release}\n' kernel-core | grep "\.fc$next\$")" ||
+        fail "the upgrade brings no kernel of Fedora $next"
+    # Another version of the driver has no module for any kernel: akmods builds it at the next start for
+    # this one too, which had the former version (documentations/noyaux.md).
+    if [[ $(driver_version) == "$driver" ]]; then expect_module "$last"
+    else expect "the driver has changed, and akmods will build it at startup for $last" "systemctl is-enabled 'akmods@$last.x86_64.service'"; fi
+    expect_waiting "$new" "$last"
+    run_planned_builds
+    expect_module "$last"
+    expect_module "$new"
+    expect_default "once its module is there" "$new"
+    expect "nothing is left to build at startup" "refute compgen -G '/etc/systemd/system/multi-user.target.wants/akmods@*'"
+    restart_on "$new"
+    expect_still_done
+    forget_new_lists
+}
+driver_version() { podman exec "$container" rpm -q --qf '%{version}' nvidia-driver; }
+# What the services of akmods that Pixodrome enabled run at the next start.
+run_planned_builds() {
+    echo "     built at startup: $(podman exec "$container" ls /etc/systemd/system/multi-user.target.wants | grep '^akmods@' | xargs)"
+    # shellcheck disable=SC2016
+    inside 'for unit in /etc/systemd/system/multi-user.target.wants/akmods@*.service; do
+            kernel="${unit##*/akmods@}"
+            /usr/sbin/akmods --from-kernel-posttrans --kernels "${kernel%.service}"
+        done' || fail "akmods failed"
+}
+
+case_protected_games() {
+    local last signed registry=ghcr.io
+    prepare_protected_games
+    signed_packages > "$work/signed"
+    upgrade
+    expect_only_removed ""
+    expect_repositories
+    signed_packages | diff "$work/signed" - >> "$work/log" || fail "the upgrade changes the signed driver or its kernel"
+    ok "the upgrade keeps the kernel $signed and its driver"
+    expect_signed_driver "$version" "$signed"
+
+    hide_host $registry
+    look_for_signed
+    [[ $result == no-answer ]] || fail "Universal Blue that does not answer gives: $result"
+    ok "Universal Blue that does not answer is not a failure after it"
+    show_host $registry
+    look_for_signed
+    case $result in
+        no-answer) end_untried "Universal Blue does not answer, or has no driver for Fedora $next" ;;
+        nothing-newer) end_untried "Universal Blue has no kernel newer than $signed for Fedora $next" ;;
+    esac
+    expect_plan "state nvidia-signed" update-available
+    expect_commands nvidia-signed "$(ask commands nvidia-signed)"
+    expect "dnf check finds no problem" "dnf check"
+    signed="$(signed_kernel)"
+    expect_signed_driver "$next" "$signed"
+    restart_on "$signed"
+    expect_still_done
+    expect "Easy Anti-Cheat has an entry with this kernel" "grep -E '^version +$signed' /boot/loader/entries/*-pixodrome-eac.conf"
     forget_new_lists
 }
 

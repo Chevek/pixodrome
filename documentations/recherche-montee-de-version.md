@@ -138,7 +138,7 @@ Terra ne garantit rien pour une version pas encore sortie ([règle](https://docs
 - `akmods` ne compile rien pendant une mise à jour hors ligne [code] : l'absence est normale. Pixodrome active la compilation des deux noyaux pour le démarrage suivant [essai].
 - Commandes de ces services lancées à la main : les modules se compilent en 31 s et 28 s, et le noyau de Fedora 45 devient celui par défaut [essai]. **Deux redémarrages** séparent donc la montée de l'usage du nouveau noyau [déduit].
 - Le premier démarrage a un noyau de Fedora 44 avec son module, sous un système Fedora 45. Le pilote doit rester de la même version que ce module. Ici, 44 et 45 avaient la même ; sinon, c'est le cas « nouveau pilote et nouveau noyau » de [`noyaux.md`](noyaux.md#jamais-un-noyau-sans-son-module-nvidia) [déduit].
-- **Le choix du noyau a changé** : CachyOS était par défaut avant, Fedora l'est après. L'essai n'avait pas la modification « démarrer sur CachyOS par défaut », qui garde ce choix [code] ; ce cas n'est pas essayé.
+- **Le choix du noyau a changé** : CachyOS était par défaut avant, Fedora l'est après. L'essai n'avait aucun choix de noyau. Avec « démarrer sur Fedora par défaut », ce choix est gardé, mais seule la compilation du nouveau noyau Fedora est prévue [essai] : celui de CachyOS aurait son module quand on le démarre à la main, par `akmods.service` [déduit]. « Démarrer sur CachyOS par défaut » garde aussi le sien [code] ; ce cas n'est pas essayé.
 - **Sans la règle de Pixodrome**, le noyau de Fedora 45 démarrerait sans module, et `akmods.service` le compilerait avant l'écran de connexion [déduit].
 - **Noyau gardé** : il passe par la même attente que ci-dessus, donc il resterait par défaut tant que le nouveau n'a pas son module [déduit]. Aucun essai avec un noyau ancien ni avec la série 580.
 
@@ -149,7 +149,7 @@ Terra ne garantit rien pour une version pas encore sortie ([règle](https://docs
 - le noyau, le module signé et le pilote **restent ceux de Fedora 44**, et ce noyau reste par défaut. Aucun noyau de Fedora 45 n'est installé ;
 - ensuite, `dnf check-upgrade` n'annonce **aucun noyau** : les verrous cachent ceux de Fedora 45. L'utilisateur ne sait pas qu'il reste sur l'ancien ;
 - relancer `system/pixodrome-nvidia-signed install open` sous Fedora 45 suffit : noyau et pilote de Fedora 45, module signé, verrous et noyau par défaut à jour. L'ancien noyau reste installé, mais sans module ;
-- Pixodrome annoncerait cette mise à jour, car il cherche l'image de la version en cours et compare les noyaux [code]. L'essai ne le montre pas : le `check` répondait déjà « mise à jour disponible » avant la montée, faute des fichiers que le catalogue pose à côté du pilote ;
+- Pixodrome annonce cette mise à jour : installé par les commandes du catalogue, le pilote est « fait » avant la montée et « mise à jour disponible » après [essai]. Relancer les commandes du catalogue suffit donc, et l'entrée d'Easy Anti-Cheat prend le nouveau noyau [essai]. Cela suppose que l'image de Fedora 45 a un noyau plus récent ;
 - pour Fedora 46, l'image n'existe pas encore : la comparaison serait impossible, et l'ancien noyau resterait [déduit].
 
 **Un cas bloque.** Si `kernel-devel-matched` est installé, DNF refuse la montée : ce paquet exige le noyau de Fedora 45, que le verrou interdit. GNOME Software et Discover le retireraient et passeraient [simulé]. `system/pixodrome-module-build` installe ce paquet pour le pilote de Terra : le cas demande donc d'être passé de ce pilote au pilote signé en le gardant [déduit].
@@ -166,7 +166,9 @@ Terra ne garantit rien pour une version pas encore sortie ([règle](https://docs
 
 ## Refaire les essais
 
-`tests/containers/release-upgrade.sh` refait l'essai A, et celui où tous les dépôts tiers manquent, chaque nuit. Vérifié le 30/12/2026, de Fedora 44 à 45 : rien n'est retiré dans le premier, et les mêmes 7 paquets dans le second ; Pixodrome propose alors de nouveau Terra, les codecs et Mesa, et les remet. Fedora remplace de lui-même cinq petites bibliothèques par d'autres paquets.
+`tests/containers/release-upgrade.sh` refait chaque nuit l'essai A, celui où tous les dépôts tiers manquent, et les essais B et C (cas `performance` et `protected_games`). Vérifié le 30/12/2026, de Fedora 44 à 45 : rien n'est retiré dans le premier, et les mêmes 7 paquets dans le second ; Pixodrome propose alors de nouveau Terra, les codecs et Mesa, et les remet. Fedora remplace de lui-même cinq petites bibliothèques par d'autres paquets.
+
+Les essais B et C y passent par les commandes du catalogue et le vrai `grubby`, et vont jusqu'au remplacement du noyau verrouillé. Vérifié le 30/12/2026, de Fedora 44 à 45, noyaux 7.3.11 et pilote 620.85.02 : aucun paquet retiré, réglages des dépôts gardés. Terra et Universal Blue injoignables y sont aussi simulés, et ne passent pas pour un échec. Si Terra a une autre version du pilote pour la nouvelle Fedora, l'essai attend que la compilation soit prévue pour l'ancien noyau aussi : ce cas ne s'est pas présenté.
 
 Terra a `skip_if_unavailable` : s'il ne répond pas, DNF l'ignore, puis refuse la montée comme si Terra n'avait pas la version. Pour distinguer les deux, demander d'abord les listes : `dnf makecache --releasever=45 --refresh '--setopt=*.skip_if_unavailable=False'`.
 
