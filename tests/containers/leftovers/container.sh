@@ -108,13 +108,7 @@ if [[ -e /root/old-image ]]; then
     printf "%s\n" sha256:old "$KERNEL_VERSION" "{\"nvidia_akmod_evr\":\"3:100-1\"}"
     exit
 fi
-if [[ " $* " != *" copy "* ]]; then
-    # Every plan asks the same: once for each container, if /var/cache/inspected is there.
-    answer="/var/cache/inspected/$(sha256sum <<< "$*" | cut -d " " -f 1)"
-    [[ -d ${answer%/*} ]] || exec /usr/bin/skopeo.real "$@"
-    if [[ ! -e $answer ]]; then /usr/bin/skopeo.real "$@" > "$answer.$$" || exit; mv "$answer.$$" "$answer"; fi
-    exec cat "$answer"
-fi
+[[ " $* " == *" copy "* ]] || exec /usr/local/bin/skopeo-once "$@"
 source="${*: -2:1}" target="${*: -1}"
 kept="/var/cache/images/${source##*:}"
 exec 7> "$kept.lock"
@@ -129,6 +123,7 @@ END
         # The container has no boot entry.
         printf "#!/usr/bin/bash\n%s\n" "if [[ \$1 == --default-kernel ]]; then cut -d= -f2 /root/default-kernel; else echo \"\$*\" > /root/default-kernel; fi" > /usr/bin/grubby
         chmod +x /usr/bin/{skopeo,grubby}' || fail "Pixodrome cannot be installed"
+    podman cp "$here/tests/containers/skopeo-once.sh" "$container:/usr/local/bin/skopeo-once"
     podman cp "$here/tests/fake-mokutil" "$container:/usr/bin/mokutil"
     install_show_keys
     # The build of a module in a service of its own: here, only its user and its directory.

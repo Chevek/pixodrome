@@ -69,6 +69,10 @@ start_computer() {
         mv /etc/dnf/libdnf5-plugins/actions.d/pixodrome.actions /root/' ||
         fail "the container cannot be prepared"
     podman cp "$here/tests/fake-mokutil" "$container:/usr/bin/mokutil"
+    if has_shortcuts; then
+        inside 'mv /usr/bin/skopeo /usr/bin/skopeo.real; mkdir -m 1777 /var/cache/inspected' || fail "no registry"
+        podman cp "$here/tests/containers/skopeo-once.sh" "$container:/usr/bin/skopeo"
+    fi
     # The display manager, whose child has the desktop.
     inside 'cat > /root/session <<"END"
 #!/usr/bin/bash
