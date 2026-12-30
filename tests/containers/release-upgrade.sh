@@ -281,6 +281,8 @@ prepare_performance() {
     show_firmware 0
     choices=(--add "$driver")
     hide_host repos.fyralabs.com
+    # Another case may have kept them: DNF would then ask nothing of Terra.
+    inside "rm -rf /var/cache/libdnf5/terra*" || fail "what is kept of Terra cannot be removed"
     try_commands terra "$(ask commands terra)"
     [[ $result == no-answer ]] || fail "Terra that does not answer gives: $result"
     ok "Terra that does not answer is not a failure"
