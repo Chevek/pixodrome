@@ -19,6 +19,7 @@ container="pixodrome-gnome-extensions-$$"
 clean() { podman rm --force --ignore --time 0 "$container" > /dev/null; }
 trap clean EXIT
 trap 'exit 130' INT TERM
+find_shortcuts
 
 ok() { echo "ok   Fedora $version: $1"; }
 fail() {

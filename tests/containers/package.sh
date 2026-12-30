@@ -11,6 +11,7 @@ here="$(cd "$(dirname "$0")/../.." && pwd)"
 versions=("$@")
 [[ $# -gt 0 ]] || versions=(44 45)
 
+find_shortcuts
 work="$(mktemp -d)" container="pixodrome-package-$$"
 clean() {
     podman rm --force --ignore --time 0 "$container" > /dev/null
@@ -141,6 +142,7 @@ mkdir "$work/older"
 tar --create --directory "$here" --exclude ./.git --exclude ./target --exclude ./.claude . |
     tar --extract --directory "$work/older"
 git init --quiet "$work/older"
+sed -i 's/^Release: .*/Release: 0/' "$work/older/packaging/pixodrome.spec"
 echo "# older" >> "$work/older/modifications.toml"
 printf '#!/usr/bin/bash\n' > "$work/older/system/pixodrome-older"
 "$work/older/packaging/build-rpm.sh" "$work/older-rpm"

@@ -46,6 +46,11 @@ find_shortcuts() {
     mkdir -p "$cache/compiled"/{ccache,depmod}
     chmod 777 "$cache/compiled"/{ccache,depmod}
     find "$cache/compiled/depmod" -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {} +
+    # The RPM of the same files is built once, for all the scripts, and what is compiled once for the
+    # same sources: packaging/build-rpm.sh.
+    export PIXODROME_RPM_CACHE="$cache/rpm"
+    mkdir -p "$cache/rpm"
+    find "$cache/rpm" -mindepth 1 -maxdepth 1 -mtime +14 ! -name compiled -exec rm -rf {} +
     faster=(--env HARDLINK=no --volume "$cache/compiled:/var/cache/compiled:z")
 }
 

@@ -15,6 +15,7 @@ here="$(cd "$(dirname "$0")/../.." && pwd)"
 versions=("$@")
 [[ $# -gt 0 ]] || versions=(44 45)
 
+find_shortcuts
 work="$(mktemp -d)" container="pixodrome-stop-$$"
 clean() {
     podman rm --force --ignore --time 0 "$container" > /dev/null
