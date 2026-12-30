@@ -83,9 +83,13 @@ Aujourd'hui, l'analyse refuse une session sans GNOME ni KDE (`crates/engine/src/
 
 Aujourd'hui, le catalogue n'a pas encore cette catégorie. `steam` y est déjà décoché : c'est le modèle.
 
+À étudier dans la spec : [une étape sans root à part entière](../documentations/recherche-architecture.md#5-une-étape-sans-root-à-part-entière), pour l'AppImage et l'étape guidée.
+
 ## 6. Noyau OGC, et mises à jour hors dépôts
 
 La première spec qui touche aux mises à jour commence par la tranche 2 du [parcours commun](#parcours-commun-aux-interfaces).
+
+Quatre réorganisations du code proposées, pas encore décidées ([raisons et preuves](../documentations/recherche-architecture.md)) : toute la décision derrière `decide`, avant cette étape ; un seul endroit qui reconnaît un noyau, au début ; l'image d'Universal Blue à part du pilote, au premier ticket du noyau OGC ; connaître l'ordinateur sans calculer un plan, avec les notifications.
 
 **Le noyau** (raisons : [ADR 0009](adr/0009-noyaux-reconnus-ogc-oui-cachyos-eac-non.md))
 
@@ -122,6 +126,8 @@ La première spec qui touche aux mises à jour commence par la tranche 2 du [par
 ## 7. Interfaces
 
 La TUI vient d'abord : la plus simple à tester, elle éprouve le moteur avant les deux autres. Le parcours commun, tel que `pixodrome-cli` le suit déjà, est dans `documentations/interface-parcours.md` ; les règles de chaque interface, dans `interface-tui.md`, `interface-gnome.md` et `interface-kde.md`.
+
+À trancher avant la TUI, avec la façon de traduire : [des phrases pour les quatre interfaces](../documentations/recherche-architecture.md#6-des-phrases-pour-les-quatre-interfaces).
 
 - Les modifications automatiques se refusent dans un volet au nom explicite, jamais « Avancé ». Les indispensables ne se refusent pas.
 - Chaque modification automatique affiche sa raison, par exemple « Carte AMD détectée ».

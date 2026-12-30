@@ -70,6 +70,7 @@ Application qui prépare Fedora pour le jeu, le multimédia et la création de c
 
 - Avant toute spec ou toute nouvelle étape : `docs/feuille-de-route.md` (décisions déjà validées)
 - Nommer quelque chose, écrire un message ou un ticket : `GLOSSARY.md`, avec le terme anglais du code
+- Réorganiser le code, ou lancer une revue d'architecture : `documentations/recherche-architecture.md`, ce qui est déjà proposé, et ce qu'il faut laisser tel quel
 - Relecture d'une branche ou d'une PR : `CODING_STANDARDS.md`
 - Avant de lancer des sous-agents, ou de choisir quand lancer les essais longs d'une spec : `docs/agents/travail-en-parallele.md`. L'orchestrateur transmet à ses agents le lien vers ces règles d'essais, sans les réécrire ni en ajouter.
 
