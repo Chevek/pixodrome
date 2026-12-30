@@ -45,37 +45,42 @@ Sans version, un script essaie les deux. `leftovers.sh` et `nvidia-update.sh` pr
 
 **Ne jamais lancer hors d'un conteneur** les commandes de `stop.sh`, `update.sh` et `nvidia-update.sh` : elles demandent l'extinction ou arment une mise à jour.
 
-Lancer Fedora 44 et 45 côte à côte. Pendant un travail à plusieurs branches, chaque branche ne lance que ses cas ; l'ensemble des cas touchés tourne une seule fois, après la dernière fusion.
+Chaque script lance lui-même Fedora 44 et 45 côte à côte. Pendant un travail à plusieurs branches, chaque branche ne lance que ses cas ; l'ensemble des cas touchés tourne une seule fois, après la dernière fusion.
 
 ## Mémoire, disque, inotify
 
-- Le nombre de conteneurs et de compilateurs suit la mémoire et le disque libres. Plusieurs lancements peuvent se croiser. `--jobs N` et `--compilers N` le fixent, pour `leftovers.sh` et `nvidia-update.sh`.
+- Le nombre de conteneurs et de compilateurs suit la mémoire et le disque libres, au départ. Un cas lancé seul a plus de compilateurs. Plusieurs lancements peuvent se croiser. `--jobs N` et `--compilers N` le fixent, pour `leftovers.sh` et `nvidia-update.sh`.
 - Aucun essai ne démarre son conteneur s'il reste moins de 8 Go de mémoire disponibles, ou un tiers du total si c'est moins. Le script l'écrit (« waiting: ») et abandonne après 45 minutes. La construction du RPM (`packaging/build-rpm.sh`), que plusieurs lancent d'abord, ne regarde pas la mémoire.
 - Les conteneurs avec systemd (`apply`, `stop`, `update`, `gnome-extensions`, `nvidia-update`) attendent d'eux-mêmes si `fs.inotify.max_user_instances` (128 par défaut, pour tout l'utilisateur) est presque épuisé. Ce réglage appartient au mainteneur. Épuisé, il donne « Failed to connect to system scope bus: Connection refused » : ce n'est alors ni la charge ni le code.
 - Un conteneur a le noyau de l'ordinateur qui le lance. Simuler `uname` ne suffit pas : le contrôle des transactions lit `/proc/sys/kernel/osrelease`, et refuse de retirer un noyau ou des en-têtes de cette version. `leftovers.sh` et `nvidia-update.sh` remplacent donc aussi ce fichier (`show_running_kernel`). `update.sh` se sert du vrai noyau exprès.
 - `nvidia-update.sh` garde l'ordinateur de départ en image locale jusqu'au lendemain ; `--remake` le refait.
 - `leftovers.sh` garde ses téléchargements deux semaines au plus dans `~/.cache/pixodrome-tests`. Ce dossier peut être supprimé quand rien ne tourne.
-- Une image de base de 0,5 Go par version, `localhost/pixodrome-leftovers-base`, est gardée jusqu'au lendemain.
+- Des images sont gardées jusqu'au lendemain : `localhost/pixodrome-leftovers-base`, `pixodrome-leftovers-beginning` (cinq heures au plus) et `pixodrome-prepared`. Avec les ordinateurs de `nvidia-update.sh`, elles prennent environ 40 Go après le grand essai ; aucune n'est gardée sous 20 Go libres.
 - Sous 3 % de disque libre (constaté le 28/12/2026), ostree refuse d'écrire : `update.sh` échoue alors à son étape Flatpak.
 - Chaque conteneur copie `system/` et `modifications.toml` à son démarrage : ne pas les modifier pendant un essai, ou le lancer depuis un autre worktree.
 
 ## Raccourcis, sur cet ordinateur seulement
 
-`leftovers.sh` et `nvidia-update.sh` évitent de refaire ce qui donnerait le même résultat. Aucune étape qu'un cas veut prouver n'est sautée : `akmods`, `rpmbuild`, la signature, DNF, les scripts des paquets et ceux de Pixodrome tournent à chaque fois. GitHub refait tout, chaque nuit.
+Les essais évitent de refaire ce qui donnerait le même résultat. Aucune étape qu'un cas veut prouver n'est sautée : `akmods`, `rpmbuild` du module, la signature, DNF, les scripts des paquets et ceux de Pixodrome tournent à chaque fois. GitHub refait tout, chaque nuit.
 
 | Raccourci | Refait quand |
 |---|---|
 | Compilation, par `ccache` | le compilateur, ses options, une source ou un en-tête change ; un échec n'est jamais gardé |
 | Liste des modules d'un noyau (`depmod`) | un module, `kmod` ou sa configuration change ; jamais partagée si un module a été compilé ici |
 | Paquets et images de démarrage moins compressés, sans recherche de fichiers en double dans les en-têtes de CachyOS | sans objet : même contenu |
-| Réponses du registre du pilote signé | à chaque conteneur |
+| Réponses du registre du pilote signé (`leftovers.sh`, `refusals.sh`) | à chaque conteneur ; un échec n'est jamais gardé |
+| Paquet RPM de Pixodrome, un seul pour tous les scripts | un fichier du dépôt, ses droits ou l'image qui le construit change ; `sccache` ne garde que la compilation |
+| Fedora avec les paquets dont un essai a besoin (`prepare_image` ; pas pour `package.sh`, qui essaie leur installation) | chaque jour, ou si ces paquets ou l'image de Fedora changent. L'essai relance la même commande DNF |
+| Début d'un cas de `leftovers.sh` : outils, menu de démarrage, premier noyau de Fedora (`beginnings`) | chaque jour, si ses commandes ou les listes des dépôts changent, ou dès qu'un cas échoue |
 | Image de base de `leftovers.sh` | chaque jour, ou si sa recette ou l'image de Fedora change |
 | Listes des dépôts de `leftovers.sh` | après 3 heures, ou dès qu'un cas échoue |
 
 - Tout refaire, comme GitHub : `PIXODROME_NO_SHORTCUTS=1 tests/containers/leftovers.sh …`. À lancer quand un résultat surprend, ou quand un cas échoue la nuit mais réussit ici.
 - `~/.cache/pixodrome-tests/compiled` prend quelques centaines de Mo, 5 Go au plus pour `ccache`. Il se vide comme le reste du dossier.
+- Le début gardé d'un cas ne contient rien que ce cas vérifie, et Pixodrome n'y est pas encore. Si le cas ne demande plus exactement les mêmes commandes, dans le même ordre, il échoue en le disant.
+- `~/.cache/pixodrome-tests/rpm` garde les paquets deux semaines (1,5 Mo chacun), et 1 Go de compilation au plus.
 - Un cas qui compte les compilateurs en cours doit d'abord arrêter `ccache` (exemple dans `leaves_nothing`, `nvidia-update.sh`).
-- Les raccourcis sont dans `shortcuts.sh`, `common.sh` (`find_shortcuts`) et `leftovers.sh`.
+- Les raccourcis sont dans `shortcuts.sh`, `common.sh` (`find_shortcuts`, `prepare_image`), `skopeo-once.sh`, `leftovers.sh`, `leftovers/container.sh` (`find_beginning`) et `packaging/build-rpm.sh`.
 
 ## Un essai de la nuit a échoué
 
@@ -94,7 +99,7 @@ Lancer Fedora 44 et 45 côte à côte. Pendant un travail à plusieurs branches,
 ## Ajouter un cas à `leftovers.sh`
 
 1. Écrire une fonction `case_…` dans le fichier de `leftovers/` qui en traite le thème. Les outils communs sont dans `leftovers/container.sh`.
-2. L'ajouter à `all_cases` et, s'il dépasse 1 minute, à `minutes`, dans `leftovers.sh`.
+2. L'ajouter à `all_cases` et, s'il dépasse 1 minute, à `minutes`, dans `leftovers.sh`. S'il commence par des paquets qu'il n'essaie pas, l'ajouter aussi à `beginnings`.
 3. Lancer `tests/containers-common.sh`, qui contrôle que chaque cas est lancé, ici et sur GitHub.
 
 Après un changement du dépôt local pendant l'essai, `dnf5daemon-server` garde ses anciennes listes, même après `dnf clean all` : l'arrêter, puis supprimer aussi `/var/cache/dnf5daemon-server` (exemple dans `update.sh`). Un dépôt local volontairement cassé fait aussi échouer ce service : l'écarter avant.
