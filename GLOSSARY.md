@@ -159,10 +159,32 @@ Texte complet d'une application, écrit au fil de l'eau et lisible par root seul
 _En anglais_: log
 _Avoid_: log, historique, trace
 
+### Versions de Fedora
+
+**Montée de version**:
+Passage de l'ordinateur à une version suivante de Fedora, comme de 44 à 45. Le bureau ou DNF la fait, jamais Pixodrome.
+_En anglais_: release upgrade
+_Avoid_: montée en niveau, mise à niveau, mise à jour
+
+**Version maintenue**:
+Version de Fedora que le projet Fedora corrige encore, jusqu'à sa **fin de vie**. Elle n'est pas toujours une **version acceptée**.
+_En anglais_: maintained release
+_Avoid_: version supportée, version prise en charge
+
+**Fin de vie**:
+Date à partir de laquelle Fedora ne corrige plus une version. Elle suit la sortie d'une version ultérieure, donc elle peut bouger.
+_En anglais_: end of life
+_Avoid_: expiration, fin de support
+
+**Version acceptée**:
+Version de Fedora sur laquelle Pixodrome accepte d'agir, parce que ses essais y ont réussi.
+_En anglais_: supported release (`supported`)
+_Avoid_: version maintenue, version compatible
+
 ### Mises à jour et redémarrage
 
 **Mise à jour préalable**:
-Mise à jour des paquets du système et des Flatpak, exigée avant l'application, sauf pour la **réparation du pilote**. Elle ne comprend ni les firmwares ni le passage à une nouvelle version de Fedora.
+Mise à jour des paquets du système et des Flatpak, exigée avant l'application, sauf pour la **réparation du pilote**. Elle ne comprend ni les firmwares ni la **montée de version**.
 _En anglais_: preliminary update, « system updates » à l'écran
 _Avoid_: mise à niveau, mise à jour disponible
 
