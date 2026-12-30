@@ -49,7 +49,7 @@ Dans cet ordre (`text.rs`, `write_plan`) :
 1. Fedora et le bureau ; la phrase « rien ne change avant votre accord ».
 2. Secure Boot : son état, ce que chaque état permet, sans conseil (`secure_boot.rs`).
 3. Ce qui est détecté, « indéterminé » compris.
-4. Les avertissements, celui du module NVIDIA manquant toujours en premier. Si le menu de démarrage ignore le noyau par défaut, ou si on ne peut pas le savoir (`default_kernel.rs`), le dire avant tout ce qui parle de ce noyau, avec la commande qui le corrige. Avec « Performance » à appliquer, l'ancien noyau de Fedora qui viendra peut-être, avec sa taille (pas tant que ce pilote attend la clé locale) ; puis, dans les plans suivants, le noyau gardé (`kept_kernel.rs`).
+4. Les avertissements, celui du module NVIDIA manquant toujours en premier. Si le menu de démarrage ignore le noyau par défaut, ou si on ne peut pas le savoir (`default_kernel.rs`), le dire avant tout ce qui parle de ce noyau, avec la commande qui le corrige. Avec « Performance » à appliquer, l'ancien noyau de Fedora qui viendra peut-être, avec sa taille (pas tant que ce pilote attend la clé locale) ; puis, dans les plans suivants, le noyau gardé (`kept_kernel.rs`), ou le module NVIDIA inachevé du dernier noyau, sa cause seulement si elle est prouvée, et sa réparation (`unfinished_driver.rs`).
 5. Déjà fait. Puis ce qui serait appliqué, numéroté dans l'ordre.
 6. Ce qui viendra plus tard, une fois la clé locale, ou celle d'Universal Blue, acceptée par Secure Boot.
 7. Ce qui est écarté, avec toutes les raisons.

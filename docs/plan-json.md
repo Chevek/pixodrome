@@ -380,6 +380,21 @@ Un seul des deux, au plus. Juste avant ceux de la carte NVIDIA. Pendant une rép
 - Aucun des deux si le plan retient « Protected Games ». Si « Performance » attend la clé locale (`local-key-first`), rien ne se compile encore : `older-kernel-possible` ne vient qu'au passage suivant.
 - Avec Secure Boot : `older-kernel-possible` ne vient que s'il accepte les noyaux de Fedora, et `kernel-kept` que s'il accepte ce noyau et son pilote, ou si la clé du pilote attend l'écran MOK. Un pilote compilé mais refusé n'est pas une compilation ratée : c'est `nvidia-key-missing`, seul.
 
+### Module NVIDIA inachevé
+
+| Code | Champs | Sens et conduite |
+|---|---|---|
+| `driver-unfinished` | `kernel`, `starts`, `state`, `cause`, `needed`, `free_on_disk`, `repair` | `kernel`, plus récent que `starts`, attend un [module inachevé](../GLOSSARY.md) : `akmods`, sans Pixodrome, l'a laissé coupé ou n'a pas pu le compiler. Dire que `starts` démarre en attendant, et que `repair` le répare : `kernel` redevient ensuite le noyau par défaut |
+
+- `state` : `cut-short`, le fichier est là mais coupé ; `not-built`, la compilation a échoué faute de place.
+- `cause` : `null` si rien ne la prouve. **Ne rien supposer alors** : dire seulement `state`. Sinon, un `code` :
+  - `tmp-too-small`, avec `size`, la taille totale de `/tmp` en octets, inférieure à `needed`. Dire que cela peut revenir à la prochaine mise à jour du noyau ou du pilote, et qu'il faudra alors relancer Pixodrome ;
+  - `tmp-full` : `/tmp` est assez grand, mais était plein ;
+  - `disk-full` : Pixodrome compilait sur le disque, qui était plein.
+- `needed` : ce que la compilation peut prendre, en octets. `free_on_disk` : `null`, ou ce qui est libre sur le disque si une nouvelle compilation n'aurait pas la place. Dire alors d'en libérer avant d'appliquer.
+- `repair` : le pilote que ce plan applique, ou `null` si l'utilisateur l'a refusé.
+- Jamais avec `older-kernel-possible`, `kernel-kept` ni `driver-module-missing`. Pour le noyau en cours, les mêmes champs, sauf `starts` et `repair`, sont dans `unfinished` de [`driver-module-missing`](#module-nvidia-manquant). Absent si le plan retient « Protected Games ».
+
 ### Carte NVIDIA
 
 | Code | Champs | Sens et conduite |
@@ -413,6 +428,7 @@ Un seul des deux, au plus. Juste avant ceux de la carte NVIDIA. Pendant une rép
 | `repair` | le pilote que ce plan applique, ou `null` |
 | `drivers` | sans `repair`, les pilotes que l'utilisateur peut ajouter. Liste parfois vide |
 | `older_kernel` | `null`, ou les champs de [`older-kernel-possible`](#ancien-noyau-de-fedora), si la réparation peut reprendre un noyau plus ancien |
+| `unfinished` | pourquoi il manque, si c'est établi : `kernel`, `state`, `cause`, `needed` et `free_on_disk`, comme dans [`driver-unfinished`](#module-nvidia-inachevé). Sinon `null`, et ne pas deviner |
 
 Tant que cet avertissement est là, une interface :
 

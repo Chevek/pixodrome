@@ -228,6 +228,10 @@ Partie du pilote NVIDIA que le noyau charge. Il ne vaut que pour une version du 
 _En anglais_: module
 _Avoid_: pilote
 
+**Module inachevé**:
+**Module** du **pilote de Terra** qu'`akmods` seul, sans Pixodrome, a laissé coupé, ou n'a pas pu compiler faute de place. Le noyau concerné attend, et un plus ancien démarre. Pixodrome le compile de nouveau, sur le disque s'il le faut. Pas un **noyau gardé** : là, le pilote ne se compile pas.
+_En anglais_: unfinished driver
+
 **Module compilé d'avance**:
 Module du pilote de Terra, compilé avant que la mise à jour préalable ou un changement de pilote soit installé, pour que le premier démarrage l'ait déjà.
 _En anglais_: module built before the updates
