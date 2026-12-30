@@ -3,9 +3,11 @@
 # the room for systemd. To source, not to run.
 
 # How many containers run at once, and how many compilers in each: at_once and compilers,
-# unless they are already set. A container is counted for 2 GB of memory, as a compiler takes
-# about 150 MB and a transaction of DNF 1 GB, and for 6 GB of disk. The first argument is the
-# directory of what is downloaded, if there is one.
+# unless they are already set. A container is counted for 1.5 GB of memory: a compiler takes
+# about 150 MB and a transaction of DNF 1 GB, but most of the time a case has less than 0.5 GB
+# (30/12/2026). It is counted for 6 GB of disk. The first argument is the
+# directory of what is downloaded, if there is one; the second one, how many cases there are: a few of
+# them have more compilers each.
 #
 # Together they may ask for 2.5 times the processors: most of the time, a container downloads,
 # installs or waits for one process. With 1.5 times, a module took three times longer to
@@ -17,9 +19,10 @@ set_bounds() {
     storage="$(podman info --format '{{.Store.GraphRoot}}')"
     disk="$(smallest "$(free_disk "$storage")" "$(free_disk "${1:-$storage}")")"
     if [[ -z ${at_once:-} ]]; then
-        at_once="$(smallest $((processors / 5)) $((memory / 2)) $((disk / 6)))"
+        at_once="$(smallest $((processors / 4)) $((memory * 2 / 3)) $((disk / 6)))"
         # A small computer still gains from two: one downloads while the other compiles.
         if ((at_once < 2)); then at_once=$((memory >= 4 && disk >= 12 ? 2 : 1)); fi
+        at_once="$(smallest "$at_once" "${2:-$at_once}")"
     fi
     if [[ -z ${compilers:-} ]]; then
         compilers="$(smallest "$processors" $((processors * 5 / 2 / at_once)) $((memory * 5 / at_once)))"
@@ -46,6 +49,11 @@ find_shortcuts() {
     mkdir -p "$cache/compiled"/{ccache,depmod}
     chmod 777 "$cache/compiled"/{ccache,depmod}
     find "$cache/compiled/depmod" -mindepth 1 -maxdepth 1 -mtime +14 -exec rm -rf {} +
+    # The RPM of the same files is built once, for all the scripts, and what is compiled once for the
+    # same sources: packaging/build-rpm.sh.
+    export PIXODROME_RPM_CACHE="$cache/rpm"
+    mkdir -p "$cache/rpm"
+    find "$cache/rpm" -mindepth 1 -maxdepth 1 -mtime +14 ! -name compiled -exec rm -rf {} +
     faster=(--env HARDLINK=no --volume "$cache/compiled:/var/cache/compiled:z")
 }
 
@@ -144,8 +152,54 @@ stop_tasks() {
     exit 130
 }
 
-# The computers that nvidia-update.sh keeps, about 3 GB each, and the base images of leftovers.sh,
-# 0.5 GB each, are only good for one day.
+# Sets image, the Fedora of this version where a trial starts. On this computer, these commands have
+# already run there today: the packages of the trial. The trial runs them again all the same, so the
+# repositories still answer, and an update of this hour still comes. To call with the $container
+# and the $work of the trial.
+# shellcheck disable=SC2154
+prepare_image() {
+    local commands="$2" fedora="registry.fedoraproject.org/fedora:$1"
+    image="$fedora"
+    has_shortcuts && has_room_for_images || return 0
+    podman image exists "$fedora" || podman pull --quiet "$fedora" > /dev/null
+    image="localhost/pixodrome-prepared:$1-$({ date +%F; echo "$commands"; podman image inspect --format '{{.Id}}' "$fedora"; } |
+        sha256sum | cut -c 1-16)"
+    if podman image exists "$image"; then return; fi
+    remove_old_computers
+    # Not "podman build": one that is interrupted leaves its containers.
+    { podman run --detach --init --name "$container" "$fedora" sleep infinity &&
+        podman exec "$container" bash -euo pipefail -c "$commands" &&
+        podman commit --quiet --change "LABEL pixodrome-day=$(date +%F)" "$container" "$image" &&
+        podman rm --force --time 0 "$container"; } >> "$work/log" 2>&1
+}
+# All the images of a day take about 40 GB, half of them for nvidia-update.sh.
+has_room_for_images() { (($(free_disk "$(podman info --format '{{.Store.GraphRoot}}')") >= 20)); }
+# What the package of Pixodrome needs, for these commands.
+# shellcheck disable=SC2154
+requirements() { sed -n 's/^Requires: *//p' "$here/packaging/pixodrome.spec" | xargs; }
+
+# Runs try_version for these versions side by side, each in a subshell with its own $container and
+# its own copy of the files of $work. It ends the script if one fails.
+try_versions() {
+    local version worker workers=() status=0
+    trap 'kill "${workers[@]}" 2> /dev/null || true; wait; exit 130' INT TERM
+    for version; do
+        try_apart "$version" &
+        workers+=($!)
+    done
+    for worker in "${workers[@]}"; do wait "$worker" || status=1; done
+    [[ $status == 0 ]] || exit 1
+}
+try_apart() {
+    trap clean EXIT
+    trap 'exit 130' INT TERM
+    cp -r "$work" "$work-$1"
+    work="$work-$1" container="$container-$1"
+    try_version "$1"
+}
+
+# The images that the trials keep are only good for one day: the computers of nvidia-update.sh, about
+# 3 GB each, the base images and the beginnings of leftovers.sh, and those of prepare_image.
 # Those that a container uses stay.
 remove_old_computers() {
     local id day
@@ -153,6 +207,9 @@ remove_old_computers() {
         while read -r id day; do
             [[ $day == "$(date +%F)" ]] || podman rmi "$id" > /dev/null 2>&1 || true
         done
+    # The lists of the repositories are kept for three hours, so what leftovers.sh began with them too.
+    podman images --quiet --filter label=pixodrome-begun --filter until=5h | sort -u |
+        while read -r id; do podman rmi "$id" > /dev/null 2>&1 || true; done
 }
 
 # systemd needs instances of inotify, which the kernel counts for each user, all containers

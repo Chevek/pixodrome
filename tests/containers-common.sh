@@ -62,6 +62,34 @@ run_tasks 3 2 1 4
 [[ ${failed[*]} == 2 && -e $work/done-1 && -e $work/done-3 && -e $work/done-4 ]] || fail "the failed tasks are ${failed[*]}"
 ok "the task that fails is known, and the others end"
 
+# Both versions run, each with its own files, and one that fails is enough to fail.
+clean() { rm -rf "$work"; }
+try_version() { echo "$container" >> "$work/names"; cat "$work/names" > "$results/$1"; [[ $1 != "$broken" ]] || exit 1; }
+versions_end() {
+    local results="$work/results-$1" broken="$1" container=trial
+    mkdir "$results"
+    (try_versions 44 45) || echo failed
+    [[ $(cat "$results"/4[45]) == $'trial-44\ntrial-45' ]] || echo "not each version: $(cat "$results"/*)"
+}
+[[ -z $(versions_end none) && $(versions_end 44) == failed && $(versions_end 45) == failed ]] ||
+    fail "a version that fails is not known: $(versions_end 46)"
+ok "the versions run side by side, and the one that fails is known"
+
+# A few cases have the processors for them.
+bounds() {
+    local count="$1" left="$2" at_once="" compilers=""
+    nproc() { echo "$count"; }
+    available_memory() { echo "$left"; }
+    free_disk() { echo 500; }
+    set_bounds "$work" "${3:-}"
+    echo "$at_once $compilers"
+}
+[[ $(bounds 32 28) == "8 10" && $(bounds 32 28 1) == "1 32" && $(bounds 32 28 3) == "3 26" ]] ||
+    fail "a few cases do not have more compilers: $(bounds 32 28), $(bounds 32 28 1), $(bounds 32 28 3)"
+[[ $(bounds 32 10) == "4 "* && $(bounds 4 15) == "2 4" && $(bounds 4 15 1) == "1 4" ]] ||
+    fail "a small computer does too much: $(bounds 32 10), $(bounds 4 15), $(bounds 4 15 1)"
+ok "the cases side by side follow the memory, and a few of them have more compilers"
+
 # Another program takes the memory.
 memory() { printf '%s\n' "MemTotal: 31457280 kB" "MemAvailable: $(($1 * 1048576)) kB" > "$work/meminfo"; }
 export PIXODROME_MEMINFO="$work/meminfo" PIXODROME_MEMORY_WAIT=0

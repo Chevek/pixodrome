@@ -18,6 +18,7 @@ here="$(cd "$(dirname "$0")/../.." && pwd)"
 versions=("$@")
 [[ $# -gt 0 ]] || versions=(44 45)
 
+find_shortcuts
 work="$(mktemp -d)" container="pixodrome-refusals-$$" name=refusals
 clean() {
     podman rm --force --ignore --time 0 "$container" > /dev/null
@@ -51,11 +52,13 @@ waits_for_the_restart() {
 
 start_computer() {
     wait_for_memory "Fedora $version" || fail "the memory is short"
+    prepare_image "$version" "dnf upgrade -y --refresh; dnf install -y $(requirements) rpm-build openssl kmod" ||
+        fail "the image cannot be prepared"
     podman run --detach --rm --init --name "$container" --label "pixodrome-run=$$" \
         --security-opt unmask=/sys/firmware --tmpfs /sys/firmware:rw,notmpcopyup \
         --tmpfs /sys/class/tpm:rw,notmpcopyup --tmpfs /sys/class/iommu:rw,notmpcopyup \
         --tmpfs /sys/bus/pci/devices:rw,notmpcopyup \
-        "registry.fedoraproject.org/fedora:$version" sleep infinity >> "$work/log" 2>&1 ||
+        "$image" sleep infinity >> "$work/log" 2>&1 ||
         fail "the container cannot start"
     podman cp "$rpm" "$container:/root/pixodrome.rpm"
     inside 'dnf upgrade -y --refresh; dnf install -y /root/pixodrome.rpm rpm-build openssl kmod
@@ -68,6 +71,10 @@ start_computer() {
         mv /etc/dnf/libdnf5-plugins/actions.d/pixodrome.actions /root/' ||
         fail "the container cannot be prepared"
     podman cp "$here/tests/fake-mokutil" "$container:/usr/bin/mokutil"
+    if has_shortcuts; then
+        inside 'mv /usr/bin/skopeo /usr/bin/skopeo.real; mkdir -m 1777 /var/cache/inspected' || fail "no registry"
+        podman cp "$here/tests/containers/skopeo-once.sh" "$container:/usr/bin/skopeo"
+    fi
     # The display manager, whose child has the desktop.
     inside 'cat > /root/session <<"END"
 #!/usr/bin/bash
@@ -203,5 +210,5 @@ try_version() {
 # The same package for both, as in package.sh.
 "$here/packaging/build-rpm.sh" "$work/rpm"
 rpm="$(echo "$work"/rpm/pixodrome-*.x86_64.rpm)"
-for version in "${versions[@]}"; do try_version "$version"; done
+try_versions "${versions[@]}"
 echo "ok   everything, $(date +%F)"

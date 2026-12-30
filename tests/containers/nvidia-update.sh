@@ -35,7 +35,8 @@ image=registry.fedoraproject.org/fedora
 all_versions=(44 45)
 # On 27/12/2026, the 580 series did not build for the newest kernel of CachyOS: only for its
 # LTS one.
-all_cases=(current-fedora 580xx-fedora current-cachyos 580xx-cachyos-lts current-held)
+# The longest first, so that none runs alone at the end; the last two find the computers of the others.
+all_cases=(580xx-cachyos-lts current-cachyos current-held 580xx-fedora current-fedora)
 
 ok() { echo "ok   Fedora $version, $name: $1"; }
 fail() {
@@ -431,8 +432,7 @@ start_computer() {
     # Without the lock for the container, which lives longer.
     start_container "$image:$version" {lock}>&-
     make_computer
-    # All of them take about 20 GB.
-    if (($(free_disk "$(podman info --format '{{.Store.GraphRoot}}')") < 20)) ||
+    if ! has_room_for_images ||
         ! podman commit --quiet --change "LABEL pixodrome-day=$(date +%F)" "$container" "$kept" >> "$work/log" 2>&1; then
         echo "The computer is not kept: the next run will make it again"
     fi
@@ -483,7 +483,7 @@ trap clean_run EXIT
 mkdir -p "$locks"
 find_shortcuts
 remove_old_computers
-set_bounds
+set_bounds "" "${#tasks[@]}"
 few_processors "$compilers" > "$run/cpuinfo"
 echo "     ${#tasks[@]} cases, $at_once at the same time with $compilers compilers each"
 for version in "${versions[@]}"; do

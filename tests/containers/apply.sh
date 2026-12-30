@@ -22,6 +22,7 @@ here="$(cd "$(dirname "$0")/../.." && pwd)"
 versions=("$@")
 [[ $# -gt 0 ]] || versions=(44 45)
 
+find_shortcuts
 work="$(mktemp -d)" container="pixodrome-apply-$$"
 clean() {
     podman rm --force --ignore --time 0 "$container" > /dev/null
@@ -423,8 +424,10 @@ try_version() {
     # systemd takes over once everything is installed. Outside of a container, root
     # may always read the environment of a process of alice.
     wait_for_memory "Fedora $version" || fail "the memory is short"
+    prepare_image "$version" "dnf upgrade -y --refresh; dnf install -y $(requirements) systemd dbus-daemon python3 openssl" ||
+        fail "the image cannot be prepared"
     podman run --detach --rm --systemd=always --cap-add=SYS_PTRACE --name "$container" \
-        "registry.fedoraproject.org/fedora:$version" \
+        "$image" \
         bash -c 'until [[ -e /ready ]]; do sleep 0.1; done; exec /sbin/init' \
         >> "$work/log" 2>&1 || fail "the container cannot start"
     podman cp "$rpm" "$container:/root/pixodrome.rpm"
@@ -675,5 +678,5 @@ END
 # The same package for both, as in package.sh.
 "$here/packaging/build-rpm.sh" "$work/rpm"
 rpm="$(echo "$work"/rpm/pixodrome-*.x86_64.rpm)"
-for version in "${versions[@]}"; do try_version "$version"; done
+try_versions "${versions[@]}"
 echo "ok   everything, $(date +%F)"

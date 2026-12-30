@@ -124,7 +124,7 @@ replace_by_signed() {
     else
         # The kernel of the release. The rest stays up to date: with an older zstd
         # than its library, dracut fails.
-        use_installed_kernel "--setopt=updates.excludepkgs=kernel*"
+        use_installed_kernel "$of_the_release"
         choices=(--add "nvidia-driver$series")
         apply_needs "nvidia-driver$series"
         commands="$(terra_commands "$series")"
@@ -424,7 +424,7 @@ case_series_signed() {
 with_terra_driver() {
     local commands
     start "$1"
-    use_installed_kernel "--setopt=updates.excludepkgs=kernel*"
+    use_installed_kernel "$of_the_release"
     choices=(--add "nvidia-driver$2")
     apply_needs "nvidia-driver$2"
     commands="$(terra_commands "$2")"

@@ -81,14 +81,8 @@ case_boot_states() {
 # The real grubby and variables of GRUB, the repository of $kernel, and two versions of
 # this kernel and of the one of Fedora, in $old, $newer, $first and $last.
 prepare_default_kernel() {
-    # grub2-editenv looks for the device of its file, which it calls "overlay" here, or "tmpfs".
+    once menu || fail "no startup menu"
     prepare "rm /usr/bin/grubby; dnf reinstall -y grubby
-        dnf install -y --setopt=install_weak_deps=False grub2-tools systemd-udev
-        mkdir -p /etc/dracut.conf.d /etc/kernel /boot/grub2 /boot/loader/entries
-        echo dracut_rescue_image=no > /etc/dracut.conf.d/99-no-rescue.conf
-        systemd-machine-id-setup; echo 'root=UUID=test ro' > /etc/kernel/cmdline
-        printf 'GRUB_DEFAULT=saved\nGRUB_ENABLE_BLSCFG=true\n' > /etc/default/grub
-        touch /overlay /tmpfs; grub2-editenv /boot/grub2/grubenv create
         dnf copr enable -y bieszczaders/$([[ $kernel == *-lts ]] && echo kernel-cachyos || echo "$kernel")"
     old="$(versions_of "$kernel-core" | tail -n 2 | head -n 1)" newer="$(versions_of "$kernel-core" | tail -n 1)"
     first="$(versions_of kernel-core | head -n 1)" last="$(versions_of kernel-core | tail -n 1)"
@@ -97,7 +91,7 @@ prepare_default_kernel() {
 versions_of() {
     podman exec "$container" dnf -q list --showduplicates "$1" 2>> "$work/log" | awk -v name="$1.x86_64" '$1 == name { print $2 }' | sort -Vu
 }
-install_kernel() { inside "dnf install -y --setopt=install_weak_deps=False $1" || fail "$1 cannot be installed"; }
+install_kernel() { once kernel "$1" || fail "$1 cannot be installed"; }
 # The entry of Easy Anti-Cheat has the same kernel, but it is never the default one.
 expect_default() {
     expect "$1: the default kernel is $2" "[[ \$(grubby --default-kernel) == '/boot/vmlinuz-$2.x86_64' ]]

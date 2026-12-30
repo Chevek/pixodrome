@@ -11,6 +11,7 @@ here="$(cd "$(dirname "$0")/../.." && pwd)"
 versions=("$@")
 [[ $# -gt 0 ]] || versions=(44 45)
 
+find_shortcuts
 work="$(mktemp -d)" container="pixodrome-package-$$"
 clean() {
     podman rm --force --ignore --time 0 "$container" > /dev/null
@@ -136,11 +137,12 @@ try_version() {
 }
 
 # The files of this directory, with another catalogue and one more script: what an
-# older version can have. It is built first, as its number comes from the time.
+# older version can have. Its number is lower, whatever the time when each one was built.
 mkdir "$work/older"
 tar --create --directory "$here" --exclude ./.git --exclude ./target --exclude ./.claude . |
     tar --extract --directory "$work/older"
 git init --quiet "$work/older"
+sed -i 's/^Release: .*/Release: 0/' "$work/older/packaging/pixodrome.spec"
 echo "# older" >> "$work/older/modifications.toml"
 printf '#!/usr/bin/bash\n' > "$work/older/system/pixodrome-older"
 "$work/older/packaging/build-rpm.sh" "$work/older-rpm"
@@ -149,5 +151,5 @@ older_rpm="$(echo "$work"/older-rpm/pixodrome-*.x86_64.rpm)"
 # The same package for both: it must not depend on the version it was built on.
 "$here/packaging/build-rpm.sh" "$work/rpm"
 rpm="$(echo "$work"/rpm/pixodrome-*.x86_64.rpm)"
-for version in "${versions[@]}"; do try_version "$version"; done
+try_versions "${versions[@]}"
 echo "ok   everything, $(date +%F)"

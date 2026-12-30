@@ -14,6 +14,9 @@ here="$(cd "$(dirname "$0")/../.." && pwd)"
 . "$here/tests/containers/common.sh"
 image=registry.fedoraproject.org/fedora
 all_versions=(44 45)
+tools="dnf install -y --setopt=install_weak_deps=False systemd systemd-pam dbus-daemon polkit util-linux procps-ng \
+    python3 rpm-build createrepo_c libdnf5-plugin-actions flatpak ostree fwupd fwupd-tests \
+    dnf5daemon-server dnf5daemon-client"
 
 ok() { echo "ok   Fedora $version: $1"; }
 fail() {
@@ -191,9 +194,7 @@ restart_twice() {
 
 try() {
     local bytes
-    prepare "dnf install -y --setopt=install_weak_deps=False systemd systemd-pam dbus-daemon polkit util-linux procps-ng \
-            python3 rpm-build createrepo_c libdnf5-plugin-actions flatpak ostree fwupd fwupd-tests \
-            dnf5daemon-server dnf5daemon-client
+    prepare "$tools
         ln -s /dev/null /etc/systemd/system/polkit.service
         useradd --groups systemd-journal alice
         mkdir -p /usr/libexec/pixodrome /usr/share/pixodrome /srv/repo /srv/repos /etc/dnf/libdnf5.conf.d
@@ -479,7 +480,8 @@ try_version() {
     # Podman would empty the journal at each start.
     mkdir "$work/journal"
     wait_for_memory "Fedora $version" || fail "the memory is short"
-    podman run --detach --volume "$work/journal:/var/log/journal:Z" --systemd=always --tmpfs /boot:size=20M --cap-add=SYS_PTRACE --name "$container" "$image:$version" \
+    prepare_image "$version" "$tools" || fail "the image cannot be prepared"
+    podman run --detach --volume "$work/journal:/var/log/journal:Z" --systemd=always --tmpfs /boot:size=20M --cap-add=SYS_PTRACE --name "$container" "$image" \
         bash -c 'until [[ -e /ready ]]; do sleep 0.1; done; exec /sbin/init' > "$work/log" 2>&1 ||
         fail "the container cannot start"
     podman cp "$work/lib.sh" "$container:/root/lib.sh"
