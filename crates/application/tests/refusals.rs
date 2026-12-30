@@ -93,6 +93,15 @@ fn machine() -> FakeMachine {
         .command("check intel-tool", 0, "")
 }
 
+/// The same card on this version of Fedora, whose driver lacks its module: nothing else than the
+/// version holds back its repair.
+fn without_module(version: &str) -> FakeMachine {
+    FakeMachine::fedora(version, "GNOME")
+        .file(INSTALLED_CATALOGUE, CATALOGUE)
+        .pci(&[NVIDIA])
+        .command(DRIVER_MODULE_CHECK, 1, "")
+}
+
 /// Why the helper refuses this list, after which nothing may have run.
 fn refused(computer: &FakeComputer, ids: &[&str]) -> Value {
     let ending = session::apply(computer, ids, None, &computer.in_session(&[]), &mut |_| {});
@@ -200,7 +209,7 @@ fn the_desktop_comes_from_the_display_manager_and_not_from_the_interface() {
     }
 }
 
-/// Whatever the list is for, even the repair of the NVIDIA driver, which nothing else holds back.
+/// Whatever the list is for, even the repair of the NVIDIA driver.
 #[test]
 fn another_version_of_fedora_than_the_supported_ones() {
     let too_recent = json!([{
@@ -214,11 +223,7 @@ fn another_version_of_fedora_than_the_supported_ones() {
         ("46", &too_recent),
         ("rawhide", &unsupported),
     ] {
-        let without_module = FakeMachine::fedora(version, "GNOME")
-            .file(INSTALLED_CATALOGUE, CATALOGUE)
-            .pci(&[NVIDIA])
-            .command(DRIVER_MODULE_CHECK, 1, "");
-        let computer = FakeComputer::new(without_module);
+        let computer = FakeComputer::new(without_module(version));
         for ids in [&["extension"][..], &["terra", "current"]] {
             assert_eq!(&refused(&computer, ids), reasons, "{version} {ids:?}");
         }
@@ -234,12 +239,7 @@ fn a_fedora_long_past_its_end_of_life() {
         "end": "2027-05-19",
         "today": "2027-06-19",
     }]);
-    let without_module = FakeMachine::fedora("44", "GNOME")
-        .file(INSTALLED_CATALOGUE, CATALOGUE)
-        .pci(&[NVIDIA])
-        .command(DRIVER_MODULE_CHECK, 1, "")
-        .end_of_life_in(-31);
-    let computer = FakeComputer::new(without_module);
+    let computer = FakeComputer::new(without_module("44").end_of_life_in(-31));
     for ids in [&["extension"][..], &["terra", "current"]] {
         assert_eq!(refused(&computer, ids), past, "{ids:?}");
     }

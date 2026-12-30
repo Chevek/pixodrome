@@ -263,9 +263,20 @@ restart_on() {
     show_running_kernel "$1.x86_64"
 }
 
+# "Performance" alone, whose module is built for the kernel $last.
+apply_performance() {
+    local commands
+    choices=(--add nvidia-driver)
+    # Only a look at Terra can fail here.
+    commands="$(terra_commands "")" || end_untried "Terra does not answer"
+    apply_from_network nvidia-driver "$commands"
+    expect_module "$last"
+    expect "this module was built here" "[[ \$(modinfo -k $last.x86_64 -F signer nvidia) != 'ublue kernel' ]]"
+}
+
 # "Performance", and the CachyOS kernel next to that of Fedora, which the user keeps by default.
 prepare_performance() {
-    local commands driver=nvidia-driver
+    local driver=nvidia-driver
     start_nvidia "$CURRENT_CARD" "core modules devel-matched"
     show_firmware 0
     choices=(--add "$driver")
@@ -274,15 +285,22 @@ prepare_performance() {
     [[ $result == no-answer ]] || fail "Terra that does not answer gives: $result"
     ok "Terra that does not answer is not a failure"
     show_host repos.fyralabs.com
-    # Only a look at Terra can fail here.
-    commands="$(terra_commands "")" || end_untried "Terra does not answer"
-    apply_from_network "$driver" "$commands"
+    apply_performance
     choices=(--add "$driver" --add kernel-cachyos-gcc --add kernel-fedora-default)
     apply_from_network kernel-cachyos-gcc
     apply_from_network kernel-fedora-default
     expect_module "$last"
     expect_default "before the upgrade" "$last"
     note_lists
+}
+
+# "Protected Games" alone, then the restart on its kernel, in $signed.
+apply_protected_games() {
+    choices=(--add nvidia-signed)
+    apply_from_network nvidia-signed
+    signed="$(signed_kernel)"
+    restart_on "$signed"
+    expect_signed_driver "$version" "$signed"
 }
 
 # "Protected Games" as it is once everything is done: its key is enrolled, its kernel in use, in
@@ -302,9 +320,7 @@ prepare_protected_games() {
     [[ $result == no-answer ]] || fail "Universal Blue that does not answer gives, before the upgrade: $result"
     ok "Universal Blue that does not answer is not a failure before the upgrade"
     show_host $registry
-    apply_from_network nvidia-signed
-    signed="$(signed_kernel)"
-    restart_on "$signed"
+    apply_protected_games
     apply_from_network eac-boot-entry
     expect_signed_driver "$version" "$signed"
     note_lists
@@ -439,7 +455,7 @@ case_protected_games() {
     look_for_signed
     [[ $result == no-answer ]] || fail "Universal Blue that does not answer gives: $result"
     ok "Universal Blue that does not answer is not a failure after it"
-    expect_plan former-fedora-kernel "$signed.x86_64 $version stays"
+    expect_plan former-fedora-kernel "$signed.x86_64 $version unknown"
     show_host $registry
     look_for_signed
     case $result in
@@ -447,7 +463,7 @@ case_protected_games() {
         nothing-newer) end_untried "Universal Blue has no kernel newer than $signed for Fedora $next" ;;
     esac
     expect_plan "state nvidia-signed" update-available
-    expect_plan former-fedora-kernel "$signed.x86_64 $version replaced"
+    expect_plan former-fedora-kernel "$signed.x86_64 $version in-this-plan"
     expect_commands nvidia-signed "$(ask commands nvidia-signed)"
     expect "dnf check finds no problem" "dnf check"
     signed="$(signed_kernel)"
@@ -460,7 +476,7 @@ case_protected_games() {
 }
 
 case_driver_change() {
-    local last signed useless=(akmods.noarch kernel-devel-matched.x86_64) other=akmod-other
+    local last signed builders=(akmods.noarch kernel-devel-matched.x86_64) other=akmod-other
     # Not kernel-devel-matched: it must come by itself.
     start_nvidia "$CURRENT_CARD" "core modules"
     show_firmware 0
@@ -476,7 +492,7 @@ case_driver_change() {
     prepare "dnf install -y /root/rpms/$other-*.rpm"
     note_lists
     apply_protected_games
-    expect_installed "${useless[*]}"
+    expect_installed "${builders[*]}"
     download_upgrade
     [[ $result != no-answer ]] || end_untried "a repository does not answer for Fedora $next"
     [[ $result == refused ]] || fail "with akmods, the upgrade is: $result"
@@ -487,10 +503,9 @@ case_driver_change() {
     prepare "rpm -e $other"
     expect_plan "state nvidia-signed" update-available
     expect_commands nvidia-signed "$(ask commands nvidia-signed)"
-    expect_removed "${useless[@]}"
+    expect_removed "${builders[@]}"
     expect_plan "state nvidia-signed" "done"
 
-    choices=(--add nvidia-driver)
     apply_performance
     expect "its key is the same" "$local_key | cmp /root/key -"
     packages > "$work/before"
@@ -503,21 +518,6 @@ case_driver_change() {
     forget_new_lists
 }
 local_key="sha256sum /etc/pki/akmods/certs/public_key.der /etc/pki/akmods/private/private_key.priv"
-apply_performance() {
-    local commands
-    # Only a look at Terra can fail here.
-    commands="$(terra_commands "")" || end_untried "Terra does not answer"
-    apply_from_network nvidia-driver "$commands"
-    expect_module "$last"
-    expect "this module was built here" "[[ \$(modinfo -k $last.x86_64 -F signer nvidia) != 'ublue kernel' ]]"
-}
-apply_protected_games() {
-    choices=(--add nvidia-signed)
-    apply_from_network nvidia-signed
-    signed="$(signed_kernel)"
-    restart_on "$signed"
-    expect_signed_driver "$version" "$signed"
-}
 
 read_options "$@"
 main; eval exit
