@@ -22,7 +22,14 @@ git clone -q --bare "$repository" "$work/origin"
 git -C "$repository" remote add origin "$work/origin"
 echo "Secret Board 9000" > "$repository/.git/private-words"
 mkdir "$work/bin"
-printf '#!/usr/bin/bash\n[[ $* == "pr view"* ]] && echo %s\n' "$commit" > "$work/bin/gh"
+cat > "$work/bin/gh" <<E
+#!/usr/bin/bash
+case "\$*" in
+    "pr view"*) echo $commit ;;
+    "pr checks 3 "*) jq -r "\${@: -1}" "$work/checks.json" ;;
+esac
+E
+echo '[{"name": "Fedora 44", "bucket": "pass"}, {"name": "Fedora 45", "bucket": "pending"}]' > "$work/checks.json"
 chmod +x "$work/bin/gh"
 
 background=""
@@ -135,8 +142,16 @@ accepted "wc -l tests/containers/leftovers.sh"
 refused "gh pr checks 115 --watch"
 refused "timeout 100 gh run watch 1234"
 accepted "gh pr checks 115"
+refused "sleep 175; tail -1 trial.log"
+refused "sleep 3m && cat trial.log"
+refused "sleep 1m 5s"
+refused "until [[ -e done ]]; do sleep 60; done"
+accepted "sleep 20; tail -1 trial.log"
+accepted 'sleep "$pause"'
+accepted "podman run --rm fedora sleep 600"
 background=1
 accepted "gh pr checks 115 --watch"
+accepted "until [[ -e done ]]; do sleep 60; done"
 background=""
 
 # What others read.
@@ -177,6 +192,13 @@ accepted "gh pr merge 3 --merge --match-head-commit $commit"
 accepted 'gh pr merge 3 --merge --match-head-commit "$(git rev-parse topic)"'
 accepted "gh pr merge -R Chevek/pixodrome 3 --merge"
 accepted "gh pr merge --merge --subject 'Merge it' 3"
+# What GitHub already refused, even if tools/check.sh passed here.
+echo '[{"name": "Fedora 44", "bucket": "fail"}, {"name": "Fedora 45", "bucket": "pending"}]' > "$work/checks.json"
+refused "gh pr merge 3 --merge"
+refused "gh pr merge 3 --merge --match-head-commit $commit"
+refused "gh api -X PUT repos/Chevek/pixodrome/pulls/3/merge"
+echo '[{"name": "Fedora 44", "bucket": "cancel"}, {"name": "Fedora 45", "bucket": "pass"}]' > "$work/checks.json"
+accepted "gh pr merge 3 --merge"
 # main has moved: the result of the merge was never checked.
 other="$work/other"
 git clone -q "$work/origin" "$other"
@@ -218,6 +240,22 @@ start_session() { PATH="$work/bin:$PATH" CLAUDE_PROJECT_DIR="$here" bash -c "$se
 printf '#!/usr/bin/bash\n[[ $* != *containers.yml* ]] || echo "Containers 2026-12-27 https://example.org/1"\n' > "$work/bin/gh"
 [[ $(start_session) == *"Containers 2026-12-27 https://example.org/1"* ]] || { echo "FAIL the failed night is not told"; exit 1; }
 echo "ok   a failed night is told"
+# The filter of the script itself, on what GitHub would answer.
+cat > "$work/bin/gh" <<E
+#!/usr/bin/bash
+jq -r "\${@: -1}" "$work/runs.json"
+E
+runs() {
+    local conclusion list=()
+    for conclusion; do list+=("{\"workflowName\": \"Checks\", \"conclusion\": \"$conclusion\", \"createdAt\": \"2026-12-30\", \"url\": \"u\"}"); done
+    (IFS=,; echo "[${list[*]}]") > "$work/runs.json"
+}
+runs cancelled failure success
+[[ $(start_session) == *"Checks 2026-12-30"* ]] || { echo "FAIL a cancelled run hides the failure before it"; exit 1; }
+echo "ok   a cancelled run does not hide the failure before it"
+runs cancelled success failure
+[[ -z $(start_session) ]] || { echo "FAIL a failure that was corrected is told"; exit 1; }
+echo "ok   a failure that was corrected is not told"
 printf '#!/usr/bin/bash\nexit 1\n' > "$work/bin/gh"
 [[ -z $(start_session) ]] || { echo "FAIL something is told without a network"; exit 1; }
 echo "ok   without a network, nothing is told"

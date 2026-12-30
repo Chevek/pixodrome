@@ -291,8 +291,20 @@ def computer(words):
         )
 
 
+def seconds(duration):
+    """What this argument of sleep lasts. 0: only the shell knows."""
+    found = re.fullmatch(r"(\d+(?:\.\d+)?)([smhd]?)", duration)
+    return float(found[1]) * {"": 1, "s": 1, "m": 60, "h": 3600, "d": 86400}[found[2]] if found else 0
+
+
 def slow(words, in_background):
     name, rest = name_of(words[0]), words[1:]
+    if name == "sleep" and not in_background and sum(map(seconds, rest)) >= 60:
+        refuse(
+            "This waits even when the work has ended. Run a trial of less than 10 minutes in the foreground, "
+            "several in one command. Run a longer one with run_in_background, without &: its end is announced. "
+            "Meanwhile, do something else or end the turn."
+        )
     if name in {"leftovers.sh", "nvidia-update.sh"}:
         cases = [w for i, w in enumerate(rest) if rest[i - 1 : i] not in (["--jobs"], ["--compilers"])]
         if all(w in {"44", "45", "--remake"} or w.startswith(("--jobs", "--compilers")) for w in cases):
@@ -431,6 +443,12 @@ def publication(words, all_commands, text, cwd, repository):
         )
 
 
+def failed_on_github(number, cwd):
+    """The checks of this pull request that ended badly. Those that still run are not waited for."""
+    names = '[.[] | select(.bucket == "fail") | .name] | join(", ")'
+    return run("gh", "pr", "checks", *number, "--json", "name,bucket", "--jq", names, cwd=cwd)
+
+
 def merge(words, cwd):
     rest, _ = split_repository(words[1:])
     by_api = next((found for w in rest if (found := re.search(r"/pulls/(\d+)/merge$", w))), None)
@@ -452,6 +470,11 @@ def merge(words, cwd):
         refuse(
             "tools/check.sh has not passed on what this merge would give. On the branch of the pull request: merge "
             "origin/main if it has moved, commit everything, run tools/check.sh, push, then merge."
+        )
+    if failed := failed_on_github(number, cwd):
+        refuse(
+            f"GitHub ended with a failure: {failed}. Read it (gh run view --log-failed), tell the maintainer, and "
+            "correct it on the branch. If the cause is outside of the project, gh run rerun --failed."
         )
 
 
