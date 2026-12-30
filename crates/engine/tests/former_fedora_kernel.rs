@@ -4,8 +4,9 @@
 mod fake_machine;
 
 use fake_machine::FakeMachine;
+use pixodrome_engine::KernelReplacement::{InThisPlan, LeftOut, NoneYet, Unknown};
 use pixodrome_engine::{
-    Choices, FormerFedoraKernel, SIGNED_DRIVER_IMAGE_CHECK, SIGNED_DRIVER_KERNEL, Warning, analyse,
+    Choices, KernelReplacement, SIGNED_DRIVER_IMAGE_CHECK, SIGNED_DRIVER_KERNEL, Warning, analyse,
     compute_plan, load_catalogue,
 };
 
@@ -16,26 +17,8 @@ const OPEN: &str = "/usr/libexec/pixodrome/pixodrome-nvidia-signed check open";
 const LTS: &str = "/usr/libexec/pixodrome/pixodrome-nvidia-signed check lts";
 const FORMER: &str = "7.3.9-300.fc44.x86_64";
 
-/// What the plan says of this kernel: whether a newer one is ready, and whether it replaces it.
-#[derive(Debug, PartialEq)]
-struct Told {
-    is_available: bool,
-    is_replaced: bool,
-}
-const REPLACED: Option<Told> = Some(Told {
-    is_available: true,
-    is_replaced: true,
-});
-const LEFT_OUT: Option<Told> = Some(Told {
-    is_available: true,
-    is_replaced: false,
-});
-const LATER: Option<Told> = Some(Told {
-    is_available: false,
-    is_replaced: false,
-});
-
-fn told(machine: &FakeMachine, added: &[&str], refused: &[&str]) -> Option<Told> {
+/// What the plan says of this kernel: what replaces it.
+fn told(machine: &FakeMachine, added: &[&str], refused: &[&str]) -> Option<KernelReplacement> {
     let catalogue = load_catalogue(include_str!("../../../modifications.toml")).unwrap();
     let mut analysis = analyse(machine).unwrap();
     analysis.check_states(machine, &catalogue);
@@ -46,20 +29,14 @@ fn told(machine: &FakeMachine, added: &[&str], refused: &[&str]) -> Option<Told>
     };
     let plan = compute_plan(&catalogue, &analysis, &choices).unwrap();
     let mut told = plan.warnings.into_iter().filter_map(|warning| {
-        let Warning::KernelOfFormerFedora { left, is_replaced } = warning else {
+        let Warning::KernelOfFormerFedora { left, replacement } = warning else {
             return None;
         };
-        let FormerFedoraKernel {
-            kernel,
-            kernel_fedora,
-            fedora,
-            is_available,
-        } = left;
-        assert_eq!((kernel.as_str(), kernel_fedora, fedora), (FORMER, 44, 45));
-        Some(Told {
-            is_available,
-            is_replaced,
-        })
+        assert_eq!(
+            (left.kernel.as_str(), left.kernel_fedora, left.fedora),
+            (FORMER, 44, 45)
+        );
+        Some(replacement)
     });
     let first = told.next();
     assert_eq!(told.next(), None);
@@ -87,26 +64,29 @@ fn machine(
 fn the_kernel_of_the_former_version_is_always_told() {
     for (card, check) in [(RTX_5090, OPEN), (GTX_1070, LTS)] {
         let machine = |answers| machine(card, FORMER, check, answers);
-        assert_eq!(told(&machine([10, 10]), &[], &[]), REPLACED);
-        for (state, about) in [
-            (0, "the kernel of the image is older"),
-            (11, "without the network"),
-            (12, "without an image for this version"),
+        assert_eq!(told(&machine([10, 10]), &[], &[]), Some(InThisPlan));
+        for (state, replacement, about) in [
+            (0, NoneYet, "the kernel of the image is older"),
+            (11, Unknown, "without the network"),
+            (12, Unknown, "without an image for this version"),
         ] {
-            assert_eq!(told(&machine([state, state]), &[], &[]), LATER, "{about}");
+            let told = |answers| told(&machine(answers), &[], &[]);
+            assert_eq!(told([state, state]), Some(replacement), "{about}");
             // Only what an older version of Pixodrome installed with it is late.
-            assert_eq!(told(&machine([10, state]), &[], &[]), LATER, "{about}");
+            assert_eq!(told([10, state]), Some(replacement), "{about}");
         }
-        // The network answers too late to say whether the driver has an update.
-        let slow = machine([0, 0]).failing_command(check, std::io::ErrorKind::TimedOut);
-        assert_eq!(told(&slow, &[], &[]), LATER);
+        // The network answers too late to say whether the driver has an update, or what it is.
+        for (slow, answers) in [(check, [0, 0]), (SIGNED_DRIVER_IMAGE_CHECK, [10, 0])] {
+            let slow = machine(answers).failing_command(slow, std::io::ErrorKind::TimedOut);
+            assert_eq!(told(&slow, &[], &[]), Some(Unknown));
+        }
     }
 }
 
 #[test]
 fn a_plan_without_this_driver_does_not_replace_it() {
     let machine = machine(RTX_5090, FORMER, OPEN, [10, 10]);
-    assert_eq!(told(&machine, &[], &["nvidia-signed"]), LEFT_OUT);
+    assert_eq!(told(&machine, &[], &["nvidia-signed"]), Some(LeftOut));
 }
 
 #[test]

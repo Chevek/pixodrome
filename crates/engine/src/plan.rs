@@ -14,8 +14,9 @@ use crate::states::Presence;
 use crate::suitability::is_relevant;
 use crate::{
     ActionKind, Analysis, Answer, Catalogue, ContraryOption, Desktop, Detection, Disposition,
-    EndOfLife, ExpectedRestart, FormerFedoraKernel, KeptKernel, Leftover, Mode, Modification,
-    OwnAction, RefusedKernels, SecureBoot, State, UndeterminedReason, UnfinishedDriver,
+    EndOfLife, ExpectedRestart, FormerFedoraKernel, KeptKernel, KernelReplacement, Leftover, Mode,
+    Modification, OwnAction, RefusedKernels, SecureBoot, State, UndeterminedReason,
+    UnfinishedDriver,
 };
 
 /// What the user decided, by identifier.
@@ -114,8 +115,7 @@ pub enum Warning {
     /// version of Fedora, which gets no more updates.
     KernelOfFormerFedora {
         left: FormerFedoraKernel,
-        /// This plan brings the newer kernel that is ready.
-        is_replaced: bool,
+        replacement: KernelReplacement,
     },
     /// The startup menu always starts the same entry, whatever the default kernel is, or may do
     /// so. Before the warnings that speak of this kernel: until the user corrects it, what they

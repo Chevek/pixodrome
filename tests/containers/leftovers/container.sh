@@ -439,7 +439,7 @@ elif kind == "staying":
 elif kind == "former-fedora-kernel":
     # The kernel that stayed the one of the former version of Fedora, and what this plan makes of it.
     print(*(word for w in plan["warnings"] if w["code"] == "kernel-of-former-fedora"
-            for word in (w["kernel"], w["kernel_fedora"], "replaced" if w["replaced"] else "stays")))
+            for word in (w["kernel"], w["kernel_fedora"], w["replacement"])))
 elif kind == "warnings":
     print(*(warning["code"] for warning in plan["warnings"]))
 elif kind == "commands":

@@ -72,28 +72,32 @@ fn warnings(computer: &FakeComputer, options: &[&str]) -> Value {
 #[test]
 fn the_warning_says_whether_this_plan_replaces_the_kernel() {
     let refused = &["--refuse", "games"][..];
-    for (computer, options, end, is_available, is_replaced) in [
+    for (computer, options, end, replacement) in [
         (
             computer(10, 10),
             &[][..],
             "This plan replaces it, together with the driver.\n",
-            true,
-            true,
+            "in-this-plan",
         ),
         (
-            computer(12, 12),
+            computer(0, 0),
             &[],
             "Pixodrome knows of nothing newer to replace it with yet: run it again later.\n",
-            false,
-            false,
+            "none-yet",
+        ),
+        (
+            computer(11, 11),
+            &[],
+            "Pixodrome could not check whether a newer kernel is ready: run it again later, with a \
+             working Internet connection.\n",
+            "unknown",
         ),
         (
             computer(10, 10),
             refused,
             "A newer kernel is ready with this driver, but this plan leaves the driver out: see why \
              below.\n",
-            true,
-            false,
+            "left-out",
         ),
     ] {
         let arguments = [&["plan"], options].concat();
@@ -107,8 +111,7 @@ fn the_warning_says_whether_this_plan_replaces_the_kernel() {
                 "kernel": "7.3.9-300.fc44.x86_64",
                 "kernel_fedora": 44,
                 "fedora": 45,
-                "available": is_available,
-                "replaced": is_replaced,
+                "replacement": replacement,
             })
         );
     }

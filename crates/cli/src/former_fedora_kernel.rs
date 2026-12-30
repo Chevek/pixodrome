@@ -1,20 +1,27 @@
 //! What to say of a kernel that stayed the one of the former version of Fedora.
 
-use pixodrome_engine::FormerFedoraKernel;
+use pixodrome_engine::{FormerFedoraKernel, KernelReplacement};
 
-pub fn warning(left: &FormerFedoraKernel, is_replaced: bool) -> String {
+pub fn warning(left: &FormerFedoraKernel, replacement: KernelReplacement) -> String {
     let FormerFedoraKernel {
         kernel,
         kernel_fedora,
         fedora,
-        is_available,
+        ..
     } = left;
-    let end = if is_replaced {
-        "This plan replaces it, together with the driver"
-    } else if *is_available {
-        "A newer kernel is ready with this driver, but this plan leaves the driver out: see why below"
-    } else {
-        "Pixodrome knows of nothing newer to replace it with yet: run it again later"
+    let end = match replacement {
+        KernelReplacement::InThisPlan => "This plan replaces it, together with the driver",
+        KernelReplacement::LeftOut => {
+            "A newer kernel is ready with this driver, but this plan leaves the driver out: see why below"
+        }
+        KernelReplacement::NoneYet => {
+            "Pixodrome knows of nothing newer to replace it with yet: run it again later"
+        }
+        // Not only without the network: nothing may be published for this version of Fedora yet.
+        KernelReplacement::Unknown => {
+            "Pixodrome could not check whether a newer kernel is ready: run it again later, with a \
+             working Internet connection"
+        }
     };
     // The former version may still be maintained: nothing says that a fix is missing already.
     format!(

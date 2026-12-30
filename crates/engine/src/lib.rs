@@ -80,7 +80,7 @@ pub use eac::{
 pub use end_of_life::EndOfLife;
 pub use expected_restart::{EXPECTED_RESTART, ExpectedRestart, MokRequest, MokScreen};
 pub use former_fedora_kernel::{
-    FormerFedoraKernel, SIGNED_DRIVER_IMAGE_CHECK, SIGNED_DRIVER_KERNEL,
+    FormerFedoraKernel, KernelReplacement, SIGNED_DRIVER_IMAGE_CHECK, SIGNED_DRIVER_KERNEL,
 };
 pub use former_key::{
     DRIVER_LOCAL_KEY_CHECK, FORMER_KEY_KERNELS_CHECK, FORMER_PERSONAL_KEY, FormerKeyStep,

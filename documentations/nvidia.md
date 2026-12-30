@@ -222,7 +222,7 @@ Universal Blue publie dans une image OCI le module, le pilote complet et le noya
 
 Module, pilote et noyau doivent correspondre. `pixodrome-nvidia-signed install` les installe en une transaction, qui retire aussi l'ancien pilote, et **les verrouille** avec `dnf versionlock`. DNF seul ne met donc plus à jour ce noyau : `check` annonce une mise à jour, `update` la fait. `leave` lève les verrous pour l'arrivée d'un autre pilote, et les remet s'il échoue. Le fichier d'état survit à un changement de pilote fait à la main : `check` exige donc que le module du noyau noté soit toujours signé « ublue kernel ».
 
-Ce qui a compilé le module de « Performance », `akmods` et `kernel-devel-matched`, part juste après : avec le noyau verrouillé, DNF refuserait la [montée de version](recherche-montee-de-version.md#kernel-devel-matched-bloquait-la-montée-après--performance-). Les deux restent si un autre module en a besoin. S'ils reviennent sans servir à rien, par exemple après un passage à « Performance » qui a échoué, le pilote signé est annoncé « mise à jour disponible », et la faire les retire.
+Ce qui a compilé le module de « Performance », `akmods` et `kernel-devel-matched`, part juste après : avec le noyau verrouillé, DNF refuserait la [montée de version](recherche-montee-de-version.md#kernel-devel-matched-bloquait-la-montée-après--performance-). Les deux partent même si l'utilisateur les a installés lui-même, ce que l'avertissement du pilote (`notice`) dit avant son accord ; ils restent si un autre module en a besoin. S'ils reviennent sans servir à rien, par exemple après un passage à « Performance » qui a échoué, le pilote signé est annoncé « mise à jour disponible », et la faire les retire.
 
 ### Quand une mise à jour est-elle annoncée ?
 
@@ -238,7 +238,7 @@ Ce qui a compilé le module de « Performance », `akmods` et `kernel-devel-matc
 
 Le noyau et le pilote verrouillés restent ceux de l'ancienne version, et DNF n'en dit rien ([essai](recherche-montee-de-version.md#pilote-signé-duniversal-blue-noyau-verrouillé)). Le plan prévient tant que c'est le cas (`kernel-of-former-fedora`), d'après la version de Fedora dans le nom du noyau verrouillé : `pixodrome-nvidia-signed kernel` le donne sans root ni réseau.
 
-`check` ne suffit pas pour le savoir : il répond 0 si l'image de la nouvelle version a un noyau plus ancien, et 12 si cette image n'existe pas. Son code 10 ne prouve pas non plus que le noyau sera remplacé, car il vient aussi d'un script de Pixodrome plus ancien, ce qui est probable juste après une montée. `check-image` ne regarde que l'image : le plan ne promet le remplacement que s'il répond 10.
+`check` ne suffit pas pour le savoir : il répond 0 si l'image de la nouvelle version a un noyau plus ancien, et 12 si cette image n'existe pas. Son code 10 ne prouve pas non plus que le noyau sera remplacé, car il vient aussi d'un script de Pixodrome plus ancien, ce qui est probable juste après une montée. `check-image` ne regarde que l'image : le plan ne promet le remplacement que s'il répond 10, et ne dit « rien de plus récent » que s'il répond 0. Sinon, il dit qu'il n'a pas pu chercher.
 
 ### Que fait-il au menu de démarrage ?
 

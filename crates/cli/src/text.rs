@@ -796,8 +796,8 @@ pub fn warning(warning: &Warning) -> String {
             text
         }
         Warning::EndOfLife(end_of_life) => end_of_life::warning(end_of_life),
-        Warning::KernelOfFormerFedora { left, is_replaced } => {
-            former_fedora_kernel::warning(left, *is_replaced)
+        Warning::KernelOfFormerFedora { left, replacement } => {
+            former_fedora_kernel::warning(left, *replacement)
         }
         Warning::DefaultKernelIgnored {
             is_known,
