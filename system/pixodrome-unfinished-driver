@@ -1,0 +1,119 @@
+#!/usr/bin/bash
+# Tells for which kernel the module of the NVIDIA driver is unfinished, without root: cut short, or
+# not built for want of space, as akmods does by itself after an update when /tmp is too small. The
+# kernel in use comes first, then the one that waits for its module while another one starts.
+# Nothing if there is none, or if nothing proves it. Pixodrome builds it again on the disk
+# (pixodrome-driver-kernel).
+#
+#   pixodrome-unfinished-driver            "KERNEL STARTS cut-short|not-built PLACE TMP NEEDED FREE":
+#                                            STARTS  the kernel that starts meanwhile, "-" if KERNEL
+#                                                    is the one in use
+#                                            PLACE   where the build ran out of space: /tmp, or
+#                                                    /var/tmp on the disk. "-" if nothing tells
+#                                            TMP     the size of /tmp, in bytes, all that is in it
+#                                                    included. What is free now proves nothing
+#                                            NEEDED  what the build takes, in bytes
+#                                            FREE    what is free on the disk, in bytes, if neither
+#                                                    it nor /tmp has enough now. "-" if one has
+#   pixodrome-unfinished-driver waiting    the same, without the kernel in use
+#   pixodrome-unfinished-driver ran-out KERNEL SECOND    whether the last build of akmods for it ran
+#                                                        out of space, and ended since then
+#
+# The proof is the log of akmods, that everyone can read. akmods calls a module that is cut short a
+# success. One that pixodrome-driver-module built on the disk ends with a line that tells it.
+set -euo pipefail
+
+root="${PIXODROME_ROOT:-}"
+here="${0%/*}"
+driver_module="$here/pixodrome-driver-module" signatures="$here/pixodrome-signatures"
+in_use="$(uname -r)"
+
+versions() {
+    rpm -qa --nosignature --qf '%{version}\n' nvidia-driver 'nvidia-driver-[0-9]*xx' \
+        xorg-x11-drv-nvidia 'xorg-x11-drv-nvidia-[0-9]*xx' < /dev/null | sort -u
+}
+
+# The log of the last build, that succeeded or failed: "log" or "failed.log". akmods removes the first
+# one before each build, and never the second one.
+log_of() {
+    local kernel="$1" end="$2" version newest="" log
+    while read -r version; do
+        for log in "$root"/var/cache/akmods/nvidia*/"$version"-*-for-"$kernel.$end"; do
+            if [[ -r $log && ( -z $newest || $log -nt $newest ) ]]; then newest="$log"; fi
+        done
+    done < <(versions)
+    [[ -n $newest ]] && echo "$newest"
+}
+
+# In bytes: a smaller /tmp cannot hold the unpacked driver of NVIDIA, even empty. 2295 MiB measured with
+# 580.196.11, with its two archives. The current series is not unpacked in this way.
+unpacked=$((2200 << 20))
+
+size_of_tmp() { df --block-size=1 --output=size -- /tmp | tail -n 1 | tr -d ' '; }
+
+# Where this build ran out of space. What rpmbuild wrote, all in /tmp, except its own scripts. Not what
+# DNF says of the installation, which comes after. What unpacks the driver of NVIDIA only says that it
+# failed: a proof if its archive is whole, and if /tmp is too small for it.
+place() {
+    awk -v too_small="$(($(size_of_tmp) < unpacked))" '
+        /No space left on device/ && /akmodsbuild: |\/tmp\/akmods/ && !/\/var\/tmp\// { ran_out = 1 }
+        /akmodsbuild: Verifying archive integrity\.\.\. OK/ { whole = 1 }
+        /akmodsbuild: Uncompressing NVIDIA .*Extraction failed\./ && whole && too_small { not_unpacked = 1 }
+        $0 == "pixodrome: built in /var/tmp" { on_disk = 1 }
+        END { if (!ran_out && (!not_unpacked || on_disk)) exit 1; print on_disk ? "/var/tmp" : "/tmp" }' "$1"
+}
+
+# "cut-short" or "not-built", then the place. Fails if it is finished, or if nothing tells why not.
+unfinished() {
+    local kernel="$1" status=0 log where=""
+    "$driver_module" check "$kernel" || status=$?
+    [[ $status == 1 ]] || return 1
+    if "$driver_module" cut-short "$kernel"; then
+        # A build that failed since then left this module as it was.
+        if log="$(log_of "$kernel" log)"; then where="$(place "$log")" || true; fi
+        echo "cut-short ${where:--}"
+        return
+    fi
+    # With enough space, Pixodrome could not build it either: this is not the reason.
+    ! grep -qxF -- "$kernel" <<< "$("$driver_module" failures noted)" || return 1
+    ! log_of "$kernel" log > /dev/null || return 1
+    log="$(log_of "$kernel" failed.log)" && where="$(place "$log")" || return 1
+    echo "not-built $where"
+}
+
+# The kernel that waits, and the one that starts, as pixodrome-default-kernel notes them. Only if the
+# module is all that is missing, and if Secure Boot takes the one that is built here.
+waiting() {
+    local waits="" starts=""
+    read -r waits starts 2> /dev/null < "$root/var/lib/pixodrome/waiting-kernel" || return 1
+    [[ -n $starts && $waits != "$in_use" && -e $root/boot/vmlinuz-$starts && -e $root/boot/vmlinuz-$waits &&
+        -e $root/boot/initramfs-$waits.img && -e $root/usr/src/kernels/$waits ]] || return 1
+    "$driver_module" check "$starts" && "$signatures" kernel "$waits" && "$signatures" built "$waits" || return 1
+    echo "$waits $starts"
+} 2> /dev/null
+
+tell() {
+    local kernel="$1" starts="$2" found tmp needed free=- status=0
+    found="$(unfinished "$kernel")" || return 1
+    tmp="$(size_of_tmp)"
+    needed="$("$here/pixodrome-build-place" find installed 2> /dev/null)" || status=$?
+    needed="${needed%% *}"
+    if [[ $status == 28 ]]; then free="$(df --block-size=1 --output=avail -- /var/tmp | tail -n 1 | tr -d ' ')"; fi
+    echo "$kernel $starts $found $tmp $needed $free"
+}
+
+case "${1:-}" in
+    ran-out)
+        log="$(log_of "${2:?a kernel}" log)" || log="$(log_of "$2" failed.log)" || exit 1
+        (($(stat -c %Y "$log") >= ${3:?a second})) && place "$log" > /dev/null
+        exit
+        ;;
+    "" | waiting) ;;
+    *) echo "usage: pixodrome-unfinished-driver [waiting], ran-out KERNEL SECOND" >&2; exit 2 ;;
+esac
+
+# The driver of Universal Blue is not built here. While akmods is at work, nothing is known yet.
+[[ $("$driver_module" origin) == built ]] || exit 0
+! pgrep -U 0 -x akmods > /dev/null || exit 0
+if [[ ${1:-} != waiting ]] && tell "$in_use" -; then exit; fi
+if kernels="$(waiting)"; then tell "${kernels% *}" "${kernels#* }" || exit 0; fi

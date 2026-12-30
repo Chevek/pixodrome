@@ -136,6 +136,21 @@ write_module "$modules/nvidia.ko" 100; free_disk=2999
 code "so is the disk" 28 build $new
 grep -qF "it takes 3000 MiB, and 2999 MiB are free on the disk" "$PIXODROME_ROOT/output" || { echo "FAIL no reason"; exit 1; }
 did "nothing is built" ""
+log="$PIXODROME_ROOT/var/cache/akmods/nvidia-580xx/620.85.02-1-for-$new.log"
+mkdir -p "${log%/*}"; echo "akmodsbuild: strip: No space left on device" > "$log"
+write_module "$PIXODROME_ROOT/next" 100; free_disk=3000
+code "the disk is full during the build" 28 build $new
+grep -qxF "pixodrome: built in /var/tmp" "$log" || { echo "FAIL its log does not tell where it was"; exit 1; }
+expect "what akmods left is cut short" yes cut-short $new
+rm "$log" "$PIXODROME_ROOT/next"; rm -r "$modules"; no_module $new; touch "$PIXODROME_ROOT/broken"
+echo "akmodsbuild: strip: No space left on device" > "${log%.log}.failed.log"
+code "the build fails for want of space: that is not a driver that does not compile" 28 build $new
+grep -qF "ran out of space" "$PIXODROME_ROOT/output" || { echo "FAIL no reason"; exit 1; }
+touch -d @1000 "${log%.log}.failed.log"
+code "it fails now for another reason" 1 build $new
+[[ -z $("$script" failures noted) && $("$script" failures) == "$new" ]] || { echo "FAIL failures"; exit 1; }
+rm "${log%.log}.failed.log" "$PIXODROME_ROOT/broken"; write_module "$PIXODROME_ROOT/next"
+write_module "$modules/nvidia.ko" 100; : > "$PIXODROME_ROOT/done"; free_disk=2999
 driver nvidia-driver 620.85.02
 code "the current series takes less" 0 build $new
 did "in /tmp" "built $new"

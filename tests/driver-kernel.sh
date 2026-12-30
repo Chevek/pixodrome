@@ -31,7 +31,7 @@ export PATH="$PIXODROME_ROOT/bin:$PATH"
 # The other scripts, with two fake ones. The real build is that of module-build.sh: here, it
 # fails for the kernels in the file "refuses". The real search is that of fedora-kernel.sh.
 scripts="$PIXODROME_ROOT/libexec"; mkdir "$scripts"
-cp "$here"/system/pixodrome-{driver-kernel,driver-module,build-place,default-kernel,signatures} "$scripts/"
+cp "$here"/system/pixodrome-{driver-kernel,driver-module,unfinished-driver,build-place,default-kernel,signatures} "$scripts/"
 cat > "$scripts/pixodrome-module-build" <<'END'
 #!/usr/bin/bash
 echo "module $*" >> "$PIXODROME_ROOT/done"
@@ -353,3 +353,40 @@ echo "ok   once there is space, it is tried again"
 free_tmp=9000; touch "$PIXODROME_ROOT/no-space"
 replaces "a module cut short: the old driver stays, and no other kernel is tried" "$old_driver" 1 \
     "module fetch current,module build $in_use,module drop $in_use,module copied" $in_use "$fedora"
+rm "$PIXODROME_ROOT/no-space"
+
+# akmods alone ran out of space for the last kernel, which waits while the one in use starts.
+waits() {
+    rm -rf "${headers:?}" "${PIXODROME_ROOT:?}/"{lib,var}; mkdir -p "$headers" "$PIXODROME_ROOT/var/lib/pixodrome" "$PIXODROME_ROOT/var/cache/akmods/nvidia"
+    driver nvidia-driver 620.85.02
+    installed $in_use; module $in_use 620.85.02; installed "$fedora"
+    echo "$fedora $in_use" > "$PIXODROME_ROOT/var/lib/pixodrome/waiting-kernel"
+    log="$PIXODROME_ROOT/var/cache/akmods/nvidia/620.85.02-1-for-$fedora.failed.log"
+    echo "2026/12/29 akmodsbuild: ${1:-}" > "$log"; touch -d @1000 "$log"
+}
+finishes() {
+    local code=0
+    : > "$PIXODROME_ROOT/done"
+    "$scripts/pixodrome-driver-kernel" > "$PIXODROME_ROOT/answer" 2> "$PIXODROME_ROOT/errors" || code=$?
+    [[ $code == "$2" && $(cat "$PIXODROME_ROOT/answer") == "$in_use" && $(paste -sd , "$PIXODROME_ROOT/done") == "$3" ]] ||
+        { echo "FAIL $1: code $code, did $(paste -sd , "$PIXODROME_ROOT/done")"; cat "$PIXODROME_ROOT/errors"; exit 1; }
+    echo "ok   $1"
+}
+waits "error: unknown type name"
+check "the driver does not compile for the last kernel: there is nothing to repair" yes
+finishes "nor is it built again" 0 ""
+free_tmp=800
+waits "strip: No space left on device"
+check "its build ran out of space: there is something to repair" no
+finishes "it is built on the disk, after the kernel in use" 0 "on the disk,built $fedora"
+check "then nothing is left to repair" yes
+waits "strip: No space left on device"; free_disk=800
+finishes "the disk is full too: this fails" 1 ""
+grep -qF "it takes 900 MiB, and 800 MiB are free on the disk" "$PIXODROME_ROOT/errors" || { cat "$PIXODROME_ROOT/errors"; exit 1; }
+check "and is still to repair" no
+free_disk=9000; touch "$PIXODROME_ROOT/broken"
+waits "strip: No space left on device"
+finishes "with enough space, it does not compile: the kernel in use stays" 0 "on the disk"
+is_noted driver-not-built "$fedora 620.85.02"
+check "and this is no longer to repair" yes
+rm "$PIXODROME_ROOT/broken"
