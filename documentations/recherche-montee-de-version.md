@@ -166,6 +166,12 @@ Terra ne garantit rien pour une version pas encore sortie ([règle](https://docs
 
 ## Refaire les essais
 
+`tests/containers/release-upgrade.sh` refait l'essai A, et celui où tous les dépôts tiers manquent, chaque nuit. Vérifié le 30/12/2026, de Fedora 44 à 45 : rien n'est retiré dans le premier, et les mêmes 7 paquets dans le second ; Pixodrome propose alors de nouveau Terra, les codecs et Mesa, et les remet. Fedora remplace de lui-même cinq petites bibliothèques par d'autres paquets.
+
+Terra a `skip_if_unavailable` : s'il ne répond pas, DNF l'ignore, puis refuse la montée comme si Terra n'avait pas la version. Pour distinguer les deux, demander d'abord les listes : `dnf makecache --releasever=45 --refresh '--setopt=*.skip_if_unavailable=False'`.
+
+Les commandes, à la main :
+
 Conteneur `registry.fedoraproject.org/fedora:44` sans root, mis à jour, avec les dépôts et réglages de `modifications.toml`. Commandes vérifiées le 30/12/2026, dnf5 5.4.10, de Fedora 44 vers 45 :
 
 ```bash

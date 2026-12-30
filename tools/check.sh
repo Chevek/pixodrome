@@ -60,6 +60,7 @@ check shellcheck "${scripts[@]}"
 check private-details tools/private-details.py
 # Its cases are in files that only make sense with it.
 check shellcheck-leftovers shellcheck -x -a tests/containers/leftovers.sh
+check shellcheck-release-upgrade shellcheck -x -a tests/containers/release-upgrade.sh
 for test in tests/*.sh; do
     check "$(basename "$test" .sh)" bash "$test"
 done
