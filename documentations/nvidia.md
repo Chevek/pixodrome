@@ -44,7 +44,7 @@ Ailleurs :
 
 Quand la clé locale doit signer le nouveau pilote et n'est pas encore acceptée, le remplacement attend le passage suivant, sauf si Secure Boot refuse déjà l'ancien : voir [la clé locale d'abord](secure-boot.md#la-clé-locale-dabord).
 
-En **une seule transaction**, qui retire l'ancien et installe le nouveau. Si elle échoue, l'ancien pilote et ses verrous restent. Le module du nouveau est compilé **avant** elle et entre dedans, si un noyau a déjà le module du pilote en place (`pixodrome-driver-kernel replace`). S'il ne se compile pour aucun noyau, ou ne se télécharge pas, rien n'est remplacé. Peuvent alors rester `akmods`, ses outils (`gcc-c++`…), le dernier noyau de Fedora et ses en-têtes, car `akmods` exige `kernel-devel-matched`, et `fedora-repos-archive`, dont le dépôt est fermé. Sans module en place, il n'y a rien à perdre : il est compilé après.
+En **une seule transaction**, qui retire l'ancien et installe le nouveau. Si elle échoue, l'ancien pilote et ses verrous restent. Le module du nouveau est compilé **avant** elle et entre dedans, si un noyau a déjà le module du pilote en place (`pixodrome-driver-kernel replace`). S'il ne se compile pour aucun noyau, ou ne se télécharge pas, rien n'est remplacé. Peuvent alors rester `akmods`, ses outils (`gcc-c++`…), le dernier noyau de Fedora, entier, et ses en-têtes, car `akmods` exige `kernel-devel-matched`, et `fedora-repos-archive`, dont le dépôt est fermé. Sans module en place, il n'y a rien à perdre : il est compilé après.
 
 **Ne pas redémarrer avant la fin des commandes** : dans ce dernier cas, aucun module NVIDIA n'est sur le disque jusqu'à la fin d'`akmods`. La compilation peut durer cinq minutes.
 
@@ -222,12 +222,14 @@ Universal Blue publie dans une image OCI le module, le pilote complet et le noya
 
 Module, pilote et noyau doivent correspondre. `pixodrome-nvidia-signed install` les installe en une transaction, qui retire aussi l'ancien pilote, et **les verrouille** avec `dnf versionlock`. DNF seul ne met donc plus à jour ce noyau : `check` annonce une mise à jour, `update` la fait. `leave` lève les verrous pour l'arrivée d'un autre pilote, et les remet s'il échoue. Le fichier d'état survit à un changement de pilote fait à la main : `check` exige donc que le module du noyau noté soit toujours signé « ublue kernel ».
 
+Ce qui a compilé le module de « Performance », `akmods` et `kernel-devel-matched`, part juste après : avec le noyau verrouillé, DNF refuserait la [montée de version](recherche-montee-de-version.md#kernel-devel-matched-bloquait-la-montée-après--performance-). Les deux restent si un autre module en a besoin. S'ils reviennent sans servir à rien, par exemple après un passage à « Performance » qui a échoué, le pilote signé est annoncé « mise à jour disponible », et la faire les retire.
+
 ### Quand une mise à jour est-elle annoncée ?
 
 `check` compare les étiquettes de l'image, sans la télécharger : le noyau dans `ostree.linux`, le module (`nvidia_akmod_evr`, par exemple `3:620.85.02-3.fc45`) dans `io.github.ublue-os.akmods.fingerprint-inputs`. L'empreinte de l'image ne suffit pas : Universal Blue en reconstruit souvent une à l'identique, et 800 Mo étaient téléchargés pour rien.
 
 - Noyau plus récent, ou même noyau et pilote plus récent : mise à jour disponible (code 10). Un noyau plus ancien n'en est jamais une.
-- Installé par un Pixodrome plus ancien, sans les scripts ou les règles d'aujourd'hui : mise à jour disponible aussi.
+- Installé par un Pixodrome plus ancien, sans les scripts ou les règles d'aujourd'hui, ou avec un `akmods` devenu inutile : mise à jour disponible aussi.
 - Réseau absent : 11. Étiquette absente ou illisible, `skopeo` absent : 12. Le pilote en place reste. `check` et `update` rendent ces codes ; `install` réussit si le pilote est déjà là, et dit qu'il n'a pas pu chercher de mise à jour.
 - Avant la première installation, `older-kernel` compare le noyau de l'image au plus récent parmi celui en cours et les noyaux Fedora installés, et le plan prévient. `skopeo` vient donc avec le paquet de Pixodrome.
 - `skopeo inspect` rend 2 si l'étiquette n'existe pas, et 1 pour tout le reste : seul son message distingue un réseau absent (`dial tcp`, `context deadline exceeded`…) d'un accès refusé (`403 Forbidden`). Vu avec la version 1.25.1 ; Fedora 44 livre 1.22.4. Il liste toutes les étiquettes de l'image en 6 à 11 s, et répond en 1 s avec `--no-tags`.

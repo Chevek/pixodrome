@@ -152,7 +152,21 @@ Terra ne garantit rien pour une version pas encore sortie ([règle](https://docs
 - Pixodrome annonce cette mise à jour : installé par les commandes du catalogue, le pilote est « fait » avant la montée et « mise à jour disponible » après [essai]. Relancer les commandes du catalogue suffit donc, et l'entrée d'Easy Anti-Cheat prend le nouveau noyau [essai]. Cela suppose que l'image de Fedora 45 a un noyau plus récent ;
 - pour Fedora 46, l'image n'existe pas encore : la comparaison serait impossible, et l'ancien noyau resterait [déduit].
 
-**Un cas bloque.** Si `kernel-devel-matched` est installé, DNF refuse la montée : ce paquet exige le noyau de Fedora 45, que le verrou interdit. GNOME Software et Discover le retireraient et passeraient [simulé]. `system/pixodrome-module-build` installe ce paquet pour le pilote de Terra : le cas demande donc d'être passé de ce pilote au pilote signé en le gardant [déduit].
+### `kernel-devel-matched` bloquait la montée après « Performance »
+
+**Essai D**, le 30/12/2026, de Fedora 44 à 45, noyau 7.3.11, `akmods` 0.6.2-14 : « Performance », puis « Protected Games », par les commandes du catalogue. Au départ, ni `akmods` ni en-têtes.
+
+- « Performance » amène `akmods`, qui exige `kernel-devel-matched` dès que `kernel-core` est là. « Protected Games » ne retirait que le pilote : les deux restaient [essai].
+- **DNF refuse alors la montée** [essai]. L'`akmods` de Fedora 45 veut le `kernel-devel-matched` de 45, qui exige le noyau de 45, que le verrou interdit.
+- `kernel-devel-matched` ne peut pas partir seul : `rpm -e --test` refuse, car `akmods` en a besoin [essai]. Les deux ensemble n'emportent rien d'autre [essai].
+- Avec `--allowerasing`, comme GNOME Software et Discover, la montée passe mais **retire le noyau verrouillé et le pilote, sans installer d'autre noyau** [simulé]. Dans un conteneur, DNF ne voit pas ce noyau comme celui en cours, qu'il protège d'habitude : le résultat sur un vrai ordinateur n'est pas établi.
+
+**Ce que fait Pixodrome depuis** : « Protected Games » retire `kernel-devel-matched` et `akmods`, juste après l'arrivée du pilote signé. La montée réussit ensuite, sans rien retirer [essai].
+
+- **Ordinateur déjà passé à « Protected Games »** : le pilote est annoncé « mise à jour disponible », et relancer ses commandes retire les deux paquets [essai].
+- **Retour à « Performance »** : `akmods` revient, et le module se compile [essai]. La clé locale n'a pas changé : ses fichiers n'appartiennent pas au paquet.
+- **Un autre module a besoin d'`akmods`** (v4l2loopback, VirtualBox) : les deux paquets restent, et DNF refuse toujours la montée [essai]. Solution : retirer ce module, appliquer la mise à jour que Pixodrome annonce alors, faire la montée, mettre à jour « Protected Games », puis réinstaller le module. Les deux premières étapes et la montée sont essayées, pas la réinstallation.
+- Verrouiller aussi `kernel-devel-matched` ferait passer la montée [simulé]. Écarté : le mainteneur a choisi le retrait, et ce verrou devrait suivre chaque mise à jour du noyau.
 
 ## Ce qui n'est pas établi
 
@@ -166,7 +180,7 @@ Terra ne garantit rien pour une version pas encore sortie ([règle](https://docs
 
 ## Refaire les essais
 
-`tests/containers/release-upgrade.sh` refait chaque nuit l'essai A, celui où tous les dépôts tiers manquent, et les essais B et C (cas `performance` et `protected_games`). Vérifié le 30/12/2026, de Fedora 44 à 45 : rien n'est retiré dans le premier, et les mêmes 7 paquets dans le second ; Pixodrome propose alors de nouveau Terra, les codecs et Mesa, et les remet. Fedora remplace de lui-même cinq petites bibliothèques par d'autres paquets.
+`tests/containers/release-upgrade.sh` refait chaque nuit l'essai A, celui où tous les dépôts tiers manquent, et les essais B, C et D (cas `performance`, `protected_games` et `driver_change`). Vérifié le 30/12/2026, de Fedora 44 à 45 : rien n'est retiré dans le premier, et les mêmes 7 paquets dans le second ; Pixodrome propose alors de nouveau Terra, les codecs et Mesa, et les remet. Fedora remplace de lui-même cinq petites bibliothèques par d'autres paquets.
 
 Les essais B et C y passent par les commandes du catalogue et le vrai `grubby`, et vont jusqu'au remplacement du noyau verrouillé. Vérifié le 30/12/2026, de Fedora 44 à 45, noyaux 7.3.11 et pilote 620.85.02 : aucun paquet retiré, réglages des dépôts gardés. Terra et Universal Blue injoignables y sont aussi simulés, et ne passent pas pour un échec. Si Terra a une autre version du pilote pour la nouvelle Fedora, l'essai attend que la compilation soit prévue pour l'ancien noyau aussi : ce cas ne s'est pas présenté.
 

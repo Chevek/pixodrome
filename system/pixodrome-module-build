@@ -418,7 +418,7 @@ get_source() {
 
 # For a driver that is not installed.
 fetch() {
-    local packages=(akmods) kernel headers
+    local packages=(akmods) kernel headers latest
     from=(--repo=terra-nvidia)
     case "$1" in
         current) suffix="" ;;
@@ -438,13 +438,17 @@ fetch() {
         rpm -qa --nosignature --qf '%{version}\n' "nvidia-driver$suffix" < /dev/null
         return
     fi
-    # Without any headers, akmods would bring those of the debug kernel.
     kernel="$(uname -r)"
     if [[ ! -e $sources/$kernel ]] && headers="$(headers_of "$kernel" 2> /dev/null)" &&
         [[ -n $(dnf -q repoquery "${repositories[@]}" "$headers" < /dev/null) ]]; then
         packages+=("$headers")
-    elif ! compgen -G "$sources/*" > /dev/null; then
-        packages+=(kernel-devel-matched kernel-modules)
+    fi
+    # akmods would bring them with the newest kernel of Fedora, which may be newer than those that are
+    # there, as after the signed driver. Alone, it would lack most drivers: it comes whole. Without any
+    # headers, they would be those of the debug kernel.
+    if ! rpm -q --whatprovides kernel-devel-matched > /dev/null; then
+        latest="$("${0%/*}/pixodrome-fedora-kernel" latest)"
+        mapfile -t -O "${#packages[@]}" packages < <("${0%/*}/pixodrome-fedora-kernel" packages "$latest")
     fi
     dnf install -y "${repositories[@]}" --setopt=installonly_limit=0 "${packages[@]}" >&2
     # Terra also has it for other processors.

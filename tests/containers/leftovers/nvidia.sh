@@ -195,7 +195,8 @@ replace_by_signed() {
     [[ -z $series ]] || mapfile -t -O "${#removed[@]}" removed < <(
         grep -E '^(lib)?nvidia-(.*-)?580xx[-.]' "$work/before")
     apply "$signed"
-    expect_removed "${removed[@]}" "${modules[@]}"
+    # The last two built the module.
+    expect_removed "${removed[@]}" "${modules[@]}" akmods.noarch kernel-devel-matched.x86_64
     expect "one transaction replaces the driver" \
         "id=\$(dnf history list --contains-pkgs=akmod-nvidia$series | awk 'NR > 1 { print \$1 }' | sort -n | tail -1)
         dnf history info \$id > /tmp/history
@@ -337,12 +338,16 @@ update_signed() {
     if as_pixodrome "$driver" "$commands"; then fail "the commands of $driver succeeded"; fi
     expect_removed
     expect "a failure keeps the signed driver and its locks" \
-        "cmp /root/locks /etc/dnf/versionlock.toml; /usr/libexec/pixodrome/pixodrome-nvidia-signed check $flavour"
+        "cmp /root/locks /etc/dnf/versionlock.toml; [[ \$(. /var/lib/pixodrome/nvidia-signed; modinfo -k \$kernel -F signer nvidia) == 'ublue kernel' ]]"
+    expect "akmods, which came to build the other one, has to leave" \
+        "rpm -q akmods; status=0; /usr/libexec/pixodrome/pixodrome-nvidia-signed check $flavour || status=\$?; [[ \$status == 10 ]]"
     prepare "rpm -e needs-the-leftover"
     as_pixodrome "$driver" "$commands" || fail "the commands of $driver failed"
     ok "the commands of $driver succeed"
     expect "dnf check finds no problem" "dnf check"
     expect "only the lock of the user stays" "[[ \$($names) == bash ]]"
+    # It came with akmods. Without this package, it lacks most drivers.
+    expect "the newest kernel of Fedora is whole" "rpm -q kernel-modules-$new"
     expect "the module is built for the new kernel, which becomes the default one" \
         "kernel=\$(ls /usr/src/kernels); [[ \$(cat /root/default-kernel) == --set-default=/boot/vmlinuz-\$kernel ]]
         ls /lib/modules/\$kernel/vmlinuz"

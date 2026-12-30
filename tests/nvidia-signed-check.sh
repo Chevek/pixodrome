@@ -31,6 +31,7 @@ image() {
 fake rpm 'case "$*" in
     "-E %fedora") echo 45 ;;
     *" kmod-nvidia") echo 3:620.85.02-3.fc45 ;;
+    "-q kernel-devel-matched" | "-e --test kernel-devel-matched akmods") [[ -e $PIXODROME_ROOT/akmods ]] ;;
     *) exit 1 ;;
 esac'
 kernel=7.3.9-300.fc45.x86_64 driver=3:620.85.02-3.fc45
@@ -58,7 +59,9 @@ follow; rm "$PIXODROME_ROOT/etc/pixodrome/pixodrome-nouveau"
 expect "without the service of nouveau" 10 check open
 follow; rm "$hooks/98-pixodrome-driver-default.install"
 expect "without the rule of the default kernel" 10 check open
-follow
+follow; touch "$PIXODROME_ROOT/akmods"
+expect "with akmods, that nothing needs any more" 10 check open
+rm "$PIXODROME_ROOT/akmods"
 expect "up to date" 0 check open
 # After a change of graphics card, the other series does not suit it.
 expect "other series installed" 1 check lts

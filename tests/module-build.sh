@@ -12,7 +12,8 @@ export PATH="$PIXODROME_ROOT/bin:$PATH"
 # Next to a fake program that knows the repositories.
 libexec="$PIXODROME_ROOT/libexec"; mkdir "$libexec"
 ln -s "$here"/system/pixodrome-{module-build,driver-module,build-place,dnf-plan,akmods-key} "$libexec/"
-printf '%s\n' '#!/usr/bin/bash' '[[ $1 == options ]] && printf "%s\n" --setopt=installonly_limit=0 "--setopt=from=$2"' > "$libexec/pixodrome-fedora-kernel"
+printf '%s\n' '#!/usr/bin/bash' 'case $1 in options) printf "%s\n" --setopt=installonly_limit=0 "--setopt=from=$2" ;;
+    latest) echo 7.3.0-300.fc45.x86_64 ;; packages) printf "%s-$2\n" kernel-core kernel-modules kernel-devel ;; esac' > "$libexec/pixodrome-fedora-kernel"
 chmod +x "$libexec/pixodrome-fedora-kernel"
 script="$libexec/pixodrome-module-build"
 work="$PIXODROME_ROOT/var/lib/pixodrome/module"
@@ -89,7 +90,7 @@ computer() {
     rm -rf "${PIXODROME_ROOT:?}/"{lib,usr,var,calls,broken,stops}
     : > "$PIXODROME_ROOT/calls"; : > "$PIXODROME_ROOT/available"
     printf '%s' "$1" > "$PIXODROME_ROOT/suffix"
-    printf '%s\n' "akmod-nvidia$1" "nvidia-driver$1" > "$PIXODROME_ROOT/packages"
+    printf '%s\n' "akmod-nvidia$1" "nvidia-driver$1" kernel-devel-matched > "$PIXODROME_ROOT/packages"
     echo 620.1 > "$PIXODROME_ROOT/version"
     echo "a.rpm: digests signatures OK" > "$PIXODROME_ROOT/signature"
     mkdir -p "$PIXODROME_ROOT/var/tmp" "$PIXODROME_ROOT/usr/src/akmods" "$PIXODROME_ROOT/etc/pki/akmods/certs"
@@ -358,10 +359,15 @@ what="with the headers of the kernel in use, if they are available"
 fake uname "echo $used"; without_headers $used; echo "kernel-devel-$used" >> "$PIXODROME_ROOT/available"; calls > /dev/null
 runs fetch current || fail "fails"
 is "$(calls | cut -d " " -f 1-4)" "install --setopt=installonly_limit=0 akmods kernel-devel-$used"; ok
-what="without any headers, those of Fedora come with their kernel"
+what="akmods brings the newest kernel of Fedora, for its headers: whole"
+whole="kernel-core-$new kernel-modules-$new kernel-devel-$new"
+sed -i /^kernel-devel-matched$/d "$PIXODROME_ROOT/packages"
+runs fetch current || fail "fails"
+is "$(calls | cut -d " " -f 1-6)" "install --setopt=installonly_limit=0 akmods $whole"; ok
+what="also without any headers"
 rm -r "$PIXODROME_ROOT/usr/src/kernels/"*; fake uname "echo 7.0.0-1.fc45.x86_64"
 runs fetch current || fail "fails"
-is "$(calls | cut -d " " -f 1-5)" "install --setopt=installonly_limit=0 akmods kernel-devel-matched kernel-modules"; ok
+is "$(calls | cut -d " " -f 1-6)" "install --setopt=installonly_limit=0 akmods $whole"; ok
 what="for a kernel that is not installed, from the installed driver"
 computer -580xx $used; echo 580.196.11 > "$PIXODROME_ROOT/version"
 is "$("$script" fetch installed)" 580.196.11; is "$(calls)" ""

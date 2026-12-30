@@ -503,14 +503,15 @@ dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
 printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share/pixodrome/keys/ublue-secure-boot.der
 '''
 # Ceux de RPM Fusion, puis ceux de Terra dont le nom porte la série, et ceux que nvidia-driver-common
-# réunit pour la série actuelle.
+# réunit pour la série actuelle. akmods et kernel-devel-matched, qui ont compilé l'ancien pilote,
+# feraient refuser la montée de version de Fedora (documentations/recherche-montee-de-version.md).
 removes = [
     "xorg-x11-drv-nvidia*", "akmod-nvidia*", "kmod-nvidia*", "libnvidia-cfg-580xx",
     "libnvidia-fbc-580xx", "libnvidia-gpucomp-580xx", "libnvidia-ml-580xx",
     "nvidia-580xx-kmod-common", "nvidia-driver-580xx*", "nvidia-libXNVCtrl-580xx*",
     "nvidia-modprobe-*", "nvidia-persistenced-580xx", "nvidia-settings-*",
     "nvidia-xconfig-580xx", "xorg-x11-nvidia-580xx",
-    "libnvidia-cfg", "libnvidia-gpucomp", "libnvidia-ml",
+    "libnvidia-cfg", "libnvidia-gpucomp", "libnvidia-ml", "akmods", "kernel-devel-matched",
 ]
 
 [[modification]]
@@ -553,14 +554,15 @@ dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
 printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share/pixodrome/keys/ublue-secure-boot.der
 '''
 # Ceux de RPM Fusion, puis ceux de Terra dont le nom porte la série, et ceux de la série actuelle
-# que cette image n'a pas.
+# que cette image n'a pas. Les deux derniers : comme pour nvidia-signed.
 removes = [
     "xorg-x11-drv-nvidia*", "akmod-nvidia*", "kmod-nvidia*", "libnvidia-cfg-580xx",
     "libnvidia-fbc-580xx", "libnvidia-gpucomp-580xx", "libnvidia-ml-580xx",
     "nvidia-580xx-kmod-common", "nvidia-driver-580xx*", "nvidia-libXNVCtrl-580xx*",
     "nvidia-modprobe-*", "nvidia-persistenced-580xx", "nvidia-settings-*",
     "nvidia-xconfig-580xx", "xorg-x11-nvidia-580xx",
-    "nvidia-driver-common", "nvidia-xconfig", "xorg-x11-nvidia",
+    "nvidia-driver-common", "nvidia-xconfig", "xorg-x11-nvidia", "akmods",
+    "kernel-devel-matched",
 ]
 
 [[modification]]

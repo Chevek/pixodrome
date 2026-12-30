@@ -21,6 +21,8 @@
 #                       Fedora by default: each new kernel waits for its module
 #   protected_games     the same card with the signed driver and Secure Boot: its kernel and itself
 #                       stay those of the version before, until its commands run again
+#   driver_change       from "Performance" to the signed driver: what built the module leaves, as DNF
+#                       would refuse the upgrade because of it. Then back, and again
 #
 # Two results are not the same: "FAIL", for example an upgrade that DNF refuses, and "NOT TRIED", when
 # a repository or the registry of Universal Blue does not answer, a package cannot be downloaded, or
@@ -50,12 +52,12 @@ for version in "${accepted[@]}"; do
     [[ " ${accepted[*]} " != *" $((version + 1)) "* ]] || all_versions+=("$version")
 done
 [[ ${#all_versions[@]} -gt 0 ]] || usage "No accepted version is followed by another one: ${accepted[*]}"
-all_cases=(no_nvidia lost_repositories performance protected_games)
+all_cases=(no_nvidia lost_repositories performance protected_games driver_change)
 # For leftovers/runs.sh and leftovers/container.sh.
 # shellcheck disable=SC2034
-declare -A minutes=([no_nvidia]=2 [lost_repositories]=3 [performance]=5 [protected_games]=4)
+declare -A minutes=([no_nvidia]=2 [lost_repositories]=3 [performance]=5 [protected_games]=4 [driver_change]=4)
 # shellcheck disable=SC2034
-declare -A beginnings=([performance]="tools menu last:core,modules,devel-matched" [protected_games]="tools menu last:core,modules")
+declare -A beginnings=([performance]="tools menu last:core,modules,devel-matched" [protected_games]="tools menu last:core,modules" [driver_change]="tools menu last:core,modules")
 
 # Read whole now, as this file is: they may change during the run.
 # shellcheck source=tests/containers/leftovers/container.sh
@@ -449,6 +451,66 @@ case_protected_games() {
     expect_still_done
     expect "Easy Anti-Cheat has an entry with this kernel" "grep -E '^version +$signed' /boot/loader/entries/*-pixodrome-eac.conf"
     forget_new_lists
+}
+
+case_driver_change() {
+    local last signed useless=(akmods.noarch kernel-devel-matched.x86_64) other=akmod-other
+    # Not kernel-devel-matched: it must come by itself.
+    start_nvidia "$CURRENT_CARD" "core modules"
+    show_firmware 0
+    choices=(--add nvidia-driver)
+    apply_from_network terra
+    expect "nothing that builds a module is there" "refute rpm -q akmods kernel-devel-matched"
+    apply_performance
+    # As akmods does at its first start.
+    expect "akmods has its key" "/usr/libexec/pixodrome/pixodrome-akmods-key; $local_key > /root/key"
+
+    # As long as another module needs akmods, both stay, and DNF refuses.
+    make_package $other 1 1 "Requires: akmods"
+    prepare "dnf install -y /root/rpms/$other-*.rpm"
+    note_lists
+    apply_protected_games
+    expect_installed "${useless[*]}"
+    download_upgrade
+    [[ $result != no-answer ]] || end_untried "a repository does not answer for Fedora $next"
+    [[ $result == refused ]] || fail "with akmods, the upgrade is: $result"
+    expect "because of it, DNF refuses the upgrade" "grep 'kernel-devel-matched-.* requires kernel-core = ' /root/answer"
+    forget_new_lists
+
+    # Without this module, it is what an older version of Pixodrome left.
+    prepare "rpm -e $other"
+    expect_plan "state nvidia-signed" update-available
+    expect_commands nvidia-signed "$(ask commands nvidia-signed)"
+    expect_removed "${useless[@]}"
+    expect_plan "state nvidia-signed" "done"
+
+    choices=(--add nvidia-driver)
+    apply_performance
+    expect "its key is the same" "$local_key | cmp /root/key -"
+    packages > "$work/before"
+    apply_protected_games
+    expect "nothing that builds a module is left" "refute rpm -q akmods kernel-devel-matched"
+    expect "the key of akmods is still there" "$local_key | cmp /root/key -"
+    upgrade
+    expect_only_removed ""
+    expect_signed_driver "$version" "$signed"
+    forget_new_lists
+}
+local_key="sha256sum /etc/pki/akmods/certs/public_key.der /etc/pki/akmods/private/private_key.priv"
+apply_performance() {
+    local commands
+    # Only a look at Terra can fail here.
+    commands="$(terra_commands "")" || end_untried "Terra does not answer"
+    apply_from_network nvidia-driver "$commands"
+    expect_module "$last"
+    expect "this module was built here" "[[ \$(modinfo -k $last.x86_64 -F signer nvidia) != 'ublue kernel' ]]"
+}
+apply_protected_games() {
+    choices=(--add nvidia-signed)
+    apply_from_network nvidia-signed
+    signed="$(signed_kernel)"
+    restart_on "$signed"
+    expect_signed_driver "$version" "$signed"
 }
 
 read_options "$@"

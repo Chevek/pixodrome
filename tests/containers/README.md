@@ -50,6 +50,7 @@ Sans version, un script essaie les deux. Pour `release-upgrade.sh`, la version e
 | Aucun dépôt tiers pour la nouvelle version : DNF refuse, `--allowerasing` retire Terra et RPM Fusion, le plan les propose de nouveau ; dépôt qui ne répond pas | `lost_repositories` |
 | « Performance », noyau Fedora par défaut et noyau CachyOS : le nouveau noyau Fedora attend son module | `performance` |
 | « Protected Games », Secure Boot actif : noyau et pilote de l'ancienne version, puis de la nouvelle une fois les commandes du catalogue relancées | `protected_games` |
+| De « Performance » à « Protected Games » : `akmods` et `kernel-devel-matched`, qui feraient refuser la montée, partent, sauf si un autre module en a besoin ; puis retour, et de nouveau | `driver_change` |
 
 **Aucun de ces cas ne prouve un démarrage** : ni qu'un noyau démarre, ni qu'un module se charge, ni que l'écran affiche. La carte, le noyau en cours, le firmware et ses clés sont simulés ; ce qu'`akmods` ferait au démarrage est lancé à la main.
 
