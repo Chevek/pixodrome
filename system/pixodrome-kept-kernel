@@ -3,7 +3,8 @@
 # Terra could not be built for the newest one, without root: "KEPT NEWEST DRIVER_VERSION".
 # Nothing if there is none, or if nothing proves it: a kernel that only waits for akmods, which
 # has not tried yet, is not a reason, nor a module that was built and that Secure Boot refuses:
-# the plan tells that apart. pixodrome-default-kernel keeps this kernel, and
+# the plan tells that apart. Nor one that ran out of space (pixodrome-unfinished-driver), which this
+# kernel cannot be blamed for. pixodrome-default-kernel keeps this kernel, and
 # pixodrome-driver-kernel brings it.
 #
 # NEWEST is the newest one known here: it was tried, even if it is not installed.
@@ -35,4 +36,5 @@ newest="$({ installed; echo "$failed"; } | grep -E "$of_fedora" | sort -V | tail
 # akmods may have built it since.
 status=0
 "$driver_module" check "$newest" || status=$?
-[[ $status != 1 ]] || echo "$kept $newest $driver"
+[[ $status == 1 && $("${0%/*}/pixodrome-unfinished-driver") != "$newest "* ]] || exit 0
+echo "$kept $newest $driver"

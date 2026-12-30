@@ -33,7 +33,7 @@ KERNELS = ["kernel-cachyos-lto", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
 WITHOUT_KEYS = {"bios", "no-secure-boot"}
 MOK = ["none", "unknown", "local"]
 # What was not simulated on the day of the first measures, to compare with the same computers.
-ADDED = {"mok": "local", "kernel": "kept", "wish": "cachyos+performance"}
+ADDED = [("mok", "local"), ("kernel", "kept"), ("kernel", "unfinished"), ("wish", "cachyos+performance")]
 KEYS = ["universal-blue-key", "secure-boot-mok", "akmods-key-removal"]
 
 
@@ -347,7 +347,7 @@ def progress(answers):
     """The two measures of the simplification (ticket 135), before, as it was simulated, and now."""
     steps = {m["id"] for m in catalogue()["modification"] if "role" in m}
     known = [(dict(zip(answers.axes, case)), plan) for case, plan in answers.cases.items()]
-    then = [(case, plan) for case, plan in known if not any(case[axis] == value for axis, value in ADDED.items())]
+    then = [(case, plan) for case, plan in known if not any(case[axis] == value for axis, value in ADDED)]
     is_new = {"driver": "none", "kernel": "fedora", "wish": "nothing"}
     decisions = {
         tuple(name for name, entry in plan.retained.items() if name in steps and entry["to_run"])

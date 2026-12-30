@@ -20,6 +20,7 @@ Ailleurs :
 | Installer le pilote de Terra, choisir le noyau | `system/pixodrome-driver-kernel` | `tests/driver-kernel.sh`, cas `nvidia_rpmfusion*`, `series_terra`, `driver_kernel`, `kept_kernel_580xx`, `no_kernel_580xx` |
 | Le module est-il là, pour quels noyaux ? | `system/pixodrome-driver-module` | `tests/driver-module.sh` |
 | Où compiler, place demandée | `system/pixodrome-build-place` | `tests/driver-module.sh`, `tests/driver-kernel.sh`, `tests/module-build.sh`, cas `small_tmp_580xx` |
+| Module que `akmods` seul a laissé inachevé, et pourquoi | `system/pixodrome-unfinished-driver`, `crates/engine/src/unfinished_driver.rs` | `tests/unfinished-driver.sh`, `crates/*/tests/unfinished_driver.rs`, cas `small_tmp_580xx` |
 | Pilote signé : installer, mettre à jour, verrouiller | `system/pixodrome-nvidia-signed` | `tests/nvidia-signed-*.sh`, `crates/cli/tests/signed_driver.rs`, cas `signed_*`, `series_signed` |
 | Titres du menu de démarrage | `system/96-pixodrome-nvidia-titles.install` | `tests/nvidia-titles.sh`, cas `signed_update` |
 | Clé qui a signé le module | `system/pixodrome-driver-key` | `tests/driver-key.sh` |
@@ -115,7 +116,7 @@ Pour 2 et 3 :
 - `/var/lib/pixodrome/waiting-kernel` : « ATTEND GARDÉ », aussi pour une attente ordinaire ;
 - les compilations ratées de cette version du pilote : `/var/lib/pixodrome/driver-not-built`, une ligne « NOYAU PILOTE » chacune, et `/var/cache/akmods/nvidia*/PILOTE-…-for-NOYAU.failed.log`, qu'`akmods` laisse quand DNF seul a apporté le noyau. Tous peuvent les lire (vérifié le 28/12/2026, `akmods` 0.6.2-14).
 
-Un noyau est gardé si le dernier noyau de Fedora connu ici, installé ou seulement essayé, est plus récent que lui, a échoué, et n'a toujours pas le module, même refusé par Secure Boot. Il faut aussi que Secure Boot accepte le noyau gardé et son module (`pixodrome-signatures`), ou que la clé attende l'écran MOK. Un plus récent encore, pas essayé, fait taire le message : on ne sait pas. Limite : un noyau mis par défaut à la main n'est pas vu, car seul root peut lire ce choix.
+Un noyau est gardé si le dernier noyau de Fedora connu ici, installé ou seulement essayé, est plus récent que lui, a échoué, et n'a toujours pas le module, même refusé par Secure Boot. Un échec faute de place ne compte pas : c'est un [module inachevé](#le-module-inachevé--akmods-seul-et-un-tmp-trop-petit). Il faut aussi que Secure Boot accepte le noyau gardé et son module (`pixodrome-signatures`), ou que la clé attende l'écran MOK. Un plus récent encore, pas essayé, fait taire le message : on ne sait pas. Limite : un noyau mis par défaut à la main n'est pas vu, car seul root peut lire ce choix.
 
 Un nouveau noyau dont le module se compile reprend la place : [`noyaux.md`](noyaux.md#jamais-un-noyau-sans-son-module-nvidia).
 
@@ -156,7 +157,29 @@ Le plan annonce des maximums (`OLDER_KERNEL_ROOM`, `crates/engine/src/kept_kerne
 
 Vérifié le 29/12/2026 en conteneur, Fedora 44 et 45, pilote 580.196.11 (cas `small_tmp_580xx` ; cas `580xx-fedora` de `nvidia-update.sh`, avec le vrai systemd).
 
-**Limite : `akmods` seul**, au démarrage ou après une mise à jour par DNF, écrit toujours dans `/tmp`. Pixodrome voit ensuite le module coupé et propose la réparation. Avec un [noyau gardé](#aucun-noyau-récent-ne-convient--le-noyau-gardé), il ne la propose pas : le noyau gardé reste par défaut, et le plan dit seulement que le pilote n'a pas pu être compilé pour le plus récent (vu le 30/12/2026 en machine virtuelle, Fedora 44, 6 Go de mémoire). Ce réglage suffirait à le faire compiler sur le disque ; Pixodrome ne le pose pas (décision du mainteneur, 29/12/2026) :
+#### Le module inachevé : `akmods` seul, et un `/tmp` trop petit
+
+`akmods` seul, au démarrage ou après une mise à jour par DNF, écrit toujours dans `/tmp`. Le module est alors coupé, ou n'est pas compilé : c'est un [module inachevé](../GLOSSARY.md). L'ancien noyau, qui a le sien, continue de démarrer. Vu le 30/12/2026 en machine virtuelle, Fedora 44, 6 Go de mémoire.
+
+`pixodrome-unfinished-driver` le dit sans root, pour le noyau en cours d'abord, puis pour celui qui attend (`/var/lib/pixodrome/waiting-kernel`), CachyOS compris :
+
+| Constat | Sûr ? |
+|---|---|
+| Le module est coupé | oui : le fichier le montre |
+| Il manquait de la place dans `/tmp` | oui, si le journal d'`akmods` pour ce noyau et ce pilote contient « No space left on device » dans ce qu'a écrit `rpmbuild` |
+| `/tmp` est trop petit, pas seulement plein ce jour-là | oui, si en plus sa taille totale est sous ce que la série demande. Sa place libre d'aujourd'hui ne prouve rien |
+| Série 580, `/tmp` de moins de 2 200 Mio au total : NVIDIA ne peut même pas être décompressé | oui, si ce journal contient « Verifying archive integrity... OK », puis « Extraction failed. ». Le message sur la place n'y est jamais. C'est toujours ce cas avec 4 Go de mémoire : la décompression prend 2 295 Mio (mesuré le 30/12/2026 avec 580.196.11, conteneur Fedora 44) |
+| Module coupé, journal muet | la cause reste inconnue, et le plan ne la nomme pas. `sign-file` ne dit rien quand il manque de place |
+| Compilation ratée, journal sans l'un de ces messages | rien n'est dit de la place : c'est peut-être un [noyau gardé](#aucun-noyau-récent-ne-convient--le-noyau-gardé) |
+| Compilation ratée faute de place, mais Pixodrome a aussi échoué pour ce noyau avec assez de place | rien : la place n'est pas la raison |
+
+- Le journal est `/var/cache/akmods/nvidia*/PILOTE-…-for-NOYAU.log` si `akmods` croit avoir réussi, `….failed.log` sinon. Tous peuvent les lire, et ils survivent au redémarrage. `akmods` efface le premier avant chaque essai, jamais le second. Le message est en anglais, car RPM met `LANG=C.UTF-8` pendant la compilation ; avec `LC_ALL` ou `LC_MESSAGES` réglé pour tout le système, il pourrait être traduit : la cause serait alors inconnue [déduit].
+- Ce que DNF écrit en installant le module, et les scripts de `rpmbuild` dans `/var/tmp`, ne comptent pas : ils ne parlent pas de `/tmp`. Quand Pixodrome a fait compiler sur le disque, il l'ajoute à la fin de ce journal, qui ne connaît que `/tmp`.
+- Rien n'est dit tant qu'`akmods` travaille, ni si le noyau qui attend manque aussi d'en-têtes ou d'image de démarrage, ou si Secure Boot le refuserait, lui ou son module.
+
+**La réparation** : « Performance » redevient « à faire », même si le noyau en cours a son module. `pixodrome-driver-kernel` s'occupe du noyau en cours, puis compile pour celui qui attend, sur le disque s'il le faut ; il redevient ensuite le noyau par défaut. Si le disque manque de place aussi, le plan le dit avant, et l'application échoue avec la même raison. Si, avec assez de place, il ne se compile pas, l'échec est noté : l'ancien noyau devient un noyau gardé, et le plan ne parle plus de place.
+
+**L'éviter** : aucune solution simple. Une mise à jour faite par Pixodrome compile sur le disque, mais il n'en fait que s'il a autre chose à appliquer. Le plan dit donc de relancer Pixodrome si cela revient. Ce réglage suffirait à faire compiler `akmods` sur le disque ; Pixodrome ne le pose pas (décision du mainteneur, 29/12/2026) :
 
 ```ini
 # /etc/systemd/system/akmods@.service.d/50-disk.conf, et la même chose dans akmods.service.d/
@@ -363,6 +386,7 @@ Puis changer ensemble :
 | Écran en basse définition, `nouveau` chargé | `pixodrome-driver-module check`, puis `kernels` | Le noyau en cours n'a pas le module : appliquer la réparation que le plan propose, ou démarrer sur un noyau nommé |
 | Module présent, mais pas chargé, Secure Boot actif | `pixodrome-signatures module`, pour le noyau en cours ; `pixodrome-driver-key check`, pour tous ; `mokutil --list-enrolled` | Signé par une clé que le firmware n'accepte pas, ou demande MOK jamais confirmée. Le plan le dit (`nvidia-key-missing`) |
 | « Performance » reste « à faire » | `/var/cache/akmods/nvidia/*.failed.log`, `/var/lib/pixodrome/driver-not-built` | Compilation en échec pour ce noyau |
+| Un ancien noyau continue de démarrer après une mise à jour | `pixodrome-unfinished-driver`, puis `pixodrome-kept-kernel` | Module inachevé, faute de place : appliquer la réparation. Ou noyau gardé, car le pilote ne se compile pas |
 | « Not enough space to build the NVIDIA driver », « is cut short » | `pixodrome-build-place find installed` ; `df -h /tmp /var/tmp` | Plus de place pour compiler : libérer le disque, puis appliquer de nouveau |
 | Le pilote signé ne se met pas à jour | `pixodrome-nvidia-signed check; echo $?` | 11 ou 12 : comparaison impossible. 0 : Universal Blue n'a rien de plus récent |
 | DNF ne met plus à jour le noyau | `/etc/dnf/versionlock.toml` | Voulu avec le pilote signé |

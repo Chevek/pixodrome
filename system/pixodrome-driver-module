@@ -20,17 +20,20 @@
 #   pixodrome-driver-module expected             without root: whether this computer has an
 #                                                NVIDIA card and its driver. 10: no driver,
 #                                                11: no card, another code: unknown
-#   pixodrome-driver-module failures             without root: the kernels for which the installed
+#   pixodrome-driver-module failures [noted]     without root: the kernels for which the installed
 #                                                version could not be built, as Pixodrome noted
-#                                                it, or akmods by itself
+#                                                it, or akmods by itself. "noted": without akmods
 #   pixodrome-driver-module rebuildable KERNEL   without root: whether akmods can very probably
 #                                                build the installed version for it: it has the
 #                                                module of another version, and nothing failed since
 #   pixodrome-driver-module whole FILE...        without root: fails if one of these modules, ".ko" or
 #                                                ".ko.xz", is cut short, as the disk was full
+#   pixodrome-driver-module cut-short KERNEL     without root: whether this is what akmods left for it,
+#                                                in the installed version, that it believes finished
 #   pixodrome-driver-module build KERNEL         as root: builds it now if it is missing or cut
 #                                                short. Fails if it still is afterwards. 28: for
-#                                                want of space (pixodrome-build-place)
+#                                                want of space (pixodrome-build-place), before the
+#                                                build or during it (pixodrome-unfinished-driver)
 #   pixodrome-driver-module rebuild KERNEL       as root: builds and signs it again, although it
 #                                                is there. The former one stays if this fails
 #   pixodrome-driver-module at-startup KERNEL    as root: if it is missing, has akmods build
@@ -133,6 +136,7 @@ failures() {
     local version log
     driver_versions | sort -u | while read -r version; do
         awk -v driver="$version" '$2 == driver { print $1 }' "$root/var/lib/pixodrome/driver-not-built" 2> /dev/null || true
+        [[ ${1:-} != noted ]] || continue
         for log in "$root"/var/cache/akmods/nvidia*/"$version"-*-for-*.failed.log; do
             log="${log##*-for-}"
             [[ $log == "*.failed.log" ]] || echo "${log%.failed.log}"
@@ -190,9 +194,19 @@ expected() {
     may_have_card || exit 11
 }
 
+# Tells in the log of a build that began then that it was done on the disk: akmods only knows /tmp.
+note_place() {
+    local version log
+    while read -r version; do
+        for log in "$root"/var/cache/akmods/nvidia*/"$version"-*-for-"$1".{log,failed.log}; do
+            [[ ! -e $log ]] || (($(stat -c %Y "$log") < $2)) || echo "pixodrome: built in /var/tmp" >> "$log"
+        done
+    done <<< "$(driver_versions | sort -u)"
+}
+
 # With "again", even if it is there.
 build() {
-    local status=0 again="${2:-}"
+    local status=0 again="${2:-}" here="${0%/*}" start place
     # The installation of the driver starts one in the background. Only that of root: anyone
     # can give this name to a program.
     timeout 600 bash -c 'while pgrep -U 0 -x akmods > /dev/null; do sleep 5; done' ||
@@ -201,15 +215,22 @@ build() {
     ! is_signed_driver || die "the kernel $1 does not have the signed NVIDIA driver, which cannot be built here"
     if has_package "$1"; then again=1; fi
     # akmods succeeds even if it built nothing: only the module counts.
-    "${0%/*}/pixodrome-build-place" run installed akmods ${again:+--force --rebuild} --kernels "$1" >&2 || status=$?
+    place="$("$here/pixodrome-build-place" find installed 2> /dev/null)" || true
+    start="$EPOCHSECONDS"
+    "$here/pixodrome-build-place" run installed akmods ${again:+--force --rebuild} --kernels "$1" >&2 || status=$?
     ((status != 28)) || exit 28
+    [[ $place != *" /var/tmp" ]] || note_place "$1" "$start"
     if is_cut_short "$1"; then
         echo "The NVIDIA driver built for the kernel $1 is cut short, probably as the disk was full: it cannot be used." \
             "Free some space on the disk, then try again: it is then built again." >&2
         exit 28
     fi
-    has_module "$1" ||
-        die "the kernel $1 does not have the NVIDIA driver. If akmods tried to build it, the reason is in /var/cache/akmods"
+    if has_module "$1"; then return; fi
+    if "$here/pixodrome-unfinished-driver" ran-out "$1" "$start"; then
+        echo "The build of the NVIDIA driver for the kernel $1 ran out of space. Free some space on the disk, then try again." >&2
+        exit 28
+    fi
+    die "the kernel $1 does not have the NVIDIA driver. If akmods tried to build it, the reason is in /var/cache/akmods"
 }
 
 at_startup() {
@@ -231,11 +252,12 @@ case "${1:-}" in
     order) order "${2:-}" ;;
     origin) origin ;;
     expected) expected ;;
-    failures) failures ;;
+    failures) failures "${2:-}" ;;
+    cut-short) has_package "${2:?a kernel}" && is_cut_short "$2" ;;
     rebuildable) is_rebuildable "${2:?a kernel}" ;;
     whole) are_whole "${@:2}" ;;
     build) build "${2:?a kernel}" ;;
     rebuild) build "${2:?a kernel}" again ;;
     at-startup) at_startup "${2:?a kernel}" ;;
-    *) die "usage: check [KERNEL], kernels, order [SERIES], origin, expected, failures, rebuildable KERNEL, whole FILE..., build KERNEL, rebuild KERNEL, at-startup KERNEL" ;;
+    *) die "usage: check [KERNEL], kernels, order [SERIES], origin, expected, failures [noted], rebuildable KERNEL, whole FILE..., cut-short KERNEL, build KERNEL, rebuild KERNEL, at-startup KERNEL" ;;
 esac

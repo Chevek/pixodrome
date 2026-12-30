@@ -423,7 +423,7 @@ Machine : `44-gnome-secure-boot`, avec `card … nvidia-580` avant chaque comman
    - le module ne se compile pas pour le dernier noyau. Un noyau de l'archive arrive avec son module, par défaut, et le bilan dit lequel et pourquoi.
 2. Redémarrer et confirmer la clé :
    - `uname -r` donne ce noyau, qui accepte le module (étape 1 de X). `apply` ne change rien au noyau.
-3. Réparer les en-têtes, puis `dnf reinstall` du dernier noyau, comme une mise à jour, et attendre la fin d'`akmods`. Avec 6 Go de mémoire, agrandir d'abord `/tmp` (`mount -o remount,size=7G /tmp`), sinon `akmods` seul coupe le module et le noyau gardé reste :
+3. Réparer les en-têtes, puis `dnf reinstall` du dernier noyau, comme une mise à jour, et attendre la fin d'`akmods`. Avec 6 Go de mémoire, agrandir d'abord `/tmp` (`mount -o remount,size=7G /tmp`), sinon le module reste [inachevé](nvidia.md#le-module-inachevé--akmods-seul-et-un-tmp-trop-petit), et le plan doit le dire et le réparer (pas encore essayé en machine virtuelle) :
    - le module est compilé, et ce noyau redevient celui par défaut, sans Pixodrome.
 4. Redémarrer :
    - le dernier noyau démarre et accepte le module. `pixodrome-kept-kernel` n'écrit rien, et `apply` répond « Nothing to apply ».

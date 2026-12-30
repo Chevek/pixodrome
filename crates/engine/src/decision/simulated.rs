@@ -18,7 +18,7 @@ use crate::{
     DRIVER_MODULE_KERNELS, DRIVER_SIGNATURE_CHECK, EXPECTED_RESTART, ExpectedRestart,
     FEDORA_SIGNATURE_CHECK, FORMER_KEY_KERNELS_CHECK, FORMER_LOCAL_KEY, FORMER_PERSONAL_KEY,
     KEPT_KERNEL_CHECK, KERNEL_IN_USE_CHECK, LOCAL_KEY, MOK_KERNELS_CHECK, Machine,
-    OTHER_KERNELS_CHECK, analyse, load_catalogue,
+    OTHER_KERNELS_CHECK, UNFINISHED_DRIVER_CHECK, analyse, load_catalogue,
 };
 pub(super) use fake_machine::FakeMachine;
 use fake_machine::{LOCAL_CERTIFICATE, LOCAL_KEY_CHECK, enrolled_local_key, unknown_mok};
@@ -255,6 +255,10 @@ pub(super) fn machine(facts: &Facts) -> FakeMachine {
         }
         OlderKernel::Possible => machine,
         OlderKernel::NotPossible => machine.command(FEDORA_SIGNATURE_CHECK, 1, ""),
+        OlderKernel::LastUnfinished => machine.printing_command(
+            UNFINISHED_DRIVER_CHECK,
+            "7.4.1-300 7.3.8-300 cut-short /tmp 2988441600 3145728000 -",
+        ),
     };
     if facts.eac_entry == EacEntry::Installed {
         machine = machine.command(check(Step::AddEacEntry), 0, "");
@@ -458,7 +462,11 @@ fn the_conversion_finds_the_other_facts() {
             ..ORDINARY
         });
     }
-    for older_kernel in [OlderKernel::Kept, OlderKernel::Possible] {
+    for older_kernel in [
+        OlderKernel::Kept,
+        OlderKernel::Possible,
+        OlderKernel::LastUnfinished,
+    ] {
         found(Facts {
             older_kernel,
             ..ORDINARY

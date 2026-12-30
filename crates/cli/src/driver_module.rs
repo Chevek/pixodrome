@@ -3,11 +3,12 @@
 
 use std::io::{self, Write};
 
-use pixodrome_engine::{OlderKernelPossible, Plan, Warning};
+use pixodrome_engine::{OlderKernelPossible, Plan, UnfinishedDriver, Warning};
 
 use crate::apply::Situation;
 use crate::kept_kernel;
 use crate::style::Style;
+use crate::unfinished_driver;
 
 /// Fedora hides its startup menu. This shows it once, for a minute: read in
 /// /etc/grub.d/12_menu_auto_hide.
@@ -18,6 +19,7 @@ pub fn explanation(
     repair: Option<&str>,
     drivers: &[String],
     older_kernel: Option<&OlderKernelPossible>,
+    unfinished: Option<&UnfinishedDriver>,
 ) -> String {
     let mut text = String::from(
         "the NVIDIA driver is installed, but the Linux kernel in use does not have its module, \
@@ -25,6 +27,9 @@ pub fn explanation(
          the free driver of Fedora, which is slower, and Pixodrome only applies what repairs the \
          NVIDIA driver",
     );
+    if let Some(unfinished) = unfinished {
+        text.push_str(&format!(". {}", unfinished_driver::reason(unfinished)));
+    }
     let start = match kernels {
         None => ". Pixodrome could not find out whether another installed kernel has it".into(),
         Some([]) => ". No installed kernel has it".into(),
@@ -45,6 +50,9 @@ pub fn explanation(
             text.push_str(&format!(
                 ". This plan repairs the driver, with {repair} below"
             ));
+            if let Some(unfinished) = unfinished {
+                text.push_str(&unfinished_driver::solution(unfinished));
+            }
             if !has_another {
                 text.push_str(
                     ". If that fails, install the system updates with the app store of your \

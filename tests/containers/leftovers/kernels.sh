@@ -369,10 +369,11 @@ case_kept_kernel_580xx() {
 
 # The driver of the series 580 on a computer with 6 GB of memory, whose /tmp is just too small: what
 # signs the module would cut it short, and akmods would say that all went well. Then such a module,
-# really cut short by a full disk, that is refused and built again.
+# really cut short by a full disk, that is refused and built again. Last, akmods alone does it for a new
+# kernel, while the former one starts: the plan says why, and gives its place back to the new one.
 # shellcheck disable=SC2016
 case_small_tmp_580xx() {
-    local driver=nvidia-driver-580xx kernel=kernel-cachyos-lts first last old newer commands
+    local driver=nvidia-driver-580xx kernel=kernel-cachyos-lts first last old newer commands size
     # With what it takes to put a directory in place of /tmp.
     start_with_kernel "$OLD_CARD" --tmpfs /tmp:rw,mode=1777,size=2850m --cap-add=SYS_ADMIN
     choices=(--add "$driver")
@@ -408,6 +409,9 @@ END
         xz -dc /lib/modules/$last.x86_64/extra/nvidia-580xx/nvidia.ko.xz > /root/nvidia.ko; readelf -SW /root/nvidia.ko 2>&1 | grep 'past end of file'"
     expect "akmods does not build it again" "akmods --kernels $last.x86_64; refute /usr/libexec/pixodrome/pixodrome-driver-module check $last.x86_64"
     expect_plan "state $driver" to-do
+    expect_plan warnings driver-module-missing
+    # What signs the module says nothing when it lacks space, and nothing else did: no cause is named.
+    expect_unfinished "$last.x86_64 - cut-short - $((4096 << 20)) $((3000 << 20)) -"
     : > "$work/log"
     if as_pixodrome "$driver" "$commands"; then fail "a module cut short once more is a success"; fi
     grep -q "is cut short, probably as the disk was full" "$work/log" || fail "the reason is not said"
@@ -416,6 +420,37 @@ END
     as_pixodrome "$driver" "$commands" || fail "the commands of $driver do not repair the module"
     expect_whole_modules "the next try builds it again"
     expect_plan "state $driver" "done"
+
+    install_kernel "kernel-core-$first kernel-modules-$first kernel-devel-matched-$first"
+    show_running_kernel "$first.x86_64"
+    inside "akmods --kernels $first.x86_64" || fail "akmods failed for $first"
+    expect_module "$first"
+    inside "rpm -e kmod-nvidia-580xx-$last.x86_64; rm /var/cache/akmods/nvidia-580xx/*-for-$last.x86_64.*
+        dnf reinstall -y kernel-core-$last" || fail "$last cannot be installed again"
+    expect_default "the last kernel waits for its module" "$first"
+    expect_plan "state $driver" "done"
+    # By how much it is too small decides whether akmods fails, or calls it a success.
+    for size in 1500 2850; do
+        inside "mount -o remount,size=${size}m /tmp; akmods --from-kernel-posttrans --kernels $last.x86_64 || true"
+        expect_unfinished "$last.x86_64 $first.x86_64 (cut-short|not-built) /tmp $((size << 20)) $((3000 << 20)) -"
+        expect_plan "state $driver" to-do
+        expect_plan warnings driver-unfinished
+        expect_default "with a /tmp of $size MiB, akmods could not build it" "$first"
+    done
+    as_pixodrome "$driver" "$commands" || fail "the commands of $driver do not finish the module"
+    expect_module "$last"
+    expect_default "Pixodrome builds it on the disk" "$last"
+    expect_unfinished ""
+    expect_plan "state $driver" "done"
+    expect_plan warnings ""
+}
+# What tells that akmods alone left a module unfinished, and why.
+expect_unfinished() {
+    local found
+    # As in the session: without root, the log of akmods must be readable.
+    found="$(podman exec --user nobody "$container" /usr/libexec/pixodrome/pixodrome-unfinished-driver)" || fail "no answer"
+    [[ $found =~ ^$1$ ]] || fail "unfinished: expected $1, got $found"
+    ok "unfinished: ${found:-nothing}"
 }
 # As another tool reads the modules.
 # shellcheck disable=SC2016

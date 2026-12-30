@@ -28,8 +28,8 @@ use fake_machine::{FakeMachine, enrolled_local_key, unknown_mok};
 use pixodrome_engine::{
     Analysis, Catalogue, CatalogueError, ChoiceError, Choices, DRIVER_LOCAL_KEY_CHECK,
     DRIVER_MODULE_CHECK, DRIVER_MODULE_KERNELS, DRIVER_SIGNATURE_CHECK, FORMER_KEY_KERNELS_CHECK,
-    KEPT_KERNEL_CHECK, KERNEL_IN_USE_CHECK, Modification, Plan, Refusal, Warning, analyse,
-    compute_plan, load_catalogue,
+    KEPT_KERNEL_CHECK, KERNEL_IN_USE_CHECK, Modification, Plan, Refusal, UNFINISHED_DRIVER_CHECK,
+    Warning, analyse, compute_plan, load_catalogue,
 };
 use serde_json::{Value, json};
 
@@ -96,7 +96,11 @@ const AXES: [(&str, &[&str]); 8] = [
         ],
     ),
     // Kept: an older one of Fedora, as the driver is not built for the latest.
-    ("kernel", &["fedora", "kept", "cachyos", "other-cachyos"]),
+    // Unfinished: the latest one waits for its driver, which ran out of space.
+    (
+        "kernel",
+        &["fedora", "kept", "unfinished", "cachyos", "other-cachyos"],
+    ),
     (
         "wish",
         &[
@@ -187,7 +191,7 @@ impl Case {
             && (driver != "protected-without-key" || has_keys)
             && match self.get("kernel") {
                 "fedora" => true,
-                "kept" => driver == "performance",
+                "kept" | "unfinished" => driver == "performance",
                 _ => self.cachyos().is_some(),
             }
             && (!wish.contains("cachyos") || self.cachyos().is_some())
@@ -332,6 +336,14 @@ impl Case {
             }
             "other-cachyos" => found("other-cachyos-kernel"),
             "kept" => machine.change_output(KEPT_KERNEL_CHECK, "7.3.8-300 7.4.1-300 580.196.11"),
+            "unfinished" => {
+                let [performance, _] = self.drivers().unwrap();
+                let check = find(performance).check.as_ref().unwrap();
+                machine.change_command(check, 1, "");
+                succeed(&find(performance).check_in_place);
+                let found = "7.4.1-300 7.3.8-300 cut-short /tmp 2988441600 3145728000 -";
+                machine.change_output(UNFINISHED_DRIVER_CHECK, found);
+            }
             _ => {}
         }
         if self.has_cachyos() {

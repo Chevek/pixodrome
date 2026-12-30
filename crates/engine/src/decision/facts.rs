@@ -13,7 +13,7 @@ use crate::driver_module::DriverSignature;
 use crate::role::LeftoverRole;
 use crate::states::{Presence, Signer};
 use crate::suitability::may_have_its_hardware;
-use crate::{Analysis, Answer, Detection, State, UndeterminedReason};
+use crate::{Analysis, Answer, Detection, State, UndeterminedReason, UnfinishedDriver};
 
 impl Facts {
     /// Of an analysis whose states are checked.
@@ -331,7 +331,16 @@ impl Source<'_> {
     }
 
     fn older_kernel(&self) -> OlderKernel {
-        if self.analysis.kept_kernel.is_some() {
+        // One that could not be built for the kernel in use may need another kernel in the end.
+        let is_enough = |u: &UnfinishedDriver| u.is_cut_short || u.starts.is_some();
+        if self
+            .analysis
+            .unfinished_driver
+            .as_ref()
+            .is_some_and(is_enough)
+        {
+            OlderKernel::LastUnfinished
+        } else if self.analysis.kept_kernel.is_some() {
             OlderKernel::Kept
         } else if self.analysis.accepts_fedora {
             OlderKernel::Possible

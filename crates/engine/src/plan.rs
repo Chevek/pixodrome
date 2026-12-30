@@ -15,7 +15,7 @@ use crate::suitability::is_relevant;
 use crate::{
     ActionKind, Analysis, Answer, Catalogue, ContraryOption, Desktop, Detection, Disposition,
     ExpectedRestart, KeptKernel, Leftover, Mode, Modification, OwnAction, RefusedKernels,
-    SecureBoot, State, UndeterminedReason,
+    SecureBoot, State, UndeterminedReason, UnfinishedDriver,
 };
 
 /// What the user decided, by identifier.
@@ -101,6 +101,8 @@ pub enum Warning {
         drivers: Vec<String>,
         /// What the repair may bring.
         older_kernel: Option<OlderKernelPossible>,
+        /// Why it is missing, if this is proven: it is the one of the kernel in use.
+        unfinished: Option<UnfinishedDriver>,
     },
     /// Earlier applications wait for a restart, which has not happened. Whether it
     /// is safe also depends on the drivers being built, which the plan does not know.
@@ -233,6 +235,14 @@ pub enum Warning {
     KernelKept {
         kept: KeptKernel,
         protected_games: Vec<String>,
+    },
+    /// Another kernel than the one in use waits for its module, that `akmods` alone left unfinished:
+    /// an older one starts meanwhile. In place of the two above, as it only has to be built again.
+    /// For the kernel in use, [`Warning::DriverModuleMissing`] says it.
+    DriverUnfinished {
+        unfinished: UnfinishedDriver,
+        /// The driver that this plan applies, which builds it again. `None` if the user refuses it.
+        repair: Option<String>,
     },
     /// No driver of the catalogue suits an NVIDIA card of this machine.
     NvidiaTooOld,

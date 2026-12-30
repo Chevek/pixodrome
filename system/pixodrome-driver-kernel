@@ -11,8 +11,12 @@
 # come before the build, and they leave if it fails. This older kernel is then kept: it stays
 # the default one until a newer one has the driver (pixodrome-default-kernel).
 #
+# Then the kernel that waits while this one starts gets its driver too, if akmods alone ran out of
+# space (pixodrome-unfinished-driver): it takes its place back once it has it.
+#
 # With "check", without root and without changing anything: whether the kernel in use has the
-# driver, or else the one that would be chosen, before the restart that starts it.
+# driver, or else the one that would be chosen, before the restart that starts it. No if one of them,
+# or the one that waits, is unfinished for want of space.
 #
 # With "replace current|580xx dnf do ARGUMENT...", as root: runs this command, which installs
 # the driver of Terra of this series. If another driver works on this computer, the module of
@@ -29,10 +33,14 @@ root="${PIXODROME_ROOT:-}"
 headers="$root/usr/src/kernels"
 driver_module="${0%/*}/pixodrome-driver-module" signatures="${0%/*}/pixodrome-signatures" module_build="${0%/*}/pixodrome-module-build"
 fedora_kernel="${0%/*}/pixodrome-fedora-kernel" build_place="${0%/*}/pixodrome-build-place"
+unfinished="${0%/*}/pixodrome-unfinished-driver"
 series=""
 
 in_use="$(uname -r)" mode="${1:-}"
-if [[ ${1:-} == check ]] && "$driver_module" check "$in_use"; then exit; fi
+if [[ $mode == check ]]; then
+    [[ -z $("$unfinished") ]] || exit 1
+    if "$driver_module" check "$in_use"; then exit; fi
+fi
 
 # The kernels for which the last call could not build this version of the driver. As long as
 # another one has it, there is nothing to repair.
@@ -45,6 +53,11 @@ apart=""
 builds() {
     if [[ -n $apart ]]; then "$module_build" build "$1" >&2; else "$driver_module" build "$1"; fi
 }
+note_failure() {
+    install -d -m 755 "${failures%/*}"
+    echo "$1 $driver" >> "$failures"
+    chmod 644 "$failures"
+}
 try() {
     local status=0
     ! has_failed "$1" || return 1
@@ -55,9 +68,7 @@ try() {
         [[ -z $apart ]] || "$module_build" drop "$1" >&2 || true
         exit 1
     fi
-    install -d -m 755 "${failures%/*}"
-    echo "$1 $driver" >> "$failures"
-    chmod 644 "$failures"
+    note_failure "$1"
     return 1
 }
 of_fedora='^[0-9]+(\.[0-9]+)+-[0-9]+\.fc[0-9]+\.x86_64$'
@@ -242,4 +253,15 @@ if [[ $mode == replace ]]; then
     [[ -z $kernel ]] || "$module_build" drop "$kernel"
     exit 1
 fi
+
+finish_waiting() {
+    local kernel status=0
+    read -r kernel _ <<< "$("$unfinished" waiting)"
+    [[ -n $kernel ]] || return 0
+    "$driver_module" build "$kernel" >&2 || status=$?
+    [[ $status == 0 || $status == 28 ]] || note_failure "$kernel"
+    # Unless something else than the space is missing: the kernel that starts then stays.
+    [[ $("$unfinished" waiting) != "$kernel "* ]]
+}
 choose
+finish_waiting

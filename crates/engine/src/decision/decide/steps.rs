@@ -563,6 +563,10 @@ impl<'a> Steps<'a> {
                 tell(builds, Note::OlderKernelPossible);
             }
             OlderKernel::NotPossible => {}
+            OlderKernel::LastUnfinished => {
+                let is_told = self.is_repair() || is_protected(self.driver);
+                tell(!is_told, Note::LastKernelUnfinished);
+            }
         }
         // In Setup Mode, the note below says what becomes of it.
         tell(request.has_personal_key(), Note::FormerPersonalKey);

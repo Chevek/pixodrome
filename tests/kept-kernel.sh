@@ -44,6 +44,12 @@ failed $newest
 says "the driver could not be built for it" "$kept $newest $driver"
 rm "$state/driver-not-built"; akmods_failed $newest
 says "akmods alone could not build it either" "$kept $newest $driver"
+mkdir -p "$PIXODROME_ROOT/usr/src/kernels/$newest"; fake pgrep 'exit 1'
+log="$logs/$driver-1-for-$newest.failed.log"
+echo "akmodsbuild: strip: No space left on device" > "$log"
+says "it only ran out of space: the plan tells it in another way" ""
+echo "akmodsbuild: error: unknown type name" > "$log"
+says "it does not compile" "$kept $newest $driver"
 module $newest $driver
 says "it has the module since then" ""
 
