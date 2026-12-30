@@ -10,7 +10,7 @@ Ce que Pixodrome décide selon la carte graphique, le noyau et l'état de Secure
 | Explorer un ordinateur précis, dans un navigateur | `tools/decision-map.py --page DOSSIER`, puis ouvrir `index.html` (demande Graphviz) |
 | Voir ce qu'une décision changerait, avant de la coder | copier `modifications.toml`, changer la copie, puis `tools/decision-map.py --compare COPIE` |
 
-`tools/check.sh` échoue si un seul des 39 220 plans simulés change, même sans effet sur un dessin (empreinte : `f11eff8d2d21`), ou si un nom du code n'a pas de définition. Il ne vérifie pas le sens des phrases écrites à la main : les relire alors. Pourquoi ces choix, et ce qui a été écarté : [`recherche-decisions-materiel.md`](../documentations/recherche-decisions-materiel.md).
+`tools/check.sh` échoue si un seul des 39 767 plans simulés change, même sans effet sur un dessin (empreinte : `e4ad49d35dae`), ou si un nom du code n'a pas de définition. Il ne vérifie pas le sens des phrases écrites à la main : les relire alors. Pourquoi ces choix, et ce qui a été écarté : [`recherche-decisions-materiel.md`](../documentations/recherche-decisions-materiel.md).
 
 ## L'idée en une minute
 
@@ -48,7 +48,7 @@ flowchart LR
 
 1. Un pilote NVIDIA sans son module : tout le reste attend la réparation.
 2. Ce que l'utilisateur ajoute passe avant tout choix d'office. Ce qu'il refuse ne vient jamais ; si un ajout en a besoin, le plan est refusé.
-3. Un pilote déjà en place n'est jamais remplacé sans demande, sauf s'il ne convient plus au matériel : carte changée, ou démarrage en BIOS.
+3. Un pilote déjà en place n'est jamais remplacé sans demande, sauf s'il ne convient plus au matériel : carte changée, ou firmware sans Secure Boot, BIOS ancien compris.
 4. Secure Boot actif, ou Setup Mode : « Protected Games ». Sinon : « Performance ». Avec une clé MOK inconnue ou la clé locale et Secure Boot, c'est à l'utilisateur de choisir.
 5. **La clé d'abord** : ce que la clé demandée doit signer attend le passage suivant, sauf un pilote que Secure Boot refuse déjà sûrement, remplacé en une fois.
 6. Le pilote NVIDIA est choisi d'abord : il peut écarter le noyau CachyOS et l'entrée EAC.
@@ -60,9 +60,9 @@ Processeur x86-64-v3, TPM 2.0 et IOMMU présents. Intel suit la colonne AMD.
 
 | Firmware | Clé MOK | AMD | NVIDIA actuelle (GTX 16, RTX) | NVIDIA série 580 (GTX 750 à 10) |
 | --- | --- | --- | --- | --- |
-| BIOS ancien | — | noyau Fedora<br>pas d'entrée EAC | « Performance »<br>noyau Fedora<br>pas d'entrée EAC | « Performance »<br>noyau Fedora<br>pas d'entrée EAC |
+| BIOS ancien, ou UEFI sans Secure Boot | — | noyau Fedora<br>pas d'entrée EAC | « Performance »<br>noyau Fedora<br>pas d'entrée EAC | « Performance »<br>noyau Fedora<br>pas d'entrée EAC |
 | Secure Boot inactif<br>Ancienne clé personnelle, Secure Boot inactif | une inconnue, ou la clé locale | noyau Fedora<br>pas d'entrée EAC | « Performance »<br>noyau Fedora<br>pas d'entrée EAC | « Performance »<br>noyau Fedora<br>pas d'entrée EAC |
-| UEFI, Secure Boot absent ou inactif<br>Ancienne clé personnelle, Secure Boot inactif | aucune | noyau Fedora<br>entrée EAC | « Performance »<br>noyau Fedora<br>pas d'entrée EAC | « Performance »<br>noyau Fedora<br>pas d'entrée EAC |
+| Secure Boot inactif<br>Ancienne clé personnelle, Secure Boot inactif | aucune | noyau Fedora<br>entrée EAC | « Performance »<br>noyau Fedora<br>pas d'entrée EAC | « Performance »<br>noyau Fedora<br>pas d'entrée EAC |
 | Secure Boot actif<br>Setup Mode<br>Ancienne clé personnelle, Secure Boot actif | aucune | noyau Fedora<br>entrée EAC | « Protected Games »<br>clé d'Universal Blue<br>noyau Fedora<br>entrée EAC | « Protected Games »<br>clé d'Universal Blue<br>noyau Fedora<br>entrée EAC |
 | Secure Boot actif<br>Setup Mode<br>Ancienne clé personnelle, Secure Boot actif | une inconnue, ou la clé locale | noyau Fedora<br>pas d'entrée EAC | nouveau, tant que l'utilisateur ne choisit pas un pilote<br>noyau Fedora<br>pas d'entrée EAC | nouveau, tant que l'utilisateur ne choisit pas un pilote<br>noyau Fedora<br>pas d'entrée EAC |
 | Illisible | aucune | noyau Fedora<br>pas d'entrée EAC | aucun pilote proposé : réponse illisible<br>noyau Fedora<br>pas d'entrée EAC | aucun pilote proposé : réponse illisible<br>noyau Fedora<br>pas d'entrée EAC |
@@ -151,20 +151,19 @@ flowchart LR
   n0{{"Quelle carte ?"}}
   n1{{"Quel firmware ?"}}
   n2(["pas d'entrée EAC"])
-  n3{{"TPM 2.0 et IOMMU ?"}}
-  n4(["entrée EAC"])
-  n5{{"Quelle clé MOK est déjà là ?"}}
+  n3{{"Quelle clé MOK est déjà là ?"}}
+  n4{{"TPM 2.0 et IOMMU ?"}}
+  n5(["entrée EAC"])
   n6{{"Quel firmware ?"}}
-  n1 -->|"BIOS ancien"| n2
-  n3 -->|"présents"| n4
-  n3 -->|"absents"| n2
-  n1 -->|"UEFI sans Secure Boot"| n3
-  n5 -->|"aucune"| n3
-  n5 -->|"une inconnue, ou la clé locale"| n2
-  n1 -->|"Ancienne clé personnelle<br>Secure Boot inactif<br>Secure Boot actif<br>Setup Mode"| n5
+  n1 -->|"BIOS ancien, ou UEFI sans Secure Boot"| n2
+  n4 -->|"présents"| n5
+  n4 -->|"absents"| n2
+  n3 -->|"aucune"| n4
+  n3 -->|"une inconnue, ou la clé locale"| n2
+  n1 -->|"Ancienne clé personnelle<br>Secure Boot inactif<br>Secure Boot actif<br>Setup Mode"| n3
   n0 -->|"AMD, Intel ou NVIDIA trop ancienne<br>NVIDIA absente des listes"| n1
   n6 -->|"Secure Boot absent ou inactif<br>Ancienne clé personnelle, Secure Boot inactif"| n2
-  n6 -->|"Secure Boot actif<br>Setup Mode<br>Ancienne clé personnelle, Secure Boot actif"| n5
+  n6 -->|"Secure Boot actif<br>Setup Mode<br>Ancienne clé personnelle, Secure Boot actif"| n3
   n0 -->|"NVIDIA actuelle ou série 580"| n6
 ```
 
@@ -191,8 +190,8 @@ flowchart LR
   n12{{"Quelle clé MOK est déjà là ?"}}
   n13(["pilote à réparer d'abord, sur demande : il lui faut la clé locale"])
   n14{{"Quel firmware ?"}}
-  n15(["« Protected Games » reste"])
-  n16{{"Quelle clé MOK est déjà là ?"}}
+  n15{{"Quelle clé MOK est déjà là ?"}}
+  n16(["« Protected Games » reste"])
   n17(["le pilote de RPM Fusion reste"])
   n1 -->|"Secure Boot absent ou inactif<br>Ancienne clé personnelle, Secure Boot inactif"| n2
   n3 -->|"aucune"| n4
@@ -209,14 +208,13 @@ flowchart LR
   n12 -->|"la clé locale"| n11
   n10 -->|"Secure Boot actif<br>Setup Mode<br>Ancienne clé personnelle, Secure Boot actif"| n12
   n0 -->|"« Performance » sans son module"| n10
-  n14 -->|"BIOS ancien"| n2
-  n14 -->|"UEFI sans Secure Boot"| n15
-  n16 -->|"aucune"| n15
-  n16 -->|"une inconnue, ou la clé locale"| n9
-  n14 -->|"Ancienne clé personnelle<br>Secure Boot inactif<br>Secure Boot actif<br>Setup Mode"| n16
+  n14 -->|"BIOS ancien, ou UEFI sans Secure Boot"| n2
+  n15 -->|"aucune"| n16
+  n15 -->|"une inconnue, ou la clé locale"| n9
+  n14 -->|"Ancienne clé personnelle<br>Secure Boot inactif<br>Secure Boot actif<br>Setup Mode"| n15
   n0 -->|"« Protected Games »"| n14
   n0 -->|"celui de RPM Fusion"| n17
-  n0 -->|"« Protected Games », clé pas encore acceptée"| n16
+  n0 -->|"« Protected Games », clé pas encore acceptée"| n15
 ```
 
 ### Un noyau CachyOS est en place
@@ -269,8 +267,8 @@ flowchart LR
 
 | Firmware | Clé MOK | rien | jouer aux jeux protégés | utiliser CachyOS | pilote « Performance » | « Performance » avec la clé locale | CachyOS et « Performance » |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| BIOS ancien | — | « Performance »<br>noyau Fedora<br>pas d'entrée EAC | « Performance »<br>noyau Fedora<br>pas d'entrée EAC | « Performance »<br>CachyOS GCC<br>pas d'entrée EAC | « Performance »<br>noyau Fedora<br>pas d'entrée EAC | « Performance »<br>noyau Fedora<br>pas d'entrée EAC | « Performance »<br>CachyOS GCC<br>pas d'entrée EAC |
-| UEFI, Secure Boot absent ou inactif<br>Ancienne clé personnelle, Secure Boot inactif | aucune | « Performance »<br>noyau Fedora<br>pas d'entrée EAC | « Protected Games »<br>noyau Fedora<br>entrée EAC | « Performance »<br>CachyOS GCC<br>pas d'entrée EAC | « Performance »<br>noyau Fedora<br>pas d'entrée EAC | « Performance »<br>noyau Fedora<br>pas d'entrée EAC | « Performance »<br>CachyOS GCC<br>pas d'entrée EAC |
+| BIOS ancien, ou UEFI sans Secure Boot | — | « Performance »<br>noyau Fedora<br>pas d'entrée EAC | « Performance »<br>noyau Fedora<br>pas d'entrée EAC | « Performance »<br>CachyOS GCC<br>pas d'entrée EAC | « Performance »<br>noyau Fedora<br>pas d'entrée EAC | « Performance »<br>noyau Fedora<br>pas d'entrée EAC | « Performance »<br>CachyOS GCC<br>pas d'entrée EAC |
+| Secure Boot inactif<br>Ancienne clé personnelle, Secure Boot inactif | aucune | « Performance »<br>noyau Fedora<br>pas d'entrée EAC | « Protected Games »<br>noyau Fedora<br>entrée EAC | « Performance »<br>CachyOS GCC<br>pas d'entrée EAC | « Performance »<br>noyau Fedora<br>pas d'entrée EAC | « Performance »<br>noyau Fedora<br>pas d'entrée EAC | « Performance »<br>CachyOS GCC<br>pas d'entrée EAC |
 | Secure Boot inactif<br>Ancienne clé personnelle, Secure Boot inactif | une inconnue, ou la clé locale | « Performance »<br>noyau Fedora<br>pas d'entrée EAC | « Protected Games »<br>suppression de la clé locale<br>noyau Fedora remis par défaut<br>pas d'entrée EAC | « Performance »<br>CachyOS GCC<br>pas d'entrée EAC | « Performance »<br>noyau Fedora<br>pas d'entrée EAC | « Performance »<br>noyau Fedora<br>pas d'entrée EAC | « Performance »<br>CachyOS GCC<br>pas d'entrée EAC |
 | Secure Boot actif<br>Setup Mode<br>Ancienne clé personnelle, Secure Boot actif | aucune | « Protected Games »<br>clé d'Universal Blue<br>noyau Fedora<br>entrée EAC | « Protected Games »<br>clé d'Universal Blue<br>noyau Fedora<br>entrée EAC | « Performance »<br>clé locale<br>CachyOS au passage suivant<br>pas d'entrée EAC | « Performance »<br>clé locale<br>noyau Fedora<br>pas d'entrée EAC | « Performance »<br>clé locale<br>noyau Fedora<br>pas d'entrée EAC | « Performance »<br>clé locale<br>CachyOS au passage suivant<br>pas d'entrée EAC |
 | Secure Boot actif<br>Setup Mode<br>Ancienne clé personnelle, Secure Boot actif | une inconnue | nouveau, tant que l'utilisateur ne choisit pas un pilote<br>noyau Fedora<br>pas d'entrée EAC | « Protected Games »<br>clé d'Universal Blue + suppression de la clé locale<br>noyau Fedora remis par défaut<br>entrée EAC au passage suivant | « Performance »<br>clé locale<br>CachyOS au passage suivant<br>pas d'entrée EAC | « Performance »<br>clé locale<br>noyau Fedora<br>pas d'entrée EAC | « Performance »<br>clé locale<br>noyau Fedora<br>pas d'entrée EAC | « Performance »<br>clé locale<br>CachyOS au passage suivant<br>pas d'entrée EAC |
@@ -278,15 +276,15 @@ flowchart LR
 | Illisible | aucune | aucun pilote proposé : réponse illisible<br>noyau Fedora<br>pas d'entrée EAC | aucun pilote proposé : réponse illisible<br>noyau Fedora<br>pas d'entrée EAC | aucun pilote proposé : réponse illisible<br>noyau Fedora<br>pas d'entrée EAC | aucun pilote proposé : réponse illisible<br>noyau Fedora<br>pas d'entrée EAC | aucun pilote proposé : réponse illisible<br>noyau Fedora<br>pas d'entrée EAC | aucun pilote proposé : réponse illisible<br>noyau Fedora<br>pas d'entrée EAC |
 
 - « Au passage suivant » : ce passage demande seulement la clé, et l'ancien pilote ou le noyau Fedora sert d'ici là.
-- Sans Secure Boot, « Protected Games » demande lui-même la clé d'Universal Blue à l'écran MOK.
+- Secure Boot inactif, « Protected Games » demande lui-même la clé d'Universal Blue à l'écran MOK.
 
 ### Avec une carte AMD
 
 | Firmware | Clé MOK | rien | jouer aux jeux protégés | utiliser CachyOS |
 | --- | --- | --- | --- | --- |
-| BIOS ancien | — | noyau Fedora<br>pas d'entrée EAC | noyau Fedora<br>pas d'entrée EAC | CachyOS LTO<br>pas d'entrée EAC |
+| BIOS ancien, ou UEFI sans Secure Boot | — | noyau Fedora<br>pas d'entrée EAC | noyau Fedora<br>pas d'entrée EAC | CachyOS LTO<br>pas d'entrée EAC |
 | Secure Boot inactif<br>Ancienne clé personnelle, Secure Boot inactif | une inconnue, ou la clé locale | noyau Fedora<br>pas d'entrée EAC | noyau Fedora<br>pas d'entrée EAC | CachyOS LTO<br>pas d'entrée EAC |
-| UEFI, Secure Boot absent ou inactif<br>Ancienne clé personnelle, Secure Boot inactif | aucune | noyau Fedora<br>entrée EAC | noyau Fedora<br>entrée EAC | CachyOS LTO<br>entrée EAC |
+| Secure Boot inactif<br>Ancienne clé personnelle, Secure Boot inactif | aucune | noyau Fedora<br>entrée EAC | noyau Fedora<br>entrée EAC | CachyOS LTO<br>entrée EAC |
 | Secure Boot actif<br>Setup Mode<br>Ancienne clé personnelle, Secure Boot actif | aucune | noyau Fedora<br>entrée EAC | noyau Fedora<br>entrée EAC | CachyOS au passage suivant<br>clé locale<br>pas d'entrée EAC |
 | Secure Boot actif<br>Setup Mode<br>Ancienne clé personnelle, Secure Boot actif | une inconnue | noyau Fedora<br>pas d'entrée EAC | noyau Fedora<br>pas d'entrée EAC | CachyOS au passage suivant<br>clé locale<br>pas d'entrée EAC |
 | Secure Boot actif<br>Setup Mode<br>Ancienne clé personnelle, Secure Boot actif | la clé locale | noyau Fedora<br>pas d'entrée EAC | noyau Fedora remis par défaut<br>suppression de la clé locale<br>entrée EAC au passage suivant | CachyOS LTO<br>pas d'entrée EAC |
@@ -578,7 +576,8 @@ Nombre de résultats différents selon la carte, toutes situations comprises :
 | `cpu-x86-64-v3` | le processeur a les instructions de 2013-2015 (AVX2) | CachyOS LTO ou GCC possible |
 | `cpu-x86-64-v2` | le processeur a les instructions de 2009 (SSE4.2), avec ou sans v3 | CachyOS LTS possible |
 | `cpu-x86-64-v2-only` | v2 sans v3 | CachyOS LTS au lieu de LTO |
-| `uefi` | l'ordinateur a démarré en UEFI, et non avec un BIOS ancien | nécessaire aux clés, au pilote signé et à l'entrée EAC |
+| `uefi` | l'ordinateur a démarré en UEFI, et non avec un BIOS ancien | nécessaire à Secure Boot |
+| `secure-boot-available` | le firmware a Secure Boot, actif ou non ; jamais avec un BIOS ancien | nécessaire aux clés, au pilote signé et à l'entrée EAC |
 | `secure-boot` | Secure Boot est actif, ou le firmware est en Setup Mode et Secure Boot est à réactiver | tout noyau et tout module doit être signé par une clé connue ; « Protected Games » passe avant « Performance » |
 | `setup-mode` | la clé maîtresse du firmware est effacée : il en accepte de nouvelles | même plan qu'avec Secure Boot actif ; le plan dit quand restaurer les clés d'usine |
 | `personal-key` | l'ancienne clé personnelle est dans « db », la base de clés du firmware. Non en Setup Mode : les clés d'usine l'effaceront | ce qu'elle a signé convient encore ; le plan la montre comme un reste, avec l'étape suivante |
@@ -597,7 +596,7 @@ Nombre de résultats différents selon la carte, toutes situations comprises :
 | `terra` | dépôt de logiciels Terra | toujours | rien |
 | `nvidia-driver` | pilote « Performance » : module compilé et signé sur l'ordinateur | d'office si Secure Boot est inactif ; sinon sur demande, avec la clé locale | un autre pilote déjà là ; « Protected Games » |
 | `nvidia-driver-580xx` | le même, pour la série 580 | comme le précédent | comme le précédent |
-| `nvidia-signed` | pilote « Protected Games » : module compilé et signé par Universal Blue, avec son noyau Fedora | d'office avec Secure Boot actif ou en Setup Mode, si aucune clé MOK inconnue n'est là ; sinon sur demande | démarrage en BIOS ; noyau CachyOS demandé ; une clé MOK inconnue qui n'est pas la clé locale ; un autre pilote déjà là |
+| `nvidia-signed` | pilote « Protected Games » : module compilé et signé par Universal Blue, avec son noyau Fedora | d'office avec Secure Boot actif ou en Setup Mode, si aucune clé MOK inconnue n'est là ; sinon sur demande | firmware sans Secure Boot, ou BIOS ancien ; noyau CachyOS demandé ; une clé MOK inconnue qui n'est pas la clé locale ; un autre pilote déjà là |
 | `nvidia-signed-580xx` | le même, pour la série 580 | comme le précédent | comme le précédent |
 | `universal-blue-key` | clé MOK d'Universal Blue, reconnue par Easy Anti-Cheat v2 | avec « Protected Games », si les signatures sont nécessaires ; sinon, ce pilote la demande lui-même | — |
 | `akmods-key-removal` | retire la clé locale, qu'Easy Anti-Cheat v2 refuse | si l'utilisateur demande les jeux protégés alors qu'elle est enrôlée, ou peut-être | sans le noyau Fedora par défaut ni, avec NVIDIA, le pilote signé, elle ne vient pas |
@@ -619,7 +618,7 @@ Nombre de résultats différents selon la carte, toutes situations comprises :
 | `ananicy-cpp` | priorités automatiques des programmes | avec un noyau CachyOS | — |
 | `sched-ext` | autres façons de partager le processeur | avec un noyau CachyOS et un processeur v3 | — |
 | `ksm` | mise en commun de la mémoire identique | sur demande, avec un noyau CachyOS | — |
-| `eac-boot-entry` | entrée du menu de démarrage conforme à Easy Anti-Cheat v2 | d'office avec UEFI, TPM 2.0 et IOMMU | clé MOK inconnue, clé locale comprise ; « Performance » ou pilote de RPM Fusion |
+| `eac-boot-entry` | entrée du menu de démarrage conforme à Easy Anti-Cheat v2 | d'office avec un firmware qui a Secure Boot, TPM 2.0 et IOMMU | clé MOK inconnue, clé locale comprise ; « Performance » ou pilote de RPM Fusion |
 | `ntsync` | synchronisation des jeux Windows par le noyau | toujours | rien |
 
 ### Les champs du catalogue

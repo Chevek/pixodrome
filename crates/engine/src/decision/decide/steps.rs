@@ -421,7 +421,7 @@ impl<'a> Steps<'a> {
             || !self.has_driver_for_games()
             || self.relies_on_local_key
             || self.request.wish.protected_games == Some(GamesWish::NoEntry)
-            || self.request.has_uefi().is_err()
+            || self.request.can_have_secure_boot().is_err()
         {
             return;
         }

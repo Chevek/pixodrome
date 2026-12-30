@@ -833,7 +833,7 @@ fn missing(obstacle: Obstacle) -> ExcludedReason {
         Obstacle::CardUnknown => {
             undetermined(&[Detection::GpuNvidiaCurrent, Detection::GpuNvidia580xx])
         }
-        Obstacle::NoUefi => absent(Detection::Uefi),
+        Obstacle::NoSecureBoot => absent(Detection::SecureBootAvailable),
         Obstacle::FirmwareUnknown => undetermined(&[Detection::SecureBoot]),
         Obstacle::ProcessorTooOld => absent(Detection::CpuV2),
         Obstacle::ProcessorUnknown => undetermined(&[Detection::CpuV2]),

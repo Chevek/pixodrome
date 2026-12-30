@@ -49,6 +49,7 @@ Spec : [ticket nº 135](https://github.com/Chevek/pixodrome/issues/135). Décisi
 - **29/12/2026, `akmods` seul et `/tmp` trop petit** ([ticket nº 162](https://github.com/Chevek/pixodrome/issues/162)) : Pixodrome ne change pas le réglage du service de Fedora. Un module coupé par une mise à jour faite sans Pixodrome est réparé à son prochain passage. Le réglage écarté est dans `documentations/nvidia.md`.
 - **30/12/2026, l'expliquer et le réparer** : quand Pixodrome peut établir de manière sûre que `/tmp` trop petit a abîmé ou empêché le module, il le dit et propose la solution. Sinon, il n'affirme rien. Le service de Fedora reste inchangé.
 - **29/12/2026, essais longs** : une seule version de Fedora par ticket, les deux par lot ; un ticket peut commencer avant la fin des essais du précédent, sauf pour le démarrage et les clés ; les grands essais restent sur l'ordinateur du mainteneur, pas sur GitHub. Règles : `docs/agents/travail-en-parallele.md`.
+- **30/12/2026, firmware sans Secure Boot** ([ticket nº 180](https://github.com/Chevek/pixodrome/issues/180)) : traité comme un BIOS ancien. Ni « Protected Games », ni entrée EAC ; « Performance » remplace « Protected Games » s'il est déjà là. Secure Boot seulement inactif : rien ne change, l'utilisateur peut encore l'activer.
 - **29/12/2026, choix du noyau par défaut** : quand l'utilisateur choisit Fedora par défaut et garde CachyOS installé, Pixodrome respecte ce choix aux passages suivants, sauf pour protéger le démarrage.
 
 ## 4. Moteur ouvert aux autres bureaux, à la console et à SSH

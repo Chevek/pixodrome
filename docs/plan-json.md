@@ -649,6 +649,7 @@ Les suivants ont aussi `modification` : son `id`, `#N` si elle n'en a pas, ou `n
 | `cpu-x86-64-v2` | niveau v2, avec ou sans v3 |
 | `cpu-x86-64-v2-only` | niveau v2 sans v3 |
 | `uefi` | le système a démarré en UEFI |
+| `secure-boot-available` | le firmware a Secure Boot, actif ou non. `no` sans UEFI, ou si ce firmware ne le connaît pas : personne ne peut l'activer |
 | `secure-boot` | Secure Boot est actif, **ou le firmware est en Setup Mode** : il est alors inactif, mais à réactiver, et le plan se prépare comme s'il était actif. L'état réel est dans `secure_boot.state` |
 | `setup-mode` | le firmware accepte de nouvelles clés. Secure Boot est alors inactif, à réactiver |
 | `personal-key` | l'ancienne clé personnelle est dans la base « db » du firmware. Ce qu'elle a signé convient avec Secure Boot, mais rien de nouveau ne l'est avec elle. `no` en Setup Mode, même si elle y est encore : les clés d'usine l'effaceront |

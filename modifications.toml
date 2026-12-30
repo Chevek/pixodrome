@@ -462,7 +462,8 @@ removes = [
 # Le script remplace tout autre pilote en une seule transaction, et limite le dépôt
 # de Terra pour elle seule. S'il échoue ou s'il est interrompu, l'ancien reste, et
 # celui de Terra garde ses mises à jour : le dépôt n'est limité d'avance que si ce
-# pilote n'est pas là. Sans Secure Boot, la clé est demandée ici.
+# pilote n'est pas là. Secure Boot inactif, la clé est demandée ici ; si le firmware ne l'a
+# pas, ce pilote n'est pas proposé.
 [[modification]]
 id = "nvidia-signed"
 role = "protected-driver"
@@ -470,7 +471,7 @@ mode = "optional"
 default = false
 choice = "nvidia"
 category = "graphics"
-when = ["gpu-nvidia-current", "uefi"]
+when = ["gpu-nvidia-current", "secure-boot-available"]
 when_none = ["unknown-mok"]
 requires = ["terra"]
 conflicts = ["secure-boot-mok", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
@@ -521,7 +522,7 @@ mode = "optional"
 default = false
 choice = "nvidia"
 category = "graphics"
-when = ["gpu-nvidia-580xx", "uefi"]
+when = ["gpu-nvidia-580xx", "secure-boot-available"]
 when_none = ["unknown-mok"]
 requires = ["terra"]
 conflicts = ["secure-boot-mok", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
@@ -915,7 +916,7 @@ role = "remove-local-key"
 mode = "optional"
 default = false
 category = "security"
-when = ["uefi", "unknown-mok", "removable-mok"]
+when = ["secure-boot-available", "unknown-mok", "removable-mok"]
 requires = ["kernel-fedora-default"]
 requires_if_nvidia = ["nvidia-signed", "nvidia-signed-580xx"]
 conflicts = ["secure-boot-mok", "kernel-cachyos-local-signing"]
@@ -1035,7 +1036,7 @@ role = "add-eac-entry"
 mode = "optional"
 default = true
 category = "security"
-when = ["uefi", "tpm2", "iommu"]
+when = ["secure-boot-available", "tpm2", "iommu"]
 when_none = ["unknown-mok"]
 conflicts = ["secure-boot-mok", "nvidia-driver", "nvidia-driver-580xx"]
 title = "Boot Entry for Easy Anti-Cheat v2"

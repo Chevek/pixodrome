@@ -160,8 +160,8 @@ values = ["nvidia-580", "nvidia-two-series"]
 name = "Secure Boot absent ou inactif"
 values = ["bios", "no-secure-boot", "off"]
 [[axis.firmware.groups]]
-name = "UEFI, Secure Boot absent ou inactif"
-values = ["no-secure-boot", "off"]
+name = "BIOS ancien, ou UEFI sans Secure Boot"
+values = ["bios", "no-secure-boot"]
 [[axis.firmware.groups]]
 name = "Ancienne clé personnelle"
 values = ["off+personal-key", "on+personal-key"]
@@ -396,6 +396,9 @@ text = "v2 sans v3"
 effect = "CachyOS LTS au lieu de LTO"
 [detection.uefi]
 text = "l'ordinateur a démarré en UEFI, et non avec un BIOS ancien"
+effect = "nécessaire à Secure Boot"
+[detection.secure-boot-available]
+text = "le firmware a Secure Boot, actif ou non ; jamais avec un BIOS ancien"
 effect = "nécessaire aux clés, au pilote signé et à l'entrée EAC"
 [detection.secure-boot]
 text = "Secure Boot est actif, ou le firmware est en Setup Mode et Secure Boot est à réactiver"
@@ -445,7 +448,7 @@ blocked = "comme le précédent"
 [modification.nvidia-signed]
 text = "pilote « Protected Games » : module compilé et signé par Universal Blue, avec son noyau Fedora"
 comes = "d'office avec Secure Boot actif ou en Setup Mode, si aucune clé MOK inconnue n'est là ; sinon sur demande"
-blocked = "démarrage en BIOS ; noyau CachyOS demandé ; une clé MOK inconnue qui n'est pas la clé locale ; un autre pilote déjà là"
+blocked = "firmware sans Secure Boot, ou BIOS ancien ; noyau CachyOS demandé ; une clé MOK inconnue qui n'est pas la clé locale ; un autre pilote déjà là"
 [modification.nvidia-signed-580xx]
 text = "le même, pour la série 580"
 comes = "comme le précédent"
@@ -532,7 +535,7 @@ comes = "sur demande, avec un noyau CachyOS"
 blocked = "—"
 [modification.eac-boot-entry]
 text = "entrée du menu de démarrage conforme à Easy Anti-Cheat v2"
-comes = "d'office avec UEFI, TPM 2.0 et IOMMU"
+comes = "d'office avec un firmware qui a Secure Boot, TPM 2.0 et IOMMU"
 blocked = "clé MOK inconnue, clé locale comprise ; « Performance » ou pilote de RPM Fusion"
 [modification.ntsync]
 text = "synchronisation des jeux Windows par le noyau"

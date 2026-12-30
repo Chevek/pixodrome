@@ -48,7 +48,7 @@ flowchart LR
 
 1. Un pilote NVIDIA sans son module : tout le reste attend la réparation.
 2. Ce que l'utilisateur ajoute passe avant tout choix d'office. Ce qu'il refuse ne vient jamais ; si un ajout en a besoin, le plan est refusé.
-3. Un pilote déjà en place n'est jamais remplacé sans demande, sauf s'il ne convient plus au matériel : carte changée, ou démarrage en BIOS.
+3. Un pilote déjà en place n'est jamais remplacé sans demande, sauf s'il ne convient plus au matériel : carte changée, ou firmware sans Secure Boot, BIOS ancien compris.
 4. Secure Boot actif, ou Setup Mode : « Protected Games ». Sinon : « Performance ». Avec une clé MOK inconnue ou la clé locale et Secure Boot, c'est à l'utilisateur de choisir.
 5. **La clé d'abord** : ce que la clé demandée doit signer attend le passage suivant, sauf un pilote que Secure Boot refuse déjà sûrement, remplacé en une fois.
 6. Le pilote NVIDIA est choisi d'abord : il peut écarter le noyau CachyOS et l'entrée EAC.
@@ -105,7 +105,7 @@ Le noyau Fedora gardé n'est pas dans cet arbre : [« Performance » ne se compi
 {{wishes-nvidia}}
 
 - « Au passage suivant » : ce passage demande seulement la clé, et l'ancien pilote ou le noyau Fedora sert d'ici là.
-- Sans Secure Boot, « Protected Games » demande lui-même la clé d'Universal Blue à l'écran MOK.
+- Secure Boot inactif, « Protected Games » demande lui-même la clé d'Universal Blue à l'écran MOK.
 
 ### Avec une carte AMD
 

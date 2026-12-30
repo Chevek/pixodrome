@@ -1929,6 +1929,37 @@ fn performance_keeps_the_enrolled_key_once_applied() {
     }
 }
 
+/// Its key cannot be asked for there, and the protected games need Secure Boot. Where it is only off,
+/// the user can still turn it on.
+#[test]
+fn the_protected_driver_needs_a_firmware_that_has_secure_boot() {
+    let catalogue = catalogue();
+    for (card, suffix) in [(RTX_5090, ""), (GTX_1070, "-580xx")] {
+        let performance = format!("nvidia-driver{suffix}");
+        let signed = format!("nvidia-signed{suffix}");
+        let check = check_of(&catalogue, &signed);
+        let off = || machine(card, V3_FLAGS, false);
+        let asked = [signed.as_str()];
+
+        let plan = plan_with(&catalogue, &off(), &asked, &[]);
+        assert!(plan.ids_to_run().contains(&signed.as_str()));
+
+        let plan = plan_with(&catalogue, &off().without_secure_boot(), &asked, &[]);
+        let detections = vec![Detection::SecureBootAvailable];
+        let missing = ExcludedReason::NotDetected { detections };
+        assert_eq!(*reason(&plan, &signed), missing);
+        assert!(plan.ids_to_run().contains(&performance.as_str()));
+
+        // It is already there: the one that suits this computer replaces it.
+        let installed = || off().command(&check, 0, "");
+        let plan = plan_with(&catalogue, &installed(), &[], &[]);
+        assert!(!plan.ids_to_run().contains(&performance.as_str()));
+        let plan = plan_with(&catalogue, &installed().without_secure_boot(), &[], &[]);
+        assert!(plan.ids_to_run().contains(&performance.as_str()));
+        assert_eq!(*reason(&plan, &signed), missing);
+    }
+}
+
 /// The one that the documentation of Fedora has the user enrol, or that Pixodrome asked for.
 #[test]
 fn the_local_key_that_is_enrolled_is_used_again() {
@@ -3480,16 +3511,25 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
     facts.extend([("cpu-x86-64-v3", v3), ("cpu-x86-64-v2-only", v2_only)]);
     facts.extend([("cpu-x86-64-v2", v2)]);
 
-    let (uefi, secure_boot, setup_mode, unknown) = match random.below(11) {
+    let firmware = random.below(12);
+    let lacks_secure_boot = firmware == 11;
+    let (uefi, secure_boot, setup_mode, unknown) = match firmware {
         // A BIOS machine, then one whose firmware variables are hidden.
         0 => (false, Some(false), Some(false), Some(false)),
         1 => (true, None, None, None),
         // The Setup Mode, then a firmware that does not tell it.
         number @ (2 | 3) => (true, Some(false), Some(true), Some(number == 3)),
         4 => (true, Some(false), None, Some(false)),
+        // A firmware that does not have Secure Boot.
+        11 => (true, Some(false), Some(false), Some(false)),
         number => (true, Some(number % 2 == 0), Some(false), Some(number > 8)),
     };
-    if !uefi {
+    let available = secure_boot.map(|_| uefi && !lacks_secure_boot);
+    if lacks_secure_boot {
+        machine = machine
+            .without_secure_boot()
+            .unreadable_dir("/sys/firmware/efi/mok-variables", ErrorKind::NotFound);
+    } else if !uefi {
         machine = machine.unreadable_dir("/sys/firmware/efi", ErrorKind::NotFound);
     } else if let Some(on) = secure_boot {
         let list = unknown_mok();
@@ -3503,7 +3543,7 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
             ),
         };
     }
-    let personal_key = secure_boot.map(|_| uefi && random.one_in(4));
+    let personal_key = secure_boot.map(|_| available == Some(true) && random.one_in(4));
     if personal_key == Some(true) {
         machine = machine.personal_key();
     }
@@ -3516,6 +3556,7 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
     facts.extend([
         ("personal-key", counts_as_enrolled),
         ("uefi", Some(uefi)),
+        ("secure-boot-available", available),
         ("secure-boot", counts_as_on),
         ("setup-mode", setup_mode),
         ("unknown-mok", unknown),
@@ -4051,7 +4092,7 @@ fn breaks_the_decision(list: &[String], catalogue: &[Entry], simulated: &Simulat
             EAC => fact("secure-boot").is_none() || has_key || driver.is_some() && !is_signed,
             // Its commands stop next to a key that nothing removes.
             SIGNED_KEY => {
-                fact("uefi") == Some(false)
+                fact("secure-boot-available") == Some(false)
                     || is_another_key && !is_signed && fact("secure-boot").is_some()
             }
             FEDORA => earlier.iter().any(|id| id == CACHYOS_DEFAULT),
@@ -5418,7 +5459,8 @@ fn try_machines<'c>(
         }
         // The same machine, if the user had changed Secure Boot in the firmware.
         let facts = |name| simulated.facts[name];
-        let can_change = facts("setup-mode") == Some(false) && facts("uefi") == Some(true);
+        let can_change =
+            facts("setup-mode") == Some(false) && facts("secure-boot-available") == Some(true);
         let toggled = can_change
             .then(|| facts("secure-boot"))
             .flatten()
@@ -5535,7 +5577,7 @@ fn try_machines<'c>(
             let is_unreadable = simulated.facts["gpu-nvidia-current"].is_none();
             // So does it accept what comes before Secure Boot, where the user is asked.
             let is = |detection| analysis.detection(detection);
-            let is_off = is(Detection::Uefi) == Answer::Yes
+            let is_off = is(Detection::SecureBootAvailable) == Answer::Yes
                 && is(Detection::SecureBoot) == Answer::No
                 && is(Detection::SetupMode) == Answer::No;
             if is_off && let Ok(first) = precautions(catalogue, &analysis, &choices, &plan) {

@@ -32,6 +32,7 @@ pub(super) fn detect(machine: &dyn Machine, detections: &mut Detections) {
     };
     detections.record(Detection::Uefi, Answer::from(uefi));
     if !uefi {
+        detections.record(Detection::SecureBootAvailable, Answer::No);
         detections.record(Detection::SecureBoot, Answer::No);
         detections.record(Detection::SetupMode, Answer::No);
         detections.record(Detection::PersonalKey, Answer::No);
@@ -41,6 +42,10 @@ pub(super) fn detect(machine: &dyn Machine, detections: &mut Detections) {
     let Some(variables) = Variables::list(machine) else {
         return;
     };
+    detections.record(
+        Detection::SecureBootAvailable,
+        Answer::from(knows_secure_boot(&variables)),
+    );
     let setup_mode = setup_mode(&variables);
     detections.record(Detection::SecureBoot, secure_boot(&variables, setup_mode));
     detections.record(Detection::SetupMode, setup_mode);
@@ -62,12 +67,10 @@ pub(super) fn is_uefi(machine: &dyn Machine) -> Option<bool> {
     names_in(machine, EFI).map(|efi| !efi.is_empty())
 }
 
-/// Whether this firmware does not know Secure Boot: it would have both variables, on or
-/// off. Never true if its variables cannot be listed.
-pub(crate) fn lacks_secure_boot(machine: &dyn Machine) -> bool {
-    let names = names_in(machine, VARIABLES).unwrap_or_default();
-    let is_known = |name: &String| [SECURE_BOOT, SETUP_MODE].contains(&name.as_str());
-    !names.is_empty() && !names.iter().any(is_known)
+/// A firmware that knows Secure Boot has both variables, on or off.
+fn knows_secure_boot(variables: &Variables) -> bool {
+    let is_about_secure_boot = |name: &String| [SECURE_BOOT, SETUP_MODE].contains(&name.as_str());
+    variables.names.iter().any(is_about_secure_boot)
 }
 
 /// The variables of the firmware that the kernel exposes.

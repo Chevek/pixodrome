@@ -21,7 +21,7 @@ use crate::Machine;
 
 pub use brand::Brand;
 pub(crate) use brand::detect as detect_brand;
-pub(crate) use firmware::{checks_what_starts, lacks_secure_boot};
+pub(crate) use firmware::checks_what_starts;
 pub use local_key::{FORMER_LOCAL_KEY, LOCAL_KEY, LocalKey, NO_LOCAL_KEY, known_local_key};
 pub(crate) use local_key::{detect as detect_local_key, detect_other as detect_other_unknown_key};
 pub(crate) use security::active_iommu;
@@ -57,6 +57,9 @@ pub enum Detection {
     CpuV2Only,
     #[serde(rename = "uefi")]
     Uefi,
+    /// Secure Boot is on, or could be: never without UEFI, nor with a firmware that does not know it.
+    #[serde(rename = "secure-boot-available")]
+    SecureBootAvailable,
     /// Secure Boot is on, or the firmware is in Setup Mode: it is then off, but comes back on with
     /// the factory keys, and the computer has to be ready before. [`crate::SecureBootState`] tells
     /// one from the other.
@@ -106,6 +109,7 @@ impl Detection {
         Self::CpuV2,
         Self::CpuV2Only,
         Self::Uefi,
+        Self::SecureBootAvailable,
         Self::SecureBoot,
         Self::SetupMode,
         Self::PersonalKey,

@@ -108,9 +108,7 @@ pub(crate) enum Card {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Firmware {
-    /// Without UEFI.
-    Bios,
-    /// UEFI, but it does not have Secure Boot: nobody can turn it on.
+    /// Without UEFI, or with one that does not have Secure Boot: nobody can turn it on.
     NoSecureBoot,
     Off,
     On,
@@ -438,7 +436,7 @@ pub(crate) enum Startup {
 /// Each one is an entry of the catalogue, which has its commands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Step {
-    /// Without Secure Boot, the driver "Protected Games" asks for it by itself.
+    /// Where Secure Boot is off, the driver "Protected Games" asks for it by itself.
     EnrolUniversalBlueKey,
     /// On the MOK screen of the next start. Asks for nothing if root finds that it is enrolled.
     EnrolLocalKey,
@@ -531,11 +529,7 @@ impl Facts {
     pub(crate) fn in_setup_mode(&self) -> bool {
         match self.firmware {
             Firmware::SetupMode { .. } => true,
-            Firmware::Bios
-            | Firmware::NoSecureBoot
-            | Firmware::Off
-            | Firmware::On
-            | Firmware::Unknown => false,
+            Firmware::NoSecureBoot | Firmware::Off | Firmware::On | Firmware::Unknown => false,
         }
     }
 
@@ -578,7 +572,7 @@ pub(crate) enum Obstacle {
     /// No card takes this driver.
     NoSuchCard,
     CardUnknown,
-    NoUefi,
+    NoSecureBoot,
     FirmwareUnknown,
     ProcessorTooOld,
     ProcessorUnknown,

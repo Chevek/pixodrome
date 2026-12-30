@@ -28,11 +28,9 @@ impl Explained<'_, '_, '_> {
             Firmware::SetupMode {
                 accepts_kernel_in_use,
             } => accepts_kernel_in_use,
-            Firmware::Bios
-            | Firmware::NoSecureBoot
-            | Firmware::Off
-            | Firmware::On
-            | Firmware::Unknown => Answer::Yes,
+            Firmware::NoSecureBoot | Firmware::Off | Firmware::On | Firmware::Unknown => {
+                Answer::Yes
+            }
         };
         // Next to a card that is unknown, nothing tells whether the driver that is there is the right one.
         let is_card_unknown = match self.follower.facts.card {
