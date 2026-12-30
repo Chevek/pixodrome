@@ -2,8 +2,6 @@
 
 Ce qui reste à faire, et ce que le mainteneur a déjà décidé pour chaque étape. À lire avant toute spec et toute nouvelle étape. Ce qui existe est décrit ailleurs : [carte du code](architecture.md), [ADR](adr/), `documentations/`.
 
-**En cours : la simplification des noyaux, des pilotes et des clés**, spécifiée dans le [ticket nº 135](https://github.com/Chevek/pixodrome/issues/135). Sa première partie doit sortir avant la mi-janvier 2027.
-
 **Prochaine étape à spécifier : la 4, le moteur ouvert aux autres bureaux.** Rien ne la bloque : les étapes 1 à 3 sont faites.
 
 ## Tenir ce document à jour
@@ -42,7 +40,7 @@ La TUI a besoin de l'étape 4 pour servir hors de GNOME et de KDE, et de l'étap
 Spec : [ticket nº 135](https://github.com/Chevek/pixodrome/issues/135). Décisions du mainteneur :
 
 - **28/12/2026** : reprendre d'anciens noyaux dans l'archive de Fedora, s'ils sont signés ; ne plus cocher CachyOS d'office ; une seule clé MOK pour tout signer. Le détail et ce qui est perdu sont dans la spec ; preuves et options écartées : `documentations/recherche-decisions-materiel.md`.
-- **Résultat, 29/12/2026** : 8 décisions possibles sur un ordinateur neuf au lieu de 21, 99 combinaisons d'avertissements au lieu de 230. La carte des décisions (`docs/decisions-materiel.md`) les compte, et `tools/check.sh` échoue si elle n'est plus à jour. La spec est terminée et dans `main` depuis le 30/12/2026, essais en machine virtuelle compris. Reste : une vraie carte NVIDIA, et le blocage occasionnel après Ctrl+C au mot de passe ([ticket nº 163](https://github.com/Chevek/pixodrome/issues/163)).
+- **Résultat, 29/12/2026** : 8 décisions possibles sur un ordinateur neuf au lieu de 21, 99 combinaisons d'avertissements au lieu de 230. La carte des décisions (`docs/decisions-materiel.md`) les compte, et `tools/check.sh` échoue si elle n'est plus à jour. La spec est terminée et dans `main` depuis le 30/12/2026, essais en machine virtuelle compris. Reste : une vraie carte NVIDIA.
 - **29/12/2026, noyau gardé** : jusqu'au redémarrage, DNF ne retire aucun ancien noyau, même en dehors de Pixodrome. Sans cela, un `dnf upgrade` fait avant de redémarrer retire le noyau gardé, et l'ordinateur perd son pilote (essayé en conteneur). Coût accepté : quelques noyaux de plus dans `/boot` pendant ce temps.
 - **29/12/2026, pilote NVIDIA en place que Secure Boot refuse à coup sûr** : Pixodrome le remplace et demande la clé locale en un seul passage. Il ne marche déjà pas : rien n'est perdu si l'écran MOK est manqué. Un pilote qui marche, ou dont l'état est inconnu, garde les deux passages.
 - **29/12/2026, passer d'un pilote qui marche à « Protected Games »** : deux passages, la clé d'Universal Blue d'abord, le pilote ensuite. Le pilote en place marche encore si l'écran MOK est manqué. Coût accepté : un redémarrage de plus qu'avant.

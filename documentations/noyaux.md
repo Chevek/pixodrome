@@ -74,6 +74,8 @@ Possible avec « Performance » et la clé locale, qui signe les deux. Sur deman
 
 Écran MOK manqué : le noyau Fedora démarre, et la clé est redemandée. Clé déjà enrôlée : un seul passage. Demander CachyOS et « Protected Games » ensemble est refusé.
 
+**La même clé dans « db » et dans MOK convient aussi** : CachyOS 7.4.0-5 démarre et accepte le module, alors qu'il le refuse avec la clé seulement dans « db » (« Key was rejected by service »). Vérifié le 28/12/2026 en machine virtuelle, Fedora 45 GNOME, Secure Boot actif, pilote 620.85.02 de Terra, fausse carte, un seul essai par cas.
+
 **Le pilote en place est-il refusé partout ?** Sous un noyau CachyOS, un pilote signé par une clé de « db » est refusé, alors que le noyau Fedora l'accepte. Le remplacer en même temps que la clé est demandée ferait perdre un pilote qui marche ailleurs. Le passage unique ([règle](secure-boot.md#la-clé-locale-dabord)) demande donc que le noyau en cours le refuse **et** qu'aucun autre noyau installé ne l'accepte (`pixodrome-signatures driver`). Le plan ne lit pas le noyau par défaut sans root : il ne suppose pas lequel démarrera. Dans le doute, le pilote reste, et il faut deux passages.
 
 **Carte sans réponse** : aucun noyau CachyOS ne vient, car c'est la carte qui décide de la variante et du pilote.
@@ -299,6 +301,18 @@ Fedora cache le menu. `sudo grub2-editenv - set menu_show_once=1` le montre une 
 Trois par **nom de paquet** (`installonly_limit`). Il reste donc toujours les trois derniers noyaux Fedora et les trois derniers noyaux CachyOS : aucun ne chasse l'autre. Vérifié le 25/12/2026 en conteneur, à la main, Fedora 44 et 45 (DNF 5.4.10), avec de faux paquets `kernel` et `kernel-cachyos-lto` et cinq mises à jour de chacun, en alternance.
 
 Le pilote signé verrouille son noyau : voir [`nvidia.md`](nvidia.md#comment-le-pilote-signé-est-il-installé-et-mis-à-jour-).
+
+**Comment garder un noyau précis ?** Essayé le 28/12/2026 en conteneur, Fedora 45, avec 7.2.13 puis trois ou quatre noyaux plus récents (base RPM seulement, `tsflags=justdb`) :
+
+| Moyen | Résultat |
+|---|---|
+| Aucun | retiré au troisième noyau plus récent |
+| Il est le noyau en cours (`uname` simulé) | **gardé**, avec `kernel-devel` et `kernel-modules-core` (`protect_running_kernel`) |
+| Son nom et sa version dans `/etc/dnf/protected.d` | retiré : seul un nom de paquet compte |
+| `dnf versionlock add` | gardé, mais plus aucun autre noyau ne s'installe |
+| `installonly_limit=0` | gardé, comme tous les autres : `/boot` finit par être plein |
+
+Pixodrome se sert du dernier, jusqu'au redémarrage seulement : [le noyau gardé pendant les mises à jour](nvidia.md#le-noyau-gardé-pendant-les-mises-à-jour).
 
 ## Sources
 
