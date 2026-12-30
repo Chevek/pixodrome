@@ -80,6 +80,10 @@ bounds() {
     local count="$1" left="$2" at_once="" compilers=""
     nproc() { echo "$count"; }
     available_memory() { echo "$left"; }
+    # Not those of this computer: GitHub has less memory, and no podman.
+    reserve() { echo 8; }
+    # shellcheck disable=SC2032  # set_bounds calls it
+    podman() { echo /; }
     free_disk() { echo 500; }
     set_bounds "$work" "${3:-}"
     echo "$at_once $compilers"

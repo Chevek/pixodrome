@@ -12,7 +12,9 @@ trap 'rm -rf "${PIXODROME_ROOT:?}"' EXIT
 export PATH="$PIXODROME_ROOT/bin:$PATH"
 fake uname 'echo 7.3.9-300.fc45.x86_64'
 fake pgrep 'exit 1'
-fake akmods 'if [[ $1 == --force ]]; then echo -n "again, " >> "$PIXODROME_ROOT/done"; shift 2; fi
+# akmods writes its log during the build: the one of a case, written just before, takes this date. One case has an old log.
+fake akmods 'find "$PIXODROME_ROOT/var/cache/akmods" -name "*.log" -mmin -60 -exec touch {} + 2> /dev/null || true
+    if [[ $1 == --force ]]; then echo -n "again, " >> "$PIXODROME_ROOT/done"; shift 2; fi
     echo "built $2" >> "$PIXODROME_ROOT/done"; [[ ! -e $PIXODROME_ROOT/broken ]] || exit 0
     if [[ -e $PIXODROME_ROOT/next ]]; then mkdir -p "$PIXODROME_ROOT/lib/modules/$2/extra/nvidia"; cp "$PIXODROME_ROOT/next" "$PIXODROME_ROOT/lib/modules/$2/extra/nvidia/nvidia.ko"; fi
     mkdir -p "$PIXODROME_ROOT/lib/modules/$2"; echo "620.85.02 akmods" > "$PIXODROME_ROOT/lib/modules/$2/nvidia"'
