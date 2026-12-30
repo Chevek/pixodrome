@@ -234,7 +234,7 @@ fn an_unknown_event_and_a_broken_line_are_ignored() {
 fn update(computer: FakeComputer) -> (FakeComputer, Exit, String, String) {
     let updates = Execution::succeeds().transaction(&["U app 2-1", "O app 1-1"]);
     let computer = computer.with_updates(updates);
-    let (exit, output, errors) = run_apply(None, &computer, &[], "y\ny\ny\n");
+    let (exit, output, errors) = run_apply(None, &computer, &[], "y\ny\n");
     (computer, exit, output, errors)
 }
 

@@ -237,8 +237,8 @@ fn propose_restart(
     if !asks(output, styles, question, session.input)? {
         return Ok(Requirement::Met);
     }
-    let ids = situation.ids_to_run();
-    resume::offer(situation, Awaited::Restart, &ids, session.input, output)?;
+    // Only now: without this restart, the application goes on.
+    resume::keep(situation, Awaited::Restart, &situation.ids_to_run(), output)?;
     let normal = Restart::Normal;
     let notes = Notes::default();
     restart::restart(situation, session.restarter, normal, &notes, output)?;

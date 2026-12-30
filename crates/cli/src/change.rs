@@ -239,7 +239,7 @@ fn show_steps(
     write_change_steps(output, styles, situation.brand, &change)?;
     let remaining = prepared.unwrap_or_else(|| situation.ids_to_run());
     let firmware = Awaited::Firmware;
-    resume::offer(situation, firmware, &remaining, session.input, output)?;
+    resume::keep(situation, firmware, &remaining, output)?;
     propose_restart(situation, Restart::FirmwareSettings, session, output)
 }
 

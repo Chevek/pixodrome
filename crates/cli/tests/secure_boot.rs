@@ -314,7 +314,7 @@ Your answer [y/N]: ";
 #[test]
 fn shows_how_to_turn_secure_boot_off_then_opens_the_firmware() {
     let computer = computer(true);
-    let (exit, output) = apply(&computer, &[], "c\nn\ny\n");
+    let (exit, output) = apply(&computer, &[], "c\ny\n");
     assert_eq!(exit, Exit::NothingApplied);
     let (_, end) = output.split_once("Your answer [K/c]: ").unwrap();
     let (before, end) = end.split_once(FIRMWARE_QUESTION).unwrap();
@@ -352,7 +352,7 @@ If you do not find these choices, leave without saving: nothing changes, and Fed
 fn system_updates_come_before_what_secure_boot_needs() {
     let updates = Execution::succeeds().transaction(&["U app 2-1", "O app 1-1"]);
     let computer = computer_with(off, KERNEL).with_updates(updates);
-    let (exit, output) = apply(&computer, &[], "c\ny\ny\nn\n");
+    let (exit, output) = apply(&computer, &[], "c\ny\ny\n");
     assert_eq!(exit, Exit::NothingApplied);
     let (_, after) = output.split_once("system updates first? [y/N] ").unwrap();
     assert!(
@@ -365,7 +365,7 @@ fn system_updates_come_before_what_secure_boot_needs() {
     // What comes once Secure Boot is on is not forgotten.
     let updates = Execution::succeeds().transaction(&["U app 2-1", "O app 1-1"]);
     let computer = computer_with(off, &["check fast-kernel"]).with_updates(updates);
-    let (_, output) = apply(&computer, &[], "c\ny\ny\ny\n");
+    let (_, output) = apply(&computer, &[], "c\ny\ny\n");
     let all = "After the restart, still to do or to confirm: fedora-default, fonts";
     assert!(output.contains(all), "{output}");
 }
@@ -373,7 +373,7 @@ fn system_updates_come_before_what_secure_boot_needs() {
 #[test]
 fn shows_how_to_turn_secure_boot_on_if_nothing_comes_before() {
     let computer = computer(false);
-    let (exit, output) = apply(&computer, &[], "c\nn\nn\n");
+    let (exit, output) = apply(&computer, &[], "c\nn\n");
     assert_eq!(exit, Exit::NothingApplied);
     for text in [
         "\nTo turn Secure Boot on: this plan was not applied, and nothing was changed.\n",
@@ -493,7 +493,7 @@ const NOT_ON: &str = "\nDo not turn Secure Boot on";
 #[test]
 fn makes_the_fedora_kernel_the_default_before_secure_boot() {
     let computer = computer_with(off, KERNEL);
-    let (exit, output) = apply(&computer, &[], "c\ny\nn\ny\n");
+    let (exit, output) = apply(&computer, &[], "c\ny\ny\n");
     assert_eq!(exit, Exit::Success);
     let (_, end) = output.split_once("Your answer [K/c]: ").unwrap();
     let warning = "\nWarning: Secure Boot would not let this start: fast-kernel. No key of this computer signs \
@@ -581,7 +581,7 @@ fn a_refused_or_failed_precaution_closes_the_way_to_the_firmware() {
 fn protected_games_then_its_key_come_before_secure_boot() {
     let applied = ["check fonts", "check fast-kernel", "check fast-driver"];
     let mut computer = computer_with(nvidia, &applied);
-    let (exit, output) = apply(&computer, &[], "c\ny\ny\nn\ny\n");
+    let (exit, output) = apply(&computer, &[], "c\ny\ny\ny\n");
     assert_eq!(exit, Exit::Success);
     let (_, end) = output.split_once("Your answer [K/c]: ").unwrap();
     let (before, end) = end.split_once(AGREE).unwrap();
@@ -619,7 +619,7 @@ fn protected_games_then_its_key_come_before_secure_boot() {
             "check fedora-default",
         ],
     );
-    let (_, output) = apply(&again, &[], "c\ny\ny\nn\ny\n");
+    let (_, output) = apply(&again, &[], "c\ny\ny\ny\n");
     assert_eq!(again.executed(), ["ask driver-key"], "{output}");
     assert_eq!(again.restarts(), [Restart::Normal]);
 
@@ -630,7 +630,7 @@ fn protected_games_then_its_key_come_before_secure_boot() {
             .machine
             .change_command("check pending driver-key", 1, "");
         let earlier = computer.executed().len();
-        let (exit, output) = apply(computer, &[], "c\nn\ny\n");
+        let (exit, output) = apply(computer, &[], "c\ny\n");
         assert_eq!(exit, Exit::NothingApplied);
         assert!(output.contains("\nTo turn Secure Boot on:"), "{output}");
         assert_eq!(computer.executed().len(), earlier);
@@ -952,7 +952,7 @@ fn answering_c_again_resumes_a_preparation_that_failed() {
 
     let done = Execution::succeeds().changing("check pending driver-key", 0);
     let computer = computer.when_run(key, done);
-    let (exit, output) = apply(&computer, &[], "c\ny\ny\nn\ny\n");
+    let (exit, output) = apply(&computer, &[], "c\ny\ny\ny\n");
     assert_eq!(exit, Exit::Success, "{output}");
     let resumed = [key, "set fedora-default", key, "install signed-driver"];
     assert_eq!(computer.executed(), resumed);
@@ -1012,7 +1012,7 @@ fn what_another_plan_left_unfinished_closes_the_way_to_the_firmware() {
 fn a_second_application_before_the_restart_does_not_undo_the_first() {
     let set = "set fedora-default";
     let computer = starting_the_fast_kernel(off, &[]);
-    let (exit, _) = apply(&computer, &[], "c\ny\nn\n");
+    let (exit, _) = apply(&computer, &[], "c\ny\n");
     assert_eq!(exit, Exit::Success);
     for options in [&[][..], &["--yes"]] {
         let (_, output) = apply(&computer, options, "\n");
@@ -1029,7 +1029,7 @@ fn a_second_application_before_the_restart_does_not_undo_the_first() {
 
     // After the restart, the plan is the usual one.
     let computer = starting_the_fast_kernel(off, &[]);
-    apply(&computer, &[], "c\ny\nn\n");
+    apply(&computer, &[], "c\ny\n");
     computer.start_again();
     apply(&computer, &["--yes"], "");
     assert_eq!(computer.executed(), [set, "set fast-default"]);
@@ -1088,7 +1088,7 @@ fn in_setup_mode_the_factory_keys_only_come_back_after_a_normal_restart() {
         assert_eq!(computer.restarts(), []);
 
         computer.start_again();
-        let (_, output) = apply(&computer, refused, "\nf\ny\n");
+        let (_, output) = apply(&computer, refused, "f\ny\n");
         assert!(output.contains(FACTORY_KEYS), "{output}");
     }
 }
@@ -1208,7 +1208,7 @@ fn with_the_key_of_akmods_the_protected_games_come_in_two_passes() {
         (("0x10de", "0x1b81"), "nvidia-signed-580xx"),
     ] {
         let (catalogue, computer) = with_the_key_of_akmods(card);
-        let (exit, output) = apply(&computer, &["--add", driver], "y\ny\nn\ny\n");
+        let (exit, output) = apply(&computer, &["--add", driver], "y\ny\ny\n");
         assert_eq!(exit, Exit::Success, "{output}");
         assert_eq!(
             executed(&catalogue, &computer),
@@ -1247,7 +1247,7 @@ fn with_the_key_of_akmods_the_protected_games_come_in_two_passes() {
         assert!(output.contains(NOT_YET), "{output}");
         assert!(!output.contains(FACTORY_KEYS), "{output}");
         accepts(0);
-        let (exit, output) = apply(&computer, &[], "y\nn\ny\n");
+        let (exit, output) = apply(&computer, &[], "y\ny\n");
         assert_eq!(exit, Exit::Success, "{output}");
         let all = [UBLUE, driver, FEDORA, REMOVAL, EAC];
         assert_eq!(executed(&catalogue, &computer), all);
@@ -1259,7 +1259,7 @@ fn with_the_key_of_akmods_the_protected_games_come_in_two_passes() {
             "{end}"
         );
         computer.start_again();
-        let (_, output) = apply(&computer, &[], "n\ny\n");
+        let (_, output) = apply(&computer, &[], "y\n");
         assert!(output.contains(FACTORY_KEYS), "{output}");
         let normal = Restart::Normal;
         assert_eq!(
@@ -1278,7 +1278,7 @@ fn before_the_restart_the_entry_is_still_to_come_and_the_code_can_be_renewed() {
     assert_eq!(executed(&catalogue, &computer), first);
 
     // Neither asked again, nor sent to the firmware.
-    let (_, output) = apply(&computer, &[], "y\nn\ny\n");
+    let (_, output) = apply(&computer, &[], "y\ny\n");
     let step = format!("\nRemaining step: {ENTRY_LATER}");
     assert!(output.contains(&step), "{output}");
     let lost = "run this command again with the options that you used then, including --add nvidia-signed: ";
@@ -1370,7 +1370,7 @@ fn a_driver_with_another_key_only_holds_the_firmware_back_while_it_is_there() {
     };
     let (catalogue, replaced) = computer();
     let choice = ["--add", PROTECTED];
-    let (exit, output) = apply(&replaced, &choice, "y\ny\nn\ny\n");
+    let (exit, output) = apply(&replaced, &choice, "y\ny\ny\n");
     assert_eq!(exit, Exit::Success, "{output}");
     assert_eq!(executed(&catalogue, &replaced), [UBLUE, PROTECTED, EAC]);
     assert!(!output.contains(FACTORY_KEYS), "{output}");
@@ -1406,7 +1406,7 @@ fn with_secure_boot_on_too_the_first_of_two_passes_announces_the_second() {
         for old in [RPM_FUSION, TERRA] {
             let machine = with_secure_boot(card).secure_boot(true, Some(&unknown_mok()));
             let (catalogue, computer) = with_the_driver(with_a_refused_driver(machine), old);
-            let (exit, output) = apply(&computer, &["--add", driver], "\ny\ny\nn\n");
+            let (exit, output) = apply(&computer, &["--add", driver], "\ny\ny\n");
             assert_eq!(exit, Exit::Success, "{output}");
             assert_eq!(
                 executed(&catalogue, &computer),
@@ -1423,7 +1423,7 @@ fn with_secure_boot_on_too_the_first_of_two_passes_announces_the_second() {
             assert!(!end.contains("into the firmware settings"), "{end}");
 
             // Before the next start, it is recalled. After it, the entry comes.
-            let (_, output) = apply(&computer, &[], "y\nn\ny\n");
+            let (_, output) = apply(&computer, &[], "y\ny\n");
             assert!(output.contains(&step), "{output}");
             assert_eq!(computer.restarts(), [Restart::Normal]);
             confirm_on_the_mok_screen(&catalogue, &computer);

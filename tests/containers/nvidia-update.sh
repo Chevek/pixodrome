@@ -257,7 +257,7 @@ END
         new="$(version_of kernel-core | tail -n 1)"; echo "${new#*:}.$(uname -m)" > /root/new
         refute grep -xF "$(< /root/new)" /root/kernels'
     new="$(podman exec "$container" cat /root/new)" current="$(podman exec "$container" cat /etc/fake/running)"
-    apply 7 $'y\ny\nn'
+    apply 7 $'y\ny'
     shown "The NVIDIA driver could not be built for the Linux kernel $new."
     shown "broken on purpose"
     shown "Held back: the Linux kernel $new, as the NVIDIA driver could not be built for it."
@@ -296,7 +296,7 @@ END
         [[ $(modinfo -k "$(< /etc/fake/running)" -F version nvidia) == '"$older"' ]]
         echo "#error broken on purpose" >> /usr/src/kernels/"$(< /etc/fake/running)"/include/linux/module.h
         ls /var/cache/akmods/nvidia*/ > /root/built-before'
-    apply 7 $'y\ny\nn'
+    apply 7 $'y\ny'
     shown "Held back: the NVIDIA driver "
     shown "as it could not be built for the Linux kernel $current, which stays."
     not_shown "Held back: the Linux kernel"
@@ -314,7 +314,7 @@ try() {
     if [[ $name == current-held ]]; then hold_back; return; fi
     [[ $name != current-fedora ]] || leaves_nothing
     [[ $name != 580xx-fedora ]] || prepare 'mount -o remount,size=2850m /tmp; df -m /tmp'
-    apply 7 $'y\ny\nn'
+    apply 7 $'y\ny'
     shown "Building the NVIDIA driver. This can take several minutes. Do not turn off this computer."
     shown "Restarting."
     # The old kernels and their headers are only counted.

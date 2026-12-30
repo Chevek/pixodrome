@@ -18,7 +18,7 @@ Preuves : **[conteneur]**, essayé dans des conteneurs Fedora 44 et 45 ; **[VM X
 2. S'il y en a, il montre la taille et demande l'accord. Les Flatpak de l'utilisateur sont mis à jour dans sa session.
 3. Un seul mot de passe : l'assistant met à jour les Flatpak du système, compile le module NVIDIA si besoin, puis fait préparer la transaction par DNF. **Rien n'est encore programmé.**
 4. L'utilisateur voit les retraits et accepte de redémarrer. L'assistant **arme** la mise à jour, puis se termine.
-5. L'interface propose de retenir les choix, puis demande le redémarrage au bureau.
+5. L'interface retient les choix et le dit, puis demande le redémarrage au bureau.
 6. Au démarrage, systemd fait installer la transaction par DNF, avant l'écran de connexion, puis redémarre une seconde fois, même après un échec.
 7. Un nouveau terminal rappelle `pixodrome-cli apply --resume`, qui dit si la mise à jour a réussi, refait l'analyse, puis applique.
 
@@ -220,8 +220,11 @@ Essayé [VM P] : GNOME et KDE, Fedora 44 et 45.
 
 ## Choix retenus, rappel et reprise
 
-`resume.json` garde les modifications ajoutées et refusées, et ce qui restait à faire. Il est proposé juste avant un redémarrage, « oui » par défaut : avant celui de la mise à jour préalable, ou après une application s'il reste quelque chose à faire ou à confirmer. Une nouvelle session, sans redémarrage, ne le propose pas.
+`resume.json` garde les modifications ajoutées et refusées, et ce qui restait à faire. Il est écrit avant de proposer un redémarrage : celui d'une mise à jour déjà programmée, ou celui qui suit une application s'il reste quelque chose à faire ou à confirmer. Une nouvelle session, sans redémarrage, ne l'écrit pas.
 
+- **Sans le demander** (décision du mainteneur, 31/12/2026). L'utilisateur ne gagnait rien à refuser, et peut abandonner après. Répondre qu'on n'a pas noté le code MOK, refuser le redémarrage ou fermer la fenêtre ne perd donc rien.
+- **Une exception** : si des paquets ont seulement changé depuis le démarrage, ce redémarrage est un conseil. Les choix ne sont retenus que s'il est accepté, car sinon l'application continue.
+- De nouveaux choix remplacent les anciens.
 - **Ce fichier ne prouve rien.** L'utilisateur peut le modifier : ni commande ni code MOK, des identifiants de forme simple, et l'analyse est refaite. Un fichier illisible ou d'un autre format est ignoré, sans être supprimé.
 - **Il reste jusqu'à ce que les choix soient appliqués ou abandonnés**, ou pendant 30 jours. Une reprise interrompue ou en échec le garde donc, et le rappel aussi (décision du mainteneur, 28/12/2026).
 - `apply --resume` montre d'abord ce qui a changé, laisse de côté les choix devenus impossibles, en disant pourquoi, puis pose la question habituelle. Il exclut `--yes`. `apply --forget` abandonne.

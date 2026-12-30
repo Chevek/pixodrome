@@ -1,7 +1,7 @@
-//! The choices kept for after a restart: the offer to save them, what `apply --resume`
+//! The choices kept for after a restart: when they are saved, what `apply --resume`
 //! makes of them, and the line that recalls them in a new terminal.
 
-use std::io::{self, BufRead, Write};
+use std::io::{self, Write};
 
 use pixodrome_application::{Awaited, Report, SavedChoices};
 use pixodrome_engine::{
@@ -14,17 +14,14 @@ use crate::driver_module::is_missing;
 use crate::style::{Style, Styles};
 use crate::text::choice_error;
 
-/// Offers to keep the choices, just before a restart is asked for or proposed.
-/// `remaining` is what is still to do. Asked even with `--yes`. If nobody can answer,
-/// nothing is kept.
-pub fn offer(
+/// Keeps the choices and says so, before a restart that the user agreed to or is about to be asked
+/// for. `remaining` is what is still to do. Not a question: the user can give them up later.
+pub fn keep(
     situation: &Situation,
     awaited: Awaited,
     remaining: &[String],
-    input: &mut dyn BufRead,
     output: &mut dyn Write,
 ) -> io::Result<()> {
-    let styles = situation.styles;
     writeln!(output)?;
     if !remaining.is_empty() {
         let remaining = remaining.join(", ");
@@ -33,32 +30,20 @@ pub fn offer(
             "After the restart, still to do or to confirm: {remaining}."
         )?;
     }
-    let question = "Remember your choices, to resume them after the restart? [Y/n]";
-    write!(output, "{} ", styles.paint(Style::Question, question))?;
-    output.flush()?;
-    let mut answer = String::new();
-    if input.read_line(&mut answer)? == 0 {
-        return writeln!(output, "\nNot saved: nobody answered.");
-    }
-    let machine = situation.machine;
-    if !["", "y", "yes"].contains(&answer.trim().to_lowercase().as_str()) {
-        return match SavedChoices::forget(machine) {
-            Ok(_) => writeln!(output, "\nNot saved."),
-            Err(error) => write_not_forgotten(output, styles, &error),
-        };
-    }
-    match SavedChoices::save(machine, awaited, remaining, situation.choices) {
+    match SavedChoices::save(situation.machine, awaited, remaining, situation.choices) {
         Ok(()) => writeln!(
             output,
-            "\nSaved for 30 days. After the restart: pixodrome-cli apply --resume. A new terminal \
-             with bash or zsh recalls it."
+            "Your choices are saved for 30 days. To resume them after the restart: pixodrome-cli \
+             apply --resume. To forget them: pixodrome-cli apply --forget. A new terminal with bash \
+             or zsh recalls it."
         ),
         Err(error) => {
             let warning = format!(
                 "Your choices cannot be saved: {error}. After the restart, use the same options \
                  again."
             );
-            writeln!(output, "\n{}", styles.paint_label(Style::Warning, &warning))
+            let warning = situation.styles.paint_label(Style::Warning, &warning);
+            writeln!(output, "{warning}")
         }
     }
 }

@@ -141,6 +141,9 @@ pub fn comes_first(
          your work before. Then run this command again: Pixodrome looks at what remains."
     )?;
     warn_if_on_battery(situation.machine, styles, output)?;
+    // Before the question: this update comes first, even if the user restarts later.
+    let ids = situation.ids_to_run();
+    resume::keep(situation, Awaited::OfflineUpdate, &ids, output)?;
     let question = "Restart now to install it? [y/N]";
     if !asks(output, styles, question, session.input)? {
         writeln!(
@@ -150,9 +153,6 @@ pub fn comes_first(
         )?;
         return Ok(Requirement::Ends(Exit::NothingApplied));
     }
-    let ids = situation.ids_to_run();
-    let awaited = Awaited::OfflineUpdate;
-    resume::offer(situation, awaited, &ids, session.input, output)?;
     let notes = Notes {
         during: "The update is installed before the login screen: do not turn off this computer.",
         waiting: "It stays scheduled: the next restart installs it.",

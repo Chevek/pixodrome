@@ -311,7 +311,7 @@ if child == 0:
     os.setuid(1000)
     os.environ.update(XDG_CURRENT_DESKTOP="GNOME", HOME="/home/alice", USER="alice")
     os.execvp("pixodrome-cli", ["pixodrome-cli", "apply", "--yes"])
-output, asked, refused, offered = b"", 0, False, False
+output, asked, refused = b"", 0, False
 while True:
     try:
         output += os.read(terminal, 4096)
@@ -322,9 +322,6 @@ while True:
         # The agent of polkit then turns the echo off, and forgets what was typed before.
         time.sleep(1)
         os.write(terminal, b"the-password\n")
-    if not offered and b"to resume them after the restart? [Y/n]" in output:
-        offered = True
-        os.write(terminal, b"n\n")
     # The request of an earlier application still waits for a restart.
     if not refused and b"Your answer [y/N]:" in output:
         refused = True
@@ -554,8 +551,7 @@ END
     shown "y: restart normally"
     expect "no restart without an answer, and the build was over before the question" \
         "test -e /built; refute test -e /tmp/restarts"
-    # The first answer is about the choices.
-    answer=$'n\ny'
+    answer=y
     apply 0 --add request --yes
     answer=""
     expect "the restart that the user accepts" '[[ $(< /tmp/restarts) == reboot ]]'
@@ -563,7 +559,7 @@ END
     # The code of the MOK screen, twice: the second one replaces the first.
     podman cp "$here/tests/fake-mokutil" "$container:/usr/bin/mokutil"
     inside "mkdir /root/enrolled; touch /root/codes" || fail "the firmware cannot be simulated"
-    for answer in $'n\ny' $'y\ny\ny'; do
+    for answer in n $'y\ny'; do
         apply 0 --add key --yes
         shown "- Key (key): requested, not active yet"
         mok_code="$(sed -n 's/.*or take a photo of it: //p' "$work/output")"

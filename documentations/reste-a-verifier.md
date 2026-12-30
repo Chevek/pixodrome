@@ -90,6 +90,7 @@ Tout ce qui reste à y voir :
 
 En machine virtuelle ou en conteneur :
 
+- Choix retenus sans question avant un vrai redémarrage (essais Q, étape 2, et R, étape 1), puis repris, sous GNOME et KDE. Fait en conteneur seulement. Prévu à la fin de la [spec nº 186](https://github.com/Chevek/pixodrome/issues/186).
 - « Performance » à la place d'un autre pilote, Secure Boot actif : manquer l'écran MOK, retrouver le même pilote, puis confirmer la clé et finir avec `apply --resume`.
 - Q, étapes 3 et 4, jusqu'au bout sur les deux versions de Fedora.
 - Sur KDE : un échec de la mise à jour de Discover au redémarrage, puis Pixodrome.
