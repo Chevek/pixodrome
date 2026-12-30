@@ -73,6 +73,25 @@ declare -A minutes=([nvidia_rpmfusion]=2 [nvidia_rpmfusion_580xx]=3 [signed_rpmf
     [signed_terra_580xx]=4 [signed_update]=3 [series_terra]=8 [series_signed]=8 [boot_states]=2
     [default_kernel]=1 [default_kernel_nvidia]=8 [driver_default]=6 [driver_default_580xx]=5 [lts_580xx]=6 [small_tmp_580xx]=6 [kept_kernel_580xx]=6 [no_kernel_580xx]=8 [kept_kernel_dnf_580xx]=9 [kept_kernel_updates_580xx]=11 [kept_kernel_new_driver_580xx]=14 [refused_kernel]=3 [local_signing]=5 [cachyos_local_key]=3 [former_personal_key]=3 [former_personal_key_driver]=6 [driver_kernel]=3 [cachyos_nvidia]=5 [cachyos_nvidia_580xx]=5)
 
+# What a case does first and does not try, on this computer: find_beginning in container.sh. The parts
+# are the ones of first_commands, or a kernel: first or last, then its packages. Nothing of Pixodrome
+# is active yet, so these packages come as on any Fedora. Only the tools for a case that checks a plan
+# before its first kernel, or how this kernel comes, or that has a tmpfs for /boot.
+whole=core,modules,devel-matched
+declare -A beginnings=([boot_states]=tools [default_kernel]=tools [refused_kernel]=tools [signed_default]=tools
+    [local_signing]=tools [akmods_cachyos]=tools [eac_options]=tools [kept_kernel_dnf_580xx]="tools menu"
+    [kept_kernel_updates_580xx]="tools menu" [kept_kernel_new_driver_580xx]="tools menu"
+    [driver_kernel]="tools menu first:core" [cachyos_local_key]="tools menu last:core"
+    [default_kernel_nvidia]="tools menu first:$whole" [driver_default]="tools menu first:$whole"
+    [driver_default_580xx]="tools menu first:$whole" [lts_580xx]="tools menu last:$whole"
+    [small_tmp_580xx]="tools menu last:$whole" [kept_kernel_580xx]="tools menu last:$whole"
+    [no_kernel_580xx]="tools menu last:$whole" [cachyos_nvidia]="tools menu last:$whole"
+    [cachyos_nvidia_580xx]="tools menu last:$whole" [former_personal_key_driver]="tools menu last:$whole"
+    [former_personal_key]="tools menu last:core,devel-matched"
+    [nvidia_rpmfusion]=running [nvidia_rpmfusion_580xx]=running [signed_rpmfusion]=running [cachyos_settings]=running
+    [signed_update]="running tools" [signed_terra]=running-release [signed_terra_580xx]=running-release
+    [series_terra]=running-release [series_signed]=running-release)
+
 # The cases with the longest first, and only those of the part K of N: each case goes, in
 # this order, to the part that has the least to do.
 share_out() {
@@ -167,10 +186,10 @@ keep_packages() {
     done < "$work/new-packages"
 }
 # The lists of a repository that no other case has read, for the next ones of this run, or of the
-# next runs: the argument is their directory.
+# next runs: the first argument is their directory.
 keep_lists() {
     local repository kept
-    for repository in "$work/packages"/*/; do
+    for repository in "${2:-$work/packages}"/*/; do
         kept="$1/$(basename "$repository")"
         [[ -d $repository/repodata && ! -d $kept/repodata ]] || continue
         mkdir -p "$kept"
@@ -206,9 +225,17 @@ try_base() {
         podman image inspect --format '{{.Id}}' "$image:$version"
     )"
     kept="localhost/pixodrome-leftovers-base:$version-$(sha256sum <<< "$recipe" | cut -c 1-16)"
-    if podman image exists "$kept"; then podman tag "$kept" "$base"; return; fi
-    make_base --change "LABEL pixodrome-day=$(date +%F)"
-    podman tag "$base" "$kept"
+    if podman image exists "$kept"; then podman tag "$kept" "$base"
+    else
+        make_base --change "LABEL pixodrome-day=$(date +%F)"
+        podman tag "$base" "$kept"
+    fi
+    # The lists that find_beginning looks at, read once for all the cases.
+    compgen -G "$run/packages-$version/updates-*/repodata/repomd.xml" > /dev/null ||
+        podman run --rm --name "$container" --label "pixodrome-run=$$" \
+            --volume "$run/packages-$version:/var/cache/libdnf5:z" "$base" dnf makecache >> "$work/log" 2>&1 ||
+        fail "the lists of the repositories cannot be read"
+    alone "$cache" keep_lists "$cache/lists-$version" "$run/packages-$version"
 }
 clean_base() {
     local code=$?
@@ -228,7 +255,10 @@ clean() {
         alone "$run" keep_lists "$run/packages-$version" || echo "The lists of the repositories are not kept"
         ! has_shortcuts || alone "$cache" keep_lists "$cache/lists-$version" || echo "The lists of the repositories are not kept"
     # Perhaps because of them: a repository may have removed a package since.
-    elif [[ $code != 130 ]]; then alone "$cache" rm -rf "$cache/lists-$version"; fi
+    elif [[ $code != 130 ]]; then
+        alone "$cache" rm -rf "$cache/lists-$version"
+        forget_beginning
+    fi
     end_label
     rm -rf "$work"
     exit "$code"
@@ -243,6 +273,7 @@ try_case() {
     trap 'exit 130' INT TERM
     alone "$run" copy_files "$run/packages-$version" "$work/packages"
     "case_$name"
+    [[ ${#begun[@]} == 0 ]] || fail "its beginning has more than this case"
     echo "     ends after $SECONDS s"
     [[ ${#not_tried[@]} -gt 0 ]] || return 0
     printf 'NOT TRIED %s\n' "${not_tried[@]}"

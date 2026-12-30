@@ -204,6 +204,9 @@ remove_old_computers() {
         while read -r id day; do
             [[ $day == "$(date +%F)" ]] || podman rmi "$id" > /dev/null 2>&1 || true
         done
+    # The lists of the repositories are kept for three hours, so what leftovers.sh began with them too.
+    podman images --quiet --filter label=pixodrome-begun --filter until=5h | sort -u |
+        while read -r id; do podman rmi "$id" > /dev/null 2>&1 || true; done
 }
 
 # systemd needs instances of inotify, which the kernel counts for each user, all containers

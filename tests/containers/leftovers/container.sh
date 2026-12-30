@@ -42,22 +42,113 @@ start() {
     # Neither the graphics cards, the firmware, the TPM nor the IOMMU of this machine can be
     # seen: the results must not depend on it.
     uname -r > "$work/osrelease"
+    find_beginning
     podman run --detach --rm --init --name "$container" --label "pixodrome-run=$$" \
         --volume "$work/osrelease:/proc/sys/kernel/osrelease:ro,z" \
         --volume "$run/cpuinfo:/proc/cpuinfo:ro,z" --volume "$cache/images:/var/cache/images:z" \
         --volume "$work/packages:/var/cache/libdnf5:z" "${faster[@]}" \
         --security-opt unmask=/sys/firmware --tmpfs /sys/firmware:rw,notmpcopyup \
         --tmpfs /sys/class/tpm:rw,notmpcopyup --tmpfs /sys/class/iommu:rw,notmpcopyup \
-        --tmpfs /sys/bus/pci/devices:rw,notmpcopyup "${@:2}" "$base" sleep infinity > "$work/log"
+        --tmpfs /sys/bus/pci/devices:rw,notmpcopyup "${@:2}" "$from" sleep infinity 6>&- > "$work/log"
+    # As the installer of Fedora writes it: the startup menu follows the default kernel.
+    [[ ${#begun[@]} -gt 0 ]] ||
+        inside 'mkdir -p /etc/default; echo GRUB_DEFAULT=saved > /etc/default/grub' || fail "no startup menu"
+    make_beginning
     podman cp "$cli" "$container:/usr/local/bin/pixodrome-cli"
     podman cp "$here/modifications.toml" "$container:/opt/modifications.toml"
     podman cp "$control" "$container:/usr/libexec/pixodrome/"
     podman cp "$here/packaging/pixodrome.actions" "$container:/etc/dnf/libdnf5-plugins/actions.d/"
     inside 'mkdir /sys/class/tpm/tpm0 /sys/class/iommu/ivhd0
         echo 2 > /sys/class/tpm/tpm0/tpm_version_major' || fail "the TPM and the IOMMU cannot be shown"
-    # As the installer of Fedora writes it: the startup menu follows the default kernel.
-    inside 'mkdir -p /etc/default; echo GRUB_DEFAULT=saved > /etc/default/grub' || fail "no startup menu"
     show_card "$1"
+}
+
+# Most cases begin with the same packages, that they do not try: the beginning of this case, in
+# beginnings, is made by the first one that needs it. It is kept as an image until the next day, or
+# until the lists of the repositories change. Then "once" does not run these commands again, but
+# only if the image has the very same ones, in the same order. Sets from, the image where the
+# case starts, and begun, what this image has.
+find_beginning() {
+    local lists=("$work/packages"/{fedora,updates}-*/repodata/repomd.xml) found
+    from="$base" begun=() beginning=""
+    has_shortcuts && has_room_for_images || return 0
+    [[ -n ${beginnings[$name]:-} && -e ${lists[0]} && -e ${lists[-1]} ]] || return 0
+    beginning="localhost/pixodrome-leftovers-beginning:$version-$({
+        echo "${beginnings[$name]}"
+        declare -f start make_beginning beginning_commands first_commands versions_of
+        podman image inspect --format '{{.Id}}' "$base"
+        cat "${lists[@]}"
+    } | sha256sum | cut -c 1-16)"
+    # The cases that run side by side wait for the one that makes it.
+    exec 6> "$run/lock-${beginning##*:}"
+    flock 6
+    # By its number: a case that fails takes its name away, below.
+    found="$(podman image inspect --format '{{.Id}} {{index .Labels "pixodrome-begun"}}' "$beginning" 2> /dev/null)" || return 0
+    exec 6>&-
+    read -ra begun <<< "$found"
+    from="${begun[0]}" begun=("${begun[@]:1}")
+}
+make_beginning() {
+    local commands done=()
+    [[ -n $beginning && $from == "$base" ]] || return 0
+    mapfile -d '' -t commands < <(beginning_commands)
+    for commands in "${commands[@]}"; do
+        inside "$commands" || fail "the beginning cannot be made"
+        done+=("$(sum_of "$commands")")
+    done
+    podman commit --quiet --change "LABEL pixodrome-day=$(date +%F)" --change "LABEL pixodrome-begun=\"${done[*]}\"" \
+        "$container" "$beginning" >> "$work/log" 2>&1 || fail "the beginning cannot be kept"
+    begun=("${done[@]}")
+    exec 6>&-
+}
+# Perhaps the case fails because of it: the next one makes it again.
+forget_beginning() { [[ -z ${beginning:-} ]] || podman untag "$beginning" > /dev/null 2>&1 || true; }
+sum_of() { sha256sum <<< "$1" | cut -d ' ' -f 1; }
+# The commands of each part of a beginning, as the case gives them to "once".
+beginning_commands() {
+    local part packages package release commands
+    for part in ${beginnings[$name]}; do
+        case $part in
+            tools | menu | running) commands="$(first_commands "$part")" ;;
+            running-release) commands="$(first_commands running "$of_the_release")" ;;
+            *)  # The first or the last version of the kernel, then its packages.
+                if [[ $part == first:* ]]; then release="$(versions_of kernel-core | head -n 1)"
+                else release="$(versions_of kernel-core | tail -n 1)"; fi
+                packages=""
+                for package in $(tr , ' ' <<< "${part#*:}"); do packages+=" kernel-$package-$release"; done
+                commands="$(first_commands kernel "${packages# }")" ;;
+        esac
+        printf '%s\0' "$commands"
+    done
+}
+of_the_release="--setopt=updates.excludepkgs=kernel*"
+# shellcheck disable=SC2016
+first_commands() {
+    case $1 in
+        tools) echo 'dnf install -y skopeo mokutil grubby' ;;
+        # grub2-editenv looks for the device of its file, which it calls "overlay" here, or "tmpfs".
+        menu) echo 'dnf install -y --setopt=install_weak_deps=False grub2-tools systemd-udev
+            mkdir -p /etc/dracut.conf.d /etc/kernel /boot/grub2 /boot/loader/entries
+            echo dracut_rescue_image=no > /etc/dracut.conf.d/99-no-rescue.conf
+            systemd-machine-id-setup; echo "root=UUID=test ro" > /etc/kernel/cmdline
+            printf "GRUB_DEFAULT=saved\nGRUB_ENABLE_BLSCFG=true\n" > /etc/default/grub
+            touch /overlay /tmpfs; grub2-editenv /boot/grub2/grubenv create' ;;
+        kernel) echo "dnf install -y --setopt=install_weak_deps=False $2" ;;
+        # No rescue entry: the kernel of the release of Fedora 44 lacks a file for it.
+        running) echo 'mkdir -p /etc/dracut.conf.d
+            echo "dracut_rescue_image=no" > /etc/dracut.conf.d/99-no-rescue.conf
+            dnf install -y --setopt=install_weak_deps=False '"${2:-}"' kernel-core kernel-devel
+            kernel="$(ls /usr/src/kernels)"
+            test -d "/lib/modules/$kernel"' ;;
+    esac
+}
+once() {
+    local commands
+    commands="$(first_commands "$@")"
+    [[ ${#begun[@]} -gt 0 ]] || { inside "$commands"; return; }
+    [[ ${begun[0]} == "$(sum_of "$commands")" ]] ||
+        fail "the beginning of this case is not the one of its image: $commands"
+    begun=("${begun[@]:1}")
 }
 
 # Replaces the graphics card of the container.
@@ -95,9 +186,9 @@ install_pixodrome() {
         96-pixodrome-nvidia-titles.install 97-pixodrome-eac.install 98-pixodrome-{driver,fedora}-default.install; do
         podman cp "$here/system/$file" "$container:/usr/libexec/pixodrome/"
     done
+    once tools || fail "the tools cannot be installed"
     # shellcheck disable=SC2016
-    inside 'dnf install -y skopeo mokutil grubby
-        # In place of the real tools: the checks only look there.
+    inside '# In place of the real tools: the checks only look there.
         mv /usr/bin/skopeo /usr/bin/skopeo.real
         cat > /usr/bin/skopeo <<"END"
 #!/usr/bin/bash
@@ -198,13 +289,7 @@ enrol_local_key() {
 # Installs a kernel, and shows it as the running one instead of the one of the
 # host: akmods builds the modules for it, and modinfo looks for them there.
 use_installed_kernel() {
-    # No rescue entry: the kernel of the release of Fedora 44 lacks a file for it.
-    # shellcheck disable=SC2016
-    inside 'mkdir -p /etc/dracut.conf.d
-        echo "dracut_rescue_image=no" > /etc/dracut.conf.d/99-no-rescue.conf
-        dnf install -y --setopt=install_weak_deps=False "$@" kernel-core kernel-devel
-        kernel="$(ls /usr/src/kernels)"
-        test -d "/lib/modules/$kernel"' "$@" || fail "the kernel cannot be installed"
+    once running "$@" || fail "the kernel cannot be installed"
     show_running_kernel "$(podman exec "$container" ls /usr/src/kernels)"
 }
 show_running_kernel() {
