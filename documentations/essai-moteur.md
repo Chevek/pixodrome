@@ -16,12 +16,13 @@ Ailleurs : les champs du catalogue sont expliqués en tête de `modifications.to
 - une extension GNOME installée mais inactive ;
 - ROCm sans les groupes `render` et `video` ; FFmpeg sans les modules GStreamer ;
 - un pilote Vulkan d'une autre source que Terra ;
+- l'`unrar` de Fedora, du même nom que celui de Terra, mais qui n'apporte qu'`unrar-free` ;
 - le pilote signé de l'autre série, après un changement de carte ;
 - `lact-libadwaita`, qui fournit `lact` mais empêche d'installer le paquet de ce nom. C'est maintenant un reste, que LACT remplace.
 
 **Chercher un paquet par son nom, pas par ce qu'il fournit.** `xorg-x11-drv-nvidia-cuda`, de RPM Fusion, fournit `nvidia-driver`, le nom du pilote de Terra : `--whatprovides` les confond. Et `akmod-nvidia` porte le même nom chez les deux. Seuls `xorg-x11-drv-nvidia` et ses variantes `-580xx`, `-470xx` et `-390xx` désignent RPM Fusion à coup sûr (`dnf repoquery`, Fedora 44 et 45, 24/12/2026).
 
-**Ce que « déjà fait » ne contrôle pas, exprès** : un réglage que l'utilisateur a pu choisir. `max_parallel_downloads` est accepté à partir de 4, `terra` ne contrôle pas `excludepkgs`, et `multimedia-codecs` ne redevient « à faire » que si le filtre `includepkgs` bloque les mises à jour de ses paquets.
+**Ce que « déjà fait » ne contrôle pas, exprès** : un réglage que l'utilisateur a pu choisir. `max_parallel_downloads` est accepté à partir de 4, `terra` ne contrôle pas `excludepkgs`, `archive-formats` ne contrôle pas la priorité de `terra-extras`, et `multimedia-codecs` ne redevient « à faire » que si le filtre `includepkgs` bloque les mises à jour de ses paquets.
 
 ## Trouver le bureau de la session
 
