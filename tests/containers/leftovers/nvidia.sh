@@ -333,12 +333,18 @@ update_signed() {
     apply_needs "$driver"
     expect_plan "replaced $signed" "$driver"
     commands="$(terra_commands "$series")"
+    prepare "cp /etc/dnf/versionlock.toml /root/locks"
+    # As if the newest kernel of Fedora, that akmods brings, was not there yet.
+    inside "mv /lib/modules/$new/vmlinuz /root/" || fail "$new cannot be hidden"
+    fill_boot
+    keeps_signed_driver
+    grep -qF "/boot has 20 MiB left" "$work/log" || fail "no reason"
+    expect "without room in /boot for this kernel, nothing comes" "refute rpm -q akmods"
+    empty_boot
+    inside "mv /root/vmlinuz /lib/modules/$new/" || fail "$new cannot come back"
     make_package needs-the-leftover 1 1 "Requires: kmod-nvidia"
-    prepare "dnf install -y /root/rpms/needs-the-leftover-*.rpm; cp /etc/dnf/versionlock.toml /root/locks"
-    if as_pixodrome "$driver" "$commands"; then fail "the commands of $driver succeeded"; fi
-    expect_removed
-    expect "a failure keeps the signed driver and its locks" \
-        "cmp /root/locks /etc/dnf/versionlock.toml; [[ \$(. /var/lib/pixodrome/nvidia-signed; modinfo -k \$kernel -F signer nvidia) == 'ublue kernel' ]]"
+    prepare "dnf install -y /root/rpms/needs-the-leftover-*.rpm"
+    keeps_signed_driver
     expect "akmods, which came to build the other one, has to leave" \
         "rpm -q akmods; status=0; /usr/libexec/pixodrome/pixodrome-nvidia-signed check $flavour || status=\$?; [[ \$status == 10 ]]"
     prepare "rpm -e needs-the-leftover"
@@ -359,6 +365,14 @@ update_signed() {
         "refute grep -rF '$mark' $entries; refute ls /etc/kernel/install.d/96-pixodrome-nvidia-titles.install"
     expect_plan "state $driver" "done"
     echo "     Gone: $(packages | comm -23 "$work/before" - | xargs)"
+}
+
+# The driver of Terra cannot take its place.
+keeps_signed_driver() {
+    if as_pixodrome "$driver" "$commands"; then fail "the commands of $driver succeeded"; fi
+    expect_removed
+    expect "a failure keeps the signed driver and its locks" \
+        "cmp /root/locks /etc/dnf/versionlock.toml; [[ \$(. /var/lib/pixodrome/nvidia-signed; modinfo -k \$kernel -F signer nvidia) == 'ublue kernel' ]]"
 }
 
 restart_with() {

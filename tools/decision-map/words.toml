@@ -738,7 +738,7 @@ caller = "le moteur"
 text = "dit pour quel noyau `akmods` seul a laissé le module inachevé, et ce qui prouve qu'il manquait de place"
 caller = "le moteur, `pixodrome-driver-kernel`, `pixodrome-driver-module`, `pixodrome-kept-kernel`"
 [script."pixodrome-fedora-kernel"]
-text = "trouve un noyau Fedora qui n'est pas installé, au besoin dans l'archive"
+text = "trouve un noyau Fedora qui n'est pas installé, au besoin dans l'archive, et dit si `/boot` a la place pour lui"
 caller = "`pixodrome-driver-kernel`, `pixodrome-module-build`"
 [script."pixodrome-build-place"]
 text = "dit où compiler le module, et la place qu'il faut"

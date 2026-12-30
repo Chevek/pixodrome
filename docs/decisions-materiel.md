@@ -791,7 +791,7 @@ Champs et conduite à tenir : [`plan-json.md`](plan-json.md).
 | `pixodrome-signatures` | dit si Secure Boot accepte un noyau et son module NVIDIA, et si une clé est enrôlée | le moteur, le catalogue, et les scripts qui choisissent un noyau ou signent |
 | `pixodrome-kept-kernel` | dit quel noyau est gardé, et pourquoi | le moteur |
 | `pixodrome-unfinished-driver` | dit pour quel noyau `akmods` seul a laissé le module inachevé, et ce qui prouve qu'il manquait de place | le moteur, `pixodrome-driver-kernel`, `pixodrome-driver-module`, `pixodrome-kept-kernel` |
-| `pixodrome-fedora-kernel` | trouve un noyau Fedora qui n'est pas installé, au besoin dans l'archive | `pixodrome-driver-kernel`, `pixodrome-module-build` |
+| `pixodrome-fedora-kernel` | trouve un noyau Fedora qui n'est pas installé, au besoin dans l'archive, et dit si `/boot` a la place pour lui | `pixodrome-driver-kernel`, `pixodrome-module-build` |
 | `pixodrome-build-place` | dit où compiler le module, et la place qu'il faut | `pixodrome-driver-kernel`, `pixodrome-driver-module`, `pixodrome-module-build` |
 | `pixodrome-local-key` | laisse à tous une copie du certificat de la clé locale, jamais de sa partie secrète | l'assistant root, le catalogue |
 | `pixodrome-local-key-removal` | demande la suppression de la clé locale, une fois que rien n'a plus besoin d'elle | le catalogue |
