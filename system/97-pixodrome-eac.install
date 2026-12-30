@@ -11,6 +11,18 @@ command="${1:-refresh}"
 version="${2:-}"
 [[ $command == add || $command == remove || $command == refresh ]] || exit 0
 
+# After an update, this never fails, as on a full /boot: the plugins that come next would not run,
+# among them the one that keeps a kernel that Secure Boot refuses from being the default one (98).
+new=""
+finish() {
+    local status=$?
+    [[ -z $new ]] || rm -f "$new"
+    [[ $status != 0 && $command != refresh ]] || return 0
+    echo "pixodrome: the boot entry for Easy Anti-Cheat v2 could not be updated" >&2
+    exit 0
+}
+trap finish EXIT
+
 root="${PIXODROME_ROOT:-}"
 entries="$root/boot/loader/entries"
 target="$entries/Fedora-pixodrome-eac.conf"
@@ -167,7 +179,6 @@ options="${options%"${options##*[! ]}"}"
 # The new file replaces the old one in a single step. The usual entries end with an empty
 # line, after which GRUB reads nothing more: the options would be lost.
 new="$(mktemp "$entries/.pixodrome-eac.XXXXXX")"
-trap 'rm -f "$new"' EXIT
 {
     grep -vE '^options([[:space:]]|$)|^[[:space:]]*$' "$source_entry" | sed "s/^title.*/title Fedora (Easy Anti-Cheat) $newest/"
     printf 'options%s %s\n' "$options" "$eac_args"

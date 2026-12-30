@@ -10,8 +10,8 @@ use fake_machine::{FakeMachine, LOCAL_KEY_CHECK, enrolled_local_key};
 use pixodrome_engine::{
     Catalogue, ChoiceError, Choices, DRIVER_LOCAL_KEY_CHECK, DRIVER_SIGNATURE_CHECK,
     EXPECTED_RESTART, FORMER_KEY_KERNELS_CHECK, FORMER_PERSONAL_KEY, FormerKeyStep,
-    LeftInPlaceReason, LeftoverOutcome, Objection, Obstacle, Plan, REBUILD_DRIVER_LOCALLY, Warning,
-    analyse, compute_plan, load_catalogue, objections, precautions,
+    LeftInPlaceReason, LeftoverOutcome, Objection, Obstacle, Plan, REBUILD_DRIVER_LOCALLY,
+    StartingKernel, Warning, analyse, compute_plan, load_catalogue, objections, precautions,
 };
 
 const RADEON: (&str, &str) = ("0x1002", "0x744c");
@@ -197,6 +197,7 @@ fn a_kernel_that_it_signs_keeps_its_place_at_each_step() {
             waiting: vec![LOCAL_SIGNING.into()],
             kept: vec![],
             refused_driver: None,
+            starts_on: Some(StartingKernel::Cachyos),
         };
         assert_eq!(first.warnings, [later, confirm]);
 

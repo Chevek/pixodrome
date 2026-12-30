@@ -273,7 +273,7 @@ Les tableaux suivent l'ordre de la liste, à garder à l'affichage. *Information
 |---|---|---|
 | `refused-kernels` | `kernels`, `cause`, `fedora_default`, `ways`, `remove_command` | Secure Boot est actif, et ces noyaux installés ne conviennent pas avec lui, même après ce plan. En Setup Mode, `refused` les nomme dans l'avertissement sur les clés d'usine. Voir [Noyau refusé](#noyau-refusé) |
 | `kernels-unknown` | `kernels`, `fedora_default` | Rien ne dit si Secure Boot accepte ces noyaux installés : ni refusés, ni sûrs. Dire que l'ordinateur ne démarrera peut-être pas sur eux, et comment choisir le noyau Fedora dans le menu. `fedora_default` : voir [Noyau refusé](#noyau-refusé) |
-| `local-key-first` | `key`, `waiting`, `kept`, `refused_driver` | *Information.* La clé d'abord, la clé locale ou celle d'Universal Blue selon `key` : `waiting` ne vient qu'au passage suivant, et rien ne remplace `kept` d'ici là. Voir le détail ci-dessous |
+| `local-key-first` | `key`, `waiting`, `kept`, `refused_driver`, `starts_on` | *Information.* La clé d'abord, la clé locale ou celle d'Universal Blue selon `key` : `waiting` ne vient qu'au passage suivant, et rien ne remplace `kept` d'ici là. Voir le détail ci-dessous |
 | `eac-entry-later` | `id`, `after`, `add` | *Information.* L'entrée EAC ne peut pas encore venir, à cause d'une clé MOK inconnue. Voir le détail ci-dessous |
 | `protected-games-on-request` | `add` | *Information.* La clé locale est enrôlée, et les jeux à EAC v2 la refusent. Dire que l'on peut y revenir avec `add`, et que rien ne change sans demande. Voir [Revenir aux jeux protégés](../documentations/secure-boot.md#revenir-aux-jeux-protégés) |
 | `other-unknown-key` | `id`, `check_command` | *Information.* Une clé MOK inconnue est enrôlée, et ce n'est pas la clé locale, qu'il y en ait une ou non. Pixodrome ne la supprime jamais : l'entrée EAC `id` reste écartée. Montrer `check_command`, qui liste les clés |
@@ -295,9 +295,10 @@ Puis, à part :
 
 - `key` : la modification qui demande d'enrôler la clé. `universal-blue-key` vers « Protected Games », `secure-boot-mok` sinon : nommer la bonne clé. Elle est dans ce plan, avec tout ce qui n'attend pas.
 - `waiting` : ce qui attend, dans l'ordre d'application, avec ce qui en dépend. Dans `excluded`, chacune a `awaiting-local-key`.
-- `kept` : les modifications et les restes que rien ne remplace d'ici là. Un état indéterminé y compte : ne pas affirmer que le pilote est là, ni qu'il marche. Un pilote qui est aussi dans `waiting` attend sa propre mise à jour. Vide si seul un noyau CachyOS attend : dire alors que l'ordinateur démarre avec le noyau de Fedora.
+- `kept` : les modifications et les restes que rien ne remplace d'ici là. Un état indéterminé y compte : ne pas affirmer que le pilote est là, ni qu'il marche. Un pilote qui est aussi dans `waiting` attend sa propre mise à jour. Vide si seul un noyau CachyOS attend : dire alors `starts_on`.
 - `refused_driver` : le pilote en place, si Secure Boot le refuse et que cette clé, ou le pilote qui attend, y met fin. Sinon `null`. Dire que la carte ne peut pas s'en servir d'ici là. `nvidia-key-missing` ne vient alors pas.
-- Dire de redémarrer, de confirmer la clé à l'écran MOK, puis de relancer Pixodrome avec les mêmes choix. Dire aussi qu'un écran manqué ne change rien : le pilote en place reste, et le noyau de Fedora démarre.
+- `starts_on` : le noyau qui démarrera par défaut après ce passage, que l'écran MOK soit confirmé ou non. `fedora` ; `cachyos`, déjà installé et que Secure Boot accepte, par exemple signé par une ancienne clé personnelle ; ou `null`, si rien ne permet de le savoir (aucune règle de noyau par défaut, menu de démarrage qui n'en tient pas compte, clé inconnue qui peut être celle d'un noyau d'un autre programme) : ne nommer alors aucun noyau.
+- Dire de redémarrer, de confirmer la clé à l'écran MOK, puis de relancer Pixodrome avec les mêmes choix. Dire aussi qu'un écran manqué ne change rien : le pilote en place reste, et `starts_on` démarre.
 - Le bilan le rappelle : `NextSteps` le donne dans `next_pass`, avec le moment du passage suivant.
 
 `former-personal-key` ([marche à suivre complète](../documentations/secure-boot.md#une-ancienne-clé-personnelle--quitter-cette-clé)) :

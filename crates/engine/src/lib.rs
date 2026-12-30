@@ -87,7 +87,8 @@ pub use machine::{CommandOutput, Machine, System};
 pub use plan::{
     ChoiceError, Choices, Excluded, ExcludedReason, FedoraDefault, LeftInPlaceReason,
     LeftoverOutcome, NotReady, NotReadyReason, OlderKernelPossible, Plan, PlannedLeftover,
-    REMOVE_SUPERSEDED_KERNEL, Retained, RetainedReason, Warning, WayOut, compute_plan,
+    REMOVE_SUPERSEDED_KERNEL, Retained, RetainedReason, StartingKernel, Warning, WayOut,
+    compute_plan,
 };
 pub use precautions::{Obstacle, Precautions, precautions};
 pub use review::{Objection, objections};

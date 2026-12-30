@@ -177,6 +177,19 @@ expect "keeps a single entry" "$(find "$entries" -name '*eac*' | wc -l)" 1
 expect "falls back when that kernel is removed" "$(target)" /vmlinuz-7.3.9-300.fc45.x86_64
 expect "leaves normal entries alone" "$(grep -L lockdown "$entries/$id"-* | wc -l)" 5
 
+# A full /boot. kernel-install stops at the first plugin that fails: the one that checks the
+# default kernel comes after this one, and would not run.
+before="$(cat "$eac")"
+fake sed 'echo "sed: couldn'"'"'t flush stdout: No space left on device" >&2; exit 4'
+expect "a full disk does not stop the installation of a kernel" \
+    "$("$hook" add 7.3.10-300.fc45.x86_64 > /dev/null 2>&1 && echo went on)" "went on"
+expect "it is said" "$("$hook" add 7.3.10-300.fc45.x86_64 2>&1 | grep -c '^pixodrome: .* could not be updated$')" 1
+expect "nor its removal" "$("$hook" remove 7.3.10-300.fc45.x86_64 > /dev/null 2>&1 && echo went on)" "went on"
+expect "on request, this is a failure" "$("$hook" refresh > /dev/null 2>&1 || echo failed)" failed
+rm "$PIXODROME_ROOT/bin/sed"
+expect "the entry stays as it was" "$(cat "$eac")" "$before"
+expect "nothing else stays in /boot" "$(find "$entries" -name '.pixodrome*')" ""
+
 # NVIDIA: only a kernel with the signed module is usable.
 card 0x10de; driver nvidia-driver 620.85.02
 mkdir -p "$PIXODROME_ROOT/var/lib/pixodrome"; touch "$PIXODROME_ROOT/var/lib/pixodrome/nvidia-signed"

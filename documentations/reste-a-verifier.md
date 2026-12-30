@@ -1,6 +1,6 @@
 # Ce qui reste à vérifier
 
-La seule liste de ce qui n'a pas encore été essayé dans Pixodrome, rangée par matériel nécessaire. À lire avant d'écrire « vérifié », avant de publier, ou quand un nouveau matériel est disponible. État au 29/12/2026.
+La seule liste de ce qui n'a pas encore été essayé dans Pixodrome, rangée par matériel nécessaire. À lire avant d'écrire « vérifié », avant de publier, ou quand un nouveau matériel est disponible. État au 30/12/2026.
 
 Pas ici : les pistes pour des fonctions futures, dans « Reste à essayer » ou « À essayer » de [`recherche-configuration-par-noyau.md`](recherche-configuration-par-noyau.md), [`recherche-noyaux-signes.md`](recherche-noyaux-signes.md), [`recherche-relance-apres-redemarrage.md`](recherche-relance-apres-redemarrage.md) et [`recherche-mises-a-jour.md`](recherche-mises-a-jour.md), et de [`interface-tui.md`](interface-tui.md) pour la TUI.
 
@@ -47,6 +47,8 @@ Tout ce qui reste à y voir :
 - Remplacement du pilote de RPM Fusion, et changement de série après un changement de carte.
 - Ordinateur portable à deux cartes ; deux cartes NVIDIA de séries différentes.
 - L'entrée EAC avec le pilote signé, puis un jeu.
+- Le retour à « Protected Games » depuis CachyOS et « Performance » (Y) : une image à chaque démarrage, même si une seule des deux demandes MOK est confirmée.
+- Un noyau gardé (série 580), puis le retour au plus récent (AB) : une image à chaque démarrage.
 - **CachyOS et « Performance » avec Secure Boot actif**, tous deux signés par la clé locale : l'ordinateur démarre sur ce noyau, la carte affiche, puis encore après une mise à jour du noyau et une du pilote. Série actuelle et série 580. En machine virtuelle le 29/12/2026, sans vraie carte : le noyau démarre et accepte le module.
 - **Série 580** : noyau LTS et noyaux de l'archive essayés en machine virtuelle, Fedora 44, Secure Boot actif, le 29/12/2026. Reste, en machine virtuelle : une mise à jour de noyau avant puis après le démarrage sur un noyau de l'archive.
 
@@ -64,6 +66,7 @@ Tout ce qui reste à y voir :
 
 ## Vrai firmware et vrai clavier
 
+- `/boot` plein pendant la mise à jour d'un noyau CachyOS, avec l'entrée EAC : l'ancien noyau démarre. Fait en machine virtuelle seulement (essai W).
 - Setup Mode, préparation, puis retour aux clés d'usine avec le nom de ce choix chez chaque marque : la clé MOK est gardée, et l'ordinateur démarre. Fait en machine virtuelle seulement (essai AA).
 - Écran MOK avec un vrai clavier AZERTY.
 - Noyau CachyOS avec la clé locale, écran MOK manqué puis confirmé : fait en machine virtuelle seulement (essai V).
@@ -86,7 +89,6 @@ Tout ce qui reste à y voir :
 
 En machine virtuelle ou en conteneur :
 
-- N, étape 6 : l'entrée EAC avec le pilote d'Universal Blue installé.
 - « Performance » à la place d'un autre pilote, Secure Boot actif : manquer l'écran MOK, retrouver le même pilote, puis confirmer la clé et finir avec `apply --resume`.
 - Q, étapes 3 et 4, jusqu'au bout sur les deux versions de Fedora.
 - Sur KDE : un échec de la mise à jour de Discover au redémarrage, ou un changement de version de Fedora lancé par Discover, puis Pixodrome.
@@ -101,9 +103,8 @@ En machine virtuelle ou en conteneur :
 - Les codes de `skopeo inspect` sur Fedora 44 (1.22.4).
 - `pixodrome-driver-key rebuild` et `rebuild-local` avec la série 580.
 - Quitter une ancienne clé personnelle par le retour aux clés d'usine : la clé a seulement été retirée de « db » à la main.
-- Une ancienne clé personnelle avec un Pixodrome qui ne signe plus avec elle (essai Z, étape 4, refaite avec la version d'après le 29/12/2026) : en conteneur seulement.
 - En Setup Mode, avec une carte NVIDIA (essai N), et avec une ancienne clé personnelle : vus en conteneur seulement depuis le 29/12/2026.
-- Clé locale : une seule des deux demandes confirmée à l'écran MOK ; GCC sur Fedora 44, LTS sur Fedora 45 ; Fedora 44 GNOME et 45 KDE ; une mise à jour du noyau CachyOS par DNF avec le module NVIDIA.
+- Clé locale : GCC sur Fedora 44, LTS sur Fedora 45 ; une mise à jour du noyau CachyOS par DNF avec le module NVIDIA.
 - Le verrou du noyau (`versionlock`) avec le temps, et la nouvelle tentative après le trousseau RPM occupé : simulés seulement.
 
 Sur l'ordinateur simulé seulement : processeur x86-64-v2, système sans Btrfs, disque plein pour les journaux, DaVinci Helper présent.

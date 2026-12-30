@@ -90,7 +90,7 @@ Vérifié le 29/12/2026 en conteneur, Fedora 44 et 45, série actuelle (GCC) et 
 
 - `/boot` plein, `sbsign` laisse un fichier coupé et rend quand même 0 ; `sbverify` plante sur ce fichier. Seule la vérification le voit ;
 - `sbsign` signe aussi un noyau d'origine coupé, et `sbverify` l'accepte ensuite. Le crochet part donc de `/lib/modules/VERSION/vmlinuz`, sauf si la copie de `/boot`, plus longue, a déjà une signature à garder ;
-- un crochet de `kernel-install` qui échoue empêche les suivants (systemd 259 et 262), dont celui qui choisit le noyau par défaut (98). À l'installation d'un noyau, celui-ci ne rend donc jamais d'erreur ;
+- un crochet de `kernel-install` qui échoue empêche les suivants (systemd 259 et 262), dont celui qui choisit le noyau par défaut (98). À l'installation d'un noyau, celui-ci (96) et celui de l'entrée EAC (97) ne rendent donc jamais d'erreur. Vu le 30/12/2026 en machine virtuelle, Fedora 44 : `/boot` plein, le crochet EAC échouait, et le noyau CachyOS non signé restait par défaut ;
 - si l'ordinateur s'arrête pendant la signature, `.pixodrome-signing` reste : l'installation ou le retrait suivant l'efface.
 
 Un noyau resté sans signature ne devient pas celui par défaut si Secure Boot est actif, quelle que soit la carte et même sans aucun choix ([règle](#jamais-un-noyau-ni-un-pilote-que-secure-boot-refuse)). La place à prévoir est celle d'un noyau de plus.

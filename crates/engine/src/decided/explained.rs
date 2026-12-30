@@ -4,8 +4,8 @@
 
 use super::{Asked, Follower, NeedsDriver};
 use crate::decision::{
-    Card, Decision, Driver, Followed, InstalledCachyos, InstalledDriver, KernelRefusal, LocalKey,
-    Module, Note, Series, Signed, Step, UniversalBlueKey, Variant,
+    Card, Decision, DefaultKernel, Driver, Followed, InstalledCachyos, InstalledDriver,
+    KernelRefusal, LocalKey, Module, Note, Series, Signed, Step, UniversalBlueKey, Variant,
 };
 use crate::driver_module::is_driver;
 use crate::former_key::{FORMER_PERSONAL_KEY, FormerKeyStep, REBUILD_DRIVER_LOCALLY};
@@ -15,7 +15,8 @@ use crate::role::LeftoverRole;
 use crate::secure_boot::{RefusedKernels, installed_kernels};
 use crate::states::{OlderKernel, Presence, Signer};
 use crate::{
-    FedoraDefault, Modification, OlderKernelPossible, REBUILD_DRIVER, State, Warning, WayOut,
+    Answer, FedoraDefault, Modification, OlderKernelPossible, REBUILD_DRIVER, StartingKernel,
+    State, Warning, WayOut,
 };
 
 /// The order of the explanations: what keeps the computer from starting comes before what the user
@@ -427,6 +428,48 @@ impl<'a> Explained<'_, 'a, '_> {
             waiting: next.waiting.iter().map(|m| m.id.clone()).collect(),
             kept: next.kept.iter().map(|id| id.to_string()).collect(),
             refused_driver: refused.map(|(id, _)| id),
+            starts_on: self.starts_on(),
+        }
+    }
+
+    /// What starts by default once this pass is applied, before anything of the next one.
+    fn starts_on(&self) -> Option<StartingKernel> {
+        let facts = &self.follower.facts;
+        // Without a kernel of CachyOS, only one of another program could take the place: Secure Boot
+        // starts none without a key of its own.
+        if facts.cachyos == InstalledCachyos::None && facts.keys.other == Answer::No {
+            return Some(StartingKernel::Fedora);
+        }
+        if facts.menu_follows_default != Answer::Yes {
+            return None;
+        }
+        let chosen = if self.runs(Step::FedoraByDefault) {
+            DefaultKernel::Fedora
+        } else if self.runs(Step::CachyosByDefault) {
+            DefaultKernel::Cachyos
+        } else {
+            facts.default_kernel
+        };
+        match chosen {
+            DefaultKernel::Fedora | DefaultKernel::FedoraSinceThisStart => {
+                Some(StartingKernel::Fedora)
+            }
+            DefaultKernel::Cachyos => self.starts_cachyos().then_some(StartingKernel::Cachyos),
+            DefaultKernel::Unknown => None,
+        }
+    }
+
+    /// Whether Secure Boot accepts, for certain, every kernel of CachyOS that is there.
+    fn starts_cachyos(&self) -> bool {
+        match self.follower.facts.cachyos {
+            InstalledCachyos::Ours { signed, .. } | InstalledCachyos::Other { signed } => {
+                match signed {
+                    Signed::LocalKey => self.follower.facts.keys.local == LocalKey::Enrolled,
+                    Signed::OtherMokKey | Signed::PersonalKey => true,
+                    Signed::No | Signed::Unknown => false,
+                }
+            }
+            InstalledCachyos::None | InstalledCachyos::Unknown => false,
         }
     }
 

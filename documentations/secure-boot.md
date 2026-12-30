@@ -81,7 +81,7 @@ Un écran MOK manqué perd la demande. Ce que la clé signe ne doit donc pas êt
 
 **Le noyau CachyOS** vient toujours en deux passages si la clé n'est pas enrôlée :
 
-1. la clé est demandée, et tout le reste du plan est appliqué. Ni ce noyau, ni le choix qui le met par défaut : quoi qu'il arrive à l'écran MOK, le noyau de Fedora démarre ;
+1. la clé est demandée, et tout le reste du plan est appliqué. Ni ce noyau, ni le choix qui le met par défaut : quoi qu'il arrive à l'écran MOK, le noyau de Fedora démarre. Un noyau CachyOS déjà là, que Secure Boot accepte et qui est par défaut, démarre comme avant : le texte nomme celui des deux qui démarrera (`starts_on`) ;
 2. relancer Pixodrome avec les mêmes choix, ou `apply --resume` : le noyau est installé, déjà signé, puis mis par défaut. Si l'écran a été manqué, la clé est redemandée avec un nouveau code.
 
 Clé déjà enrôlée : un seul passage. L'assistant root refuse le noyau sans la clé (`missing-prerequisite`), et la clé et le noyau dans une même liste (`awaiting-local-key`). Les commandes de la clé excluent `kernel-cachyos*` de DNF : si le dépôt de ce noyau est encore là, par exemple après son retrait, `akmods` l'installe pour ses en-têtes, sans signature et par défaut (constaté le 29/12/2026, Fedora 44).

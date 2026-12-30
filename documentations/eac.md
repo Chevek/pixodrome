@@ -58,7 +58,7 @@ Pas essayé en jeu sur Fedora, et Epic se contredit. Le guide du joueur : « Sec
 
 ## Comment l'entrée EAC est-elle faite ?
 
-`eac-boot-entry` copie `97-pixodrome-eac.install` et `pixodrome-driver-module` dans `/etc/kernel/install.d`, puis lance le crochet avec `refresh`. Ensuite, `kernel-install` le relance à chaque ajout ou retrait de noyau. Il écrit `/boot/loader/entries/Fedora-pixodrome-eac.conf`.
+`eac-boot-entry` copie `97-pixodrome-eac.install` et `pixodrome-driver-module` dans `/etc/kernel/install.d`, puis lance le crochet avec `refresh`. Ensuite, `kernel-install` le relance à chaque ajout ou retrait de noyau. Il écrit `/boot/loader/entries/Fedora-pixodrome-eac.conf`. Relancé ainsi, il prévient d'un échec sans en rendre : sinon `kernel-install` ne lancerait pas [le crochet du noyau par défaut](noyaux.md). Seul `refresh` échoue.
 
 La modification est écartée sans UEFI, sans TPM 2.0, sans IOMMU, avec une clé MOK inconnue, avec un pilote NVIDIA compilé sur la machine.
 

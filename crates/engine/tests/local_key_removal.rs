@@ -12,7 +12,8 @@ use fake_machine::{
 use pixodrome_engine::{
     Catalogue, ChoiceError, Choices, EXPECTED_RESTART, Excluded, ExcludedReason, FORMER_LOCAL_KEY,
     FedoraDefault, KernelRefusal, LOCAL_KEY, Machine, Objection, Plan, RefusedKernels,
-    SecureBootEffect, Warning, WayOut, analyse, compute_plan, load_catalogue, objections,
+    SecureBootEffect, StartingKernel, Warning, WayOut, analyse, compute_plan, load_catalogue,
+    objections,
 };
 
 const REMOVAL: &str = "akmods-key-removal";
@@ -305,6 +306,7 @@ fn the_way_back_from_performance_and_a_cachyos_kernel_keeps_its_order() {
             waiting: [signed, FEDORA, REMOVAL].map(str::to_owned).to_vec(),
             kept: vec![performance.into()],
             refused_driver: None,
+            starts_on: Some(StartingKernel::Cachyos),
         };
         assert!(first.warnings.contains(&later), "{:?}", first.warnings);
         assert_eq!(refusals(&catalogue, &without_key, &[UBLUE]), []);

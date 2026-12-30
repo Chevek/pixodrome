@@ -11,8 +11,9 @@ use pixodrome_engine::{
     Catalogue, ChoiceError, Choices, DRIVER_ELSEWHERE_CHECK, DRIVER_MODULE_CHECK,
     DRIVER_MODULE_KERNELS, DRIVER_SIGNATURE_CHECK, EXPECTED_RESTART, ExcludedReason,
     FORMER_KEY_KERNELS_CHECK, FORMER_LOCAL_KEY, LOCAL_KEY, LeftInPlaceReason, LeftoverOutcome,
-    LocalKey, MOK_KERNELS_CHECK, Objection, OlderKernelPossible, Plan, SecureBootEffect, Warning,
-    WayOut, analyse, compute_plan, load_catalogue, objections, precautions, with_fedora_kept,
+    LocalKey, MOK_KERNELS_CHECK, Objection, OlderKernelPossible, Plan, SecureBootEffect,
+    StartingKernel, Warning, WayOut, analyse, compute_plan, load_catalogue, objections,
+    precautions, with_fedora_kept,
 };
 
 const RTX_5090: &str = "0x2b85";
@@ -89,6 +90,7 @@ fn local_key_first(waiting: &[&str], kept: &str) -> Warning {
         waiting: waiting.iter().map(|id| id.to_string()).collect(),
         kept: vec![kept.into()],
         refused_driver: None,
+        starts_on: Some(StartingKernel::Fedora),
     }
 }
 
@@ -238,10 +240,12 @@ fn a_doubt_keeps_what_is_perhaps_there() {
         (to_run(&plan), plan.warnings)
     };
     let first = |kept| {
-        (
-            vec![KEY.to_owned()],
-            vec![local_key_first(&[driver, cuda], kept)],
-        )
+        let mut warning = local_key_first(&[driver, cuda], kept);
+        // An unknown key may be that of a kernel of another program.
+        if let Warning::LocalKeyFirst { starts_on, .. } = &mut warning {
+            *starts_on = (kept != RPM_FUSION).then_some(StartingKernel::Fedora);
+        }
+        (vec![KEY.to_owned()], vec![warning])
     };
     assert_eq!(plan_of(&unverified, &[driver]), first(RPM_FUSION));
 
@@ -1024,6 +1028,7 @@ fn a_driver_that_works_waits_for_the_key_of_the_protected_games() {
                 kept: vec![kept.into()],
                 // No key that could have signed it is there. Of the other one, nothing tells.
                 refused_driver: (kept == driver).then(|| kept.into()),
+                starts_on: Some(StartingKernel::Fedora),
             };
             assert!(first.warnings.contains(&told), "{:?}", first.warnings);
             let mut excluded = first.excluded.iter();
