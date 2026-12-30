@@ -239,7 +239,8 @@ END' || fail "the container cannot be prepared"
         pkill -KILL -x pixodrome-helpe; wait || true
         grep -F "ended without a report" /root/output; sleep 0.5; [[ -z $(inhibitors) ]]
         flock --nonblock /run/pixodrome.lock true
-        for _ in {1..100}; do ! test -e /root/ended || break; sleep 0.2; done'
+        # Its step goes on alone, up to the first command that writes to it.
+        for _ in {1..100}; do pgrep -f "^/usr/bin/bash -p -e -c" || break; sleep 0.2; done'
     expect "if sleep cannot be blocked, it warns and goes on" '
         again; mv /usr/bin/systemd-inhibit /root/
         printf "#!/usr/bin/bash\necho no lock >&2; exit 1\n" > /usr/bin/systemd-inhibit
