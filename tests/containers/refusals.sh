@@ -52,11 +52,13 @@ waits_for_the_restart() {
 
 start_computer() {
     wait_for_memory "Fedora $version" || fail "the memory is short"
+    prepare_image "$version" "dnf upgrade -y --refresh; dnf install -y $(requirements) rpm-build openssl kmod" ||
+        fail "the image cannot be prepared"
     podman run --detach --rm --init --name "$container" --label "pixodrome-run=$$" \
         --security-opt unmask=/sys/firmware --tmpfs /sys/firmware:rw,notmpcopyup \
         --tmpfs /sys/class/tpm:rw,notmpcopyup --tmpfs /sys/class/iommu:rw,notmpcopyup \
         --tmpfs /sys/bus/pci/devices:rw,notmpcopyup \
-        "registry.fedoraproject.org/fedora:$version" sleep infinity >> "$work/log" 2>&1 ||
+        "$image" sleep infinity >> "$work/log" 2>&1 ||
         fail "the container cannot start"
     podman cp "$rpm" "$container:/root/pixodrome.rpm"
     inside 'dnf upgrade -y --refresh; dnf install -y /root/pixodrome.rpm rpm-build openssl kmod
@@ -208,5 +210,5 @@ try_version() {
 # The same package for both, as in package.sh.
 "$here/packaging/build-rpm.sh" "$work/rpm"
 rpm="$(echo "$work"/rpm/pixodrome-*.x86_64.rpm)"
-for version in "${versions[@]}"; do try_version "$version"; done
+try_versions "${versions[@]}"
 echo "ok   everything, $(date +%F)"

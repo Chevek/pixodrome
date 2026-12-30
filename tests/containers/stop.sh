@@ -161,7 +161,9 @@ try_version() {
     : > "$work/log"
     # Outside of a container, root may always read the environment of alice.
     wait_for_memory "Fedora $version" || fail "the memory is short"
-    podman run --detach --rm --systemd=always --cap-add=SYS_PTRACE --name "$container" "registry.fedoraproject.org/fedora:$version" \
+    prepare_image "$version" "dnf upgrade -y --refresh
+        dnf install -y $(requirements) systemd dbus-broker python3 procps-ng util-linux" || fail "the image cannot be prepared"
+    podman run --detach --rm --systemd=always --cap-add=SYS_PTRACE --name "$container" "$image" \
         bash -c 'until test -e /root/ready; do sleep 0.2; done; exec /usr/sbin/init' >> "$work/log" 2>&1 ||
         fail "the container cannot start"
     podman cp "$rpm" "$container:/root/pixodrome.rpm"
@@ -266,5 +268,5 @@ END' || fail "the container cannot be prepared"
 # The same package for both, as in package.sh.
 "$here/packaging/build-rpm.sh" "$work/rpm"
 rpm="$(echo "$work"/rpm/pixodrome-*.x86_64.rpm)"
-for version in "${versions[@]}"; do try_version "$version"; done
+try_versions "${versions[@]}"
 echo "ok   everything, $(date +%F)"

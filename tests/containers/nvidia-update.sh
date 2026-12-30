@@ -431,8 +431,7 @@ start_computer() {
     # Without the lock for the container, which lives longer.
     start_container "$image:$version" {lock}>&-
     make_computer
-    # All of them take about 20 GB.
-    if (($(free_disk "$(podman info --format '{{.Store.GraphRoot}}')") < 20)) ||
+    if ! has_room_for_images ||
         ! podman commit --quiet --change "LABEL pixodrome-day=$(date +%F)" "$container" "$kept" >> "$work/log" 2>&1; then
         echo "The computer is not kept: the next run will make it again"
     fi

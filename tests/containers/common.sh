@@ -149,8 +149,54 @@ stop_tasks() {
     exit 130
 }
 
-# The computers that nvidia-update.sh keeps, about 3 GB each, and the base images of leftovers.sh,
-# 0.5 GB each, are only good for one day.
+# Sets image, the Fedora of this version where a trial starts. On this computer, these commands have
+# already run there today: the packages of the trial. The trial runs them again all the same, so the
+# repositories still answer, and an update of this hour still comes. To call with the $container
+# and the $work of the trial.
+# shellcheck disable=SC2154
+prepare_image() {
+    local commands="$2" fedora="registry.fedoraproject.org/fedora:$1"
+    image="$fedora"
+    has_shortcuts && has_room_for_images || return 0
+    podman image exists "$fedora" || podman pull --quiet "$fedora" > /dev/null
+    image="localhost/pixodrome-prepared:$1-$({ date +%F; echo "$commands"; podman image inspect --format '{{.Id}}' "$fedora"; } |
+        sha256sum | cut -c 1-16)"
+    if podman image exists "$image"; then return; fi
+    remove_old_computers
+    # Not "podman build": one that is interrupted leaves its containers.
+    { podman run --detach --init --name "$container" "$fedora" sleep infinity &&
+        podman exec "$container" bash -euo pipefail -c "$commands" &&
+        podman commit --quiet --change "LABEL pixodrome-day=$(date +%F)" "$container" "$image" &&
+        podman rm --force --time 0 "$container"; } >> "$work/log" 2>&1
+}
+# All the images of a day take about 40 GB, half of them for nvidia-update.sh.
+has_room_for_images() { (($(free_disk "$(podman info --format '{{.Store.GraphRoot}}')") >= 20)); }
+# What the package of Pixodrome needs, for these commands.
+# shellcheck disable=SC2154
+requirements() { sed -n 's/^Requires: *//p' "$here/packaging/pixodrome.spec" | xargs; }
+
+# Runs try_version for these versions side by side, each in a subshell with its own $container and
+# its own copy of the files of $work. It ends the script if one fails.
+try_versions() {
+    local version worker workers=() status=0
+    trap 'kill "${workers[@]}" 2> /dev/null || true; wait; exit 130' INT TERM
+    for version; do
+        try_apart "$version" &
+        workers+=($!)
+    done
+    for worker in "${workers[@]}"; do wait "$worker" || status=1; done
+    [[ $status == 0 ]] || exit 1
+}
+try_apart() {
+    trap clean EXIT
+    trap 'exit 130' INT TERM
+    cp -r "$work" "$work-$1"
+    work="$work-$1" container="$container-$1"
+    try_version "$1"
+}
+
+# The images that the trials keep are only good for one day: the computers of nvidia-update.sh, about
+# 3 GB each, the base images and the beginnings of leftovers.sh, and those of prepare_image.
 # Those that a container uses stay.
 remove_old_computers() {
     local id day
