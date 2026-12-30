@@ -20,6 +20,7 @@ Conteneurs et machines virtuelles, toujours sur cet ordinateur. Attendre les con
 | Fin de la spec | le coordinateur | les parcours en machine virtuelle, après les dernières corrections |
 
 - Le ticket suivant démarre pendant les essais du précédent ; un échec revient à l'agent qui a écrit le code. Pour le démarrage, les clés et Secure Boot, attendre que les essais aient réussi.
+- Un lot en arrière-plan écrit ses journaux dans un dossier : y surveiller `^FAIL` et `^NOT TRIED` avec Monitor dès le départ, pour corriger pendant que le reste tourne. Il finit par un code d'erreur si un essai a échoué. Un échec arrivé à la 3ᵉ minute n'a été lu qu'à la 45ᵉ (30/12/2026).
 - Un dépôt extérieur en panne (Terra) : noter le cas et le relancer avec le lot.
 
 ## Consignes de chaque sous-agent
