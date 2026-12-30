@@ -37,10 +37,11 @@ Ailleurs : les champs du catalogue sont expliqués en tête de `modifications.to
 
 ## Arrêt et perte du terminal
 
-Pendant une application, `Ctrl+C`, le terminal fermé, l'interface tuée ou la fin de la session de bureau ont le même effet : la modification en cours se finit, la suivante ne démarre pas (`tests/containers/stop.sh`, Fedora 44 et 45, 25/12/2026). Trois pièges :
+Pendant une application, `Ctrl+C`, le terminal fermé, l'interface tuée ou la fin de la session de bureau ont le même effet : la modification en cours se finit, la suivante ne démarre pas (`tests/containers/stop.sh`, Fedora 44 et 45, 25/12/2026). Quatre pièges :
 
 - Fermer un terminal n'envoie pas toujours de signal : sous `su` ou `runuser`, la commande continue. `pixodrome-cli` surveille donc aussi la fermeture du terminal.
 - `Ctrl+C` pendant la question de `pkexec` laisse le terminal sans affichage de la frappe : `pixodrome-cli` le rétablit.
+- Ce même `Ctrl+C` arrive aussi à `pixodrome-cli`, parfois juste après la fin de `pkexec`. Comme plus rien n'était à arrêter, il le tuait avant « Nothing was changed. » : 42 fois sur 12 000 en conteneur, avec un faux `pkexec`, et aucune sur 6 000 depuis la correction (30/12/2026, `Pkexec::follow`). `runuser` écrit alors « Interrupt » : la commande est morte, pas bloquée.
 - Lancé depuis une application du bureau, `pkexec` place l'assistant dans une session à part, et la fin de la session de bureau ne le tue pas. Lancé depuis une console ou SSH, il reste dans cette session, et `loginctl terminate-user` le tue **avec DNF** (constaté sur Fedora 45 seulement).
 
 L'assistant bloque la veille, l'extinction et `handle-lid-switch`. Ce dernier est nécessaire, car logind ignore par défaut le blocage de la veille quand on ferme l'écran (`man logind.conf`, non essayé). Si le blocage est refusé, l'application avertit et continue.
