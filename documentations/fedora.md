@@ -15,7 +15,7 @@ Ailleurs :
 ## Quel dépôt livre quoi ?
 
 - **Terra** : priorité 80 pour son dépôt NVIDIA, contre 99 pour RPM Fusion. Pourquoi lui : [ADR 0004](../docs/adr/0004-terra-plutot-que-rpm-fusion.md).
-- **Mesa de Terra** : `dnf install` garde celui de Fedora ; il faut `--from-repo=terra-mesa --allowerasing`, qui retire aussi les paquets `-freeworld`. Les deux ne cohabitent pas : `dnf install mesa-va-drivers-freeworld` remet celui de Fedora.
+- **Mesa de Terra** : `dnf install` garde celui de Fedora ; il faut `--from-repo=terra-mesa --allowerasing`, qui retire aussi les paquets `-freeworld`. Si les quatre paquets de Fedora sont déjà là, en 64 et 32 bits (Steam les demande), cette commande ne fait rien et réussit : il faut ensuite `dnf upgrade --from-repo=terra-mesa`, car Terra a une « epoch » plus haute (constaté le 30/12/2026, Fedora 44 et 45). Les deux ne cohabitent pas : `dnf install mesa-va-drivers-freeworld` remet celui de Fedora.
 - **FFmpeg de RPM Fusion** : `ffmpeg`, `ffmpeg-libs`, `libavdevice`, `x264-libs`, `x265-libs` et `vvenc-libs` suffisent.
 - **Déjà dans Fedora** : `libva-nvidia-driver`, `libva-intel-media-driver`, `gstreamer1-plugin-libav`.
 - **LACT** : COPR `ilyaz/LACT`, puis activer `lactd`.

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use pixodrome_engine::Date;
 use rustix::fs::{AtFlags, Dir, Mode, OFlags, fstat, open, openat, unlinkat};
 use rustix::process::geteuid;
 
@@ -119,24 +120,10 @@ fn is_file_name(name: &str) -> bool {
 /// The date, the time and the milliseconds.
 pub(crate) fn utc(time: SystemTime) -> [String; 3] {
     let since = time.duration_since(UNIX_EPOCH).unwrap_or_default();
-    let (days, seconds) = (since.as_secs() / 86_400, since.as_secs() % 86_400);
-    // Years that start in March: the leap day is then their last one. An era is
-    // 400 years, and 719 468 days separate 0000-03-01 from 1970-01-01.
-    let days = days + 719_468;
-    let (era, day) = (days / 146_097, days % 146_097);
-    let year = (day - day / 1_460 + day / 36_524 - day / 146_096) / 365;
-    let day = day - (365 * year + year / 4 - year / 100);
-    let month = (5 * day + 2) / 153;
-    let day = day - (153 * month + 2) / 5 + 1;
-    let (month, next) = if month < 10 {
-        (month + 3, 0)
-    } else {
-        (month - 9, 1)
-    };
-    let year = era * 400 + year + next;
+    let seconds = since.as_secs() % 86_400;
     let (hours, minutes) = (seconds / 3_600, seconds / 60 % 60);
     [
-        format!("{year:04}-{month:02}-{day:02}"),
+        Date::of(time).to_string(),
         format!("{hours:02}:{minutes:02}:{:02}", seconds % 60),
         format!("{:03}", since.subsec_millis()),
     ]

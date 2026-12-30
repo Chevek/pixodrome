@@ -8,6 +8,8 @@ use crate::commands::{Display, Steps};
 use crate::default_kernel;
 use crate::driver_module;
 use crate::eac::blocking_option;
+use crate::end_of_life;
+use crate::former_fedora_kernel;
 use crate::kept_kernel;
 use crate::secure_boot::write_secure_boot;
 use crate::style::{Style, Styles};
@@ -350,13 +352,21 @@ pub fn refusal(refusal: &Refusal) -> String {
         Refusal::FedoraAtomic => {
             "Fedora Atomic is not supported: its system files cannot be changed with DNF".into()
         }
-        Refusal::UnsupportedVersion { found } => {
-            let found = quoted_or(found, "of an unknown version");
-            format!(
-                "Fedora {found} is not supported: Pixodrome needs Fedora {}",
-                supported_fedora()
-            )
-        }
+        Refusal::VersionTooOld { found } => format!(
+            "Fedora {found} is too old: Pixodrome needs Fedora {}. Upgrade Fedora to one of these \
+             versions, then run this command again",
+            supported_fedora()
+        ),
+        Refusal::VersionTooRecent { found } => version_too_recent(found, &SUPPORTED_FEDORA),
+        Refusal::UnknownVersion { found: Some(found) } => format!(
+            "Fedora {found:?} is not a version that Pixodrome knows: it needs Fedora {}",
+            supported_fedora()
+        ),
+        Refusal::UnknownVersion { found: None } => format!(
+            "the version of this Fedora cannot be read: Pixodrome needs Fedora {}",
+            supported_fedora()
+        ),
+        Refusal::PastEndOfLife { fedora, end, today } => end_of_life::past(*fedora, *end, *today),
         Refusal::UnsupportedDesktop { found: Some(found) } => {
             format!("the {found:?} desktop is not supported: Pixodrome needs GNOME or KDE Plasma")
         }
@@ -367,6 +377,16 @@ pub fn refusal(refusal: &Refusal) -> String {
             format!("{path} cannot be read, so the system cannot be identified")
         }
     }
+}
+
+/// Also said by the root helper, with the versions that it supports.
+pub fn version_too_recent(found: &str, supported: &[u32]) -> String {
+    format!(
+        "Fedora {found} is too recent for this version of Pixodrome, made for Fedora {}. Update \
+         Pixodrome, then run this command again. Even the latest Pixodrome may not support Fedora \
+         {found} yet: if so, wait for its next version",
+        either(supported)
+    )
 }
 
 pub fn choice_error(error: &ChoiceError) -> String {
@@ -404,9 +424,12 @@ pub fn choice_error(error: &ChoiceError) -> String {
 }
 
 fn supported_fedora() -> String {
-    SUPPORTED_FEDORA
-        .map(|version| version.to_string())
-        .join(" or ")
+    either(&SUPPORTED_FEDORA)
+}
+
+fn either(versions: &[u32]) -> String {
+    let versions: Vec<_> = versions.iter().map(u32::to_string).collect();
+    versions.join(" or ")
 }
 
 fn quoted_or(found: &Option<String>, unknown: &str) -> String {
@@ -771,6 +794,10 @@ pub fn warning(warning: &Warning) -> String {
                 );
             }
             text
+        }
+        Warning::EndOfLife(end_of_life) => end_of_life::warning(end_of_life),
+        Warning::KernelOfFormerFedora { left, replacement } => {
+            former_fedora_kernel::warning(left, *replacement)
         }
         Warning::DefaultKernelIgnored {
             is_known,

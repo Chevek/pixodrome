@@ -11,8 +11,11 @@ trap 'rm -rf "${PIXODROME_ROOT:?}"' EXIT
 export PATH="$PIXODROME_ROOT/bin:$PATH"
 # Next to a fake program that knows the repositories.
 libexec="$PIXODROME_ROOT/libexec"; mkdir "$libexec"
+export system="$here/system"
 ln -s "$here"/system/pixodrome-{module-build,driver-module,build-place,dnf-plan,akmods-key} "$libexec/"
-printf '%s\n' '#!/usr/bin/bash' '[[ $1 == options ]] && printf "%s\n" --setopt=installonly_limit=0 "--setopt=from=$2"' > "$libexec/pixodrome-fedora-kernel"
+printf '%s\n' '#!/usr/bin/bash' 'case $1 in options) printf "%s\n" --setopt=installonly_limit=0 "--setopt=from=$2" ;;
+    latest) echo 7.3.0-300.fc45.x86_64 ;; packages) printf "%s-$2\n" kernel-core kernel-modules kernel-devel ;;
+    room) exec "$system/pixodrome-fedora-kernel" room ;; esac' > "$libexec/pixodrome-fedora-kernel"
 chmod +x "$libexec/pixodrome-fedora-kernel"
 script="$libexec/pixodrome-module-build"
 work="$PIXODROME_ROOT/var/lib/pixodrome/module"
@@ -30,7 +33,9 @@ case "$1" in
     -qf) echo kernel-core ;;
     -E) echo 45 ;;
     -qpR) cat "$PIXODROME_ROOT/requires" 2> /dev/null || true ;;
-    -q) for name in "${@:2}"; do [[ $name != --whatprovides ]] || continue; [[ $name != rpm ]] || continue; grep -qxF -- "$name" "$installed" || exit 1; done ;;
+    -q) for name in "${@:2}"; do [[ $name != --whatprovides ]] || continue; [[ $name != rpm ]] || continue
+        if [[ $name == kernel-devel-uname-r ]]; then grep -q "^kernel-devel-[0-9]" "$installed" || exit 1; continue; fi
+        grep -qxF -- "$name" "$installed" || exit 1; done ;;
 esac'
 # The plan of the update, the headers that come and leave, and the package of the driver.
 fake dnf 'excluded=
@@ -59,9 +64,9 @@ fake rpm2cpio 'cat "$1"'
 # The package of a module is this module here, and any other one is empty.
 fake cpio 'cat > file; if [[ -s file ]]; then mkdir -p lib/modules; mv file lib/modules/nvidia.ko
 else rm file; mkdir -p usr/src/akmods; echo new > usr/src/akmods/new.src.rpm; fi'
-# The free space of /tmp and of the disk, in MiB.
-export free_tmp=9000 free_disk=9000
-fake df 'echo Avail; case "${*: -1}" in /tmp) free=$free_tmp ;; *) free=$free_disk ;; esac; echo $((free * 1024 * 1024))'
+# The free space of /tmp, of the disk and of /boot, in MiB.
+export free_tmp=9000 free_disk=9000 free_boot=2000
+fake df 'echo Avail; case "${*: -1}" in /tmp) free=$free_tmp ;; */boot) free=$free_boot ;; *) free=$free_disk ;; esac; echo $((free * 1024 * 1024))'
 fake chown 'true'
 fake kmodgenca 'echo key >> "$PIXODROME_ROOT/calls"'
 fake systemctl 'true'
@@ -89,7 +94,7 @@ computer() {
     rm -rf "${PIXODROME_ROOT:?}/"{lib,usr,var,calls,broken,stops}
     : > "$PIXODROME_ROOT/calls"; : > "$PIXODROME_ROOT/available"
     printf '%s' "$1" > "$PIXODROME_ROOT/suffix"
-    printf '%s\n' "akmod-nvidia$1" "nvidia-driver$1" > "$PIXODROME_ROOT/packages"
+    printf '%s\n' "akmod-nvidia$1" "nvidia-driver$1" kernel-core kernel-devel-matched > "$PIXODROME_ROOT/packages"
     echo 620.1 > "$PIXODROME_ROOT/version"
     echo "a.rpm: digests signatures OK" > "$PIXODROME_ROOT/signature"
     mkdir -p "$PIXODROME_ROOT/var/tmp" "$PIXODROME_ROOT/usr/src/akmods" "$PIXODROME_ROOT/etc/pki/akmods/certs"
@@ -358,10 +363,25 @@ what="with the headers of the kernel in use, if they are available"
 fake uname "echo $used"; without_headers $used; echo "kernel-devel-$used" >> "$PIXODROME_ROOT/available"; calls > /dev/null
 runs fetch current || fail "fails"
 is "$(calls | cut -d " " -f 1-4)" "install --setopt=installonly_limit=0 akmods kernel-devel-$used"; ok
-what="without any headers, those of Fedora come with their kernel"
+what="akmods brings the newest kernel of Fedora, for its headers: whole"
+whole="kernel-core-$new kernel-modules-$new kernel-devel-$new"
+sed -i /^kernel-devel-matched$/d "$PIXODROME_ROOT/packages"
+runs fetch current || fail "fails"
+is "$(calls | cut -d " " -f 1-6)" "install --setopt=installonly_limit=0 akmods $whole"; ok
+what="without enough room in /boot for this kernel, nothing comes"; free_boot=20
+! runs fetch current || fail "succeeds"; is "$(calls)" ""
+grep -qF "/boot has 20 MiB left" "$PIXODROME_ROOT/output" || fail "no reason"; ok
+what="this kernel is there: only its headers come, which need no room in /boot"
+mkdir "$lib/$new"; touch "$lib/$new/vmlinuz"; runs fetch current || fail "fails"; rm -r "${lib:?}/$new"; free_boot=2000; calls > /dev/null; ok
+what="with CachyOS alone, akmods needs no kernel of Fedora"
+sed -i "/^kernel-core$/d" "$PIXODROME_ROOT/packages"
+runs fetch current || fail "fails"
+is "$(calls | cut -d " " -f 1-4)" "install --setopt=installonly_limit=0 akmods download"; ok
+what="but it does without any headers"
+sed -i "/^kernel-devel-/d" "$PIXODROME_ROOT/packages"
 rm -r "$PIXODROME_ROOT/usr/src/kernels/"*; fake uname "echo 7.0.0-1.fc45.x86_64"
 runs fetch current || fail "fails"
-is "$(calls | cut -d " " -f 1-5)" "install --setopt=installonly_limit=0 akmods kernel-devel-matched kernel-modules"; ok
+is "$(calls | cut -d " " -f 1-6)" "install --setopt=installonly_limit=0 akmods $whole"; ok
 what="for a kernel that is not installed, from the installed driver"
 computer -580xx $used; echo 580.196.11 > "$PIXODROME_ROOT/version"
 is "$("$script" fetch installed)" 580.196.11; is "$(calls)" ""

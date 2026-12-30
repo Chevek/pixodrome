@@ -1,6 +1,6 @@
 # shellcheck shell=bash
-# What the cases of leftovers.sh share: the container of a case, its false hardware, the plan,
-# the commands of the catalogue and what is expected after them.
+# What the cases of leftovers.sh and release-upgrade.sh share: the container of a case, its false
+# hardware, the plan, the commands of the catalogue and what is expected after them.
 # To source, not to run.
 
 ok() { echo "ok   Fedora $version, $name: $1"; }
@@ -387,6 +387,10 @@ elif kind == "undetermined":
     print(*sorted(entry["id"] for entry in plan["leftovers"] if entry["reason"]["code"] == "undetermined"))
 elif kind == "leftover-commands":
     print(next(entry["commands"] for entry in plan["leftovers"] if entry["id"] == wanted and entry["to_run"]))
+elif kind == "fedora":
+    print(plan["fedora"])
+elif kind == "done":
+    print(*(id for id, entry in retained.items() if entry["state"]["code"] == "done"))
 elif kind == "retained":
     # Those that are retained among these, in the order of the plan.
     print(*(id for id in retained if id in sys.argv[3:]))
@@ -432,6 +436,10 @@ elif kind == "replaced":
     print(*(by for by in others if by in retained and retained[by]["to_run"]))
 elif kind == "staying":
     print(*(id for w in plan["warnings"] if w["code"] == "applied-incompatible" and w["applied"] == wanted for id in w["with"]))
+elif kind == "former-fedora-kernel":
+    # The kernel that stayed the one of the former version of Fedora, and what this plan makes of it.
+    print(*(word for w in plan["warnings"] if w["code"] == "kernel-of-former-fedora"
+            for word in (w["kernel"], w["kernel_fedora"], w["replacement"])))
 elif kind == "warnings":
     print(*(warning["code"] for warning in plan["warnings"]))
 elif kind == "commands":

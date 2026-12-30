@@ -476,7 +476,7 @@ requires = ["terra"]
 conflicts = ["secure-boot-mok", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
 guided = true
 title = "NVIDIA Driver: Protected Games"
-notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and driver updates arrive together, a little later. Downloads about 800 MB. If its key is not enrolled yet, at the next start a blue screen in English, the MOK screen, asks for a code: Pixodrome creates it, shows it as soon as it needs it, and again at the end. Write it down or take a photo of it. If another program already asked for something on that screen, its request is cancelled: ask that program for it again."
+notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and driver updates arrive together, a little later. Downloads about 800 MB. Removes akmods and kernel-devel-matched, tools that build drivers on this computer, even if you installed them yourself, unless something else needs them. If its key is not enrolled yet, at the next start a blue screen in English, the MOK screen, asks for a code: Pixodrome creates it, shows it as soon as it needs it, and again at the end. Write it down or take a photo of it. If another program already asked for something on that screen, its request is cancelled: ask that program for it again."
 windows = "GeForce driver"
 summary = "Replaces any other NVIDIA driver with the current one signed by Universal Blue, keeps it together with the Fedora kernel it was made for, and asks Secure Boot to trust its key at the next start, in place of any earlier request."
 takes_effect = "restart"
@@ -503,14 +503,15 @@ dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
 printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share/pixodrome/keys/ublue-secure-boot.der
 '''
 # Ceux de RPM Fusion, puis ceux de Terra dont le nom porte la série, et ceux que nvidia-driver-common
-# réunit pour la série actuelle.
+# réunit pour la série actuelle. akmods et kernel-devel-matched, qui ont compilé l'ancien pilote,
+# feraient refuser la montée de version de Fedora (documentations/recherche-montee-de-version.md).
 removes = [
     "xorg-x11-drv-nvidia*", "akmod-nvidia*", "kmod-nvidia*", "libnvidia-cfg-580xx",
     "libnvidia-fbc-580xx", "libnvidia-gpucomp-580xx", "libnvidia-ml-580xx",
     "nvidia-580xx-kmod-common", "nvidia-driver-580xx*", "nvidia-libXNVCtrl-580xx*",
     "nvidia-modprobe-*", "nvidia-persistenced-580xx", "nvidia-settings-*",
     "nvidia-xconfig-580xx", "xorg-x11-nvidia-580xx",
-    "libnvidia-cfg", "libnvidia-gpucomp", "libnvidia-ml",
+    "libnvidia-cfg", "libnvidia-gpucomp", "libnvidia-ml", "akmods", "kernel-devel-matched",
 ]
 
 [[modification]]
@@ -526,7 +527,7 @@ requires = ["terra"]
 conflicts = ["secure-boot-mok", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
 guided = true
 title = "NVIDIA Driver for GTX 900 and 10 Series: Protected Games"
-notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and driver updates arrive together, a little later. Downloads about 800 MB. If its key is not enrolled yet, at the next start a blue screen in English, the MOK screen, asks for a code: Pixodrome creates it, shows it as soon as it needs it, and again at the end. Write it down or take a photo of it. If another program already asked for something on that screen, its request is cancelled: ask that program for it again."
+notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and driver updates arrive together, a little later. Downloads about 800 MB. Removes akmods and kernel-devel-matched, tools that build drivers on this computer, even if you installed them yourself, unless something else needs them. If its key is not enrolled yet, at the next start a blue screen in English, the MOK screen, asks for a code: Pixodrome creates it, shows it as soon as it needs it, and again at the end. Write it down or take a photo of it. If another program already asked for something on that screen, its request is cancelled: ask that program for it again."
 windows = "GeForce driver (legacy)"
 summary = "Replaces any other NVIDIA driver with the one for older cards signed by Universal Blue, keeps it together with the Fedora kernel it was made for, and asks Secure Boot to trust its key at the next start, in place of any earlier request."
 takes_effect = "restart"
@@ -553,14 +554,15 @@ dnf config-manager setopt terra-nvidia.includepkgs=nvidia-driver-selinux
 printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share/pixodrome/keys/ublue-secure-boot.der
 '''
 # Ceux de RPM Fusion, puis ceux de Terra dont le nom porte la série, et ceux de la série actuelle
-# que cette image n'a pas.
+# que cette image n'a pas. Les deux derniers : comme pour nvidia-signed.
 removes = [
     "xorg-x11-drv-nvidia*", "akmod-nvidia*", "kmod-nvidia*", "libnvidia-cfg-580xx",
     "libnvidia-fbc-580xx", "libnvidia-gpucomp-580xx", "libnvidia-ml-580xx",
     "nvidia-580xx-kmod-common", "nvidia-driver-580xx*", "nvidia-libXNVCtrl-580xx*",
     "nvidia-modprobe-*", "nvidia-persistenced-580xx", "nvidia-settings-*",
     "nvidia-xconfig-580xx", "xorg-x11-nvidia-580xx",
-    "nvidia-driver-common", "nvidia-xconfig", "xorg-x11-nvidia",
+    "nvidia-driver-common", "nvidia-xconfig", "xorg-x11-nvidia", "akmods",
+    "kernel-devel-matched",
 ]
 
 [[modification]]
@@ -614,6 +616,7 @@ rpm -q terra-release-mesa && ! rpm -q --qf '%{vendor}\n' mesa-dri-drivers mesa-v
 commands = '''
 dnf install -y terra-release-mesa
 dnf install -y --from-repo=terra-mesa --allowerasing mesa-dri-drivers.{x86_64,i686} mesa-vulkan-drivers.{x86_64,i686}
+dnf upgrade -y --from-repo=terra-mesa --allowerasing mesa-dri-drivers mesa-vulkan-drivers # install keeps those of Fedora if all four are there
 '''
 removes = ["mesa-va-drivers-freeworld", "mesa-vulkan-drivers-freeworld"]
 

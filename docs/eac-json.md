@@ -17,7 +17,7 @@ Le contrôle est dans `crates/engine/src/eac.rs`, son écriture dans `crates/cli
 | `result` | Code de sortie | Contenu |
 |---|---|---|
 | `eac` | 0 si `overall` vaut `met`, sinon 9 | le contrôle |
-| `unsupported-machine` | 3 | `errors`, avec les [codes du plan](plan-json.md#machine-non-prise-en-charge) |
+| `unsupported-machine` | 3 | `errors`, avec les [codes du plan](plan-json.md#machine-non-prise-en-charge), dont `version-too-recent` : Pixodrome est à mettre à jour, et `past-end-of-life` : Fedora l'est |
 
 Une ligne de commande mal écrite donne le code 2 et un texte sur la sortie d'erreur, sans JSON.
 

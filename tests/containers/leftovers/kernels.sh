@@ -482,10 +482,10 @@ case_no_kernel_580xx() {
     break_headers none
     fails_without_change "nor for the older ones tried from its archive"
     ok "$driver builds for no kernel: the old driver and its kernel stay"
-    inside 'printf "#!/usr/bin/bash\nif [[ \${*: -1} == */tmp ]]; then exec /usr/bin/df \"\$@\"; fi; echo Avail; echo 20971520\n" > /usr/local/bin/df; chmod +x /usr/local/bin/df' || fail "no full /boot"
+    fill_boot
     fails_without_change "/boot has 20 MiB left, and one more kernel takes about"
     ok "no room in /boot: the old driver and its kernel stay, and nothing is downloaded"
-    inside "rm /usr/local/bin/df"
+    empty_boot
     # Its name in /etc/hosts is not enough on Fedora 45.
     inside "dnf config-manager setopt updates-archive.baseurl=http://127.0.0.1:9/" || fail "the archive still answers"
     fails_without_change "the archive of the older kernels of Fedora does not answer. Try again later"
@@ -524,6 +524,11 @@ archived_kernel() {
         grep . || fail "the archive cannot be read"
 }
 # The commands of $driver fail for this reason, and leave everything as it was.
+# From now on, /boot seems to have 20 MiB left.
+fill_boot() {
+    inside 'printf "#!/usr/bin/bash\nif [[ \${*: -1} == */tmp ]]; then exec /usr/bin/df \"\$@\"; fi; echo Avail; echo 20971520\n" > /usr/local/bin/df; chmod +x /usr/local/bin/df' || fail "no full /boot"
+}
+empty_boot() { inside "rm /usr/local/bin/df" || fail "/boot is still full"; }
 fails_without_change() {
     local reason
     everything > "$work/everything"

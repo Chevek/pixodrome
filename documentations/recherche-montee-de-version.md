@@ -2,17 +2,18 @@
 
 **Question :** comment Fedora gère-t-elle ses versions maintenues, et que devient ce que Pixodrome a posé quand l'utilisateur passe à la version suivante ?
 
-**Réponse au 30/12/2026 :** Fedora 44 et 45 sont maintenues. Aujourd'hui, avec tous les dépôts prêts, la montée de 44 à 45 aboutit avec Terra, RPM Fusion, les COPR, le pilote NVIDIA de Terra et le pilote signé, en conteneur. Trois faits comptent :
+**Réponse au 30/12/2026 :** Fedora 44 et 45 sont maintenues. Aujourd'hui, avec tous les dépôts prêts, la montée de 44 à 45 aboutit avec Terra, RPM Fusion, les COPR, le pilote NVIDIA de Terra et le pilote signé, en conteneur. Par GNOME Software et par Discover, elle aboutit aussi en machine virtuelle, jusqu'au bureau de Fedora 45. Trois faits comptent :
 
 - le **pilote signé** garde son noyau et son pilote de Fedora 44, sans que DNF annonce les noyaux de Fedora 45 ;
 - avec le **pilote de Terra**, le nouveau noyau n'a pas encore son module à la fin de la montée : la règle de Pixodrome garde l'ancien par défaut en attendant ;
-- si un **dépôt tiers n'est pas prêt**, DNF bloque, alors que GNOME Software et Discover sont autorisés à retirer des paquets, dont `terra-release`.
+- si un **dépôt tiers n'est pas prêt**, DNF bloque, alors que GNOME Software et Discover sont autorisés à retirer des paquets, dont `terra-release`. Discover les montre avant l'accord ; GNOME Software ne les montre pas.
 
 À lire avant de décider ce que Pixodrome fait avant, pendant ou après une montée de version, ou à la fin de vie d'une version. Ce document ne décide rien. Pour ajouter ou retirer une version du code : [`docs/architecture.md`](../docs/architecture.md).
 
 Niveaux de preuve :
 
 - **[essai]** : montée réellement exécutée dans un conteneur Fedora 44, le 30/12/2026. **Un conteneur ne prouve rien sur le démarrage.**
+- **[VM]** : vu dans une vraie session, en machine virtuelle, avec de vrais redémarrages, le 30/12/2026 (essais AC et AD de [`essai-machine-virtuelle.md`](essai-machine-virtuelle.md)). Sans vraie carte NVIDIA.
 - **[simulé]** : résolution par DNF dans ces conteneurs (`--assumeno`), rien d'installé.
 - **[relevé]** : lu sur le serveur ou dans le paquet, le 30/12/2026.
 - **[code]** : lu dans le code source, non exécuté.
@@ -64,18 +65,21 @@ Passer à N+1 ou N+2 est prévu, pas au-delà. `--allowerasing` est proposé qua
 
 ### GNOME Software et Discover
 
-| | DNF | GNOME Software 51.1 | Discover 6.8.4 |
+| | DNF | GNOME Software | Discover 6.8.4 |
 |---|---|---|---|
-| Version proposée | Celle qu'on écrit | N+1 et N+2, si `Active` dans pkgdb | La suivante seulement, système à jour |
+| Version proposée | Celle qu'on écrit | N+1 et N+2, si `Active` dans pkgdb | La suivante seulement, une fois les paquets à jour et l'ordinateur redémarré ; les Flatpak peuvent attendre |
 | Moteur | dnf5 | `dnf5daemon-server` | PackageKit |
-| Peut retirer des paquets | Seulement avec `--allowerasing` | **Oui, toujours** | **Oui, toujours**, avec la liste à confirmer |
+| Peut retirer des paquets | Seulement avec `--allowerasing` | **Oui, sans le dire** : ni au mot de passe, ni une fois la montée prête, ni au redémarrage | **Oui**, après une liste à confirmer : « Les paquets suivants seront supprimés par la mise à jour » |
+| Mot de passe | `sudo` | Demandé avant le téléchargement, sans parler de montée | Aucun |
 | Dépendances insolubles | Erreur | Erreur | Erreur |
-| État laissé | `/usr/lib/sysimage/libdnf5/offline`, `verb="system-upgrade download"` | Même dossier, `cmd_line="dnf5daemon-server"`, sans `verb` | Sous `/var/lib/PackageKit/`, rien dans celui de DNF |
-| `/system-update` | Créé par `dnf offline reboot` | Créé dès que la montée est préparée | Créé au déclenchement |
+| État laissé | `/usr/lib/sysimage/libdnf5/offline`, `verb="system-upgrade download"` | Même dossier, `cmd_line="dnf5daemon-server"`, sans `verb` | `/var/lib/PackageKit/prepared-upgrade`, qui contient `releasever=45` ; rien dans celui de DNF |
+| `/system-update` | Créé par `dnf offline reboot` | Créé dès que la montée est prête | De même, avant le clic sur « Redémarrer » |
 
-La colonne DNF est un [essai] ; les deux autres sont lues dans le [code] ([greffon de Fedora](https://src.fedoraproject.org/rpms/gnome-software/blob/f45/f/0001-dnf5-plugin.patch), [Discover](https://invent.kde.org/plasma/discover), [PackageKit](https://github.com/PackageKit/PackageKit)). Aucune fenêtre n'a été ouverte.
+La colonne DNF est un [essai]. Les deux autres sont vues en machine virtuelle [VM], avec GNOME Software 50.4 et Discover 6.8.4 sur Fedora 44, sauf la version N+2 et les dépendances insolubles, seulement lues dans le [code] ([greffon de Fedora](https://src.fedoraproject.org/rpms/gnome-software/blob/f45/f/0001-dnf5-plugin.patch), [Discover](https://invent.kde.org/plasma/discover), [PackageKit](https://github.com/PackageKit/PackageKit)). Le code de GNOME Software lu était celui de la 51.1.
 
-- Dans l'état de DNF et de GNOME Software, `target_releasever` diffère de `system_releasever` : le test de `crates/application/src/update/scheduled.rs` convient aux deux [déduit]. Celui de Discover est vu comme une mise à jour de PackageKit, sans la version visée [déduit].
+- **Une montée prête s'installe au prochain redémarrage, quel qu'il soit** : `/system-update` existe déjà, même si l'utilisateur n'a pas cliqué sur « Redémarrer » [déduit]. Discover dit seulement : « Ces mises à jour seront installées après un redémarrage du système. »
+- Dans l'état de DNF et de GNOME Software, `target_releasever` diffère de `system_releasever` : le test de `crates/application/src/update/scheduled.rs` convient aux deux. Avec GNOME Software, Pixodrome dit « the change to another version of Fedora is already scheduled for the next restart » et n'applique rien [VM].
+- Celui de Discover est vu comme une mise à jour ordinaire : « an update is already scheduled for the next restart, by Discover or another tool that uses PackageKit ». Rien n'est appliqué non plus [VM]. La version visée est pourtant lisible : `/system-update` désigne `prepared-upgrade`, et non `prepared-update`, et ce fichier contient `releasever=45`.
 - **La date de proposition n'est pas celle de la sortie.** Fedora 45 est sortie le 03/11/2026. Discover ne l'a proposée qu'à partir du 12/11, faute d'une mise à jour de `fedora-appstream-metadata` ([bug 2568647](https://bugzilla.redhat.com/show_bug.cgi?id=2568647)).
 - Discover prévient quand la version installée a dépassé sa fin de vie [code].
 
@@ -116,7 +120,7 @@ Terra ne garantit rien pour une version pas encore sortie ([règle](https://docs
 | Noyau CachyOS | Passe : le noyau de Fedora 44 reste | Pareil |
 | Vers 46, aujourd'hui | Bloqué | Passe, et retire `terra-release`, `ananicy-cpp` et ses règles |
 
-`terra-release` et `rpmfusion-free-release` exigent la version de Fedora correspondante : c'est ce qui bloque. Leur retrait enlève aussi le dépôt, donc les mises à jour suivantes. Discover montre la liste des retraits avant ; ce que montre GNOME Software n'a pas été établi.
+`terra-release` et `rpmfusion-free-release` exigent la version de Fedora correspondante : c'est ce qui bloque. Leur retrait enlève aussi le dépôt, donc les mises à jour suivantes. Discover montre la liste des retraits avant l'accord ; GNOME Software ne la montre pas [VM], vu avec les retraits d'un autre cas ([plus bas](#kernel-devel-matched-bloquait-la-montée-après--performance-)), pas avec un dépôt absent.
 
 **`cachyos-settings`** entrait en conflit avec `systemd-oomd-defaults` jusqu'à la version 1.4.5-2 ([ticket](https://github.com/CachyOS/copr-linux-cachyos/issues/125)). Une montée de 44 à 45 a échoué avec 1.4.5-1, puis réussi une fois le paquet retiré ([rapporté](https://discussion.fedoraproject.org/t/rpm-failure-10-oomd-and-fedora-44-to-45/211501)). Non essayé ici.
 
@@ -138,7 +142,7 @@ Terra ne garantit rien pour une version pas encore sortie ([règle](https://docs
 - `akmods` ne compile rien pendant une mise à jour hors ligne [code] : l'absence est normale. Pixodrome active la compilation des deux noyaux pour le démarrage suivant [essai].
 - Commandes de ces services lancées à la main : les modules se compilent en 31 s et 28 s, et le noyau de Fedora 45 devient celui par défaut [essai]. **Deux redémarrages** séparent donc la montée de l'usage du nouveau noyau [déduit].
 - Le premier démarrage a un noyau de Fedora 44 avec son module, sous un système Fedora 45. Le pilote doit rester de la même version que ce module. Ici, 44 et 45 avaient la même ; sinon, c'est le cas « nouveau pilote et nouveau noyau » de [`noyaux.md`](noyaux.md#jamais-un-noyau-sans-son-module-nvidia) [déduit].
-- **Le choix du noyau a changé** : CachyOS était par défaut avant, Fedora l'est après. L'essai n'avait pas la modification « démarrer sur CachyOS par défaut », qui garde ce choix [code] ; ce cas n'est pas essayé.
+- **Le choix du noyau a changé** : CachyOS était par défaut avant, Fedora l'est après. L'essai n'avait aucun choix de noyau. Avec « démarrer sur Fedora par défaut », ce choix est gardé, mais seule la compilation du nouveau noyau Fedora est prévue [essai] : celui de CachyOS aurait son module quand on le démarre à la main, par `akmods.service` [déduit]. « Démarrer sur CachyOS par défaut » garde aussi le sien [code] ; ce cas n'est pas essayé.
 - **Sans la règle de Pixodrome**, le noyau de Fedora 45 démarrerait sans module, et `akmods.service` le compilerait avant l'écran de connexion [déduit].
 - **Noyau gardé** : il passe par la même attente que ci-dessus, donc il resterait par défaut tant que le nouveau n'a pas son module [déduit]. Aucun essai avec un noyau ancien ni avec la série 580.
 
@@ -147,24 +151,62 @@ Terra ne garantit rien pour une version pas encore sortie ([règle](https://docs
 **Essai C** : pilote signé, série `open`, noyau 7.3.11 de Fedora 44. La montée réussit [essai] :
 
 - le noyau, le module signé et le pilote **restent ceux de Fedora 44**, et ce noyau reste par défaut. Aucun noyau de Fedora 45 n'est installé ;
-- ensuite, `dnf check-upgrade` n'annonce **aucun noyau** : les verrous cachent ceux de Fedora 45. L'utilisateur ne sait pas qu'il reste sur l'ancien ;
+- ensuite, `dnf check-upgrade` n'annonce **aucun noyau** : les verrous cachent ceux de Fedora 45. DNF ne dit donc pas à l'utilisateur qu'il reste sur l'ancien. Le plan de Pixodrome le dit ([`nvidia.md`](nvidia.md#et-après-une-montée-de-version-de-fedora-)) ;
 - relancer `system/pixodrome-nvidia-signed install open` sous Fedora 45 suffit : noyau et pilote de Fedora 45, module signé, verrous et noyau par défaut à jour. L'ancien noyau reste installé, mais sans module ;
-- Pixodrome annoncerait cette mise à jour, car il cherche l'image de la version en cours et compare les noyaux [code]. L'essai ne le montre pas : le `check` répondait déjà « mise à jour disponible » avant la montée, faute des fichiers que le catalogue pose à côté du pilote ;
+- Pixodrome annonce cette mise à jour : installé par les commandes du catalogue, le pilote est « fait » avant la montée et « mise à jour disponible » après [essai]. Relancer les commandes du catalogue suffit donc, et l'entrée d'Easy Anti-Cheat prend le nouveau noyau [essai]. Cela suppose que l'image de Fedora 45 a un noyau plus récent ;
 - pour Fedora 46, l'image n'existe pas encore : la comparaison serait impossible, et l'ancien noyau resterait [déduit].
 
-**Un cas bloque.** Si `kernel-devel-matched` est installé, DNF refuse la montée : ce paquet exige le noyau de Fedora 45, que le verrou interdit. GNOME Software et Discover le retireraient et passeraient [simulé]. `system/pixodrome-module-build` installe ce paquet pour le pilote de Terra : le cas demande donc d'être passé de ce pilote au pilote signé en le gardant [déduit].
+### `kernel-devel-matched` bloquait la montée après « Performance »
+
+**Essai D**, le 30/12/2026, de Fedora 44 à 45, noyau 7.3.11, `akmods` 0.6.2-14 : « Performance », puis « Protected Games », par les commandes du catalogue. Au départ, ni `akmods` ni en-têtes.
+
+- « Performance » amène `akmods`, qui exige `kernel-devel-matched` dès que `kernel-core` est là. « Protected Games » ne retirait que le pilote : les deux restaient [essai].
+- **DNF refuse alors la montée** [essai]. L'`akmods` de Fedora 45 veut le `kernel-devel-matched` de 45, qui exige le noyau de 45, que le verrou interdit.
+- `kernel-devel-matched` ne peut pas partir seul : `rpm -e --test` refuse, car `akmods` en a besoin [essai]. Les deux ensemble n'emportent rien d'autre [essai].
+- Avec `--allowerasing`, comme GNOME Software et Discover, la montée passe mais **retire le noyau verrouillé et le pilote, sans installer d'autre noyau** [simulé]. Le conteneur trompe : DNF n'y voit aucun noyau en cours, qu'il protège d'habitude [déduit]. **Sur un ordinateur démarré, seuls `akmods` et `kernel-devel-matched` partent** : le noyau verrouillé et le pilote restent, même si un autre noyau de Fedora 44 est démarré [simulé, en machine virtuelle].
+
+**Ce que fait Pixodrome depuis** : « Protected Games » retire `kernel-devel-matched` et `akmods`, juste après l'arrivée du pilote signé. La montée réussit ensuite, sans rien retirer [essai].
+
+- **Ordinateur déjà passé à « Protected Games »** : le pilote est annoncé « mise à jour disponible », et relancer ses commandes retire les deux paquets [essai].
+- **Le même ordinateur, Pixodrome rouvert plus de 30 jours après la fin de vie** : Pixodrome refuse alors toute modification, donc aussi ce retrait, et DNF refuse la montée. Retirer les deux paquets à la main, faire la montée, puis relancer Pixodrome pour mettre à jour « Protected Games » :
+
+  ```bash
+  sudo dnf remove --no-autoremove akmods kernel-devel-matched
+  ```
+
+  Vérifié le 30/12/2026 en conteneur, de Fedora 44 à 45, avec les deux paquets laissés comme par un ancien Pixodrome : la montée, refusée avant, réussit sans rien retirer, le pilote signé reste en place, puis ses commandes mettent le noyau et le pilote de Fedora 45. La date de fin de vie n'était pas simulée. Si DNF annonce d'autres paquets que ces deux-là, un autre module en a besoin : répondre non, et voir plus bas.
+- **Retour à « Performance »** : `akmods` revient, et le module se compile [essai]. La clé locale n'a pas changé : ses fichiers n'appartiennent pas au paquet.
+- **Un autre module a besoin d'`akmods`** (v4l2loopback, VirtualBox) : les deux paquets restent, et DNF refuse toujours la montée [essai]. **GNOME Software et Discover ne refusent pas** : ils retirent ce module, `akmods` et `kernel-devel-matched`, et gardent le noyau verrouillé et le pilote [VM], vu avec `akmod-v4l2loopback` de RPM Fusion. Discover les nomme avant l'accord, GNOME Software non. L'ordinateur redémarre sur le noyau verrouillé, Pixodrome prévient qu'il est resté sur Fedora 44, et sa mise à jour amène ceux de Fedora 45. L'utilisateur perd donc l'autre module, sans le savoir avec GNOME Software. Avec DNF, solution : retirer ce module, appliquer la mise à jour que Pixodrome annonce alors, faire la montée, mettre à jour « Protected Games », puis réinstaller le module. Les deux premières étapes et la montée sont essayées, pas la réinstallation.
+- Verrouiller aussi `kernel-devel-matched` ferait passer la montée [simulé]. Écarté : le mainteneur a choisi le retrait, et ce verrou devrait suivre chaque mise à jour du noyau.
+
+## Vu en machine virtuelle, avec un vrai redémarrage
+
+Le 30/12/2026, de Fedora 44 à 45, sur des bureaux complets (environ 2 000 à 2 500 paquets), Secure Boot actif [VM] :
+
+- **GNOME Software**, avec les modifications d'office et l'entrée EAC : aucun paquet retiré ; une quinzaine sont remplacés par d'autres noms, comme `gnome-keyring` par `oo7-daemon`. Le noyau de Fedora 45 démarre, l'entrée EAC est refaite pour lui, et les 15 conditions sont remplies.
+- **Discover**, avec le noyau CachyOS signé par la clé locale : un seul paquet retiré, `python3-simpleaudio`, que Fedora 45 n'a plus et que Pixodrome n'installe pas. Le noyau CachyOS de Fedora 45 est signé pendant la montée et démarre seul, dès le premier redémarrage.
+- **Dans les deux cas**, dépôts et réglages gardés, et `pixodrome-cli apply` répond « Nothing to apply ». Entre le clic et l'écran de connexion : cinq minutes environ.
+- **« Protected Games »** : le noyau et le pilote de Fedora 44 démarrent. Après leur mise à jour par Pixodrome, ceux de Fedora 45 démarrent, Secure Boot accepte le module, qui s'arrête faute de vraie carte, et l'avertissement disparaît.
 
 ## Ce qui n'est pas établi
 
-- **Tout vrai démarrage** : affichage, chargement du module, Secure Boot, services lancés par systemd. Carte et noyau en cours étaient simulés.
-- GNOME Software et Discover eux-mêmes : lus dans le code, et imités avec `--allowerasing`.
-- Un système de bureau complet : les conteneurs ont environ 550 à 650 paquets.
-- La série 580, un noyau gardé ancien, le noyau CachyOS par défaut ou signé avec la clé locale, `cachyos-settings`.
+- **Toute vraie carte NVIDIA** : l'affichage et le chargement du module après une montée.
+- « Performance » après un vrai redémarrage : la compilation des modules et le changement de noyau, vus en conteneur seulement.
+- GNOME Software et Discover quand un dépôt tiers manque : imités avec `--allowerasing`.
+- La série 580, un noyau gardé ancien, `cachyos-settings` 1.4.5-1.
 - Une montée le jour de la sortie, avec des versions différentes du pilote entre 44 et 45, ou un saut de 44 à 46.
 - Le délai exact avant que COPR désactive une version finie.
 - Si l'arrêt d'Universal Blue deux mois avant la fin de vie est une règle : un seul cas relevé.
 
 ## Refaire les essais
+
+`tests/containers/release-upgrade.sh` refait chaque nuit l'essai A, celui où tous les dépôts tiers manquent, et les essais B, C et D (cas `performance`, `protected_games` et `driver_change`). Vérifié le 30/12/2026, de Fedora 44 à 45 : rien n'est retiré dans le premier, et les mêmes 7 paquets dans le second ; Pixodrome propose alors de nouveau Terra, les codecs et Mesa, et les remet. Fedora remplace de lui-même cinq petites bibliothèques par d'autres paquets.
+
+Les essais B et C y passent par les commandes du catalogue et le vrai `grubby`, et vont jusqu'au remplacement du noyau verrouillé. Vérifié le 30/12/2026, de Fedora 44 à 45, noyaux 7.3.11 et pilote 620.85.02 : aucun paquet retiré, réglages des dépôts gardés. Terra et Universal Blue injoignables y sont aussi simulés, et ne passent pas pour un échec. Le plan prévient que le noyau verrouillé est resté sur Fedora 44, même quand Universal Blue ne répond pas, puis ne le dit plus une fois ce noyau remplacé ; il n'en dit rien avec « Performance ». Si Terra a une autre version du pilote pour la nouvelle Fedora, l'essai attend que la compilation soit prévue pour l'ancien noyau aussi : ce cas ne s'est pas présenté.
+
+Terra a `skip_if_unavailable` : s'il ne répond pas, DNF l'ignore, puis refuse la montée comme si Terra n'avait pas la version. Pour distinguer les deux, demander d'abord les listes : `dnf makecache --releasever=45 --refresh '--setopt=*.skip_if_unavailable=False'`.
+
+Les commandes, à la main :
 
 Conteneur `registry.fedoraproject.org/fedora:44` sans root, mis à jour, avec les dépôts et réglages de `modifications.toml`. Commandes vérifiées le 30/12/2026, dnf5 5.4.10, de Fedora 44 vers 45 :
 

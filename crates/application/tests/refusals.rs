@@ -10,7 +10,7 @@ use fake_computer::fake_machine::FakeMachine;
 use fake_computer::{Execution, FakeComputer};
 use pixodrome_application::session::{self, Ending};
 use pixodrome_application::{Outcome, RefusalReason};
-use pixodrome_engine::INSTALLED_CATALOGUE;
+use pixodrome_engine::{DRIVER_MODULE_CHECK, INSTALLED_CATALOGUE};
 use serde_json::{Value, json};
 
 const CATALOGUE: &str = r#"
@@ -91,6 +91,15 @@ fn machine() -> FakeMachine {
         .pci(&[NVIDIA])
         .command("check terra", 1, "")
         .command("check intel-tool", 0, "")
+}
+
+/// The same card on this version of Fedora, whose driver lacks its module: nothing else than the
+/// version holds back its repair.
+fn without_module(version: &str) -> FakeMachine {
+    FakeMachine::fedora(version, "GNOME")
+        .file(INSTALLED_CATALOGUE, CATALOGUE)
+        .pci(&[NVIDIA])
+        .command(DRIVER_MODULE_CHECK, 1, "")
 }
 
 /// Why the helper refuses this list, after which nothing may have run.
@@ -198,13 +207,42 @@ fn the_desktop_comes_from_the_display_manager_and_not_from_the_interface() {
             json!([{ "code": "unsupported-desktop" }])
         );
     }
-    let mut unsupported = computer(Some("GNOME"));
-    unsupported.machine = std::mem::take(&mut unsupported.machine)
-        .file("/etc/os-release", "ID=fedora\nVERSION_ID=43\n");
-    assert_eq!(
-        refused(&unsupported, &["extension"]),
-        json!([{ "code": "unsupported-machine" }])
-    );
+}
+
+/// Whatever the list is for, even the repair of the NVIDIA driver.
+#[test]
+fn another_version_of_fedora_than_the_supported_ones() {
+    let too_recent = json!([{
+        "code": "version-too-recent",
+        "found": "46",
+        "supported": [44, 45],
+    }]);
+    let unsupported = json!([{ "code": "unsupported-machine" }]);
+    for (version, reasons) in [
+        ("43", &unsupported),
+        ("46", &too_recent),
+        ("rawhide", &unsupported),
+    ] {
+        let computer = FakeComputer::new(without_module(version));
+        for ids in [&["extension"][..], &["terra", "current"]] {
+            assert_eq!(&refused(&computer, ids), reasons, "{version} {ids:?}");
+        }
+    }
+}
+
+/// The repair of the driver is refused too: only a release upgrade answers this.
+#[test]
+fn a_fedora_long_past_its_end_of_life() {
+    let past = json!([{
+        "code": "past-end-of-life",
+        "fedora": 44,
+        "end": "2027-05-19",
+        "today": "2027-06-19",
+    }]);
+    let computer = FakeComputer::new(without_module("44").end_of_life_in(-31));
+    for ids in [&["extension"][..], &["terra", "current"]] {
+        assert_eq!(refused(&computer, ids), past, "{ids:?}");
+    }
 }
 
 /// With the real catalogue. A modified interface runs with the rights of the user, so root asks by
@@ -245,6 +283,13 @@ fn what_would_break_the_driver_or_the_protected_games() {
 fn every_reason_is_read_as_it_was_written() {
     for reason in [
         json!({ "code": "no-session-user" }),
+        json!({ "code": "version-too-recent", "found": "46", "supported": [44, 45] }),
+        json!({
+            "code": "past-end-of-life",
+            "fedora": 44,
+            "end": "2027-05-19",
+            "today": "2027-06-19",
+        }),
         json!({ "code": "unknown", "id": "terra" }),
         json!({ "code": "awaiting-local-key", "id": "nvidia-driver" }),
         json!({ "code": "awaiting-universal-blue-key", "id": "nvidia-signed" }),

@@ -43,6 +43,12 @@ installed() { printf '%s\n' "$@" > "$root/packages"; }
 fake rpm 'packages="'"$root"'/packages"
 case "$1" in
     -E) echo 45 ;;
+    -e) # As rpm: akmods needs the headers, and a module that it builds needs akmods.
+        for name in "${@:3}"; do grep -q "^$name-[0-9]" "$packages" || exit 1; done
+        while read -r p; do
+            [[ " ${*:3} " != *" kernel-devel-matched "* || $p != akmods-* || " ${*:3} " == *" akmods "* ]] || exit 1
+            [[ " ${*:3} " != *" akmods "* || $p != akmod-* ]] || exit 1
+        done < "$packages" ;;
     -qp) for file in "${@: 4}"; do file="${file##*/}"; [[ $file != kmod-nvidia-* ]] || file=kmod-nvidia-1-1; echo "${file%-*-*}"; done ;;
     -q) [[ ${!#} != nvidia-driver ]] || { sed -n "s/^nvidia-driver-\([0-9][0-9.]*\)-.*/\1/p" "$packages" | grep .; exit; }
         [[ $2 != --qf ]] || { while read -r p; do [[ $p != kmod-nvidia-[0-9]* ]] || { p="${p#kmod-nvidia-}"; echo "3:${p%.*}"; }; done < "$packages"; exit; }
@@ -64,6 +70,10 @@ if [[ "$1 $2" == "versionlock delete" ]]; then
     exit
 elif [[ "$1 $2" == "versionlock add" ]]; then
     for p in "${@:3}"; do echo "${p%-*-*} ${p#"${p%-*-*}-"}" >> "$locks"; done
+    exit
+fi
+if [[ $1 == remove ]]; then
+    for name in "${@:2}"; do sed -i "/^$name-[0-9]/d" "$packages"; done
     exit
 fi
 failures="$(cat "$root/failures")"
@@ -154,6 +164,25 @@ title() { sed -n 's/^title //p' "$entry"; }
 run 1 install open
 expect "a kernel without the driver says it in its title" '[[ $(title) == "[no NVIDIA driver] Fedora Linux" ]]'
 expect "the kernel of the image comes second" 'transactions | tail -1 | grep "/kernel-rpms/kernel-core-$kernel.rpm "'
+
+# What built the module of the driver of Terra would keep the next version of Fedora out: these headers
+# need the kernel of their version, that is locked. It leaves once the new driver is there.
+builder=(akmods-0.6.2-14.fc45.noarch kernel-devel-matched-7.3.9-300.fc45.x86_64 kernel-devel-7.3.9-300.fc45.x86_64)
+left() { sed -n 's/^remove -y --setopt=clean_requirements_on_remove=False //p' "$root/dnf.log"; }
+installed akmod-nvidia-620.85.02-1.fc45.x86_64 "${builder[@]}" "${others[@]}"
+run 0 install open
+expect "akmods and its headers leave after the driver" \
+    '[[ $(left) == "kernel-devel-matched akmods" && $(transactions | tail -1) == remove* ]]'
+printf '%s\n' "${builder[@]}" >> "$root/packages"
+signed=$kernel run 0 install open
+expect "they leave too if an older version of Pixodrome installed this driver" \
+    '[[ $(left) == "kernel-devel-matched akmods" && $(transactions | wc -l) == 1 ]]'
+printf '%s\n' "${builder[@]}" akmod-v4l2loopback-0.15-1.fc45.x86_64 >> "$root/packages"
+signed=$kernel run 0 install open
+expect "they stay for another module" '[[ -z $(left) ]]'
+printf '%s\n' "${builder[1]}" "${others[@]}" > "$root/packages"
+signed=$kernel run 0 install open
+expect "the headers leave alone without akmods" '[[ $(left) == kernel-devel-matched ]]'
 
 terra=(akmod-nvidia-580xx-580.196.11-1.fc45.x86_64 kmod-nvidia-580xx-7.3.9-300.fc45.x86_64-580.196.11-1.fc45.x86_64
     nvidia-driver-580xx-580.196.11-1.fc45.x86_64 nvidia-driver-580xx-cuda-580.196.11-1.fc45.x86_64

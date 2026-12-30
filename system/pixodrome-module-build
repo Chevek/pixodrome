@@ -68,6 +68,7 @@ failures="$root/var/lib/pixodrome/driver-not-built"
 waiting="$root/var/lib/pixodrome/waiting-kernel"
 unit=pixodrome-module.service
 driver_module="${0%/*}/pixodrome-driver-module" build_place="${0%/*}/pixodrome-build-place"
+fedora_kernel="${0%/*}/pixodrome-fedora-kernel"
 of_fedora='^[0-9]+(\.[0-9]+)+-[0-9]+\.fc[0-9]+\.x86_64$'
 # As the preparation of the update: only the repositories of Fedora must answer.
 repositories=(--setopt='*.skip_if_unavailable=1' --setopt=fedora.skip_if_unavailable=0
@@ -416,9 +417,14 @@ get_source() {
     rm -r "${work:?}/akmod"
 }
 
+# What akmods needs: the headers of any kernel, without which it would bring those of the debug kernel,
+# and, next to a kernel of Fedora only, kernel-devel-matched, which CachyOS has too.
+has_headers() { rpm -q --whatprovides kernel-devel-uname-r > /dev/null; }
+has_matched_headers() { ! rpm -q kernel-core > /dev/null || rpm -q --whatprovides kernel-devel-matched > /dev/null; }
+
 # For a driver that is not installed.
 fetch() {
-    local packages=(akmods) kernel headers
+    local packages=(akmods) kernel headers latest
     from=(--repo=terra-nvidia)
     case "$1" in
         current) suffix="" ;;
@@ -438,13 +444,17 @@ fetch() {
         rpm -qa --nosignature --qf '%{version}\n' "nvidia-driver$suffix" < /dev/null
         return
     fi
-    # Without any headers, akmods would bring those of the debug kernel.
     kernel="$(uname -r)"
     if [[ ! -e $sources/$kernel ]] && headers="$(headers_of "$kernel" 2> /dev/null)" &&
         [[ -n $(dnf -q repoquery "${repositories[@]}" "$headers" < /dev/null) ]]; then
         packages+=("$headers")
-    elif ! compgen -G "$sources/*" > /dev/null; then
-        packages+=(kernel-devel-matched kernel-modules)
+    fi
+    # akmods would bring the newest kernel of Fedora, which may be newer than those that are there, as
+    # after the signed driver, and without most of its drivers: it comes whole.
+    if ((${#packages[@]} == 1)) && ! has_headers || ! has_matched_headers; then
+        latest="$("$fedora_kernel" latest)"
+        [[ -e $modules/$latest/vmlinuz ]] || "$fedora_kernel" room
+        mapfile -t -O "${#packages[@]}" packages < <("$fedora_kernel" packages "$latest")
     fi
     dnf install -y "${repositories[@]}" --setopt=installonly_limit=0 "${packages[@]}" >&2
     # Terra also has it for other processors.
@@ -460,7 +470,7 @@ fetch() {
 get_headers() {
     local package="kernel-devel-$1" answer options
     ! rpm -q "$package" > /dev/null || return 0
-    answer="$("${0%/*}/pixodrome-fedora-kernel" options "$1")"
+    answer="$("$fedora_kernel" options "$1")"
     mapfile -t options <<< "$answer"
     echo "$package $1" >> "$work/headers"
     if dnf install -y "${repositories[@]}" "${options[@]}" "$package"; then return; fi

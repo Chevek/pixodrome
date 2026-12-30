@@ -129,7 +129,9 @@ Les codes de `reasons`, dans `refused`. L'assistant s'arrête à la première ca
 | `lock-unavailable` | les deux | impossible de savoir s'il y en a une |
 | `invalid-catalogue` | application | le catalogue installé est illisible ou invalide |
 | `empty-list` | application | aucun identifiant |
-| `unsupported-machine` | les deux | ni Fedora 44 ni 45, Fedora Atomic, ou système impossible à identifier |
+| `unsupported-machine` | les deux | pas Fedora, version trop ancienne ou illisible, Fedora Atomic, ou système impossible à identifier |
+| `version-too-recent` | les deux | cette version de Fedora est plus récente que toutes celles que l'assistant accepte, avec les champs `found` et `supported` du [plan](plan-json.md#machine-non-prise-en-charge) : dire de mettre Pixodrome à jour. Il vaut aussi pour réparer le pilote NVIDIA |
+| `past-end-of-life` | les deux | cette version de Fedora est finie depuis plus de 30 jours, avec les champs `fedora`, `end` et `today` du [plan](plan-json.md#machine-non-prise-en-charge) : conseiller la montée de version, et de vérifier l'horloge. Il vaut aussi pour réparer le pilote NVIDIA |
 | `unsupported-desktop` | les deux | aucune session GNOME ou KDE ouverte pour l'utilisateur par le gestionnaire de connexion |
 | la liste | application | voir le tableau suivant |
 | `other-update-scheduled` | les deux | une mise à jour est déjà programmée pour le prochain démarrage, et DNF l'annulerait. Dire de redémarrer d'abord. Une application est refusée quelle que soit cette mise à jour, même la nôtre, sauf pour réparer le pilote NVIDIA. Une mise à jour préalable ne l'est pas pour celles que DNF garde (GNOME Software, la nôtre) : elle les remplace |

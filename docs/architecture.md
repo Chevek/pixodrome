@@ -31,6 +31,8 @@ Le point d'entrée pour chaque question.
 | Question | Fichier |
 |---|---|
 | Fedora ou bureau refusé | `crates/engine/src/analysis.rs` |
+| Fin de vie de Fedora : avertissement, puis refus | `crates/engine/src/end_of_life.rs`, `date.rs` ; phrases : `crates/cli/src/end_of_life.rs` ; tests : `crates/cli/tests/end_of_life.rs` |
+| Noyau resté sur l'ancienne version de Fedora, avec « Protected Games » | `crates/engine/src/former_fedora_kernel.rs`, qui interroge `system/pixodrome-nvidia-signed kernel` puis `check-image` ; phrase : `crates/cli/src/former_fedora_kernel.rs` ; tests : `tests/nvidia-signed-check.sh`, `former_fedora_kernel.rs` dans `crates/engine/tests/` et `crates/cli/tests/`, cas `protected_games` de `tests/containers/release-upgrade.sh` |
 | Ce que la machine contient (carte, firmware, clés, TPM) | `crates/engine/src/detections/` ; listes de cartes : `gpu_ids.rs`, généré par `tools/generate-gpu-ids.py` |
 | Champs du catalogue et règles de validité | en-tête de `modifications.toml`, puis `crates/engine/src/catalogue.rs` |
 | « Déjà fait », « à faire », « indéterminé » | `crates/engine/src/states.rs` |
@@ -163,10 +165,11 @@ Un nouveau code : sa variante, avant `Other`, puis sa phrase dans `crates/cli/sr
 
 ### Une version de Fedora, ajoutée ou retirée
 
-Une version est retirée à sa fin de vie officielle (décision du mainteneur, 28/12/2026) : Fedora 44, prévue le 02/06/2027 au [calendrier](https://fedorapeople.org/groups/schedule/f-44/f-44-key-tasks.html), date qui suit la sortie de Fedora 46 et peut bouger. Une version est ajoutée quand les essais y ont réussi et que les dépôts sont prêts ; le reste des décisions du 30/12/2026, pas encore codées, est dans la [feuille de route](feuille-de-route.md), étape 6.
+Une version est retirée à sa fin de vie officielle (décision du mainteneur, 28/12/2026) : Fedora 44, prévue le 02/06/2027 au [calendrier](https://fedorapeople.org/groups/schedule/f-44/f-44-key-tasks.html), date qui suit la sortie de Fedora 46 et peut bouger. Un Pixodrome déjà installé cesse de lui-même, 30 jours après la date écrite sur l'ordinateur (`crates/engine/src/end_of_life.rs`). Une version est ajoutée quand les essais y ont réussi et que les dépôts sont prêts ; le reste des décisions du 30/12/2026, pas encore codées, est dans la [feuille de route](feuille-de-route.md), étape 6.
 
-- **Code :** `SUPPORTED_FEDORA` dans `crates/engine/src/analysis.rs`. `crates/engine/tests/analysis.rs` attend le refus de la version suivante, et `crates/cli/tests/` cite les versions acceptées.
-- **Essais :** les versions de `tests/containers/*.sh`, `tests/containers-common.sh`, `tests/vm/machine.sh`, `tests/vm-machine.sh` et `.github/workflows/`.
+- **Code :** `SUPPORTED_FEDORA` dans `crates/engine/src/analysis.rs`. `crates/engine/tests/analysis.rs`, `crates/application/tests/` et `crates/cli/tests/` attendent le refus de la version suivante (`version-too-recent`) et de la précédente, et citent les versions acceptées.
+- **Montée de version :** `tests/containers/release-upgrade.sh` lit `SUPPORTED_FEDORA` et essaie de lui-même, ici et chaque nuit, la montée vers une version ajoutée. Le lancer avant de l'accepter vraiment.
+- **Essais :** les versions des autres `tests/containers/*.sh`, `tests/containers-common.sh`, `tests/vm/machine.sh`, `tests/vm-machine.sh` et `.github/workflows/`.
 - **RPM :** `packaging/build-rpm.sh` construit sur la plus ancienne version acceptée.
 - **À vérifier dehors :** chaque paquet et chaque dépôt du catalogue avec `dnf repoquery` (Terra, RPM Fusion, les COPR), les images `akmods-nvidia-*:main-VERSION` d'Universal Blue, la clé de Fedora qui signe le noyau (`fedora_key` dans `system/pixodrome-nvidia-signed`, et `crates/engine/src/detections/mok.rs`).
 - **Documents :** `grep -nE '44 (et|ni|and|or) (Fedora )?45|44.{1,2}45' AGENTS.md README*.md docs/*.md tests/*/README.md`. Dans `documentations/`, les constats datés valent pour la version essayée : ne pas les changer.

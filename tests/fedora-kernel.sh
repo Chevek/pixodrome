@@ -105,3 +105,13 @@ is "its packages, with its headers" "$("$script" packages $old | xargs)" \
 driver kernel-modules-extra 7.4.2
 is "with the other drivers, if another kernel has them" "$("$script" packages $old | xargs)" \
     "kernel-$old kernel-core-$old kernel-modules-$old kernel-modules-core-$old kernel-devel-$old kernel-modules-extra-$old"
+
+# Two startup images of 40 and 60 MiB, and the rescue one, which no other kernel looks like.
+mkdir -p "$PIXODROME_ROOT/boot"; truncate -s 40M "$PIXODROME_ROOT/boot/initramfs-$old.img"
+truncate -s 60M "$PIXODROME_ROOT/boot/initramfs-$latest.img"; truncate -s 200M "$PIXODROME_ROOT/boot/initramfs-0-rescue-1.img"
+export free
+fake df 'echo Avail; echo $((free * 1024 * 1024))'
+free=95; is "/boot can take one more kernel" "$("$script" room 2>&1 || echo fails)" ""
+free=94; is "/boot is too full for one more" "$("$script" room 2>&1 || echo fails)" \
+    "pixodrome-fedora-kernel: /boot has 94 MiB left, and one more kernel takes about 95 MiB. Remove a kernel that you no longer use, then try again
+fails"

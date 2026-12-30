@@ -9,8 +9,14 @@
 #                                              series; otherwise it is installed:
 #                                              0: up to date, 10: update available, or
 #                                              an older version of Pixodrome installed it,
+#                                              or akmods is there for nothing,
 #                                              11: network missing to compare,
 #                                              12: not comparable for another reason
+#   pixodrome-nvidia-signed kernel             the kernel that it is locked with, without the
+#                                              network. exit 1: not installed
+#   pixodrome-nvidia-signed check-image        whether the latest image has something newer: 0,
+#                                              10, 11 and 12 as for check, which also answers 10
+#                                              when only what goes with the driver is older
 #   pixodrome-nvidia-signed update
 #   pixodrome-nvidia-signed older-kernel open|lts   before the installation, without root.
 #                                              0: its kernel is not older than those of this
@@ -58,6 +64,14 @@ image() {
 # Whether this kernel has the driver module of Universal Blue. The state file alone
 # proves nothing: another driver may have come since, or the kernel may be gone.
 has_signed_module() { [[ $(modinfo -k "$1" -F signer nvidia) == "ublue kernel" ]]; }
+
+# Sets what the state file holds, once it is sure that its driver is still there.
+read_installed() {
+    [[ -f $state ]] || die "the signed driver is not installed"
+    # shellcheck disable=SC1090
+    . "$state"
+    has_signed_module "$kernel" || die "the kernel $kernel no longer has the signed driver"
+}
 
 # The digest of the latest image and two of its labels, one on each line: nothing is
 # downloaded. Exit 11 when the registry cannot be reached, 12 when the answer is unknown for
@@ -275,11 +289,31 @@ follow_titles() {
         rules > "$actions" && "$default_kernel" install && "$hooks/$titles" refresh ||
         echo "pixodrome-nvidia-signed: the startup menu will not say which kernels lack the NVIDIA driver, and may start one of them by default" >&2
 }
-# Whether an older version of Pixodrome installed this driver: what goes with it has to follow.
+# What built the module of the driver of Terra: this one does not need it, and DNF would refuse the next
+# version of Fedora. akmods needs kernel-devel-matched, which needs the kernel of its own version, that
+# is locked here. Writes what can leave, nothing as long as akmods serves another module.
+unneeded_module_builders() {
+    local packages
+    rpm -q kernel-devel-matched > /dev/null || return 0
+    for packages in kernel-devel-matched "kernel-devel-matched akmods"; do
+        # shellcheck disable=SC2086
+        if rpm -e --test $packages 2> /dev/null; then echo "$packages"; return; fi
+    done
+}
+remove_module_builders() {
+    local packages
+    read -ra packages <<< "$(unneeded_module_builders)"
+    [[ ${#packages[@]} -eq 0 ]] || dnf remove -y --setopt=clean_requirements_on_remove=False "${packages[@]}" ||
+        echo "pixodrome-nvidia-signed: DNF may refuse the next version of Fedora as long as these packages are there: ${packages[*]}" >&2
+}
+
+# Whether an older version of Pixodrome installed this driver: what goes with it has to follow, and
+# what it left has to leave.
 is_followed() {
     local name
     for name in "${helpers[@]}"; do cmp -s "${0%/*}/$name" "$hooks/$name" || return 1; done
-    rules | cmp -s - "$actions" && "$default_kernel" check && "${0%/*}/pixodrome-nouveau" check
+    rules | cmp -s - "$actions" && "$default_kernel" check && "${0%/*}/pixodrome-nouveau" check &&
+        [[ -z $(unneeded_module_builders) ]]
 }
 
 # To call once the state file is gone. Other modifications use the other scripts.
@@ -323,6 +357,7 @@ deploy() {
     printf "series=%s\ndigest=%s\nkernel=%s\nlocked='%s'\n" "$series" "$digest" "$kernel" \
         "${kernel_packages[*]} ${names[*]}" > "$state"
     follow_titles
+    remove_module_builders
     "$default_kernel" set "$kernel"
     refresh_eac_entry
 }
@@ -342,6 +377,7 @@ case "${1:-}" in
         # Already there: these commands run again to finish something else, or for an update.
         if [[ ${series:-} == "$2" ]] && has_signed_module "$kernel"; then
             follow_titles
+            remove_module_builders
             status=0
             compare "$digest" "$2" "$kernel" || status=$?
             [[ $status != 0 ]] || { echo "up to date"; exit 0; }
@@ -355,14 +391,12 @@ case "${1:-}" in
         deploy "$2" "$latest"
         ;;
     check | update)
-        [[ -f $state ]] || die "the signed driver is not installed"
-        # shellcheck disable=SC1090
-        . "$state"
-        has_signed_module "$kernel" || die "the kernel $kernel no longer has the signed driver"
+        read_installed
         [[ $1 == update || ${2:-$series} == "$series" ]] || die "the signed driver is installed for the series $series"
         if ! is_followed; then
-            [[ $1 == update ]] || { echo "update available: what an older version of Pixodrome installed with it"; exit 10; }
+            [[ $1 == update ]] || { echo "update available: what an older version of Pixodrome installed or left with it"; exit 10; }
             follow_titles
+            remove_module_builders
         fi
         status=0
         compare "$digest" "$series" "$kernel" || status=$?
@@ -373,6 +407,10 @@ case "${1:-}" in
         esac
         new_work
         deploy "$series" "$latest"
+        ;;
+    kernel | check-image)
+        read_installed
+        if [[ $1 == kernel ]]; then echo "$kernel"; else compare "$digest" "$series" "$kernel"; fi
         ;;
     older-kernel)
         look_for_latest "${2:?open or lts}"
@@ -412,5 +450,5 @@ case "${1:-}" in
         refresh_eac_entry || echo "pixodrome-nvidia-signed: could not remove the entry for Easy Anti-Cheat" >&2
         settle "$before"
         ;;
-    *) die "usage: install open|lts, check, update, older-kernel open|lts, check-mok, packages, in-the-way open|lts, leave COMMAND" ;;
+    *) die "usage: install open|lts, check, kernel, check-image, update, older-kernel open|lts, check-mok, packages, in-the-way open|lts, leave COMMAND" ;;
 esac

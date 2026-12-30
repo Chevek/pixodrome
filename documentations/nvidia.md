@@ -44,7 +44,7 @@ Ailleurs :
 
 Quand la clé locale doit signer le nouveau pilote et n'est pas encore acceptée, le remplacement attend le passage suivant, sauf si Secure Boot refuse déjà l'ancien : voir [la clé locale d'abord](secure-boot.md#la-clé-locale-dabord).
 
-En **une seule transaction**, qui retire l'ancien et installe le nouveau. Si elle échoue, l'ancien pilote et ses verrous restent. Le module du nouveau est compilé **avant** elle et entre dedans, si un noyau a déjà le module du pilote en place (`pixodrome-driver-kernel replace`). S'il ne se compile pour aucun noyau, ou ne se télécharge pas, rien n'est remplacé. Peuvent alors rester `akmods`, ses outils (`gcc-c++`…), le dernier noyau de Fedora et ses en-têtes, car `akmods` exige `kernel-devel-matched`, et `fedora-repos-archive`, dont le dépôt est fermé. Sans module en place, il n'y a rien à perdre : il est compilé après.
+En **une seule transaction**, qui retire l'ancien et installe le nouveau. Si elle échoue, l'ancien pilote et ses verrous restent. Le module du nouveau est compilé **avant** elle et entre dedans, si un noyau a déjà le module du pilote en place (`pixodrome-driver-kernel replace`). S'il ne se compile pour aucun noyau, ou ne se télécharge pas, rien n'est remplacé. Peuvent alors rester `akmods`, ses outils (`gcc-c++`…), le dernier noyau de Fedora, entier, et ses en-têtes, car `akmods` exige `kernel-devel-matched` à côté d'un noyau de Fedora, et `fedora-repos-archive`, dont le dépôt est fermé. Sans module en place, il n'y a rien à perdre : il est compilé après.
 
 **Ne pas redémarrer avant la fin des commandes** : dans ce dernier cas, aucun module NVIDIA n'est sur le disque jusqu'à la fin d'`akmods`. La compilation peut durer cinq minutes.
 
@@ -109,7 +109,7 @@ Pour 2 et 3 :
 - L'archive avait ce jour-là 50 versions pour Fedora 44 (6.19.13 à 7.3.10) et 10 pour Fedora 45 (7.2.13 à 7.3.10). Combien de temps elle les garde n'est pas connu.
 - **Koji, l'atelier de fabrication de Fedora, ne convient pas** : le noyau y est signé pour Secure Boot, mais pas son paquet principal, que DNF refuse (« The package is not signed », 28/12/2026).
 - `installonly_limit=0` pour cette transaction : sinon DNF retirerait le plus ancien noyau pour faire de la place.
-- **`/boot` presque plein** : RPM refuse un noyau s'il manque environ 76 Mo, mais DNF réussit si seul l'`initramfs`, écrit à la fin, ne tient pas (constaté le 29/12/2026, Fedora 45) : le noyau reste, sans image, et Fedora ne le met pas par défaut. Pixodrome compare donc avant la place libre à celle du plus gros `initramfs` présent, plus 35 Mio. Un noyau compilé mais mal installé arrête tout, sans en télécharger un second ; le message dit comment le retirer. Une fois la place faite, appliquer de nouveau crée son image.
+- **`/boot` presque plein** : RPM refuse un noyau s'il manque environ 76 Mo, mais DNF réussit si seul l'`initramfs`, écrit à la fin, ne tient pas (constaté le 29/12/2026, Fedora 45) : le noyau reste, sans image, et Fedora ne le met pas par défaut. Pixodrome compare donc avant la place libre à celle du plus gros `initramfs` présent, plus 35 Mio (`pixodrome-fedora-kernel room`), aussi pour le noyau qu'`akmods` amène au retour de « Protected Games » : sans cette place, rien ne vient et le pilote signé reste (vérifié le 30/12/2026 en conteneur, Fedora 44, `/boot` plein simulé, cas `signed_update`). Un noyau compilé mais mal installé arrête tout, sans en télécharger un second ; le message dit comment le retirer. Une fois la place faite, appliquer de nouveau crée son image.
 - Fedora met par défaut le noyau qui arrive, même plus ancien (constaté le 28/12/2026, Fedora 44 et 45). `pixodrome-default-kernel set` reçoit donc aussi le noyau en cours, pour noter que c'est lui qui attend.
 - Archive injoignable, ou aucun noyau qui convient : les commandes échouent et disent pourquoi. Un pilote qui marchait reste, avec son noyau par défaut. Sans pilote à perdre, celui de Terra est déjà installé, sans module : nouveau affiche.
 - Rien de tout cela pour « Protected Games », dont le noyau vient de son image.
@@ -222,15 +222,23 @@ Universal Blue publie dans une image OCI le module, le pilote complet et le noya
 
 Module, pilote et noyau doivent correspondre. `pixodrome-nvidia-signed install` les installe en une transaction, qui retire aussi l'ancien pilote, et **les verrouille** avec `dnf versionlock`. DNF seul ne met donc plus à jour ce noyau : `check` annonce une mise à jour, `update` la fait. `leave` lève les verrous pour l'arrivée d'un autre pilote, et les remet s'il échoue. Le fichier d'état survit à un changement de pilote fait à la main : `check` exige donc que le module du noyau noté soit toujours signé « ublue kernel ».
 
+Ce qui a compilé le module de « Performance », `akmods` et `kernel-devel-matched`, part juste après : avec le noyau verrouillé, DNF refuserait la [montée de version](recherche-montee-de-version.md#kernel-devel-matched-bloquait-la-montée-après--performance-). Les deux partent même si l'utilisateur les a installés lui-même, ce que l'avertissement du pilote (`notice`) dit avant son accord ; ils restent si un autre module en a besoin. S'ils reviennent sans servir à rien, par exemple après un passage à « Performance » qui a échoué, le pilote signé est annoncé « mise à jour disponible », et la faire les retire.
+
 ### Quand une mise à jour est-elle annoncée ?
 
 `check` compare les étiquettes de l'image, sans la télécharger : le noyau dans `ostree.linux`, le module (`nvidia_akmod_evr`, par exemple `3:620.85.02-3.fc45`) dans `io.github.ublue-os.akmods.fingerprint-inputs`. L'empreinte de l'image ne suffit pas : Universal Blue en reconstruit souvent une à l'identique, et 800 Mo étaient téléchargés pour rien.
 
 - Noyau plus récent, ou même noyau et pilote plus récent : mise à jour disponible (code 10). Un noyau plus ancien n'en est jamais une.
-- Installé par un Pixodrome plus ancien, sans les scripts ou les règles d'aujourd'hui : mise à jour disponible aussi.
+- Installé par un Pixodrome plus ancien, sans les scripts ou les règles d'aujourd'hui, ou avec un `akmods` devenu inutile : mise à jour disponible aussi.
 - Réseau absent : 11. Étiquette absente ou illisible, `skopeo` absent : 12. Le pilote en place reste. `check` et `update` rendent ces codes ; `install` réussit si le pilote est déjà là, et dit qu'il n'a pas pu chercher de mise à jour.
 - Avant la première installation, `older-kernel` compare le noyau de l'image au plus récent parmi celui en cours et les noyaux Fedora installés, et le plan prévient. `skopeo` vient donc avec le paquet de Pixodrome.
 - `skopeo inspect` rend 2 si l'étiquette n'existe pas, et 1 pour tout le reste : seul son message distingue un réseau absent (`dial tcp`, `context deadline exceeded`…) d'un accès refusé (`403 Forbidden`). Vu avec la version 1.25.1 ; Fedora 44 livre 1.22.4. Il liste toutes les étiquettes de l'image en 6 à 11 s, et répond en 1 s avec `--no-tags`.
+
+### Et après une montée de version de Fedora ?
+
+Le noyau et le pilote verrouillés restent ceux de l'ancienne version, et DNF n'en dit rien ([essai](recherche-montee-de-version.md#pilote-signé-duniversal-blue-noyau-verrouillé)). Le plan prévient tant que c'est le cas (`kernel-of-former-fedora`), d'après la version de Fedora dans le nom du noyau verrouillé : `pixodrome-nvidia-signed kernel` le donne sans root ni réseau.
+
+`check` ne suffit pas pour le savoir : il répond 0 si l'image de la nouvelle version a un noyau plus ancien, et 12 si cette image n'existe pas. Son code 10 ne prouve pas non plus que le noyau sera remplacé, car il vient aussi d'un script de Pixodrome plus ancien, ce qui est probable juste après une montée. `check-image` ne regarde que l'image : le plan ne promet le remplacement que s'il répond 10, et ne dit « rien de plus récent » que s'il répond 0. Sinon, il dit qu'il n'a pas pu chercher.
 
 ### Que fait-il au menu de démarrage ?
 

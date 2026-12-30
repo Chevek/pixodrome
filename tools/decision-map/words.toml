@@ -638,6 +638,8 @@ no-alternative-prerequisite = "il lui en faut une parmi plusieurs (une clé, un 
 [warning]
 driver-module-missing = "le noyau en cours n'a pas son module NVIDIA : réparer d'abord"
 restart-expected = "une application précédente attend un redémarrage"
+end-of-life = "la fin de vie de cette version de Fedora est proche ou passée : la date, et le dernier jour où Pixodrome agit"
+kernel-of-former-fedora = "après une montée de version, « Protected Games » garde le noyau de l'ancienne version de Fedora : lequel, et si ce plan le remplace, s'il faut revenir plus tard, ou si la recherche a échoué"
 default-kernel-ignored = "le menu de démarrage ne suit pas le noyau par défaut : la commande à lancer d'abord"
 default-kernel-unknown = "impossible de savoir si ce menu le suit"
 refused-kernels = "un noyau installé ne convient pas avec Secure Boot actif : il ne démarre pas, ou refuse le pilote NVIDIA ; voici les issues"
@@ -736,7 +738,7 @@ caller = "le moteur"
 text = "dit pour quel noyau `akmods` seul a laissé le module inachevé, et ce qui prouve qu'il manquait de place"
 caller = "le moteur, `pixodrome-driver-kernel`, `pixodrome-driver-module`, `pixodrome-kept-kernel`"
 [script."pixodrome-fedora-kernel"]
-text = "trouve un noyau Fedora qui n'est pas installé, au besoin dans l'archive"
+text = "trouve un noyau Fedora qui n'est pas installé, au besoin dans l'archive, et dit si `/boot` a la place pour lui"
 caller = "`pixodrome-driver-kernel`, `pixodrome-module-build`"
 [script."pixodrome-build-place"]
 text = "dit où compiler le module, et la place qu'il faut"

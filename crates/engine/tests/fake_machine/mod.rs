@@ -5,13 +5,13 @@ mod roles;
 use std::collections::HashMap;
 use std::io;
 use std::sync::{Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pixodrome_engine::{
     CommandOutput, DRIVER_ELSEWHERE_CHECK, DRIVER_LOCAL_KEY_CHECK, DRIVER_MODULE_CHECK,
     DRIVER_SIGNATURE_CHECK, EXPECTED_RESTART, FEDORA_SIGNATURE_CHECK, FORMER_KEY_KERNELS_CHECK,
     FORMER_LOCAL_KEY, KEPT_KERNEL_CHECK, KERNEL_IN_USE_CHECK, LOCAL_KEY, MOK_KERNELS_CHECK,
-    Machine, NO_LOCAL_KEY, OTHER_KERNELS_CHECK, UNFINISHED_DRIVER_CHECK,
+    Machine, NO_LOCAL_KEY, OTHER_KERNELS_CHECK, SIGNED_DRIVER_KERNEL, UNFINISHED_DRIVER_CHECK,
 };
 
 /// Where the hook of the EAC entry says which startup options prevent it.
@@ -34,6 +34,7 @@ pub struct FakeMachine {
     /// Behind a lock: applying a modification changes their answers.
     commands: Mutex<HashMap<String, Result<CommandOutput, io::ErrorKind>>>,
     other_commands: Option<i32>,
+    now: Option<SystemTime>,
 }
 
 // Each test file uses only a part of it.
@@ -60,6 +61,8 @@ impl FakeMachine {
             .command(DRIVER_MODULE_CHECK, 0, "")
             .command(KEPT_KERNEL_CHECK, 0, "")
             .command(UNFINISHED_DRIVER_CHECK, 0, "")
+            // Without the driver "Protected Games".
+            .command(SIGNED_DRIVER_KERNEL, 1, "")
             .command(DRIVER_SIGNATURE_CHECK, 126, "")
             .command(DRIVER_LOCAL_KEY_CHECK, 126, "")
             // Asked once the kernel in use refuses it.
@@ -103,7 +106,27 @@ impl FakeMachine {
             environment: self.environment.clone(),
             commands: Mutex::new(self.commands.lock().unwrap().clone()),
             other_commands: self.other_commands,
+            now: self.now,
         }
+    }
+
+    /// The end of life of this Fedora is on 2027-05-19, so many days after today: before today if
+    /// this is negative.
+    pub fn end_of_life_in(self, days: i64) -> Self {
+        // `date -u -d 2027-05-19 +%s`, at noon.
+        let now = 1_810_684_800 + 12 * 3600 - days * 86_400;
+        let os_release = self.read_file("/etc/os-release").unwrap();
+        self.file(
+            "/etc/os-release",
+            &format!("{os_release}SUPPORT_END=2027-05-19\n"),
+        )
+        .at(now.try_into().unwrap())
+    }
+
+    /// The clock of the computer, in seconds as `date +%s` gives them.
+    pub fn at(mut self, seconds: u64) -> Self {
+        self.now = Some(UNIX_EPOCH + Duration::from_secs(seconds));
+        self
     }
 
     fn without_brand(self) -> Self {
@@ -389,6 +412,10 @@ impl Machine for FakeMachine {
             Some(value) => value.clone(),
             None => panic!("unexpected access to the variable {name}"),
         }
+    }
+
+    fn now(&self) -> SystemTime {
+        self.now.expect("unexpected access to the clock")
     }
 
     fn run(&self, script: &str, _limit: Duration) -> io::Result<CommandOutput> {

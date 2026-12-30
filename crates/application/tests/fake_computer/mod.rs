@@ -19,7 +19,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use fake_machine::FakeMachine;
 use pixodrome_application::background::{BUILD_FAILED, BUILDING, BUILDING_ENDS};
@@ -861,6 +861,10 @@ impl Machine for AsRoot<'_> {
     fn env_var(&self, name: &str) -> Option<String> {
         assert_eq!(name, "PKEXEC_UID", "pkexec clears the environment");
         self.0.machine.env_var(name)
+    }
+
+    fn now(&self) -> SystemTime {
+        self.0.machine.now()
     }
 
     fn run(&self, script: &str, limit: Duration) -> io::Result<CommandOutput> {

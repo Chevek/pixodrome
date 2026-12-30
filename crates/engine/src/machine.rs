@@ -5,7 +5,7 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use std::{env, fs, io, thread};
 
 use rustix::process::{Pid, Signal, kill_process_group};
@@ -19,6 +19,8 @@ pub trait Machine: Sync {
     /// The names found in a directory, sorted.
     fn list_dir(&self, path: &str) -> io::Result<Vec<String>>;
     fn env_var(&self, name: &str) -> Option<String>;
+    /// What its clock says, right or wrong.
+    fn now(&self) -> SystemTime;
     /// Runs a bash script that only reads the system, with untranslated
     /// messages. Past the limit, the script and everything it started are
     /// killed and the error is [`io::ErrorKind::TimedOut`].
@@ -56,6 +58,10 @@ impl Machine for System {
 
     fn env_var(&self, name: &str) -> Option<String> {
         env::var(name).ok()
+    }
+
+    fn now(&self) -> SystemTime {
+        SystemTime::now()
     }
 
     fn run(&self, script: &str, limit: Duration) -> io::Result<CommandOutput> {

@@ -31,6 +31,7 @@ export PATH="$PIXODROME_ROOT/bin:$PATH"
 # The other scripts, with two fake ones. The real build is that of module-build.sh: here, it
 # fails for the kernels in the file "refuses". The real search is that of fedora-kernel.sh.
 scripts="$PIXODROME_ROOT/libexec"; mkdir "$scripts"
+export system="$here/system"
 cp "$here"/system/pixodrome-{driver-kernel,driver-module,unfinished-driver,build-place,default-kernel,signatures} "$scripts/"
 cat > "$scripts/pixodrome-module-build" <<'END'
 #!/usr/bin/bash
@@ -48,6 +49,7 @@ case $1 in
     latest | archived) cat "$PIXODROME_ROOT/$1" 2> /dev/null ;;
     options) echo "--for=$2" ;;
     packages) echo "kernel-$2" ;;
+    room) exec "$system/pixodrome-fedora-kernel" room ;;
 esac
 END
 chmod +x "$scripts"/*

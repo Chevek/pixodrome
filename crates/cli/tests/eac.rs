@@ -1005,26 +1005,39 @@ fn the_json_hides_the_rest_of_the_startup_line() {
 
 #[test]
 fn refuses_an_unsupported_machine_like_the_plan() {
-    let machine = FakeMachine::fedora("43", "GNOME");
+    for (version, code, explanation) in [
+        (
+            "43",
+            "unsupported-version",
+            "Fedora 43 is too old: Pixodrome needs Fedora 44 or 45. Upgrade Fedora to one of these \
+             versions, then run this command again.",
+        ),
+        (
+            "46",
+            "version-too-recent",
+            "Fedora 46 is too recent for this version of Pixodrome, made for Fedora 44 or 45. \
+             Update Pixodrome, then run this command again. Even the latest Pixodrome may not \
+             support Fedora 46 yet: if so, wait for its next version.",
+        ),
+    ] {
+        let machine = FakeMachine::fedora(version, "GNOME");
 
-    let (exit, output, errors) = eac_in(None, &[], &machine);
-    assert_eq!((exit, output.as_str()), (Exit::UnsupportedMachine, ""));
-    assert_eq!(
-        errors,
-        "No EAC check for this computer: Fedora \"43\" is not supported: Pixodrome needs Fedora 44 \
-         or 45.\n"
-    );
+        let (exit, output, errors) = eac_in(None, &[], &machine);
+        assert_eq!((exit, output.as_str()), (Exit::UnsupportedMachine, ""));
+        let expected = format!("No EAC check for this computer: {explanation}\n");
+        assert_eq!(errors, expected);
 
-    let (exit, document) = eac_json(&machine);
-    assert_eq!(exit, Exit::UnsupportedMachine);
-    assert_eq!(
-        document,
-        json!({
-            "format": 1,
-            "result": "unsupported-machine",
-            "errors": [{ "code": "unsupported-version", "found": "43", "supported": [44, 45] }],
-        })
-    );
+        let (exit, document) = eac_json(&machine);
+        assert_eq!(exit, Exit::UnsupportedMachine);
+        assert_eq!(
+            document,
+            json!({
+                "format": 1,
+                "result": "unsupported-machine",
+                "errors": [{ "code": code, "found": version, "supported": [44, 45] }],
+            })
+        );
+    }
 }
 
 #[test]

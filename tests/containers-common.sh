@@ -43,6 +43,24 @@ sed -n 's/.*trial: nvidia-update, fedora: \([0-9]*\), case: \([^ ]*\) .*/\1 \2/p
     diff <("$trials/nvidia-update.sh" --list | sort) - || fail "GitHub does not try each case of nvidia-update.sh"
 ok "GitHub tries each case of leftovers.sh and of nvidia-update.sh"
 
+# Without a version there: a version that Pixodrome accepts later is tried without a change.
+written="$(sed -n 's/^case_\([a-z0-9_]*\)().*/\1/p' "$trials/release-upgrade.sh" | sort)"
+"$trials/release-upgrade.sh" --list | cut -d ' ' -f 2 | sort -u | diff <(echo "$written") - ||
+    fail "a case of release-upgrade.sh is not in all_cases"
+sed -n 's/.*trial: release-upgrade, fedora: "", case: \([^ ]*\) .*/\1/p' "$workflow" | sort |
+    diff <(echo "$written") - || fail "GitHub does not try each case of release-upgrade.sh"
+ok "GitHub tries each case of release-upgrade.sh"
+# With other versions than those of today.
+upgrades() {
+    mkdir -p "$work/accepted/crates/engine/src"
+    ln -sfn "$here/tests" "$work/accepted/tests"
+    echo "pub const SUPPORTED_FEDORA: [u32; 3] = [$1];" > "$work/accepted/crates/engine/src/analysis.rs"
+    bash "$work/accepted/tests/containers/release-upgrade.sh" --list | cut -d ' ' -f 1 | sort -u | xargs
+}
+[[ $(upgrades "44, 45, 46") == "44 45" && $(upgrades "45, 46") == 45 && $(upgrades "44, 46, 47") == 46 ]] ||
+    fail "not each accepted version is upgraded to the next one: $(upgrades "44, 45, 46"), $(upgrades "44, 46, 47")"
+ok "each accepted version is upgraded to the next one, if it is accepted too"
+
 # A subshell for each: the cache is a directory of this test.
 shortcuts() { (cache="$work/cache"; export GITHUB_ACTIONS="$1" PIXODROME_NO_SHORTCUTS="$2"; find_shortcuts; echo "${#faster[@]}"); }
 [[ $(shortcuts true "") == 0 && $(shortcuts "" 1) == 0 && ! -e $work/cache ]] || fail "GitHub has the shortcuts"

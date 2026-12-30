@@ -15,10 +15,11 @@ Pour une vraie session, un vrai démarrage ou Secure Boot : [`tests/vm/README.md
 | Arrêt et interruption d'une application | `stop.sh` |
 | Mise à jour préalable, installée au démarrage du conteneur | `update.sh` |
 | Module NVIDIA de Terra compilé avant le redémarrage (`system/pixodrome-module-build`) | `nvidia-update.sh [44\|45] [CAS]`, plusieurs minutes par cas |
+| Vraie montée de version : dépôts, paquets gardés, plan d'après | `release-upgrade.sh [44] [CAS]`, une minute et demie à quatre minutes par cas |
 | Extensions GNOME, avec GNOME Shell sans écran | `gnome-extensions.sh` |
 | Paquet RPM : installation, mise à jour, retrait | `package.sh` |
 
-Sans version, un script essaie les deux. `leftovers.sh` et `nvidia-update.sh` prennent aussi des noms de cas ; `--list` les montre sans rien lancer.
+Sans version, un script essaie les deux. Pour `release-upgrade.sh`, la version est celle de départ : il va de chaque version acceptée à la suivante, si elle l'est aussi, et trouve les versions dans `SUPPORTED_FEDORA`. `leftovers.sh`, `nvidia-update.sh` et `release-upgrade.sh` prennent aussi des noms de cas ; `--list` les montre sans rien lancer.
 
 | Sujet du changement | Cas de `leftovers.sh` |
 |---|---|
@@ -43,18 +44,30 @@ Sans version, un script essaie les deux. `leftovers.sh` et `nvidia-update.sh` pr
 | Les mêmes, avec un noyau CachyOS | `current-cachyos`, `580xx-cachyos-lts` |
 | Module qui ne se compile pas, noyau retenu | `current-held` |
 
-**Ne jamais lancer hors d'un conteneur** les commandes de `stop.sh`, `update.sh` et `nvidia-update.sh` : elles demandent l'extinction ou arment une mise à jour.
+| Montée de version | Cas de `release-upgrade.sh` | Durée |
+|---|---|---|
+| Carte AMD et outils CachyOS : tout reste | `no_nvidia` | 1 min 30 |
+| Aucun dépôt tiers pour la nouvelle version : DNF refuse, `--allowerasing` retire Terra et RPM Fusion, le plan les propose de nouveau ; dépôt qui ne répond pas | `lost_repositories` | 1 min 45 |
+| « Performance », noyau Fedora par défaut et noyau CachyOS : le nouveau noyau Fedora attend son module | `performance` | 3 min 30 à 4 min |
+| « Protected Games », Secure Boot actif : noyau et pilote de l'ancienne version, puis de la nouvelle une fois les commandes du catalogue relancées | `protected_games` | 2 min 30 à 3 min |
+| De « Performance » à « Protected Games » : `akmods` et `kernel-devel-matched`, qui feraient refuser la montée, partent, sauf si un autre module en a besoin ; puis retour, et de nouveau | `driver_change` | 3 à 4 min |
+
+Durées mesurées ici le 30/12/2026, de Fedora 44 à 45, avec les téléchargements déjà gardés.
+
+**Aucun de ces cas ne prouve un démarrage** : ni qu'un noyau démarre, ni qu'un module se charge, ni que l'écran affiche. La carte, le noyau en cours, le firmware et ses clés sont simulés ; ce qu'`akmods` ferait au démarrage est lancé à la main.
+
+**Ne jamais lancer hors d'un conteneur** les commandes de `stop.sh`, `update.sh`, `nvidia-update.sh` et `release-upgrade.sh` : elles demandent l'extinction, arment une mise à jour ou changent la version de Fedora.
 
 Chaque script lance lui-même Fedora 44 et 45 côte à côte. Pendant un travail à plusieurs branches, chaque branche ne lance que ses cas ; l'ensemble des cas touchés tourne une seule fois, après la dernière fusion.
 
 ## Mémoire, disque, inotify
 
-- Le nombre de conteneurs et de compilateurs suit la mémoire et le disque libres, au départ. Un cas lancé seul a plus de compilateurs. Plusieurs lancements peuvent se croiser. `--jobs N` et `--compilers N` le fixent, pour `leftovers.sh` et `nvidia-update.sh`.
+- Le nombre de conteneurs et de compilateurs suit la mémoire et le disque libres, au départ. Un cas lancé seul a plus de compilateurs. Plusieurs lancements peuvent se croiser. `--jobs N` et `--compilers N` le fixent, pour `leftovers.sh`, `nvidia-update.sh` et `release-upgrade.sh`.
 - Aucun essai ne démarre son conteneur s'il reste moins de 8 Go de mémoire disponibles, ou un tiers du total si c'est moins. Le script l'écrit (« waiting: ») et abandonne après 45 minutes. La construction du RPM (`packaging/build-rpm.sh`), que plusieurs lancent d'abord, ne regarde pas la mémoire.
 - Les conteneurs avec systemd (`apply`, `stop`, `update`, `gnome-extensions`, `nvidia-update`) attendent d'eux-mêmes si `fs.inotify.max_user_instances` (128 par défaut, pour tout l'utilisateur) est presque épuisé. Ce réglage appartient au mainteneur. Épuisé, il donne « Failed to connect to system scope bus: Connection refused » : ce n'est alors ni la charge ni le code.
 - Un conteneur a le noyau de l'ordinateur qui le lance. Simuler `uname` ne suffit pas : le contrôle des transactions lit `/proc/sys/kernel/osrelease`, et refuse de retirer un noyau ou des en-têtes de cette version. `leftovers.sh` et `nvidia-update.sh` remplacent donc aussi ce fichier (`show_running_kernel`). `update.sh` se sert du vrai noyau exprès.
 - `nvidia-update.sh` garde l'ordinateur de départ en image locale jusqu'au lendemain ; `--remake` le refait.
-- `leftovers.sh` garde ses téléchargements deux semaines au plus dans `~/.cache/pixodrome-tests`. Ce dossier peut être supprimé quand rien ne tourne.
+- `leftovers.sh` et `release-upgrade.sh` gardent leurs téléchargements deux semaines au plus dans `~/.cache/pixodrome-tests`. Ce dossier peut être supprimé quand rien ne tourne.
 - Des images sont gardées jusqu'au lendemain : `localhost/pixodrome-leftovers-base`, `pixodrome-leftovers-beginning` (cinq heures au plus) et `pixodrome-prepared`. Avec les ordinateurs de `nvidia-update.sh`, elles prennent environ 40 Go après le grand essai ; aucune n'est gardée sous 20 Go libres.
 - Sous 3 % de disque libre (constaté le 28/12/2026), ostree refuse d'écrire : `update.sh` échoue alors à son étape Flatpak.
 - Chaque conteneur copie `system/` et `modifications.toml` à son démarrage : ne pas les modifier pendant un essai, ou le lancer depuis un autre worktree.
@@ -80,7 +93,7 @@ Les essais évitent de refaire ce qui donnerait le même résultat. Aucune étap
 - Le début gardé d'un cas ne contient rien que ce cas vérifie, et Pixodrome n'y est pas encore. Si le cas ne demande plus exactement les mêmes commandes, dans le même ordre, il échoue en le disant.
 - `~/.cache/pixodrome-tests/rpm` garde les paquets deux semaines (1,5 Mo chacun), et 1 Go de compilation au plus.
 - Un cas qui compte les compilateurs en cours doit d'abord arrêter `ccache` (exemple dans `leaves_nothing`, `nvidia-update.sh`).
-- Les raccourcis sont dans `shortcuts.sh`, `common.sh` (`find_shortcuts`, `prepare_image`), `skopeo-once.sh`, `leftovers.sh`, `leftovers/container.sh` (`find_beginning`) et `packaging/build-rpm.sh`.
+- Les raccourcis sont dans `shortcuts.sh`, `common.sh` (`find_shortcuts`, `prepare_image`), `skopeo-once.sh`, `leftovers/runs.sh`, `leftovers/container.sh` (`find_beginning`) et `packaging/build-rpm.sh`.
 
 **Essayé et écarté** (30/12/2026) : changer le nombre de conteneurs pendant l'essai, plus compliqué et risqué pour la mémoire ; partager les paquets entre les ordinateurs de `nvidia-update.sh`, 30 secondes gagnées au plus par ordinateur et par jour. Avec 16 cas sur 32 processeurs, 8 conteneurs à la fois et 10 compilateurs chacun finissent en 447 secondes, contre 582 pour 6 et 13.
 
@@ -92,10 +105,10 @@ Les essais évitent de refaire ce qui donnerait le même résultat. Aucune étap
 
    ```bash
    gh run list --workflow containers.yml --limit 5
-   gh run view ID --log-failed | grep -E 'FAIL|not tried'
+   gh run view ID --log-failed | grep -iE 'FAIL|not tried'
    ```
 
-   Chaque tâche porte le nom du script, la version de Fedora et le cas ou la part. `FAIL` nomme la vérification manquée ; les dernières lignes de `leftovers.sh` et de `nvidia-update.sh` nomment les cas échoués.
+   Chaque tâche porte le nom du script, la version de Fedora et le cas ou la part. `FAIL` nomme la vérification manquée ; les dernières lignes de `leftovers.sh`, de `nvidia-update.sh` et de `release-upgrade.sh` nomment les cas échoués. `NOT TRIED` dans `release-upgrade.sh` : un dépôt n'a pas répondu, ou un paquet ne s'est pas téléchargé pendant la montée, qui n'est donc pas refusée ; passer à l'étape 3. Dans `performance` et `protected_games`, aussi : Terra ou le registre d'Universal Blue n'a pas répondu pour les commandes du catalogue, ou Universal Blue n'a encore aucun pilote, ou aucun noyau plus récent, pour la nouvelle version. La phrase dit lequel.
 2. Relancer ici ce cas seulement, par exemple `tests/containers/leftovers.sh 45 codecs_new`. `base` n'est pas un cas : la préparation de l'image a échoué, et aucun cas de cette version n'a été essayé. Relancer alors un cas court, comme `no_answer`.
 3. Il réussit : c'était sans doute un miroir en retard ou injoignable. Le journal montre alors une erreur de téléchargement ou une dépendance introuvable de DNF, avant toute vérification. Relancer la tâche : `gh run rerun ID --failed`. Avec Terra, « checksum doesn't match » vient de miroirs en désaccord pendant une mise à jour du dépôt, parfois plusieurs heures (29/12/2026). Son adresse directe peut marcher alors que DNF échoue encore.
 4. Il échoue de nouveau : comparer avec le dernier lancement réussi. Si aucun changement du dépôt ne l'explique, un paquet a changé dehors : regarder sa version avec `dnf repoquery`.
@@ -116,6 +129,10 @@ Pièges d'un cas sur Secure Boot :
 - le conteneur n'a pas dans `/boot` le noyau en cours. En Setup Mode, sa signature est lue : y copier d'abord son `vmlinuz`.
 
 Une commande qui retire ou remplace un paquet le déclare dans `removes`, d'après ce que `leftovers.sh` affiche.
+
+## Ajouter un cas à `release-upgrade.sh`
+
+Une fonction `case_…` dans le script, son nom dans `all_cases`, et une ligne sans version dans `.github/workflows/containers.yml`. Il prépare l'ordinateur, puis appelle `upgrade`, qui s'arrête en `FAIL` si DNF refuse et en `NOT TRIED` si un dépôt ne répond pas. Avec une carte NVIDIA, `start_nvidia` prépare l'ordinateur, `apply_from_network` distingue de même une panne pendant les commandes du catalogue, et `prepare_performance` et `prepare_protected_games` donnent les deux ordinateurs entiers. La montée remplace les faux outils (`uname`, `mokutil`, `skopeo`) : `upgrade` les remet. Les conteneurs, le plan et les commandes du catalogue sont ceux de `leftovers/container.sh` ; le lancement des cas, partagé aussi, est dans `leftovers/runs.sh`.
 
 ## Paquet RPM local
 

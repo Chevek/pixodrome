@@ -47,6 +47,12 @@ jobs:
           - { trial: nvidia-update, fedora: 45, case: current-cachyos }
           - { trial: nvidia-update, fedora: 45, case: 580xx-cachyos-lts }
           - { trial: nvidia-update, fedora: 45, case: current-held }
+          # Every upgrade between two accepted versions: the script finds them.
+          - { trial: release-upgrade, fedora: "", case: no_nvidia }
+          - { trial: release-upgrade, fedora: "", case: lost_repositories }
+          - { trial: release-upgrade, fedora: "", case: performance }
+          - { trial: release-upgrade, fedora: "", case: protected_games }
+          - { trial: release-upgrade, fedora: "", case: driver_change }
     steps:
       - uses: actions/checkout@v7
       - run: tests/containers/${{ matrix.trial }}.sh ${{ matrix.fedora }} ${{ matrix.case }}

@@ -10,6 +10,8 @@
 #   pixodrome-fedora-kernel options KERNEL    without root: what DNF needs to take this one and
 #                                             to remove no other, one word on each line
 #   pixodrome-fedora-kernel packages KERNEL   without root: its packages, with its headers
+#   pixodrome-fedora-kernel room              without root: whether /boot can take one more kernel,
+#                                             with the reason if not
 #
 # The archive is the repository updates-archive. Its package opens it for the whole system: a file
 # closes it before this package comes, as other packages must never go back. Only these options
@@ -18,7 +20,8 @@ set -euo pipefail
 
 archive=updates-archive
 # Read before the settings that "dnf config-manager" writes: the user can still open it.
-closed="${PIXODROME_ROOT:-}/etc/dnf/repos.override.d/50-pixodrome-archive.repo"
+root="${PIXODROME_ROOT:-}"
+closed="$root/etc/dnf/repos.override.d/50-pixodrome-archive.repo"
 of_fedora='^[0-9]+(\.[0-9]+)+-[0-9]+\.fc[0-9]+\.x86_64$'
 die() { echo "pixodrome-fedora-kernel: $*" >&2; exit 1; }
 
@@ -71,10 +74,26 @@ packages() {
     [[ -z $(rpm -qa --nosignature --qf '%{version}\n' kernel-modules-extra < /dev/null) ]] || echo "kernel-modules-extra-$1"
 }
 
+# DNF succeeds even if the startup image, made at the end, does not fit. The largest one here tells
+# about how much it takes, and the rest of a kernel 35 MiB.
+room() {
+    local image size free needed=0
+    free="$(df --output=avail -B1 "$root/boot" | tail -n 1)" && [[ $free =~ [0-9] ]] || return 0
+    for image in "$root"/boot/initramfs-*.img; do
+        [[ $image != */initramfs-0-rescue-* ]] || continue
+        size="$(stat -c %s "$image" 2> /dev/null)" || continue
+        ((size <= needed)) || needed="$size"
+    done
+    free=$((free / 1024 / 1024)) needed=$((needed / 1024 / 1024 + 35))
+    ((free >= needed)) || die "/boot has $free MiB left, and one more kernel takes about $needed MiB." \
+        "Remove a kernel that you no longer use, then try again"
+}
+
 case "${1:-}" in
     latest) latest ;;
     archived) archived "${2:?a kernel}" ;;
     options) options "${2:?a kernel}" ;;
     packages) packages "${2:?a kernel}" ;;
-    *) die "usage: latest, archived KERNEL, options KERNEL, packages KERNEL" ;;
+    room) room ;;
+    *) die "usage: latest, archived KERNEL, options KERNEL, packages KERNEL, room" ;;
 esac
