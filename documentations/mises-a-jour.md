@@ -132,7 +132,7 @@ Une fois la mise à jour armée, **n'importe quel redémarrage l'installe**. Pou
 
 | Déjà là | Comportement |
 |---|---|
-| PackageKit, donc Discover | elle passe d'abord. Ni remplacée ni annulée : proposer de redémarrer pour elle |
+| PackageKit, donc Discover | elle passe d'abord. Ni remplacée ni annulée : proposer de redémarrer pour elle. Une montée de version par Discover est vue de même, comme une mise à jour ordinaire, alors que `/system-update` désigne `prepared-upgrade` et non `prepared-update` (vu le 30/12/2026, Fedora 44) |
 | Changement de version de Fedora, armé | de même. DNF le garde au même endroit que nos mises à jour ; seul `target_releasever`, différent de `system_releasever`, le distingue |
 | Changement de version téléchargé, pas armé | prévenir avant l'accord : notre préparation le remplace |
 | GNOME Software (`dnf5daemon-server`), qui arme aussitôt | notre mise à jour préalable la remplace, sans demander de redémarrer pour elle (décision du mainteneur, ticket nº 89). Une application ne l'annule pas : si elle commencerait sans mise à jour préalable, proposer d'abord de redémarrer. `scheduled()` rend alors `Updates` ; ce que DNF a seulement téléchargé ne compte pas [code] |

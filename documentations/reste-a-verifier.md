@@ -48,6 +48,7 @@ Tout ce qui reste à y voir :
 - Ordinateur portable à deux cartes ; deux cartes NVIDIA de séries différentes.
 - L'entrée EAC avec le pilote signé, puis un jeu.
 - Le retour à « Protected Games » depuis CachyOS et « Performance » (Y) : une image à chaque démarrage, même si une seule des deux demandes MOK est confirmée.
+- Une montée de version de Fedora, avec « Performance » puis « Protected Games » : une image à chaque démarrage, de l'ancien noyau au nouveau. En machine virtuelle le 30/12/2026, sans vraie carte, « Protected Games » seulement.
 - Un noyau gardé (série 580), puis le retour au plus récent (AB) : une image à chaque démarrage.
 - **CachyOS et « Performance » avec Secure Boot actif**, tous deux signés par la clé locale : l'ordinateur démarre sur ce noyau, la carte affiche, puis encore après une mise à jour du noyau et une du pilote. Série actuelle et série 580. En machine virtuelle le 29/12/2026, sans vraie carte : le noyau démarre et accepte le module.
 - **Série 580** : noyau LTS et noyaux de l'archive essayés en machine virtuelle, Fedora 44, Secure Boot actif, le 29/12/2026. Reste, en machine virtuelle : une mise à jour de noyau avant puis après le démarrage sur un noyau de l'archive.
@@ -91,7 +92,8 @@ En machine virtuelle ou en conteneur :
 
 - « Performance » à la place d'un autre pilote, Secure Boot actif : manquer l'écran MOK, retrouver le même pilote, puis confirmer la clé et finir avec `apply --resume`.
 - Q, étapes 3 et 4, jusqu'au bout sur les deux versions de Fedora.
-- Sur KDE : un échec de la mise à jour de Discover au redémarrage, ou un changement de version de Fedora lancé par Discover, puis Pixodrome.
+- Sur KDE : un échec de la mise à jour de Discover au redémarrage, puis Pixodrome.
+- Montée de version (AC, AD) : « Performance » après un vrai redémarrage ; un dépôt tiers absent pendant une montée par GNOME Software ou Discover ; la série 580 et un noyau gardé ; une montée qui échoue au redémarrage. Vers Fedora 46 : à refaire dès que Pixodrome l'accepte.
 - Une mise à jour complète de Fedora avec un vrai paquet remplacé par un autre nom : fait seulement avec de petits paquets, en conteneur.
 - Le module NVIDIA compilé d'avance, avec trois noyaux déjà installés par de vrais paquets, et avec les paquets 32 bits du pilote.
 - La recherche des mises à jour sur une connexion lente.

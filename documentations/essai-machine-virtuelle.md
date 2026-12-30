@@ -30,6 +30,7 @@ Ailleurs : [les résultats déjà obtenus](resultats-machine-virtuelle.md), [ce 
 | CachyOS et « Performance » avec Secure Boot, module chargé, noyau de l'archive | X |
 | Retour aux jeux protégés depuis la clé locale | Y |
 | Noyau gardé, puis retour au plus récent | AB |
+| **Nouvelle version de Fedora**, ou ce que fait Pixodrome avant et après une montée de version | AC (GNOME Software), AD (Discover) |
 | Clé locale venue d'ailleurs, recréée ou seulement dans « db », ancienne clé personnelle, Secure Boot activé après coup | Z |
 
 ## Règles communes
@@ -427,3 +428,36 @@ Machine : `44-gnome-secure-boot`, avec `card … nvidia-580` avant chaque comman
    - le module est compilé, et ce noyau redevient celui par défaut, sans Pixodrome.
 4. Redémarrer :
    - le dernier noyau démarre et accepte le module. `pixodrome-kept-kernel` n'écrit rien, et `apply` répond « Nothing to apply ».
+
+## AC. Montée de version par GNOME Software
+
+À refaire à chaque nouvelle version de Fedora, avec AD. Machine : `44-gnome-secure-boot`, ou l'avant-dernière version acceptée. Ce que l'on sait déjà : [`recherche-montee-de-version.md`](recherche-montee-de-version.md).
+
+1. Appliquer, avec l'entrée EAC, puis redémarrer. `pixodrome-cli apply` : « Nothing to apply ». Garder ce plan, `rpm -qa` et `grubby --info=ALL`.
+2. Dans Logiciels, « Mises à jour », « Télécharger » sous « Fedora Linux 45 disponible », puis le mot de passe :
+   - noter si les paquets à retirer sont montrés, à chaque fenêtre jusqu'au redémarrage. Les vrais retraits sont dans `/usr/lib/sysimage/libdnf5/offline/transaction.json`, action `Remove`.
+3. La montée prête, sans redémarrer, `pixodrome-cli apply --add caffeine`, réponse `n`, puis la même avec `--yes` :
+   - il dit qu'un changement de version de Fedora est déjà programmé, et n'applique rien. Avec `--yes` : code 10.
+   - `readlink /system-update` désigne toujours `/usr/lib/sysimage/libdnf5/offline`.
+4. « Redémarrer et mettre à jour », et ne plus rien faire :
+   - la session s'ouvre, `/etc/os-release` et `uname -r` disent la nouvelle version, « SecureBoot enabled ».
+   - Aucun paquet de l'étape 1 ne manque sans raison ; dépôts et réglages sont les mêmes (`dnf repo list`, `/etc/dnf/repos.override.d/`).
+   - `pixodrome-cli apply` : « Nothing to apply », et le plan ne diffère que par la version.
+5. Redémarrer sur l'entrée EAC (`grub2-reboot Fedora-pixodrome-eac`), puis `pixodrome-cli eac` :
+   - l'entrée a le nouveau noyau, et les 15 conditions sont remplies.
+
+## AD. Montée de version par Discover
+
+Machine : `44-kde-secure-boot`, ou l'avant-dernière version acceptée.
+
+1. V, pour avoir un noyau CachyOS signé par la clé locale. Garder les mêmes relevés que pour AC.
+2. Dans Discover, « Mises à jour » : installer d'abord celles du système et redémarrer, s'il le demande. Puis « Mettre à niveau maintenant », et « Tout mettre à jour » :
+   - noter si les paquets à retirer sont montrés avant l'accord.
+3. La montée prête, sans redémarrer, `pixodrome-cli apply --add fastfetch`, réponse `n`, puis avec `--yes` :
+   - il dit qu'une mise à jour est déjà programmée par Discover, et n'applique rien. Avec `--yes` : code 10. Noter la phrase exacte : elle ne parle pas de changement de version.
+   - `readlink /system-update` désigne toujours `/var/lib/PackageKit/prepared-upgrade`.
+4. « Re-démarrer et installer les mises à jour », et ne plus rien faire :
+   - comme à l'étape 4 d'AC, et `uname -r` contient `cachyos` et la nouvelle version, dès le premier démarrage. `sbverify --list` montre la signature de la clé locale.
+5. Facultatif, sur une machine neuve ou une copie, avec `card … nvidia` : « Protected Games » et `akmod-v4l2loopback` de RPM Fusion (à ajouter à `includepkgs` des deux dépôts), puis la montée par Discover ou par Logiciels. Remettre la carte après chaque démarrage :
+   - DNF refuse la montée. Discover et Logiciels retirent le module, `akmods` et `kernel-devel-matched`, mais ni le noyau verrouillé ni le pilote.
+   - L'ordinateur démarre sur le noyau verrouillé. Le plan prévient qu'il est resté sur l'ancienne version ; `apply`, puis un redémarrage, et l'avertissement a disparu.
