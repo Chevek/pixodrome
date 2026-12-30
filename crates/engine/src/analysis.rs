@@ -11,6 +11,7 @@ use crate::detections::{
 use crate::driver_module::{DriverSignature, MissingModule};
 use crate::eac::blocking_options;
 use crate::end_of_life::{EndOfLife, SUPPORT_END, end_of_life};
+use crate::former_fedora_kernel::FormerFedoraKernel;
 use crate::former_key::{
     former_key_signs_kernels, is_driver_signed_locally, mok_keys_sign_kernels,
 };
@@ -60,6 +61,7 @@ pub struct Analysis {
     pub(crate) missing_module: Option<MissingModule>,
     pub(crate) kept_kernel: Option<KeptKernel>,
     pub(crate) unfinished_driver: Option<UnfinishedDriver>,
+    pub(crate) former_fedora_kernel: Option<FormerFedoraKernel>,
     /// Whether Secure Boot lets another kernel of Fedora come for this driver.
     pub(crate) accepts_fedora: bool,
     /// What Secure Boot does with this driver.
@@ -123,7 +125,9 @@ impl Analysis {
         self.states = check_states(machine, catalogue, self);
         self.kept_kernel = kept_kernel(machine);
         self.unfinished_driver = unfinished_driver(machine);
-        self.check_kernels(catalogue, &|script, limit| machine.run(script, limit));
+        let run = |script: &str, limit| machine.run(script, limit);
+        self.former_fedora_kernel = FormerFedoraKernel::find(catalogue, self, &run);
+        self.check_kernels(catalogue, &run);
     }
 
     /// The same, for the root helper and for the decision about the kernel, the driver and the key
@@ -267,6 +271,7 @@ pub fn analyse_for(
         missing_module: None,
         kept_kernel: None,
         unfinished_driver: None,
+        former_fedora_kernel: None,
         accepts_fedora: false,
         driver_signature: DriverSignature::Unknown,
         is_driver_signed_locally: false,

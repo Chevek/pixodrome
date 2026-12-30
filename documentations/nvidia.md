@@ -232,6 +232,12 @@ Module, pilote et noyau doivent correspondre. `pixodrome-nvidia-signed install` 
 - Avant la première installation, `older-kernel` compare le noyau de l'image au plus récent parmi celui en cours et les noyaux Fedora installés, et le plan prévient. `skopeo` vient donc avec le paquet de Pixodrome.
 - `skopeo inspect` rend 2 si l'étiquette n'existe pas, et 1 pour tout le reste : seul son message distingue un réseau absent (`dial tcp`, `context deadline exceeded`…) d'un accès refusé (`403 Forbidden`). Vu avec la version 1.25.1 ; Fedora 44 livre 1.22.4. Il liste toutes les étiquettes de l'image en 6 à 11 s, et répond en 1 s avec `--no-tags`.
 
+### Et après une montée de version de Fedora ?
+
+Le noyau et le pilote verrouillés restent ceux de l'ancienne version, et DNF n'en dit rien ([essai](recherche-montee-de-version.md#pilote-signé-duniversal-blue-noyau-verrouillé)). Le plan prévient tant que c'est le cas (`kernel-of-former-fedora`), d'après la version de Fedora dans le nom du noyau verrouillé : `pixodrome-nvidia-signed kernel` le donne sans root ni réseau.
+
+`check` ne suffit pas pour le savoir : il répond 0 si l'image de la nouvelle version a un noyau plus ancien, et 12 si cette image n'existe pas. Son code 10 ne prouve pas non plus que le noyau sera remplacé, car il vient aussi d'un script de Pixodrome plus ancien, ce qui est probable juste après une montée. `check-image` ne regarde que l'image : le plan ne promet le remplacement que s'il répond 10.
+
 ### Que fait-il au menu de démarrage ?
 
 - **Titres** : ceux des noyaux sans ce module commencent par `[no NVIDIA driver]`, au début car GRUB coupe les titres longs. L'entrée EAC garde le sien. Sans carte, sans ce pilote, ou si aucun noyau n'a son module, les titres sont ceux de Fedora.

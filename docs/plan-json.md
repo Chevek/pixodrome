@@ -251,6 +251,7 @@ Les tableaux suivent l'ordre de la liste, à garder à l'affichage. *Information
 | `driver-module-missing` | `kernels`, `repair`, `drivers` | **Toujours en premier.** Le pilote NVIDIA est installé, mais le noyau en cours n'a pas son module. Voir [Module NVIDIA manquant](#module-nvidia-manquant) |
 | `restart-expected` | `modifications`, `unfinished`, `mok_screen` | Des applications précédentes attendent un redémarrage. Voir le détail ci-dessous |
 | `end-of-life` | `fedora`, `end`, `ended`, `last_day` | La fin de vie de cette version de Fedora est proche, ou passée : conseiller la montée de version. Voir le détail ci-dessous |
+| `kernel-of-former-fedora` | `kernel`, `kernel_fedora`, `fedora`, `available`, `replaced` | Après une [montée de version](../GLOSSARY.md), « Protected Games » garde le noyau de l'ancienne version de Fedora, qui n'a plus de mises à jour. Un avertissement, pas une information. Voir le détail ci-dessous |
 | `default-kernel-ignored` | `driver`, `kernel_choice`, `command` | Le menu de démarrage démarre toujours la même ligne : `GRUB_DEFAULT` n'est pas `saved` dans `/etc/default/grub`. Ce que les autres avertissements disent du noyau par défaut est sans effet tant que l'utilisateur ne l'a pas corrigé. Voir le détail ci-dessous |
 | `default-kernel-unknown` | `driver`, `kernel_choice`, `check_command`, `command` | Ce fichier est illisible : le menu ignore peut-être le noyau par défaut. Ne pas l'affirmer |
 
@@ -260,6 +261,14 @@ Les tableaux suivent l'ordre de la liste, à garder à l'affichage. *Information
 - `ended` vaut `true` dès ce jour-là. La date peut être en avance de deux semaines sur l'annonce de Fedora : dire « peut ne plus recevoir de correctifs », sans l'affirmer.
 - `last_day` est le dernier jour où Pixodrome agit. Le lendemain, la machine est refusée : [`past-end-of-life`](#machine-non-prise-en-charge).
 - Les jours sont comptés en UTC. Date absente ou illisible : ni avertissement ni refus.
+
+`kernel-of-former-fedora` vient aussi sans réseau, et si Universal Blue n'a rien pour la nouvelle version. **Ne pas le déduire de l'état du pilote** : `done` et `undetermined` sont alors possibles.
+
+- `kernel` est le noyau que le pilote verrouille, `"7.3.9-300.fc44.x86_64"`. `kernel_fedora` est sa version de Fedora, et `fedora` celle de l'ordinateur : deux nombres, `44` et `45`.
+- `replaced` : ce plan met ensemble le noyau et le pilote à la nouvelle version. Il ne vaut `true` que si `available` aussi.
+- `available` : un noyau plus récent est prêt, avec son pilote. S'il vaut `true` sans `replaced`, le pilote est écarté de ce plan : renvoyer à sa raison. S'il vaut `false`, rien de plus récent n'est connu, ou rien ne permet de le savoir : dire de revenir plus tard.
+- Ce que cela coûte : DNF ne met pas ce noyau à jour, même si le bureau affiche « à jour ». Dire que des correctifs de sécurité finiront par manquer, pas qu'il en manque déjà : l'ancienne version est peut-être encore maintenue.
+- Jamais sans carte NVIDIA, ni avec « Performance », en place ou à la place de ce pilote dans ce plan.
 
 `restart-expected` :
 

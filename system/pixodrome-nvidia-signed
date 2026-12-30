@@ -11,6 +11,11 @@
 #                                              an older version of Pixodrome installed it,
 #                                              11: network missing to compare,
 #                                              12: not comparable for another reason
+#   pixodrome-nvidia-signed kernel             the kernel that it is locked with, without the
+#                                              network. exit 1: not installed
+#   pixodrome-nvidia-signed check-image        whether the latest image has something newer: 0,
+#                                              10, 11 and 12 as for check, which also answers 10
+#                                              when only what goes with the driver is older
 #   pixodrome-nvidia-signed update
 #   pixodrome-nvidia-signed older-kernel open|lts   before the installation, without root.
 #                                              0: its kernel is not older than those of this
@@ -374,6 +379,13 @@ case "${1:-}" in
         new_work
         deploy "$series" "$latest"
         ;;
+    kernel | check-image)
+        [[ -f $state ]] || die "the signed driver is not installed"
+        # shellcheck disable=SC1090
+        . "$state"
+        has_signed_module "$kernel" || die "the kernel $kernel no longer has the signed driver"
+        if [[ $1 == kernel ]]; then echo "$kernel"; else compare "$digest" "$series" "$kernel"; fi
+        ;;
     older-kernel)
         look_for_latest "${2:?open or lts}"
         [[ -n $latest_kernel ]] || { echo "pixodrome-nvidia-signed: the image does not say its kernel" >&2; exit 12; }
@@ -412,5 +424,5 @@ case "${1:-}" in
         refresh_eac_entry || echo "pixodrome-nvidia-signed: could not remove the entry for Easy Anti-Cheat" >&2
         settle "$before"
         ;;
-    *) die "usage: install open|lts, check, update, older-kernel open|lts, check-mok, packages, in-the-way open|lts, leave COMMAND" ;;
+    *) die "usage: install open|lts, check, kernel, check-image, update, older-kernel open|lts, check-mok, packages, in-the-way open|lts, leave COMMAND" ;;
 esac

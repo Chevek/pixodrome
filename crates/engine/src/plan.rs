@@ -14,8 +14,8 @@ use crate::states::Presence;
 use crate::suitability::is_relevant;
 use crate::{
     ActionKind, Analysis, Answer, Catalogue, ContraryOption, Desktop, Detection, Disposition,
-    EndOfLife, ExpectedRestart, KeptKernel, Leftover, Mode, Modification, OwnAction,
-    RefusedKernels, SecureBoot, State, UndeterminedReason, UnfinishedDriver,
+    EndOfLife, ExpectedRestart, FormerFedoraKernel, KeptKernel, Leftover, Mode, Modification,
+    OwnAction, RefusedKernels, SecureBoot, State, UndeterminedReason, UnfinishedDriver,
 };
 
 /// What the user decided, by identifier.
@@ -110,6 +110,13 @@ pub enum Warning {
     /// This Fedora soon gets no more fixes, or already gets none. After `last_day`, the machine is
     /// refused.
     EndOfLife(EndOfLife),
+    /// After a release upgrade, the driver "Protected Games" still has the kernel of the former
+    /// version of Fedora, which gets no more updates.
+    KernelOfFormerFedora {
+        left: FormerFedoraKernel,
+        /// This plan brings the newer kernel that is ready.
+        is_replaced: bool,
+    },
     /// The startup menu always starts the same entry, whatever the default kernel is, or may do
     /// so. Before the warnings that speak of this kernel: until the user corrects it, what they
     /// say of it has no effect. To say in the report too. At least one of the two is there.

@@ -639,6 +639,7 @@ no-alternative-prerequisite = "il lui en faut une parmi plusieurs (une clé, un 
 driver-module-missing = "le noyau en cours n'a pas son module NVIDIA : réparer d'abord"
 restart-expected = "une application précédente attend un redémarrage"
 end-of-life = "la fin de vie de cette version de Fedora est proche ou passée : la date, et le dernier jour où Pixodrome agit"
+kernel-of-former-fedora = "après une montée de version, « Protected Games » garde le noyau de l'ancienne version de Fedora : lequel, et si ce plan le remplace ou s'il faut revenir plus tard"
 default-kernel-ignored = "le menu de démarrage ne suit pas le noyau par défaut : la commande à lancer d'abord"
 default-kernel-unknown = "impossible de savoir si ce menu le suit"
 refused-kernels = "un noyau installé ne convient pas avec Secure Boot actif : il ne démarre pas, ou refuse le pilote NVIDIA ; voici les issues"

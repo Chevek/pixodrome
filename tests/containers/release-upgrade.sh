@@ -20,7 +20,8 @@
 #   performance         an NVIDIA card with the driver of Terra, a kernel of CachyOS, and that of
 #                       Fedora by default: each new kernel waits for its module
 #   protected_games     the same card with the signed driver and Secure Boot: its kernel and itself
-#                       stay those of the version before, until its commands run again
+#                       stay those of the version before, until its commands run again. The plan
+#                       says so, even without the network, until then
 #
 # Two results are not the same: "FAIL", for example an upgrade that DNF refuses, and "NOT TRIED", when
 # a repository or the registry of Universal Blue does not answer, a package cannot be downloaded, or
@@ -399,6 +400,7 @@ case_performance() {
     if [[ $(driver_version) == "$driver" ]]; then expect_module "$last"
     else expect "the driver has changed, and akmods will build it at startup for $last" "systemctl is-enabled 'akmods@$last.x86_64.service'"; fi
     expect_waiting "$new" "$last"
+    expect_plan former-fedora-kernel ""
     run_planned_builds
     expect_module "$last"
     expect_module "$new"
@@ -422,6 +424,7 @@ run_planned_builds() {
 case_protected_games() {
     local last signed registry=ghcr.io
     prepare_protected_games
+    expect_plan former-fedora-kernel ""
     signed_packages > "$work/signed"
     upgrade
     expect_only_removed ""
@@ -434,6 +437,7 @@ case_protected_games() {
     look_for_signed
     [[ $result == no-answer ]] || fail "Universal Blue that does not answer gives: $result"
     ok "Universal Blue that does not answer is not a failure after it"
+    expect_plan former-fedora-kernel "$signed.x86_64 $version stays"
     show_host $registry
     look_for_signed
     case $result in
@@ -441,10 +445,12 @@ case_protected_games() {
         nothing-newer) end_untried "Universal Blue has no kernel newer than $signed for Fedora $next" ;;
     esac
     expect_plan "state nvidia-signed" update-available
+    expect_plan former-fedora-kernel "$signed.x86_64 $version replaced"
     expect_commands nvidia-signed "$(ask commands nvidia-signed)"
     expect "dnf check finds no problem" "dnf check"
     signed="$(signed_kernel)"
     expect_signed_driver "$next" "$signed"
+    expect_plan former-fedora-kernel ""
     restart_on "$signed"
     expect_still_done
     expect "Easy Anti-Cheat has an entry with this kernel" "grep -E '^version +$signed' /boot/loader/entries/*-pixodrome-eac.conf"
