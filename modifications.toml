@@ -614,6 +614,7 @@ rpm -q terra-release-mesa && ! rpm -q --qf '%{vendor}\n' mesa-dri-drivers mesa-v
 commands = '''
 dnf install -y terra-release-mesa
 dnf install -y --from-repo=terra-mesa --allowerasing mesa-dri-drivers.{x86_64,i686} mesa-vulkan-drivers.{x86_64,i686}
+dnf upgrade -y --from-repo=terra-mesa --allowerasing mesa-dri-drivers mesa-vulkan-drivers # install keeps those of Fedora if all four are there
 '''
 removes = ["mesa-va-drivers-freeworld", "mesa-vulkan-drivers-freeworld"]
 
