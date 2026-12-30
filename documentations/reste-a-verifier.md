@@ -104,6 +104,7 @@ En machine virtuelle ou en conteneur :
 - `pixodrome-driver-key rebuild` et `rebuild-local` avec la série 580.
 - Quitter une ancienne clé personnelle par le retour aux clés d'usine : la clé a seulement été retirée de « db » à la main.
 - En Setup Mode, avec une carte NVIDIA (essai N), et avec une ancienne clé personnelle : vus en conteneur seulement depuis le 29/12/2026.
+- Le module NVIDIA abîmé par un `/tmp` trop petit, expliqué puis réparé par Pixodrome : vu en conteneur seulement (30/12/2026).
 - Clé locale : GCC sur Fedora 44, LTS sur Fedora 45 ; une mise à jour du noyau CachyOS par DNF avec le module NVIDIA.
 - Le verrou du noyau (`versionlock`) avec le temps, et la nouvelle tentative après le trousseau RPM occupé : simulés seulement.
 
