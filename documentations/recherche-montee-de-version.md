@@ -120,7 +120,7 @@ Terra ne garantit rien pour une version pas encore sortie ([règle](https://docs
 | Noyau CachyOS | Passe : le noyau de Fedora 44 reste | Pareil |
 | Vers 46, aujourd'hui | Bloqué | Passe, et retire `terra-release`, `ananicy-cpp` et ses règles |
 
-`terra-release` et `rpmfusion-free-release` exigent la version de Fedora correspondante : c'est ce qui bloque. Leur retrait enlève aussi le dépôt, donc les mises à jour suivantes. Discover montre la liste des retraits avant l'accord ; GNOME Software ne la montre pas [VM], vu avec les retraits d'un autre cas ([plus bas](#kernel-devel-matched-bloquait-la-montée-après-performance)), pas avec un dépôt absent.
+`terra-release` et `rpmfusion-free-release` exigent la version de Fedora correspondante : c'est ce qui bloque. Leur retrait enlève aussi le dépôt, donc les mises à jour suivantes. Discover montre la liste des retraits avant l'accord ; GNOME Software ne la montre pas [VM], vu avec les retraits d'un autre cas ([plus bas](#kernel-devel-matched-bloquait-la-montée-après--performance-)), pas avec un dépôt absent.
 
 **`cachyos-settings`** entrait en conflit avec `systemd-oomd-defaults` jusqu'à la version 1.4.5-2 ([ticket](https://github.com/CachyOS/copr-linux-cachyos/issues/125)). Une montée de 44 à 45 a échoué avec 1.4.5-1, puis réussi une fois le paquet retiré ([rapporté](https://discussion.fedoraproject.org/t/rpm-failure-10-oomd-and-fedora-44-to-45/211501)). Non essayé ici.
 
