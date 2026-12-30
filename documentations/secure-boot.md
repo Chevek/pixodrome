@@ -230,6 +230,8 @@ Le nom du choix change selon la marque. Le texte donne les cinq noms connus, lus
 1. la clé privée existe : `/var/lib/sbctl/keys/db/db.key`. Le dossier est lisible par tous, pas le fichier (mode 0400), et son existence suffit ;
 2. le certificat de `/var/lib/pixodrome/personal-key.pem` est dans la variable `db` du firmware.
 
+**Clé créée par l'utilisateur avec `sbctl`, sans Pixodrome**, par exemple pour démarrer un noyau CachyOS : elle est reconnue de la même façon que celle de la première version, par son nom. Les textes ne disent donc pas qui l'a faite, et ce code ne sert pas seulement à quitter une ancienne version (précision du mainteneur, 30/12/2026). Une clé secrète rangée ailleurs que chez `sbctl` n'est pas reconnue.
+
 **Machine préparée par la première version**, sans copie publique : seul le nom est comparé, et la clé d'une autre installation peut passer pour la nôtre. Sans danger : elle ne signe plus rien, et ce qu'elle a signé est jugé avec les clés du firmware elles-mêmes.
 
 **Piège : pas de `mokutil --db` en root après un changement de « db ».** `mokutil` 0.7.2 lit d'abord `/sys/firmware/efi/mok-variables/db`, la copie faite au démarrage et réservée à root, et seulement à défaut `efivars`. Root ne voit donc la nouvelle clé qu'au démarrage suivant, alors qu'un utilisateur ordinaire la voit tout de suite : 5 clés contre 6 au même moment, le 25/12/2026 en machine virtuelle Fedora 45, PK seule effacée. Source : `mok_get_variable` et `list_keys_in_var`, dans `src/util.c` et `src/mokutil.c`. Sans aucune clé au démarrage, il n'y a pas de copie, donc pas d'erreur.

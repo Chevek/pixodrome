@@ -265,7 +265,7 @@ _En anglais_: Setup Mode
 _Avoid_: mode configuration, mode installation, Custom Mode
 
 **Clé personnelle**:
-Ancienne clé Secure Boot propre à la machine, enregistrée dans la base « db » du firmware par une version d'avant le 29/12/2026. Plus rien ne la crée ni ne signe avec elle. Là où elle est déjà, ce qu'elle a signé démarre encore, et le plan la montre comme un **reste**.
+Clé Secure Boot propre à la machine, enregistrée dans la base « db » du firmware par une version d'avant le 29/12/2026, ou par l'utilisateur lui-même, sans Pixodrome. Pixodrome ne la crée plus et ne signe plus avec elle. Là où elle est déjà, ce qu'elle a signé démarre encore, et le plan la montre comme un **reste**.
 _En anglais_: personal key
 _Avoid_: MOK, clé akmods
 

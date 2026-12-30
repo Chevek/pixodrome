@@ -252,7 +252,7 @@ NV Guardian (GPL-3.0, KDE, Fedora 45) fait un travail proche. Aucun code n'en a 
 | « Performance » | clé locale : celle d'`akmods`, dans la liste de `shim` | `secure-boot-mok` |
 | « Protected Games » | clé d'Universal Blue en MOK | `universal-blue-key` |
 
-`secure-boot-mok` crée la clé d'`akmods` avec `pixodrome-akmods-key`, car `kmodgenca` du COPR de CachyOS échoue sans pays ([preuves](recherche-akmods-cachyos.md)).
+`secure-boot-mok` crée la clé d'`akmods` avec `pixodrome-akmods-key`, qui évite de garder une clé que `mokutil` refuserait d'enrôler ([détail](secure-boot.md#la-clé-locale)).
 
 ### Garder la clé MOK en passant à « Performance »
 

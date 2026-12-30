@@ -114,7 +114,7 @@ back_to_the_protected_games() {
 
     # akmods makes another key, and another program had its own enrolled.
     expect "akmods has another key" 'cp /etc/pki/akmods/certs/public_key.der /root/former.der
-        locale() { echo US; }; export -f locale; kmodgenca -a -f; refute cmp /etc/pki/akmods/certs/public_key.der /root/former.der
+        kmodgenca -a -f; refute cmp /etc/pki/akmods/certs/public_key.der /root/former.der
         /usr/libexec/pixodrome/pixodrome-local-key publish; cmp /root/former.der '$former
     expect "another program too" 'openssl req -new -x509 -newkey rsa:2048 -nodes -subj /CN=other -keyout /dev/null \
         -outform DER -out /root/enrolled/other.der; show-keys'
