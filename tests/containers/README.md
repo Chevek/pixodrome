@@ -15,7 +15,7 @@ Pour une vraie session, un vrai démarrage ou Secure Boot : [`tests/vm/README.md
 | Arrêt et interruption d'une application | `stop.sh` |
 | Mise à jour préalable, installée au démarrage du conteneur | `update.sh` |
 | Module NVIDIA de Terra compilé avant le redémarrage (`system/pixodrome-module-build`) | `nvidia-update.sh [44\|45] [CAS]`, plusieurs minutes par cas |
-| Vraie montée de version : dépôts, paquets gardés, plan d'après | `release-upgrade.sh [44] [CAS]`, deux à quatre minutes par cas |
+| Vraie montée de version : dépôts, paquets gardés, plan d'après | `release-upgrade.sh [44] [CAS]`, une minute et demie à quatre minutes par cas |
 | Extensions GNOME, avec GNOME Shell sans écran | `gnome-extensions.sh` |
 | Paquet RPM : installation, mise à jour, retrait | `package.sh` |
 
@@ -44,13 +44,15 @@ Sans version, un script essaie les deux. Pour `release-upgrade.sh`, la version e
 | Les mêmes, avec un noyau CachyOS | `current-cachyos`, `580xx-cachyos-lts` |
 | Module qui ne se compile pas, noyau retenu | `current-held` |
 
-| Montée de version | Cas de `release-upgrade.sh` |
-|---|---|
-| Carte AMD et outils CachyOS : tout reste | `no_nvidia` |
-| Aucun dépôt tiers pour la nouvelle version : DNF refuse, `--allowerasing` retire Terra et RPM Fusion, le plan les propose de nouveau ; dépôt qui ne répond pas | `lost_repositories` |
-| « Performance », noyau Fedora par défaut et noyau CachyOS : le nouveau noyau Fedora attend son module | `performance` |
-| « Protected Games », Secure Boot actif : noyau et pilote de l'ancienne version, puis de la nouvelle une fois les commandes du catalogue relancées | `protected_games` |
-| De « Performance » à « Protected Games » : `akmods` et `kernel-devel-matched`, qui feraient refuser la montée, partent, sauf si un autre module en a besoin ; puis retour, et de nouveau | `driver_change` |
+| Montée de version | Cas de `release-upgrade.sh` | Durée |
+|---|---|---|
+| Carte AMD et outils CachyOS : tout reste | `no_nvidia` | 1 min 30 |
+| Aucun dépôt tiers pour la nouvelle version : DNF refuse, `--allowerasing` retire Terra et RPM Fusion, le plan les propose de nouveau ; dépôt qui ne répond pas | `lost_repositories` | 1 min 45 |
+| « Performance », noyau Fedora par défaut et noyau CachyOS : le nouveau noyau Fedora attend son module | `performance` | 3 min 30 à 4 min |
+| « Protected Games », Secure Boot actif : noyau et pilote de l'ancienne version, puis de la nouvelle une fois les commandes du catalogue relancées | `protected_games` | 2 min 30 à 3 min |
+| De « Performance » à « Protected Games » : `akmods` et `kernel-devel-matched`, qui feraient refuser la montée, partent, sauf si un autre module en a besoin ; puis retour, et de nouveau | `driver_change` | 3 à 4 min |
+
+Durées mesurées ici le 30/12/2026, de Fedora 44 à 45, avec les téléchargements déjà gardés.
 
 **Aucun de ces cas ne prouve un démarrage** : ni qu'un noyau démarre, ni qu'un module se charge, ni que l'écran affiche. La carte, le noyau en cours, le firmware et ses clés sont simulés ; ce qu'`akmods` ferait au démarrage est lancé à la main.
 

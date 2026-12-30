@@ -164,6 +164,13 @@ Terra ne garantit rien pour une version pas encore sortie ([règle](https://docs
 **Ce que fait Pixodrome depuis** : « Protected Games » retire `kernel-devel-matched` et `akmods`, juste après l'arrivée du pilote signé. La montée réussit ensuite, sans rien retirer [essai].
 
 - **Ordinateur déjà passé à « Protected Games »** : le pilote est annoncé « mise à jour disponible », et relancer ses commandes retire les deux paquets [essai].
+- **Le même ordinateur, Pixodrome rouvert plus de 30 jours après la fin de vie** : Pixodrome refuse alors toute modification, donc aussi ce retrait, et DNF refuse la montée. Retirer les deux paquets à la main, faire la montée, puis relancer Pixodrome pour mettre à jour « Protected Games » :
+
+  ```bash
+  sudo dnf remove --no-autoremove akmods kernel-devel-matched
+  ```
+
+  Vérifié le 30/12/2026 en conteneur, de Fedora 44 à 45, avec les deux paquets laissés comme par un ancien Pixodrome : la montée, refusée avant, réussit sans rien retirer, le pilote signé reste en place, puis ses commandes mettent le noyau et le pilote de Fedora 45. La date de fin de vie n'était pas simulée. Si DNF annonce d'autres paquets que ces deux-là, un autre module en a besoin : répondre non, et voir plus bas.
 - **Retour à « Performance »** : `akmods` revient, et le module se compile [essai]. La clé locale n'a pas changé : ses fichiers n'appartiennent pas au paquet.
 - **Un autre module a besoin d'`akmods`** (v4l2loopback, VirtualBox) : les deux paquets restent, et DNF refuse toujours la montée [essai]. Solution : retirer ce module, appliquer la mise à jour que Pixodrome annonce alors, faire la montée, mettre à jour « Protected Games », puis réinstaller le module. Les deux premières étapes et la montée sont essayées, pas la réinstallation.
 - Verrouiller aussi `kernel-devel-matched` ferait passer la montée [simulé]. Écarté : le mainteneur a choisi le retrait, et ce verrou devrait suivre chaque mise à jour du noyau.
