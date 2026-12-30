@@ -199,6 +199,8 @@ Les points 1, 2 et 5 sont repris par la spec [nº 135](https://github.com/Chevek
 5. Choisir entre la clé MOK et la clé personnelle, selon cet essai et le ticket 101. Puis seulement spécifier OGC.
 6. Conseiller « Protected Games » à tous.
 
+Recommandé aussi le 28/12/2026, pas décidé : réduire les scripts de `system/` qui relisent eux-mêmes l'état de Secure Boot et des clés, maintenant que la décision est à un seul endroit.
+
 ## Non établi
 
 - Tout comportement sur une vraie carte NVIDIA ou Intel, et sur un portable à deux cartes.
