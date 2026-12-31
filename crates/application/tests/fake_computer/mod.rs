@@ -38,7 +38,7 @@ use pixodrome_application::{
 };
 use pixodrome_engine::{
     CommandOutput, EXPECTED_RESTART, FORMER_LOCAL_KEY, LOCAL_KEY, Machine, Modification,
-    NO_LOCAL_KEY,
+    NO_LOCAL_KEY, Step,
 };
 use restarts::Restarts;
 use serde_json::{Value, json};
@@ -87,6 +87,8 @@ pub struct FakeComputer {
     offline: Mutex<offline::Offline>,
     module_build: module::ModuleBuild,
     published_key: Option<PublishedKey>,
+    /// What this check answers once the user is asked something.
+    before_answer: Option<(String, i32)>,
     /// The logs of root and the state directory of alice.
     files: TestDirectory,
 }
@@ -399,6 +401,7 @@ impl FakeComputer {
             offline: Mutex::default(),
             module_build: module::ModuleBuild::default(),
             published_key: None,
+            before_answer: None,
             files,
         }
     }
@@ -409,6 +412,14 @@ impl FakeComputer {
         self
     }
 
+    /// What the root commands of this modification do, if it has some.
+    pub fn when_applied(self, modification: &Modification, execution: Execution) -> Self {
+        match &modification.commands {
+            Some(script) => self.when_run(script, execution),
+            None => self,
+        }
+    }
+
     /// What these commands do in the session of alice.
     pub fn when_run_in_session(mut self, script: &str, execution: Execution) -> Self {
         self.session_executions
@@ -416,10 +427,11 @@ impl FakeComputer {
         self
     }
 
-    /// The side of alice, for these modifications.
-    pub fn in_session<'a>(&'a self, modifications: &[&'a Modification]) -> InSession<'a> {
+    /// The side of alice, for these steps.
+    pub fn in_session<'a>(&'a self, steps: &[Step<'a>]) -> InSession<'a> {
         InSession {
-            modifications: modifications.to_vec(),
+            steps: steps.to_vec(),
+            modifications: &[],
             machine: &self.machine,
             executor: self,
         }
@@ -522,6 +534,12 @@ impl FakeComputer {
     /// lines, of which it may make several.
     pub fn writing_instead(mut self, known: &str, newer: &str) -> Self {
         self.newer.push((known.to_owned(), newer.to_owned()));
+        self
+    }
+
+    /// This check answers this once the user is asked something.
+    pub fn changing_before_an_answer(mut self, check: &str, code: i32) -> Self {
+        self.before_answer = Some((check.into(), code));
         self
     }
 
@@ -687,6 +705,9 @@ impl SessionExecutor for FakeComputer {
         let Some(execution) = self.session_executions.get(script) else {
             panic!("unexpected commands in the session {script}");
         };
+        if execution.stopped_meanwhile {
+            assert!(self.stop.request(), "nothing to stop");
+        }
         execution.run(&self.machine, on_line)
     }
 }

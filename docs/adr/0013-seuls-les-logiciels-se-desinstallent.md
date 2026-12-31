@@ -21,4 +21,4 @@ Au 31/12/2026, le groupe des logiciels dans le plan, leur désinstallation (`cra
 
 - Chaque logiciel demande trois essais, sur chaque version de Fedora : installer, mettre à jour, désinstaller. La sélection reste donc courte.
 - DaVinci Resolve demandera deux ou trois mots de passe.
-- Une désinstallation est refusée si une mise à jour attend le redémarrage : DNF abandonnerait celle-ci, car la base des paquets aurait changé.
+- Une désinstallation qui a besoin de root est refusée si une mise à jour attend le redémarrage : DNF abandonnerait celle-ci, car la base des paquets aurait changé. Sans root, aucun paquet ne change : elle reste possible.

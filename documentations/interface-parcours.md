@@ -32,7 +32,7 @@ Ne sont pas ici : les fonctions et les champs à lire ([plan](../docs/plan-json.
 
 [Désinstaller un logiciel](#désinstaller-un-logiciel) n'est pas une étape de ce parcours : c'est une action à part.
 
-La plupart des étapes n'apparaissent que si elles sont utiles. Sans rien de particulier, il reste 3, 4, 5, 6, 7, 8 et souvent 10.
+La plupart des étapes n'apparaissent que si elles sont utiles. Sans rien de particulier, il reste 3, 4, 5, 6, 7, 8 et souvent 10. Si aucune étape du plan n'a besoin de root, il n'y a ni mises à jour (5) ni mot de passe (7) ([étapes sans root](../docs/evenements-json.md#étapes-sans-root)).
 
 ## Avant le plan
 
@@ -84,7 +84,7 @@ Chaque modification a son titre, son équivalent Windows, sa raison, son état, 
 
 | Étape | Ce qui est montré ou demandé | Code |
 |---|---|---|
-| 7. Mot de passe | celui d'un administrateur, demandé par `pkexec`, jamais par Pixodrome. Fermer la demande n'est pas une erreur : rien n'a changé | `apply.rs`, `no_report` |
+| 7. Mot de passe | seulement si une étape a besoin de root. Celui d'un administrateur, demandé par `pkexec`, jamais par Pixodrome. Fermer la demande n'est pas une erreur : rien n'a changé | `apply.rs`, `no_report` |
 | 7. Progression | « 3 sur 12 », le titre, ce qui reste ; les sorties des commandes ; chaque transaction DNF, retraits en premier, avec un mot et un symbole. Puis les étapes de la session, sans root | `apply.rs`, `write_progress` |
 | 7. Code MOK | dès qu'il est tiré : le noter ou le photographier | `apply.rs`, `Event::MokCode` |
 | 7. Arrêt demandé | la modification en cours se termine, rien d'autre ne commence. Ne pas éteindre avant le bilan | `apply.rs`, `Event::StopRequested` |
@@ -103,11 +103,11 @@ Une action à part, que l'utilisateur demande pour un seul logiciel, qu'il ait �
 
 | Étape | Ce qui est montré ou demandé |
 |---|---|
-| 1. Refus | avant toute question, avec sa raison : l'ordinateur n'est pas pris en charge ; ce n'est pas un logiciel ; il n'est pas installé ; il est ouvert, à quitter d'abord ; une mise à jour est programmée, à installer d'abord en redémarrant ; ses commandes effaceraient des données de l'utilisateur, à déplacer d'abord. Une vérification sans réponse refuse aussi |
+| 1. Refus | avant toute question, avec sa raison : l'ordinateur n'est pas pris en charge ; ce n'est pas un logiciel ; il n'est pas installé ; il est ouvert, à quitter d'abord ; une mise à jour est programmée, à installer d'abord en redémarrant, sauf si root n'a rien à retirer ; ses commandes effaceraient des données de l'utilisateur, à déplacer d'abord. Une vérification sans réponse refuse aussi |
 | 2. Ce qui part | le titre, ce que font les commandes, ces commandes exactes, et les paquets qui partent |
 | 3. Ce qui reste | les fichiers et les réglages de l'utilisateur, avec l'emplacement et la taille de ceux qui sont là. Une taille longue à calculer est dite inconnue : elle ne retarde pas la question. Ne jamais proposer de les supprimer. Et les autres paquets venus avec lui, comme les bibliothèques, même si rien n'en a plus besoin |
 | 4. Question | « Désinstaller X ? » Entrée, une fenêtre fermée ou une absence de réponse : non |
-| 5. Mot de passe | comme pour une application. L'assistant root juge de nouveau la demande. Il refuse aussi si une autre action est en cours |
+| 5. Mot de passe | comme pour une application : aucun si root n'a rien à retirer. La demande est jugée de nouveau. L'assistant root refuse aussi si une autre action est en cours |
 | 6. Progression | la sortie des commandes et la transaction DNF. Un autre paquet qui a besoin du logiciel bloque tout : le nommer, rien n'est retiré |
 | 7. Bilan | désinstallé ou non, pourquoi, ce qui reste encore, avec les mêmes emplacements et tailles, et où sont les journaux |
 
@@ -138,7 +138,7 @@ Une interface garde le même défaut : la touche Entrée, une fenêtre fermée o
 | Installer les mises à jour, réessayer, redémarrer pour elles | non | non posée : rien n'est fait, code de sortie 10. L'application continue si le système est à jour mais pas redémarré, s'il ne reste que des paquets en attente, ou si nos mises à jour datent de moins de 24 heures |
 | Télécharger sur une connexion limitée | non | jamais atteinte |
 | Appliquer | non | oui, sauf une réparation du pilote qui annulerait une mise à jour programmée : code 10 |
-| Désinstaller un logiciel | non | oui, le mot de passe reste demandé |
+| Désinstaller un logiciel | non | oui, le mot de passe reste demandé s'il en faut un |
 | Code MOK noté | non, donc pas de redémarrage | posée quand même |
 | Être devant l'ordinateur, à distance | non, donc pas de redémarrage | posée quand même |
 | Redémarrer | non | posée quand même |

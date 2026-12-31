@@ -215,6 +215,7 @@ pub fn write_uninstallation(
             uninstall,
             kept,
             data,
+            ..
         } = uninstallation;
         let data = data.iter().map(|DataFound { holds, path, bytes }| {
             json!({ "holds": holds, "path": path, "bytes": bytes })
@@ -232,6 +233,7 @@ pub fn write_uninstallation(
             "summary": uninstall.summary,
             "commands": uninstall.commands,
             "removes": uninstall.removes,
+            "user_commands": uninstall.user_commands,
             "kept": kept,
             "data": data.collect::<Vec<_>>(),
         })
@@ -383,6 +385,12 @@ fn violation(violation: &Violation) -> Value {
         }
         Rule::UninstallationOutsideSoftware { field } => {
             json!({ "code": "uninstallation-outside-software", "field": field })
+        }
+        Rule::RootFieldWithoutCommands { field } => {
+            json!({ "code": "root-field-without-commands", "field": field })
+        }
+        Rule::RootNeedsSession { field, id } => {
+            json!({ "code": "root-needs-session", "field": field, "id": id })
         }
         Rule::CheckPendingWithoutRestart => {
             json!({ "code": "check-pending-without-restart" })

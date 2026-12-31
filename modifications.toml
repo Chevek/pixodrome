@@ -45,7 +45,9 @@
 #              de simples échecs
 # commands     bash -e, exécuté en root : s'arrête à la première erreur ;
 #              TARGET_USER est l'utilisateur de la session. Leur entrée est vide,
-#              sauf avec mok_request
+#              sauf avec mok_request. Absent si root n'a rien à faire : user_commands est
+#              alors obligatoire. Sans elles, ni role, ni check_needs_root, ni mok_request, ni
+#              removes, ni takes_effect = "restart"
 # mok_request  bash, exécuté en root juste avant les commandes, mêmes règles que
 #              check : réussit si elles vont faire une demande à l'écran MOK. Sans
 #              réponse, c'est oui. Pixodrome tire alors un code, le même pour toute
@@ -62,7 +64,10 @@
 # user_commands  bash -e, exécuté dans la session, sans root, une fois toutes les
 #              commandes root terminées, et seulement si celles-ci ont réussi ;
 #              check vient après, dans la session. L'application a pu s'arrêter
-#              entre les deux : check ne doit pas réussir avant elles
+#              entre les deux : check ne doit pas réussir avant elles.
+#              Sans commands, l'étape entière se passe de root : ni mot de passe, ni mise à jour
+#              préalable pour elle seule. Elle vient après toutes celles de root : une
+#              modification qui a des commands ne peut donc pas la requérir
 # takes_effect  "restart" : l'effet attend le redémarrage ; "new-session" : la
 #              prochaine ouverture de session. Absent : l'effet est immédiat, ou
 #              vient à la prochaine ouverture de l'application concernée
@@ -90,14 +95,19 @@
 #              Lancé après check : le bilan le dit, et ce choix ne change pas
 # guided       demande une action de l'utilisateur
 #
-# Seulement pour un logiciel, qui a toujours les deux premiers (docs/adr/0013) :
+# Seulement pour un logiciel, qui a toujours le premier, et au moins l'un des deux suivants
+# (docs/adr/0013) :
 # uninstall_summary  une phrase simple qui dit ce qui part, mêmes règles que summary
 # uninstall_commands  bash -e, exécuté en root, comme commands : retire le logiciel et ce qui
 #              n'est venu que pour lui, d'où qu'il vienne, jamais les données de l'utilisateur.
 #              Réussi si check échoue ensuite
-# uninstall_removes  les paquets qui partent, mêmes règles que removes. Un autre paquet qui en a
-#              besoin n'y est pas : il bloque alors la désinstallation, exprès
-# uninstall_erases  fichiers et dossiers que uninstall_commands efface lui-même, avec tout leur
+# uninstall_user_commands  bash -e, exécuté dans la session, sans root, une fois celles de root
+#              réussies. Seules, elles n'exigent aucun mot de passe. Avec celles de root, check doit
+#              réussir jusqu'à leur fin : sinon, arrêtées entre les deux, rien ne les relancerait
+# uninstall_removes  seulement avec uninstall_commands : les paquets qui partent, mêmes règles
+#              que removes. Un autre paquet qui en a besoin n'y est pas : il bloque alors la
+#              désinstallation, exprès
+# uninstall_erases  fichiers et dossiers que ces commandes effacent elles-mêmes, avec tout leur
 #              contenu : si une donnée de user_data s'y trouve, ou si rien ne permet de le
 #              savoir, le logiciel n'est pas désinstallé. Pas ce que DNF ou Flatpak retire.
 #              Chemins complets, ou qui commencent par ~/, le dossier personnel

@@ -15,10 +15,10 @@ use pixodrome_engine::{
     DRIVER_MODULE_KERNELS, DRIVER_SIGNATURE_CHECK, Detection, EXPECTED_RESTART, ExcludedReason,
     FORMER_KEY_KERNELS_CHECK, FORMER_LOCAL_KEY, FORMER_PERSONAL_KEY, FedoraDefault,
     KERNEL_IN_USE_CHECK, KernelRefusal, LOCAL_KEY, LeftInPlaceReason, LeftoverOutcome,
-    LeftoverRole, Machine, Objection, Obstacle, OlderKernelPossible, Plan, REBUILD_DRIVER,
-    RefusedKernels, RetainedReason, Role, SecureBootEffect, SecureBootState, StartingKernel, State,
-    TakesEffect, UndeterminedReason, Warning, WayOut, analyse, compute_plan, load_catalogue,
-    objections, precautions, uninstall_objections, user_data,
+    LeftoverRole, Machine, Modification, Objection, Obstacle, OlderKernelPossible, Plan,
+    REBUILD_DRIVER, RefusedKernels, RetainedReason, Role, SecureBootEffect, SecureBootState,
+    StartingKernel, State, TakesEffect, UndeterminedReason, Warning, WayOut, analyse, compute_plan,
+    load_catalogue, objections, precautions, uninstall_objections, user_data,
 };
 
 const V2_FLAGS: &str = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3";
@@ -130,7 +130,10 @@ fn each_software_is_uninstalled_only_once_installed_and_closed() {
         assert_eq!(found(1, 0), [Objection::NotInstalled { id: id.clone() }]);
         let step = catalogue.uninstall_step(&id).unwrap();
         assert_eq!(step.removes(), removes);
-        assert_eq!(step.commands().trim(), format!("dnf remove -y {id}"));
+        assert_eq!(
+            step.commands().map(str::trim),
+            Some(&*format!("dnf remove -y {id}"))
+        );
     }
     for other in catalogue.modifications.iter().filter(|m| !m.is_software()) {
         assert!(catalogue.uninstall_step(&other.id).is_none());
@@ -1608,13 +1611,18 @@ const NVIDIA: [&str; 4] = [
     "nvidia-signed-580xx",
 ];
 
+/// Empty if root has nothing to do.
+fn root_commands(modification: &Modification) -> &str {
+    modification.commands.as_deref().unwrap_or_default()
+}
+
 /// The net is there even when the driver does not come after all.
 #[test]
 fn every_nvidia_driver_first_installs_what_replaces_a_missing_module() {
     let catalogue = catalogue();
     for id in NVIDIA {
         let mut all = catalogue.modifications.iter();
-        let commands = &all.find(|m| m.id == id).unwrap().commands;
+        let commands = root_commands(all.find(|m| m.id == id).unwrap());
         let position = |start| commands.lines().position(|line| line.starts_with(start));
         let driver = position("/usr/libexec/pixodrome/pixodrome-nvidia-signed").unwrap();
         let nouveau = position("/usr/libexec/pixodrome/pixodrome-nouveau install");
@@ -1635,7 +1643,7 @@ fn what_chooses_the_default_kernel_keeps_the_plugin_of_dnf() {
     let catalogue = catalogue();
     for id in NVIDIA.into_iter().chain([FEDORA, "kernel-cachyos-default"]) {
         let mut all = catalogue.modifications.iter();
-        let commands = &all.find(|m| m.id == id).unwrap().commands;
+        let commands = root_commands(all.find(|m| m.id == id).unwrap());
         let keeps = |line: &str| {
             line.starts_with("dnf mark user -y ") && line.ends_with("libdnf5-plugin-actions")
         };
@@ -2726,16 +2734,13 @@ fn every_request_for_the_mok_screen_uses_the_code_that_pixodrome_gives() {
     let catalogue = catalogue();
     let mut ids = Vec::new();
     for m in &catalogue.modifications {
+        let commands = root_commands(m);
         // Only this script knows how to give the code, and what to cancel before.
         for option in ["--import", "--delete", "--revoke", "--timeout"] {
-            assert!(
-                !m.commands.contains(&format!("mokutil {option}")),
-                "{}",
-                m.id
-            );
+            assert!(!commands.contains(&format!("mokutil {option}")), "{}", m.id);
         }
         assert_eq!(
-            m.commands.contains(&ask(&m.id)),
+            commands.contains(&ask(&m.id)),
             m.mok_request.is_some(),
             "{}",
             m.id
@@ -2745,14 +2750,14 @@ fn every_request_for_the_mok_screen_uses_the_code_that_pixodrome_gives() {
         }
         // Before a program that could read the input too, and nowhere else than there.
         assert!(
-            m.commands.trim().starts_with("read -r code || true #"),
+            commands.trim().starts_with("read -r code || true #"),
             "{}",
             m.id
         );
         let given = format!("printf '%s\\n' \"$code\" | {}", ask(&m.id));
-        assert_eq!(m.commands.matches(&given).count(), 1, "{}", m.id);
-        assert_eq!(m.commands.matches("$code").count(), 1, "{}", m.id);
-        assert!(!m.commands.contains("export") && !m.commands.contains("set -x"));
+        assert_eq!(commands.matches(&given).count(), 1, "{}", m.id);
+        assert_eq!(commands.matches("$code").count(), 1, "{}", m.id);
+        assert!(!commands.contains("export") && !commands.contains("set -x"));
         let notice = m.notice.as_deref().unwrap();
         for advice in [
             "Pixodrome creates it",
@@ -2839,7 +2844,7 @@ fn a_machine_where_everything_is_done_has_nothing_to_run() {
 /// Every identifier with its root commands and the removals that it declares.
 fn removals(catalogue: &Catalogue) -> Vec<(&str, &str, &[String])> {
     let modifications = catalogue.modifications.iter();
-    let modifications = modifications.map(|m| (&*m.id, &*m.commands, &m.removes[..]));
+    let modifications = modifications.map(|m| (&*m.id, root_commands(m), &m.removes[..]));
     let leftovers = catalogue.leftovers.iter().filter_map(|leftover| {
         let action = leftover.own_action()?;
         Some((&*leftover.id, &*action.commands, &action.removes[..]))
@@ -2892,7 +2897,7 @@ fn a_copied_script_is_compared_with_the_one_of_this_version() {
     let mut copies = 0;
     for m in &catalogue.modifications {
         let compared = compared_scripts(m.check.as_deref().unwrap_or_default());
-        for line in m.commands.lines() {
+        for line in root_commands(m).lines() {
             let line = line.trim();
             if !line.starts_with("install ") && !line.starts_with("cp ") {
                 continue;

@@ -4,7 +4,8 @@
 use pixodrome_engine::{Machine, Plan, is_remote_session};
 
 use super::{Answers, CodeAdvice};
-use crate::next_steps::{NextSteps, without_application};
+use crate::Report;
+use crate::next_steps::{NextSteps, without_root};
 use crate::update::scheduled::scheduled;
 
 /// The code of an earlier application, to have before the restart that installs updates.
@@ -47,7 +48,7 @@ impl CodeBeforeUpdates {
     /// To ask for each time that updates come before this plan, before anything is downloaded or
     /// restarted. `None` if nothing waits for the MOK screen.
     pub fn new(machine: &dyn Machine, plan: &Plan, before_secure_boot: bool) -> Option<Self> {
-        let report = without_application(plan, machine);
+        let report = without_root(plan, machine, Report::default());
         let steps = NextSteps::new(plan, &report);
         let screen = steps.earlier_mok_screen?;
         if screen.requests.is_empty() {

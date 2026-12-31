@@ -142,13 +142,19 @@ pub fn run_application(
 ) -> io::Result<Exit> {
     let (plan, styles) = (situation.plan, situation.styles);
     let ids = plan.ids_to_run();
-    let copy = create_copy(situation.machine, situation.error_styles, errors)?;
+    let copy = create_copy(
+        situation.machine,
+        situation.error_styles,
+        plan.needs_root(),
+        errors,
+    )?;
     let copy_path = copy.as_ref().map(|copy| copy.path().to_owned());
     writeln!(output)?;
     output.flush()?;
 
     let in_session = InSession {
-        modifications: plan.retained.iter().map(|r| r.modification).collect(),
+        steps: plan.steps_to_run(),
+        modifications: &situation.catalogue.modifications,
         machine: situation.machine,
         executor: session.executor,
     };
@@ -156,7 +162,9 @@ pub fn run_application(
     let (mut written, mut in_progress, mut mok_code) = (Ok(()), None, None);
     let ending = session::apply(session.helper, &ids, copy, &in_session, &mut |event| {
         match event {
-            Event::StepStarted { id, .. } => in_progress = Some(id.clone()),
+            Event::StepStarted { id, .. } | Event::SessionStepStarted { id } => {
+                in_progress = Some(id.clone());
+            }
             Event::StepFinished { .. } => in_progress = None,
             Event::MokCode { code } => mok_code = Some(code.clone()),
             _ => {}
@@ -188,7 +196,12 @@ pub fn run_application(
         }
     });
     if matches!(ending, Ending::Finished(_) | Ending::Interrupted) {
-        let told = write_logs(output, copy_path.as_deref(), "Log of this application");
+        let told = write_logs(
+            output,
+            copy_path.as_deref(),
+            plan.needs_root(),
+            "Log of this application",
+        );
         let _ = told.and_then(|()| match (&ending, &mok_code) {
             (Ending::Finished(report), code) => then(report, code.as_ref(), session, output),
             (_, code) => match CodeAdvice::without_report(code.is_some()) {
@@ -210,31 +223,49 @@ pub fn exit_after(ending: &Ending) -> Exit {
     }
 }
 
-/// Says if it is impossible: to call before the password, which can still be refused.
+/// Says if it is impossible: to call before the password, which can still be refused. Root has its
+/// own log of what it does, if it `has_root` commands to run.
 pub fn create_copy(
     machine: &dyn Machine,
     error_styles: Styles,
+    has_root: bool,
     errors: &mut dyn Write,
 ) -> io::Result<Option<LogCopy>> {
     let error = match LogCopy::create(machine) {
         Ok(copy) => return Ok(Some(copy)),
         Err(error) => error,
     };
-    let warning = format!(
-        "Your copy of the log cannot be written: {error}. Only an administrator will be able to \
-         read the log."
-    );
+    let warning = if has_root {
+        format!(
+            "Your copy of the log cannot be written: {error}. Only an administrator will be able \
+             to read the log."
+        )
+    } else {
+        format!("The log cannot be written: {error}. There will be none.")
+    };
     let warning = error_styles.paint_label(Style::Warning, &warning);
     writeln!(errors, "{warning}")?;
     Ok(None)
 }
 
 /// Where to find what was run. A log says more than the report: it helps to
-/// understand a failure, or to ask for help. `what` says of what it is.
-pub fn write_logs(output: &mut dyn Write, copy: Option<&Path>, what: &str) -> io::Result<()> {
+/// understand a failure, or to ask for help. `what` says of what it is, and `has_root` whether root
+/// has its own.
+pub fn write_logs(
+    output: &mut dyn Write,
+    copy: Option<&Path>,
+    has_root: bool,
+    what: &str,
+) -> io::Result<()> {
+    if copy.is_none() && !has_root {
+        return Ok(());
+    }
     writeln!(output)?;
     if let Some(path) = copy {
         writeln!(output, "{what}: {}", path.display())?;
+    }
+    if !has_root {
+        return Ok(());
     }
     writeln!(
         output,
@@ -1187,6 +1218,9 @@ fn objection(objection: &Objection) -> String {
         Objection::LeftoverUndetermined { id, reason } => {
             let reason = undetermined_reason(reason);
             format!("whether {id} is on this computer is undetermined, {reason}")
+        }
+        Objection::NothingForRoot { id } => {
+            format!("{id} has nothing for an administrator to do")
         }
         Objection::NotSoftware { id } => {
             format!("{id} is not software: Pixodrome cannot uninstall it")

@@ -28,6 +28,8 @@ La source est `crates/application/src/event.rs`. `crates/application/tests/event
 | `pkexec /usr/libexec/pixodrome/pixodrome-helper --update-system` | la **mise à jour préalable**, sans autre argument |
 | `pkexec /usr/libexec/pixodrome/pixodrome-helper --uninstall ID…` | la **désinstallation** de ces logiciels, et de rien d'autre : voir [Désinstallation](#désinstallation) |
 
+**Seulement s'il a quelque chose à faire** (`Plan::needs_root`, `Uninstallation::needs_root`) : voir [Sans root](#étapes-sans-root). Il ne reçoit jamais l'identifiant d'une étape qui n'a que des commandes de session, et la refuse (`nothing-for-root`).
+
 L'assistant ne reçoit rien d'autre : l'utilisateur vient de `pkexec`, et les commandes du catalogue installé. Il cherche lui-même les bureaux installés, refait les détections, et refuse toute la liste si elle ne convient pas à la machine. Il accepte tout plan calculé sur la même machine : un refus vient d'une interface boguée, ou d'une machine qui a changé depuis l'analyse. Montrer la raison et proposer une nouvelle analyse.
 
 **Sortie standard** : un objet JSON par ligne, au fil de l'eau.
@@ -74,7 +76,7 @@ Pour la mise à jour préalable, `UpdateEnding` est `Finished`, avec `update-rep
 2. `session-not-left`, si l'assistant n'a pas pu quitter la session de l'utilisateur, puis `sleep-not-blocked`, si la veille n'a pas pu être bloquée.
 3. Pour chaque étape : `step-started`, puis `mok-code` la première fois qu'il en faut un, puis des `output` et des `transaction`, puis `step-finished`, puis parfois `restart-not-remembered`.
 4. `waiting-for-build`, si un pilote se compile encore.
-5. Avec `session::apply` : pour chaque commande de session, `session-step-started`, des `output`, puis un second `step-finished`.
+5. Avec `session::apply` : pour chaque étape de root qui a aussi des commandes de session, `session-step-started`, des `output`, puis un second `step-finished`. Ensuite, pour chaque [étape sans root](#étapes-sans-root) : `step-started`, des `output`, `step-finished`.
 6. `report`, toujours en dernier.
 
 `stop-requested` et `log-incomplete` peuvent venir à tout moment entre `started` et `report`. Une étape sautée ou non commencée n'a ni `step-started` ni `step-finished` : seul le bilan la cite. Des commandes qui échouent parce que la base des clés de RPM est occupée sont relancées, trois fois au plus : leurs `output` et leurs `transaction` peuvent donc se répéter.
@@ -84,7 +86,7 @@ Pour la mise à jour préalable, `UpdateEnding` est `Finished`, avec `update-rep
 | `event` | Champs | Sens et conduite |
 |---|---|---|
 | `refused` | `format`, `reasons` | toute la liste est refusée, aucune commande n'a été lancée. Voir [Refus](#refus) |
-| `started` | `format`, `steps` : identifiants | la liste est acceptée |
+| `started` | `format`, `steps` : identifiants | la liste est acceptée. `session::apply` y ajoute les étapes sans root, à la fin, et les compte dans `total` |
 | `session-not-left` | `detail` : message du système | l'assistant n'a pas pu se placer dans sa propre unité systemd : fermer la session de force pourrait le tuer pendant une transaction. L'application continue : demander à l'utilisateur de ne pas fermer sa session avant le bilan |
 | `sleep-not-blocked` | `detail` : message du système | la veille et l'extinction n'ont pas pu être bloquées. L'application continue : demander à l'utilisateur d'y veiller jusqu'au bilan |
 | `step-started` | `id`, `position` à partir de 1, `total` | le tour de cette modification, ou de ce reste, commence : ses commandes, ou d'abord sa vérification si seul root peut la faire |
@@ -155,6 +157,7 @@ Ce qui ne va pas dans la liste. `unknown` et `duplicate` cachent les autres.
 | `incompatible` | `ids`, deux | ces deux-là ne vont pas ensemble |
 | `incompatible-with-computer` | `id`, `with` | ne va pas avec cette modification ou ce reste, qui est sur la machine ou que le prochain démarrage demande |
 | `perhaps-incompatible-with-computer` | `id`, `with` | ne va pas avec ce reste, et rien ne dit s'il est sur la machine |
+| `nothing-for-root` | `id` | elle n'a que des commandes de session : c'est à l'interface de les exécuter |
 | `missing-prerequisite` | `id`, `candidates` | il lui faut une de ces modifications, ni appliquée ni dans la liste |
 | `wrong-order` | `id`, `after` | doit venir après une de celles-ci |
 | `leftover-absent` | `id` | ce reste n'est pas sur la machine |
@@ -209,8 +212,21 @@ Certains réglages appartiennent à l'utilisateur, comme les extensions GNOME ac
 
 - Seules les modifications en `session-pending` sont concernées : leurs commandes root ont réussi. Un arrêt demandé laisse un bilan, donc elles sont finies aussi.
 - Sans bilan (`Ending::Interrupted`), rien n'est exécuté dans la session. Rien n'est mémorisé non plus : la vérification répond encore « à faire », et relancer Pixodrome repasse les commandes root, sans effet, puis celles de session. Il en va de même si l'interface s'arrête entre les deux. Le mot de passe est redemandé.
-- `Stop::request` répond `false` pendant ces commandes : l'assistant est fini. Dans le terminal, Ctrl+C interrompt alors la commande, et relancer termine. Une interface graphique n'a qu'à les laisser finir, elles sont brèves.
+- `Stop::request` répond `true` jusqu'au bilan. Un arrêt demandé pendant ces commandes les laisse finir, comme en root, et empêche seulement les étapes sans root qui suivent. Dans le terminal, Ctrl+C n'atteint pas la commande en cours.
 - Un programme qui lit l'assistant sans `session::apply` doit les exécuter lui-même.
+
+### Étapes sans root
+
+Une étape peut n'avoir que des commandes de session (`commands` vaut `null`). `session::apply` l'exécute alors en entier, sans que root la voie. L'interface lui donne tous les identifiants du plan : il fait le tri.
+
+| Le plan | Ce qui se passe |
+|---|---|
+| aucune étape de root | ni `pkexec`, ni mise à jour préalable, ni refus à cause d'une mise à jour programmée. `started` vient de `session::apply` |
+| des deux sortes | mise à jour préalable et mot de passe comme d'habitude. Root passe en premier, puis les étapes sans root, dans l'ordre du plan. Sans mot de passe, ou si root refuse sa liste, rien n'est exécuté, même dans la session |
+
+- **Mêmes règles des deux côtés** (`crates/application/src/in_order.rs`) : un échec ne fait sauter que ce qui en dépend, où que ce soit exécuté ; celui d'une indispensable arrête tout ; un arrêt laisse finir l'étape en cours.
+- Le bilan est unique, dans l'ordre du plan. `driver_build`, `kept_kernel` et `mok_screen` viennent de root : sans lui, `flow::End` regarde lui-même si un pilote se compile avant de proposer un redémarrage attendu depuis une application précédente.
+- Sans root, le seul journal est la copie de l'utilisateur. Rien n'empêche la veille ni une seconde application au même moment. Fermer le terminal demande l'arrêt, mais peut aussi interrompre la commande en cours : relancer reprend ce qui n'est pas fait.
 
 ## Désinstallation
 
@@ -222,11 +238,11 @@ L'utilisateur désinstalle un **logiciel** (`GLOSSARY.md`) par une action à par
 |---|---|
 | `flow::uninstall(machine, catalogue, id)` | `Uninstallation` : `software`, `uninstall` (ses commandes et les paquets qui partent), `kept`, ce qui reste, et `data`, où sont les données de l'utilisateur. Dure quelques secondes au plus : une taille trop longue à calculer est inconnue. Ou les raisons du refus, avec les codes de [Refus](#refus), avant toute question et tout mot de passe |
 | `Uninstallation::request(answers)` | la demande, si `Answers::uninstall` vaut `true`. Sinon `None` : la touche Entrée, une fenêtre fermée ou une absence de réponse ne désinstallent rien |
-| `UninstallRequest::send(…)` | lance l'assistant, donne chaque événement, puis une fin (`Ending`), comme `session::apply` |
+| `UninstallRequest::send(…)` | lance l'assistant s'il y a quelque chose à faire en root, donne chaque événement, puis une fin (`Ending`), comme `session::apply` |
 
-**L'assistant juge de nouveau** la demande : une interface qui se trompe, ou un logiciel ouvert entre-temps, ne change rien. Un autre paquet qui a besoin du logiciel se voit plus tard, quand DNF calcule la transaction : elle est bloquée (`failed`, `unexpected-removal`), et `packages` le nomme.
+**La demande est jugée de nouveau**, par l'assistant, ou par `UninstallRequest::send` s'il n'a rien à faire : une interface qui se trompe, ou un logiciel ouvert entre-temps, ne change rien. Un autre paquet qui a besoin du logiciel se voit plus tard, quand DNF calcule la transaction : elle est bloquée (`failed`, `unexpected-removal`), et `packages` le nomme.
 
-**Le déroulement** est celui d'une application : `started`, puis pour chaque logiciel `step-started`, des `output` et `transaction`, `step-finished`, puis `report`. Il n'y a jamais de `mok-code`, de `waiting-for-build` ni de commande de session. Aucune mise à jour ne vient avant, aucun redémarrage n'est proposé après.
+**Le déroulement** est celui d'une application : `started`, puis pour chaque logiciel `step-started`, des `output` et `transaction`, `step-finished`, puis `report`. Des commandes de session (`uninstall_user_commands`) suivent celles de root, ou sont seules : comme pour [une application](#commandes-de-session), sans mot de passe dans le second cas, et une mise à jour programmée n'empêche alors rien. Il n'y a jamais de `mok-code` ni de `waiting-for-build`. Aucune mise à jour ne vient avant, aucun redémarrage n'est proposé après.
 
 ### Le document de `pixodrome-cli uninstall ID --json`
 
@@ -236,7 +252,7 @@ Un seul objet, écrit à la fin. Sans `--yes`, rien n'est demandé et rien n'est
 |---|---|
 | `format` | 1. Augmente dans les mêmes cas que celui des événements |
 | `result` | voir le tableau suivant |
-| `software` | `null` si rien n'est à proposer. Sinon `id`, `title`, `summary` (ce que font les commandes), `commands`, `removes` (les paquets qui partent s'ils sont là) et `kept` : `data`, les fichiers et réglages de l'utilisateur ; `libraries`, les autres paquets venus avec lui, même si rien n'en a plus besoin. Et `data`, tableau suivant |
+| `software` | `null` si rien n'est à proposer. Sinon `id`, `title`, `summary` (ce que font les commandes), `commands` (en root) et `user_commands` (dans la session), l'un des deux pouvant valoir `null`, `removes` (les paquets qui partent s'ils sont là) et `kept` : `data`, les fichiers et réglages de l'utilisateur ; `libraries`, les autres paquets venus avec lui, même si rien n'en a plus besoin. Et `data`, tableau suivant |
 | `reasons` | avec `refused` seulement : les codes de [Refus](#refus) |
 | `report` | avec `finished` seulement : le `report` des événements |
 | `detail` | avec `not-launched` seulement : le message du système |
@@ -260,7 +276,7 @@ Un seul objet, écrit à la fin. Sans `--yes`, rien n'est demandé et rien n'est
 
 ## Avant la mise à jour préalable
 
-L'assistant ne vérifie pas que le système est à jour : **c'est à l'interface de ne rien appliquer avant**. Elle se renseigne elle-même, sans root et sans télécharger de paquet. Rien de cela ne passe par les événements. Exemple complet : `crates/cli/src/requirement.rs`, `scheduled.rs` et `update.rs`.
+L'assistant ne vérifie pas que le système est à jour : **c'est à l'interface de ne rien appliquer avant**, sauf si le plan n'a [aucune étape de root](#étapes-sans-root). Elle se renseigne elle-même, sans root et sans télécharger de paquet. Rien de cela ne passe par les événements. Exemple complet : `crates/cli/src/requirement.rs`, `scheduled.rs` et `update.rs`.
 
 Exception : avec [`driver-module-missing`](plan-json.md#module-nvidia-manquant), la réparation du pilote passe avant toute mise à jour. Une autre : [un code MOK perdu ou incertain](#le-code-mok-avant-les-mises-à-jour).
 
@@ -593,13 +609,13 @@ Ni commande ni code MOK. L'utilisateur, ou un programme à lui, peut modifier ce
 
 ## Journal
 
-L'assistant écrit un fichier par application, **par mise à jour préalable et par désinstallation**, dans `/var/log/pixodrome/`, au fil de l'eau : les événements, et les commandes root de chaque étape. Dossier `0700` et fichiers `0600`, à root. Une demande refusée n'en laisse pas. Si le fichier ne peut pas être créé, la demande est refusée avec `log-not-writable`.
+L'assistant écrit un fichier par application, **par mise à jour préalable et par désinstallation**, si root y a quelque chose à faire, dans `/var/log/pixodrome/`, au fil de l'eau : les événements, et les commandes root de chaque étape. Dossier `0700` et fichiers `0600`, à root. Une demande refusée n'en laisse pas. Si le fichier ne peut pas être créé, la demande est refusée avec `log-not-writable`.
 
 `session::LogCopy` garde ce que l'interface reçoit dans `$XDG_STATE_HOME/pixodrome/` (par défaut `~/.local/state/pixodrome/`), pour l'utilisateur seul. La créer avant `session::apply` ou `update::session::update`, dire à l'utilisateur si c'est impossible, et donner son chemin (`path`) avec le bilan. Si l'assistant n'a pas commencé, elle est supprimée.
 
 - Nom : date et heure UTC, `2026-12-25_011211.042.log`. Les dix derniers sont gardés dans chaque dossier.
 - Texte : les secondes depuis le début, puis l'événement. `|` précède une ligne de sortie, `$` une commande. Un événement nouveau s'écrit de lui-même, avec ses champs en JSON. La première ligne donne la version et la date, sans dire l'action : `started` ouvre une application ou une désinstallation, dont les résultats sont `uninstalled`, et `update-started` une mise à jour préalable.
-- La copie contient aussi ce qui s'exécute dans la session, absent du journal de root : les commandes de session, et les Flatpak de l'utilisateur.
+- La copie contient aussi ce qui s'exécute dans la session, absent du journal de root : les commandes de session, les étapes sans root, et les Flatpak de l'utilisateur.
 - Les compilations du module NVIDIA qui échouent laissent leur propre journal, `/var/log/pixodrome/nvidia-NOYAU.log`. Il ne compte pas dans les dix, et la compilation suivante pour ce noyau le supprime ou le remplace.
 - Un dossier qui est un lien symbolique, qui appartient à un autre utilisateur ou qu'un autre peut modifier est refusé.
 - Le retrait du RPM supprime `/var/log/pixodrome/`, une mise à jour non. Les copies restent : elles appartiennent aux utilisateurs.

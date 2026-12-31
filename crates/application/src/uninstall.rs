@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use pixodrome_engine::{Machine, uninstall_objections};
 
 use crate::helper::{Channel, authorise, installed_catalogue, start};
-use crate::request::analyse_machine;
+use crate::request::{accepted, analyse_machine};
 use crate::update::scheduled::scheduled;
 use crate::{Executor, RefusalReason, StopRequest};
 
@@ -30,14 +30,11 @@ pub(crate) fn accept(
     }
     let as_user = |script: &str, limit| executor.run_as_user(&user, script, limit);
     let objections = uninstall_objections(&ids, &catalogue, &as_user);
-    if !objections.is_empty() {
-        return Err(objections.into_iter().map(RefusalReason::List).collect());
-    }
+    let steps = ids.iter().map(|id| catalogue.uninstall_step(id));
+    let steps = accepted(steps, objections)?;
     // The transaction would cancel it.
     if scheduled(machine).is_some() {
         return Err(vec![RefusalReason::OtherUpdateScheduled]);
     }
-    let steps = ids.iter().filter_map(|id| catalogue.uninstall_step(id));
-    let steps: Vec<_> = steps.collect();
     start(&steps, &catalogue, &user, machine, executor, stop, channel)
 }

@@ -425,6 +425,8 @@ modification = [
     { id = "store", mode = "auto", category = "software", title = "", windows = "", summary = "", commands = "" },
     { id = "tool", mode = "auto", title = "", windows = "", summary = "", commands = "", uninstall_commands = "" },
     { id = "base", mode = "essential", title = "", windows = "", summary = "", commands = "", requires = ["last"] },
+    { id = "menu", mode = "auto", title = "", windows = "", summary = "", user_commands = "", removes = ["menu"] },
+    { id = "theme", mode = "auto", title = "", windows = "", summary = "", commands = "", requires = ["menu"] },
 ]
 leftover = [
     { id = "low", title = "", explanation = "", check = "", windows = "" },
@@ -468,6 +470,8 @@ leftover = [
                 { "modification": "store", "code": "software-without-uninstallation" },
                 { "modification": "tool", "code": "uninstallation-outside-software", "field": "uninstall_commands" },
                 { "modification": "base", "code": "essential-needs-refusable", "field": "requires", "id": "last" },
+                { "modification": "menu", "code": "root-field-without-commands", "field": "removes" },
+                { "modification": "theme", "code": "root-needs-session", "field": "requires", "id": "menu" },
                 { "modification": "low", "code": "prerequisite-below", "field": "requires", "id": "high" },
                 { "modification": "low", "code": "one-sided-conflict", "id": "high" },
                 { "modification": "high", "code": "unknown-reference", "field": "requires", "id": "none" },

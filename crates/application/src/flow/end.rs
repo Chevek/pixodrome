@@ -7,7 +7,7 @@ use pixodrome_engine::{Catalogue, Choices, Machine, Plan, State, Warning, is_rem
 
 use super::resume::state;
 use super::{ChoicesOutcome, CodeAdvice, During, RestartRequest};
-use crate::next_steps::{NextPass, NextSteps, without_application};
+use crate::next_steps::{NextPass, NextSteps, without_root};
 use crate::saved_choices::{self, SavedChoices};
 use crate::{DriverBuild, Report, kernel_choice};
 
@@ -144,10 +144,13 @@ impl End {
             is_resumed: _,
             before_secure_boot,
         } = *inputs;
-        let report = report.map_or_else(
-            || Cow::Owned(without_application(plan, machine)),
-            Cow::Borrowed,
-        );
+        let report = match report {
+            Some(report) if plan.needs_root() => Cow::Borrowed(report),
+            report => {
+                let report = report.cloned().unwrap_or_default();
+                Cow::Owned(without_root(plan, machine, report))
+            }
+        };
         let report = report.as_ref();
         let steps = NextSteps::new(plan, report);
         let to_resume = saved_choices::remaining(&steps, report);

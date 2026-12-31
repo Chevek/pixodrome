@@ -147,8 +147,7 @@ fn end_of(
     };
     let plan = planned.plan;
     let to_run = plan.ids_to_run();
-    let modifications: Vec<_> = plan.retained.iter().map(|r| r.modification).collect();
-    let in_session = computer.in_session(&modifications);
+    let in_session = computer.in_session(&plan.steps_to_run());
     let report = if to_run.is_empty() {
         None
     } else {
