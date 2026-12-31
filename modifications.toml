@@ -88,6 +88,12 @@
 # check_extensions_off  seulement avec user_commands : mêmes règles que check, mais
 #              réussit si l'utilisateur a désactivé toutes les extensions GNOME.
 #              Lancé après check : le bilan le dit, et ce choix ne change pas
+# check_parts  mêmes règles et mêmes droits que check, lancé si elle est appliquée : écrit une
+#              ligne en anglais par partie qui manque, comme un greffon, ou rien. Elle compte
+#              alors comme appliquée, le plan et le bilan nomment ces parties, et ses commandes
+#              les réessaient. Un échec : état indéterminé
+# afterwards   { explanation = "…", line = "…" } : une ligne que l'utilisateur colle lui-même
+#              ailleurs, et ce qu'elle fait, en anglais. Montrées après le bilan si elle est là
 # guided       demande une action de l'utilisateur
 #
 # Seulement pour un logiciel, qui a toujours les deux premiers (docs/adr/0013) :
@@ -1474,6 +1480,64 @@ flatpak info --system com.github.tchx84.Flatseal
 commands = '''
 flatpak install --system --noninteractive flathub com.github.tchx84.Flatseal
 '''
+
+[[modification]]
+id = "obs-studio"
+mode = "optional"
+default = false
+category = "software"
+requires = ["third-party-repositories"]
+title = "OBS Studio"
+windows = "OBS Studio"
+summary = "Installs OBS Studio, an app to record the screen or stream it live, with eight plugins and what it needs to capture the image of a game."
+source = "https://flathub.org/apps/com.obsproject.Studio"
+check = '''
+/usr/libexec/pixodrome/pixodrome-flatpak-from flathub com.obsproject.Studio
+'''
+check_parts = '''
+for plugin in OBSVkCapture PipeWireAudioCapture BackgroundRemoval MoveTransition WaylandHotkeys GStreamerVaapi Gstreamer DroidCam; do
+    code=0
+    /usr/libexec/pixodrome/pixodrome-flatpak-from flathub "com.obsproject.Studio.Plugin.$plugin" || code=$?
+    case $code in
+        0) ;;
+        1) echo "plugin $plugin" ;;
+        *) exit 126 ;;
+    esac
+done
+rpm -q obs-studio-plugin-vkcapture-hook-libs.x86_64 obs-studio-plugin-vkcapture-hook-libs.i686 > /dev/null ||
+    echo "library that captures games"
+'''
+# Un greffon à la fois : un seul nom refusé annule toute la commande de Flatpak. Ce qui échoue
+# après OBS Studio ne l'annule pas : check_parts le nomme.
+# Sans install_weak_deps, la bibliothèque apporterait l'OBS Studio de Fedora.
+commands = '''
+flatpak install --system --noninteractive flathub com.obsproject.Studio
+for plugin in OBSVkCapture PipeWireAudioCapture BackgroundRemoval MoveTransition WaylandHotkeys GStreamerVaapi Gstreamer DroidCam; do
+    flatpak install --system --noninteractive flathub "com.obsproject.Studio.Plugin.$plugin" || true
+done
+dnf install -y --setopt=install_weak_deps=False obs-studio-plugin-vkcapture-hook-libs.x86_64 obs-studio-plugin-vkcapture-hook-libs.i686 || true
+'''
+uninstall_summary = "Removes OBS Studio, what it needs to capture the image of a game, and all its plugins, even those that you added yourself."
+# OBS Studio en dernier : si la bibliothèque ne part pas, il est encore là, et la désinstallation
+# peut être relancée. Flatpak retire ses greffons avec lui.
+# La bibliothèque reste avec le greffon de Fedora, qui l'emploie sans l'exiger.
+uninstall_commands = '''
+if ! rpm -q obs-studio-plugin-vkcapture; then
+    dnf remove -y obs-studio-plugin-vkcapture-hook-libs
+fi
+flatpak uninstall --system --noninteractive --app com.obsproject.Studio
+'''
+uninstall_removes = ["obs-studio-plugin-vkcapture-hook-libs"]
+check_open = '''
+pgrep -x obs
+'''
+user_data = [
+    { holds = "scenes and settings", path = "~/.var/app/com.obsproject.Studio" },
+]
+
+[modification.afterwards]
+explanation = "OBS Studio can capture the image of a game directly. In Steam, open the Properties of the game and paste this line in its Launch Options. Then add a Game Capture source in OBS Studio. Never do this for a game with an anti-cheat: it could ban you. Once OBS Studio is uninstalled, the line does nothing."
+line = "env OBS_VKCAPTURE=1 %command%"
 
 [[modification]]
 id = "openrgb"
