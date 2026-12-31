@@ -167,6 +167,7 @@ StartupWMClass=resolve" "$(cat "$entry")"
 is "its icon" "icon 21.0.4" "$(tail -n 1 "$folder/icon.png")"
 
 # tests/davinci-resolve-launcher.sh tells on which card.
+# shellcheck disable=SC2016  # for the false Resolve
 is "its launcher opens it" "opened with: it works" "$("$launcher" -c 'echo "opened with: $1"' - "it works")"
 
 for missing in "$entry" "$folder/icon.png" "$launcher"; do
