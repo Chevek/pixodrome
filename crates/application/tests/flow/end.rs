@@ -5,13 +5,13 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use pixodrome_application::flow::{
-    During, End, EndInputs, Kept, Remaining, RestartReason, RestartRequest,
+    During, End, EndInputs, Kept, Remaining, RestartReason, RestartRequest, plan,
 };
 use pixodrome_application::session::{self, Ending, Restart};
 use pixodrome_application::{DriverBuild, NextPass, NextPassStart, Outcome, Report, StepReport};
 use pixodrome_engine::{
     Choices, Desktop, ExpectedRestart, INSTALLED_CATALOGUE, KeptKernel, Machine, Plan,
-    StartingKernel, Warning, analyse, compute_plan, load_catalogue,
+    StartingKernel, Warning, analyse, load_catalogue,
 };
 use rustix::process::geteuid;
 
@@ -103,22 +103,29 @@ fn with_machine(machine: FakeMachine) -> FakeComputer {
 
 /// Applies the plan of these choices, if it has something to run, then builds the end.
 fn end(computer: &FakeComputer, choices: &Choices) -> End {
-    end_of(computer, choices, false)
+    end_of(computer, Some(choices))
 }
 
 /// The same, for the choices that were kept.
 fn end_of_resumption(computer: &FakeComputer) -> End {
-    let kept = saved(computer).expect("nothing to resume");
-    end_of(computer, &kept.choices, true)
+    end_of(computer, None)
 }
 
-fn end_of(computer: &FakeComputer, choices: &Choices, is_resumed: bool) -> End {
+fn end_of(computer: &FakeComputer, given: Option<&Choices>) -> End {
     let machine = &computer.machine;
     let catalogue = machine.read_file(INSTALLED_CATALOGUE).unwrap();
     let catalogue = load_catalogue(&catalogue).unwrap();
     let mut analysis = analyse(machine).unwrap();
     analysis.check_states(machine, &catalogue);
-    let plan = compute_plan(&catalogue, &analysis, choices).unwrap();
+    let planned = match given {
+        Some(choices) => plan(machine, &catalogue, &analysis, choices.clone()).unwrap(),
+        None => {
+            let saved = saved(computer).expect("nothing to resume");
+            let resumed = saved.resume(machine, &catalogue, &analysis);
+            resumed.unwrap().planned
+        }
+    };
+    let plan = planned.plan;
     let to_run = plan.ids_to_run();
     let modifications: Vec<_> = plan.retained.iter().map(|r| r.modification).collect();
     let in_session = computer.in_session(&modifications);
@@ -136,10 +143,10 @@ fn end_of(computer: &FakeComputer, choices: &Choices, is_resumed: bool) -> End {
         &EndInputs {
             plan: &plan,
             report: report.as_ref(),
-            choices,
+            choices: &planned.choices,
             catalogue: &catalogue,
             desktop: analysis.desktop,
-            is_resumed,
+            is_resumed: given.is_none(),
             before_secure_boot: false,
         },
     )
@@ -321,9 +328,13 @@ fn the_choice_of_the_kernel_is_kept_then_forgotten() {
         end(&computer, &choices(&["fedora"], &[]));
         assert!(fedora_is_kept(&computer));
 
-        // Without anything to apply either.
+        // Without giving it again.
         end(&computer, &choices(&[], &[]));
+        assert!(fedora_is_kept(&computer));
+
+        end(&computer, &choices(&[], &["fedora"]));
         assert!(!fedora_is_kept(&computer));
+        // Without anything to apply either.
         end(&computer, &choices(&["fedora"], &[]));
         assert!(fedora_is_kept(&computer));
     }

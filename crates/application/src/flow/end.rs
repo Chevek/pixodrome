@@ -5,6 +5,7 @@ use std::io;
 
 use pixodrome_engine::{Catalogue, Choices, Desktop, Machine, Plan, State, Warning};
 
+use super::resume::state;
 use super::{Kept, RestartReason, RestartRequest};
 use crate::{
     DriverBuild, MokScreen, NextPass, NextSteps, Report, SavedChoices, kernel_choice,
@@ -19,7 +20,7 @@ pub struct EndInputs<'a> {
     /// The final one. `None` if the plan has nothing to run. Also if the application ended without
     /// one: then nothing of the plan counts as done.
     pub report: Option<&'a Report>,
-    /// Those that the plan follows.
+    /// Those that the plan follows: [`super::Planned::choices`].
     pub choices: &'a Choices,
     pub catalogue: &'a Catalogue,
     pub desktop: Desktop,
@@ -175,20 +176,12 @@ fn forget_if_served(machine: &dyn Machine, inputs: &EndInputs, report: &Report) 
     };
     let is_applied = |id: &String| {
         // All that this application ran succeeded: otherwise, something would be left to resume.
-        report.steps.iter().any(|step| step.id == *id) || is_done(plan, id)
+        report.steps.iter().any(|step| step.id == *id) || state(plan, id) == Some(&State::Done)
     };
     if inputs.is_resumed || saved.remaining.iter().all(is_applied) {
         SavedChoices::forget(machine)?;
     }
     Ok(())
-}
-
-/// Whether the analysis found it done, in the plan or not.
-fn is_done(plan: &Plan, id: &str) -> bool {
-    let mut retained = plan.retained.iter();
-    let mut excluded = plan.excluded.iter();
-    retained.any(|r| r.modification.id == id && r.state == State::Done)
-        || excluded.any(|e| e.modification.id == id && e.state == Some(State::Done))
 }
 
 /// In the order to show it.

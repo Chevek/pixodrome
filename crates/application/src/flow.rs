@@ -7,7 +7,12 @@
 //! no interface forgets it.
 
 mod end;
+mod plan;
 mod restart;
+mod resume;
 
+pub use crate::saved_choices::{Awaited, SavedChoices};
 pub use end::{End, EndInputs, LostCode, Remaining};
+pub use plan::{Planned, plan};
 pub use restart::{During, Kept, RestartReason, RestartRequest};
+pub use resume::{Changes, LeftOut, Resumed};

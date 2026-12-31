@@ -17,7 +17,7 @@ use crate::session::state_directory;
 /// Empty: only its presence counts.
 const NAME: &str = "fedora-kernel";
 
-/// These choices, with the one that was kept. To call before computing any plan.
+/// These choices, with the one that was kept. [`crate::flow::plan`] calls it before computing any plan.
 pub fn with_kept(
     machine: &dyn Machine,
     catalogue: &Catalogue,
