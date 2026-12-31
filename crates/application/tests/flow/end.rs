@@ -1,0 +1,527 @@
+//! The end: what remains, in the order to show it, and what is kept for the user.
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
+
+use pixodrome_application::flow::{
+    During, End, EndInputs, Kept, Remaining, RestartReason, RestartRequest,
+};
+use pixodrome_application::session::{self, Ending, Restart};
+use pixodrome_application::{DriverBuild, NextPass, NextPassStart, Outcome, Report, StepReport};
+use pixodrome_engine::{
+    Choices, Desktop, ExpectedRestart, INSTALLED_CATALOGUE, KeptKernel, Machine, Plan,
+    StartingKernel, Warning, analyse, compute_plan, load_catalogue,
+};
+use rustix::process::geteuid;
+
+use crate::fake_computer::fake_machine::FakeMachine;
+use crate::fake_computer::{Build, Execution, FakeComputer};
+use crate::support::{DESKTOPS, choices, ids, prevent_saving, saved};
+
+const CATALOGUE: &str = r#"
+format = 1
+
+[[modification]]
+id = "key"
+mode = "optional"
+default = false
+title = "Key"
+windows = "None"
+summary = "Requests a key."
+check = "check key"
+check_pending = "check request"
+takes_effect = "restart"
+commands = "request key"
+
+[[modification]]
+id = "tool"
+mode = "optional"
+default = false
+title = "Tool"
+windows = "None"
+summary = "Installs a tool."
+check = "check tool"
+commands = "install tool"
+
+[[modification]]
+id = "kernel"
+mode = "auto"
+title = "Kernel"
+windows = "None"
+summary = "Installs a kernel."
+check = "check kernel"
+takes_effect = "restart"
+needed_to_start = true
+commands = "install kernel"
+
+[[modification]]
+id = "fonts"
+mode = "auto"
+title = "Fonts"
+windows = "Fonts"
+summary = "Installs fonts."
+check = "check fonts"
+takes_effect = "new-session"
+commands = "install fonts"
+
+[[modification]]
+id = "fedora"
+mode = "optional"
+default = false
+title = "Fedora kernel"
+windows = "None"
+summary = "Starts the kernel of Fedora by default."
+check = "check fedora"
+takes_effect = "restart"
+needed_to_start = true
+commands = "set fedora"
+"#;
+
+/// Everything is to do, and succeeds.
+fn computer(desktop: &str) -> FakeComputer {
+    with_machine(FakeMachine::fedora("45", desktop))
+}
+
+fn with_machine(machine: FakeMachine) -> FakeComputer {
+    let machine = machine
+        .with_roles(CATALOGUE, &[("fedora", "fedora-by-default")])
+        .command("check key", 1, "")
+        .command("check request", 1, "")
+        .command("check tool", 1, "")
+        .command("check kernel", 1, "")
+        .command("check fonts", 1, "")
+        .command("check fedora", 1, "");
+    let applied = |check| Execution::succeeds().changing(check, 0);
+    FakeComputer::new(machine)
+        .when_run("request key", applied("check request"))
+        .when_run("install tool", applied("check tool"))
+        .when_run("install kernel", applied("check kernel"))
+        .when_run("install fonts", applied("check fonts"))
+        .when_run("set fedora", applied("check fedora"))
+}
+
+/// Applies the plan of these choices, if it has something to run, then builds the end.
+fn end(computer: &FakeComputer, choices: &Choices) -> End {
+    end_of(computer, choices, false)
+}
+
+/// The same, for the choices that were kept.
+fn end_of_resumption(computer: &FakeComputer) -> End {
+    let kept = saved(computer).expect("nothing to resume");
+    end_of(computer, &kept.choices, true)
+}
+
+fn end_of(computer: &FakeComputer, choices: &Choices, is_resumed: bool) -> End {
+    let machine = &computer.machine;
+    let catalogue = machine.read_file(INSTALLED_CATALOGUE).unwrap();
+    let catalogue = load_catalogue(&catalogue).unwrap();
+    let mut analysis = analyse(machine).unwrap();
+    analysis.check_states(machine, &catalogue);
+    let plan = compute_plan(&catalogue, &analysis, choices).unwrap();
+    let to_run = plan.ids_to_run();
+    let modifications: Vec<_> = plan.retained.iter().map(|r| r.modification).collect();
+    let in_session = computer.in_session(&modifications);
+    let report = if to_run.is_empty() {
+        None
+    } else {
+        match session::apply(computer, &to_run, None, &in_session, &mut |_| {}) {
+            Ending::Finished(report) => Some(report),
+            Ending::Interrupted => None,
+            other => panic!("{other:?}"),
+        }
+    };
+    End::new(
+        machine,
+        &EndInputs {
+            plan: &plan,
+            report: report.as_ref(),
+            choices,
+            catalogue: &catalogue,
+            desktop: analysis.desktop,
+            is_resumed,
+            before_secure_boot: false,
+        },
+    )
+}
+
+#[test]
+fn keeps_the_choices_then_proposes_the_restart() {
+    for (desktop, name) in DESKTOPS {
+        let computer = computer(name);
+        let choices = choices(&["key"], &["fonts"]);
+        let end = end(&computer, &choices);
+        let remaining = ids(&["key"]);
+        assert_eq!(
+            end.remaining,
+            [Remaining::Choices(Kept::Saved { remaining })]
+        );
+        assert_eq!(saved(&computer).unwrap().choices, choices);
+        // A window closed there loses nothing, and restarts nothing.
+        assert_eq!(computer.asked_to_restart(), [""; 0]);
+
+        let restart = end.restart.unwrap();
+        assert_eq!(restart.desktop, desktop);
+        restart.send(&computer).unwrap();
+        assert_eq!(computer.restarts(), [Restart::Normal]);
+    }
+}
+
+#[test]
+fn proposes_no_restart_if_a_step_that_it_needs_failed() {
+    for (_, name) in DESKTOPS {
+        let computer = computer(name).when_run("install kernel", Execution::fails(1));
+        let first = end(&computer, &choices(&["key"], &[]));
+        let unfinished = Remaining::Unfinished {
+            ids: ids(&["kernel"]),
+        };
+        assert_eq!(first.remaining, std::slice::from_ref(&unfinished));
+        assert!(first.restart.is_none());
+
+        // Refusing it changes nothing: the next start still needs it.
+        let again = end(&computer, &choices(&["key"], &["kernel"]));
+        let expected = Remaining::RestartExpected { ids: ids(&["key"]) };
+        assert_eq!(again.remaining, [expected, unfinished]);
+        assert!(again.restart.is_none());
+        assert_eq!(saved(&computer), None);
+    }
+}
+
+#[test]
+fn proposes_no_restart_while_a_driver_may_be_missing() {
+    for (build, told) in [
+        (Build::NeverEnds, DriverBuild::Unfinished),
+        (Build::Fails, DriverBuild::Failed),
+    ] {
+        let computer = computer("GNOME").building_a_driver(build);
+        let after = end(&computer, &choices(&["key"], &["fonts"]));
+        assert_eq!(after.remaining, [Remaining::DriverBuild(told)]);
+        assert!(after.restart.is_none());
+        assert_eq!(saved(&computer), None);
+
+        // Nor later, without anything to apply.
+        let later = end(&computer, &choices(&["key"], &["fonts"]));
+        let ids = ids(&["key", "kernel"]);
+        let [expected, Remaining::DriverBuild(_)] = &later.remaining[..] else {
+            panic!("{:?}", later.remaining);
+        };
+        assert_eq!(expected, &Remaining::RestartExpected { ids });
+        assert!(later.restart.is_none());
+    }
+}
+
+#[test]
+fn without_anything_to_apply_the_expected_restart_is_proposed_again() {
+    for (_, name) in DESKTOPS {
+        let computer = computer(name);
+        end(&computer, &choices(&[], &[]));
+        let again = end(&computer, &choices(&[], &[]));
+        let ids = ids(&["kernel"]);
+        assert_eq!(again.remaining, [Remaining::RestartExpected { ids }]);
+        again.restart.unwrap().send(&computer).unwrap();
+        assert_eq!(computer.restarts(), [Restart::Normal]);
+
+        let last = end(&computer, &choices(&[], &[]));
+        assert_eq!(last.remaining, []);
+        assert!(last.restart.is_none());
+    }
+}
+
+#[test]
+fn a_new_session_is_only_told_if_no_restart_opens_one() {
+    let computer = computer("GNOME");
+    let without_restart = end(&computer, &choices(&[], &["kernel"]));
+    let ids = ids(&["fonts"]);
+    assert_eq!(without_restart.remaining, [Remaining::NewSession { ids }]);
+    assert!(without_restart.restart.is_none());
+}
+
+#[test]
+fn a_resumption_that_does_everything_forgets_the_choices() {
+    for (_, name) in DESKTOPS {
+        let computer = computer(name).when_run(
+            "install tool",
+            Execution::succeeds()
+                .changing("check tool", 0)
+                .failing_first(1, "no network"),
+        );
+        end(&computer, &choices(&["tool"], &["fonts"]));
+        assert_eq!(saved(&computer).unwrap().remaining, ["tool"]);
+        computer.start_again();
+
+        let last = end_of_resumption(&computer);
+        assert_eq!(last.remaining, []);
+        assert_eq!(saved(&computer), None);
+    }
+}
+
+#[test]
+fn a_resumption_that_fails_or_is_stopped_keeps_the_choices() {
+    let computer = computer("GNOME").when_run("install tool", Execution::fails(1));
+    end(&computer, &choices(&["tool"], &["fonts"]));
+    computer.start_again();
+    let kept = saved(&computer);
+
+    // Nothing waits for a restart any more, so none is proposed.
+    let failed = end_of_resumption(&computer);
+    assert!(failed.restart.is_none());
+    assert_eq!(saved(&computer), kept);
+
+    let computer = computer.stopped_from_the_start();
+    let stopped = end_of_resumption(&computer);
+    assert!(stopped.restart.is_none());
+    assert_eq!(saved(&computer), kept);
+}
+
+#[test]
+fn a_resumption_that_ends_without_a_report_keeps_the_choices() {
+    let computer = computer("GNOME").when_run("install tool", Execution::fails(1));
+    end(&computer, &choices(&["tool"], &["fonts"]));
+    computer.start_again();
+    computer.machine.change_command("check kernel", 1, "");
+    let kept = saved(&computer);
+
+    // Killed during the first step: whether the next start works is not known.
+    let computer = computer.killed_after(2);
+    let interrupted = end_of_resumption(&computer);
+    assert!(interrupted.restart.is_none());
+    assert_eq!(saved(&computer), kept);
+}
+
+#[test]
+fn choices_kept_earlier_stay_until_all_that_remained_of_them_is_done() {
+    let computer = computer("KDE").when_run("request key", Execution::fails(1));
+    end(&computer, &choices(&["key", "tool"], &["fonts"]));
+    computer.start_again();
+    let kept = saved(&computer);
+    assert_eq!(kept.as_ref().unwrap().remaining, ["key"]);
+
+    // With other choices, the application succeeds, but not for these.
+    end(&computer, &choices(&[], &[]));
+    assert_eq!(saved(&computer), kept);
+
+    computer.machine.change_command("check key", 0, "");
+    end(&computer, &choices(&[], &[]));
+    assert_eq!(saved(&computer), None);
+}
+
+/// Whether the next plans keep the kernel of Fedora by default.
+fn fedora_is_kept(computer: &FakeComputer) -> bool {
+    fedora_choice(computer).is_file()
+}
+
+fn fedora_choice(computer: &FakeComputer) -> PathBuf {
+    computer.saved_choices().with_file_name("fedora-kernel")
+}
+
+#[test]
+fn the_choice_of_the_kernel_is_kept_then_forgotten() {
+    for (_, name) in DESKTOPS {
+        let computer = computer(name);
+        end(&computer, &choices(&["fedora"], &[]));
+        assert!(fedora_is_kept(&computer));
+
+        // Without anything to apply either.
+        end(&computer, &choices(&[], &[]));
+        assert!(!fedora_is_kept(&computer));
+        end(&computer, &choices(&["fedora"], &[]));
+        assert!(fedora_is_kept(&computer));
+    }
+}
+
+#[test]
+fn what_cannot_be_written_is_told_and_prevents_nothing() {
+    let computer = computer("GNOME");
+    prevent_saving(&computer);
+    fs::create_dir_all(fedora_choice(&computer)).unwrap();
+    let end = end(&computer, &choices(&["fedora", "key"], &["fonts"]));
+    let [
+        Remaining::KernelChoiceNotKept { reason },
+        Remaining::Choices(Kept::NotSaved { remaining, .. }),
+    ] = &end.remaining[..]
+    else {
+        panic!("{:?}", end.remaining);
+    };
+    assert!(reason.contains("Is a directory"), "{reason}");
+    assert_eq!(remaining, &["key"]);
+    end.restart.unwrap().send(&computer).unwrap();
+    assert_eq!(computer.restarts(), [Restart::Normal]);
+}
+
+#[test]
+fn choices_that_cannot_be_forgotten_are_told_too() {
+    if geteuid().is_root() {
+        // Nothing prevents root from removing a file.
+        return;
+    }
+    let computer = computer("GNOME");
+    computer.machine.change_command("check key", 0, "");
+    end(&computer, &choices(&["key"], &["fonts"]));
+    let request = RestartReason::Application(Restart::Normal);
+    RestartRequest::new(
+        &computer.machine,
+        Desktop::Gnome,
+        request,
+        &choices(&["key"], &["fonts"]),
+        Some(ids(&["key"])),
+    );
+    let directory = computer.saved_choices().parent().unwrap().to_owned();
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o500)).unwrap();
+    let end = end_of_resumption(&computer);
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o700)).unwrap();
+    let [
+        Remaining::ChoicesNotForgotten { reason },
+        Remaining::RestartExpected { .. },
+    ] = &end.remaining[..]
+    else {
+        panic!("{:?}", end.remaining);
+    };
+    assert!(reason.contains("Permission denied"), "{reason}");
+    assert!(end.restart.is_some());
+}
+
+fn in_setup_mode(desktop: &str) -> FakeComputer {
+    with_machine(FakeMachine::fedora("45", desktop).setup_mode(None))
+}
+
+#[test]
+fn in_setup_mode_the_firmware_only_comes_after_a_normal_restart() {
+    for (_, name) in DESKTOPS {
+        let computer = in_setup_mode(name);
+        let first = end(&computer, &choices(&[], &["fonts"]));
+        let kept = |remaining: &[&str]| {
+            let remaining = ids(remaining);
+            Remaining::Choices(Kept::Saved { remaining })
+        };
+        let expected = [Remaining::RestartBeforeSecureBoot, kept(&[])];
+        assert_eq!(first.remaining, expected);
+        let restart = first.restart.unwrap();
+        assert_eq!(restart.during, During::Nothing);
+        restart.send(&computer).unwrap();
+
+        let then = end(&computer, &choices(&[], &["fonts"]));
+        let [Remaining::TurnSecureBootBackOn(warning), last] = &then.remaining[..] else {
+            panic!("{:?}", then.remaining);
+        };
+        assert!(matches!(warning, Warning::TurnSecureBootBackOn { .. }));
+        assert_eq!(last, &kept(&[]));
+        let restart = then.restart.unwrap();
+        assert_eq!(restart.during, During::OpensFirmware);
+        restart.send(&computer).unwrap();
+        assert_eq!(
+            computer.restarts(),
+            [Restart::Normal, Restart::FirmwareSettings]
+        );
+    }
+}
+
+#[test]
+fn in_setup_mode_nothing_leads_to_the_firmware_before_all_is_finished() {
+    let computer = in_setup_mode("KDE").when_run("install kernel", Execution::fails(1));
+    let end = end(&computer, &choices(&[], &[]));
+    let ids = ids(&["kernel"]);
+    let expected = [
+        Remaining::FinishBeforeSecureBoot,
+        Remaining::Unfinished { ids },
+    ];
+    assert_eq!(end.remaining[..2], expected);
+    assert!(end.restart.is_none());
+}
+
+/// Every warning that the end repeats, which no computer has all at once.
+#[test]
+fn what_remains_is_always_in_the_same_order() {
+    let computer = computer("GNOME");
+    let warnings = vec![
+        Warning::DefaultKernelIgnored {
+            is_known: true,
+            driver: Some("driver".into()),
+            kernel_choice: None,
+        },
+        Warning::EacEntryLater {
+            id: "entry".into(),
+            after: "removal".into(),
+            add: ids(&["removal"]),
+        },
+        Warning::LocalKeyFirst {
+            key: "key".into(),
+            waiting: ids(&["next-driver"]),
+            kept: ids(&["driver"]),
+            refused_driver: None,
+            starts_on: Some(StartingKernel::Fedora),
+        },
+        Warning::UnsignedKernels {
+            kernels: ids(&["fast-kernel", "not-installed"]),
+        },
+        Warning::TurnSecureBootBackOn {
+            erases: None,
+            refused: None,
+        },
+        Warning::RestartExpected(ExpectedRestart {
+            modifications: ids(&["removal"]),
+            unfinished: ids(&["module"]),
+            mok_screen: None,
+        }),
+    ];
+    let plan = Plan {
+        secure_boot: None,
+        warnings: warnings.clone(),
+        retained: Vec::new(),
+        excluded: Vec::new(),
+        leftovers: Vec::new(),
+    };
+    let applied = |id: &str| StepReport {
+        id: id.into(),
+        outcome: Outcome::Applied,
+    };
+    let kept_kernel = KeptKernel {
+        kernel: "6.1".into(),
+        newest: "6.2".into(),
+        driver_version: "580".into(),
+    };
+    let report = Report {
+        steps: vec![applied("driver"), applied("fast-kernel"), applied("key")],
+        driver_build: Some(DriverBuild::Unfinished),
+        kept_kernel: Some(kept_kernel.clone()),
+        mok_screen: None,
+    };
+    let catalogue = computer.machine.read_file(INSTALLED_CATALOGUE).unwrap();
+    let inputs = EndInputs {
+        plan: &plan,
+        report: Some(&report),
+        choices: &Choices::default(),
+        catalogue: &load_catalogue(&catalogue).unwrap(),
+        desktop: Desktop::Gnome,
+        is_resumed: false,
+        before_secure_boot: false,
+    };
+    let end = End::new(&computer.machine, &inputs);
+    let next_pass = NextPass {
+        key: "key".into(),
+        waiting: ids(&["next-driver"]),
+        kept: ids(&["driver"]),
+        starts_on: Some(StartingKernel::Fedora),
+        start: NextPassStart::Now,
+    };
+    let expected = [
+        Remaining::RestartExpected {
+            ids: ids(&["removal"]),
+        },
+        Remaining::FinishBeforeSecureBoot,
+        Remaining::EacEntryLater(warnings[1].clone()),
+        Remaining::NextPass(next_pass),
+        Remaining::Kernel(Warning::UnsignedKernels {
+            kernels: ids(&["fast-kernel"]),
+        }),
+        Remaining::Kernel(warnings[0].clone()),
+        Remaining::Kernel(Warning::KernelKept {
+            kept: kept_kernel,
+            protected_games: Vec::new(),
+        }),
+        Remaining::DriverBuild(DriverBuild::Unfinished),
+        Remaining::Unfinished {
+            ids: ids(&["module"]),
+        },
+    ];
+    assert_eq!(end.remaining, expected);
+}

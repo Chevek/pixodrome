@@ -173,14 +173,14 @@ pub fn prepare(
                 let why = "what must come before is not done, as the report says. Once it is \
                            solved, run pixodrome-cli apply again and answer c again.";
                 write_not_on(situation, output, why)?;
-                return finish(situation, report, code, session, output);
+                return finish(situation, Some(report), code, session, output);
             }
             if before.restart_first {
                 let not_yet = "Do not turn Secure Boot on yet";
                 let not_yet = styles.paint(Style::Warning, not_yet);
                 writeln!(output, "\n{not_yet}. What remains, in this order:")?;
                 write_numbered(output, styles, &after_restart)?;
-                return finish(situation, report, code, session, output);
+                return finish(situation, Some(report), code, session, output);
             }
             show_steps(
                 situation,

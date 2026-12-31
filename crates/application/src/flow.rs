@@ -6,6 +6,8 @@
 //! and codes, never sentences. What must be written for the user is written here, so that
 //! no interface forgets it.
 
+mod end;
 mod restart;
 
+pub use end::{End, EndInputs, LostCode, Remaining};
 pub use restart::{During, Kept, RestartReason, RestartRequest};

@@ -9,8 +9,7 @@ use crate::{Awaited, SavedChoices};
 /// Why the computer is to restart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RestartReason {
-    /// What an application changed, or what remains after it: the restart of
-    /// [`crate::NextSteps`].
+    /// What an application changed, or what remains after it: [`super::End`] prepares it.
     Application(Restart),
     /// The user turns Secure Boot on or off, in the settings of the firmware.
     SecureBoot,
@@ -104,9 +103,9 @@ impl RestartRequest {
     /// restart, so that no answer loses them. For [`RestartReason::ChangedPackages`], only
     /// after a yes: without this restart, the application goes on.
     ///
-    /// `remaining` is what the plan still has to do: [`crate::saved_choices::remaining`]
-    /// after an application, [`pixodrome_engine::Plan::ids_to_run`] before. `None`: nothing
-    /// is worth resuming.
+    /// `remaining` is what the plan still has to do: before an application,
+    /// [`pixodrome_engine::Plan::ids_to_run`]. After one, [`super::End`] makes this request.
+    /// `None`: nothing is worth resuming.
     pub fn new(
         machine: &dyn Machine,
         desktop: Desktop,
