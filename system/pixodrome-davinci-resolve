@@ -9,7 +9,9 @@
 #   pixodrome-davinci-resolve space FILE     the bytes that the two next ones take together
 #   pixodrome-davinci-resolve prepare FILE FOLDER    leaves license.txt and resolve.run there
 #   pixodrome-davinci-resolve install FOLDER unpacks what was prepared there, puts it in its place in
-#                                            one move, then writes the menu entry. If FOLDER is empty,
+#                                            one move, then writes the menu entry. The projects are
+#                                            copied before a new version takes the place of the
+#                                            former one, which must be closed. If FOLDER is empty,
 #                                            repairs what is around the one that is there
 #   pixodrome-davinci-resolve installed      succeeds if nothing is missing. 10: a more recent version
 #                                            is in the downloads folder. No network is needed
@@ -46,10 +48,14 @@ entry="$menu/pixodrome-davinci-resolve.desktop"
 # What Resolve writes for the user.
 projects="${HOME%/}/.local/share/DaVinciResolve"
 added="$projects/Added LUTs"
+# The only copy of the projects, made before the last update. It stays once Resolve is removed, and on
+# the same disk as what replaces it.
+copy="$store/davinci-resolve-projects"
 
 refuse() { echo "$1"; exit 1; }
 no_space="there is not enough free space in your home directory"
 other="it is neither the .zip file of DaVinci Resolve nor the .run file that it contains"
+is_in_use="DaVinci Resolve is open: close it first"
 cut="it is not complete: download it again"
 studio="it is DaVinci Resolve Studio: Pixodrome only installs the free version"
 
@@ -100,9 +106,10 @@ version() {
     local page="$software/docs/ReadMe.html"
     [[ ! -r $page || ! $(title < "$page") =~ ^DaVinci\ Resolve\ ([0-9.]*[0-9]) ]] || echo "${BASH_REMATCH[1]}"
 }
-# An older version may not open the projects of the user.
+# Keeps this version in $given. An older version may not open the projects of the user.
 judge_version() {
     local there
+    given="$1"
     there="$(version)"
     [[ -n $there ]] || return 0
     ! is_before "$1" "$there" ||
@@ -151,13 +158,16 @@ unpacked() {
 }
 
 space() {
+    local projects_too
+    projects_too="$(projects_size)"
     if is_zip "$1"; then
         open_zip "$1"
         # Nothing tells the exact size before the .run file is out: 1.8 to 2.03 times its own.
-        unzip -Zl "$zip" "$name" | awk -v name="$name" '$NF == name { printf "%.0f\n", $4 * 3.25 }'
+        unzip -Zl "$zip" "$name" | awk -v name="$name" -v more="$projects_too" \
+            '$NF == name { printf "%.0f\n", $4 * 3.25 + more }'
     else
         open_run "$1"
-        unpacked "$1"
+        echo $(($(unpacked "$1") + projects_too))
     fi
 }
 
@@ -183,7 +193,7 @@ prepare() {
     fi
     judge_run "$run"
     # Known exactly now.
-    (($(unpacked "$run") <= $("${0%/*}/pixodrome-downloaded-file" free))) || refuse "$no_space"
+    (($(unpacked "$run") + $(projects_size) <= $("${0%/*}/pixodrome-downloaded-file" free))) || refuse "$no_space"
     license "$run" > "$2/license.txt"
 }
 
@@ -219,6 +229,8 @@ start_new() {
 # none.
 put_in_place() {
     local file run
+    # Here too: only this comes just before the change.
+    ! is_open || refuse "$is_in_use"
     # Pixodrome removes what it prepared as soon as it ends, and this may outlive it.
     { exec {file}< "$1/resolve.run"; } 2> /dev/null || refuse "the prepared file is no longer there"
     run="/dev/fd/$file"
@@ -233,9 +245,61 @@ put_in_place() {
     # Those that the user added, to the one that is there or to one removed before.
     save_tables
     restore_tables "$new/resolve/LUT"
+    keep_the_rest
+    # The same version changes nothing in them: the copy of before the last update is worth more.
+    [[ ! -e $folder || $given == "$(version)" ]] || copy_projects
     # Otherwise, after a power cut, files that are still empty could be in its place.
     sync --file-system "$new"
-    if [[ -e $folder ]]; then mv --exchange -T "$new" "$folder"; else mv -T "$new" "$folder"; fi
+    # All this takes long enough to open it.
+    ! is_open || refuse "$is_in_use"
+    [[ ! -e $new/projects ]] || take_place "$new/projects" "$copy"
+    take_place "$new" "$folder"
+}
+# In one move. What was there takes the other name.
+take_place() { if [[ -e $2 ]]; then mv --exchange -T "$1" "$2"; else mv -T "$1" "$2"; fi; }
+
+# What else is around the former version: the menu entry needs it at any time, and .license is the one
+# of the user, if there is one.
+keep_the_rest() {
+    [[ -e $folder ]] || return 0
+    find "$folder" -mindepth 1 -maxdepth 1 -not -name resolve -not -name license.txt -exec cp -a -t "$new" -- {} +
+    [[ ! -e $software/.license ]] || cp -a --update=none -T -- "$software/.license" "$new/resolve/.license"
+}
+
+# The libraries of projects that a new version could change, one on each line, never twice.
+libraries_there() {
+    local library
+    [[ -e $folder ]] || return 0
+    libraries | while IFS= read -r library; do [[ ! -d $library ]] || realpath -- "$library"; done | sort -u
+}
+# The folder that Resolve makes in the one that the user chose, which can hold anything else.
+in_library() { if [[ -d "$1/Resolve Projects" ]]; then echo "$1/Resolve Projects"; else echo "$1"; fi; }
+projects_size() {
+    local library total=0 size
+    while IFS= read -r library; do
+        size="$(du -s --block-size=1 -- "$(in_library "$library")" 2> /dev/null | cut -f 1)" || true
+        total=$((total + ${size:-0}))
+    done < <(libraries_there)
+    echo "$total"
+}
+# Beside the new version, until all of them are whole.
+copy_projects() {
+    local library source name number told place="$new/projects"
+    while IFS= read -r library; do
+        [[ -d $library || $library == "$projects/"* ]] || echo "a project library cannot be reached: it is not copied"
+    done < <(libraries)
+    [[ -n $(libraries_there) ]] || return 0
+    echo "Copying your projects"
+    mkdir -m 700 "$place"
+    while IFS= read -r library; do
+        name="${library##*/}" number=1 source="$(in_library "$library")"
+        while [[ -e $place/$name ]]; do number=$((number + 1)) name="${library##*/} $number"; done
+        [[ $source == "$library" ]] || { mkdir "$place/$name"; name+="/${source##*/}"; }
+        told="$(cp -a -T -- "$source" "$place/$name" 2>&1)" || {
+            [[ $told != *"No space left on device"* ]] || refuse "$no_space"
+            refuse "your projects could not be copied, so DaVinci Resolve is not updated"
+        }
+    done < <(libraries_there)
 }
 
 unpack() {
@@ -330,7 +394,7 @@ media() { printf '%s\n' "$(folder_of VIDEOS Videos)"/{"Resolve Project Backups",
 
 remove() {
     take_turns
-    ! is_open || refuse "DaVinci Resolve is open: close it first"
+    ! is_open || refuse "$is_in_use"
     save_tables
     # First: only what is in the folder tells that an entry in another menu is still there.
     rm -f "$entry" "$entry.new"
