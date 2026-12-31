@@ -15,7 +15,7 @@ case_no_answer() {
         rpmfusion-free-packages unace)
     start "$AMD"
     # The image has no flatpak.
-    local by_flatpak=(font-downloader obs-studio-fedora-flatpak)
+    local by_flatpak=(epic-games-flathub font-downloader obs-studio-fedora-flatpak)
     expect_plan undetermined "${by_flatpak[*]}"
     # shellcheck disable=SC2016
     inside 'mv "$(rpm -E %_dbpath)" /root/database' || fail "the database cannot be moved"

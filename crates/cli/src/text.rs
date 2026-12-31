@@ -185,6 +185,7 @@ struct Entry<'a> {
     also: Vec<String>,
     /// Absent if it was not checked.
     state: Option<&'a State>,
+    is_incomplete: bool,
     /// How to show the commands, if they are to show.
     commands: Option<&'a Display>,
 }
@@ -197,6 +198,7 @@ impl<'a> Entry<'a> {
             why: format!("Why: {}", retained_reason(&retained.reason)),
             also: Vec::new(),
             state: Some(&retained.state),
+            is_incomplete: retained.is_incomplete,
             commands: commands.filter(|_| retained.to_run()),
         }
     }
@@ -214,6 +216,7 @@ impl<'a> Entry<'a> {
             why: format!("Why not: {}", reason(&excluded.reason)),
             also: excluded.other_reasons.iter().map(reason).collect(),
             state,
+            is_incomplete: excluded.is_incomplete,
             commands: commands.filter(|_| state.is_none_or(State::to_run)),
         }
     }
@@ -258,7 +261,15 @@ impl<'a> Entry<'a> {
             let warning = styles.paint(Style::Warning, "Warning");
             writeln!(output, "   {warning}: {notice}")?;
         }
-        if let Some(step) = &modification.guided {
+        let needs_file = matches!(modification.guided, Some(GuidedStep::DownloadedFile(_)));
+        if needs_file && self.is_incomplete {
+            let incomplete = styles.paint(Style::Action, "Incomplete");
+            writeln!(
+                output,
+                "   {incomplete}: a part of it is missing. Its commands put it back, and its file \
+                 is already there: Pixodrome does not ask for it."
+            )?;
+        } else if let Some(step) = &modification.guided {
             let guided = styles.paint(Style::Action, "Guided step");
             let action = match step {
                 GuidedStep::MokScreen => "this one will need an action from you".into(),

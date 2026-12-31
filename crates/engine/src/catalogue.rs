@@ -10,7 +10,8 @@ use toml::{Table, Value};
 use crate::downloaded_file::{is_file_name, is_official_page};
 use crate::role::check_roles;
 use crate::{
-    DataPath, Desktop, Detection, DownloadedFile, GuidedStep, LeftoverRole, Role, UserData,
+    DataPath, Desktop, Detection, DownloadedFile, GuidedStep, LeftoverRole, Role, UninstallNotice,
+    UserData,
 };
 
 /// The only version of the file format that is understood.
@@ -20,12 +21,13 @@ const FORMAT: i64 = 1;
 const SOFTWARE: &str = "software";
 
 /// The fields that only software has.
-const OF_UNINSTALLATION: [&str; 7] = [
+const OF_UNINSTALLATION: [&str; 8] = [
     "uninstall_summary",
     "uninstall_commands",
     "uninstall_user_commands",
     "uninstall_removes",
     "uninstall_erases",
+    "uninstall_notices",
     "check_open",
     "user_data",
 ];
@@ -261,6 +263,8 @@ pub struct Uninstall {
     /// What its commands erase by themselves, with all that is inside: it is not uninstalled if data
     /// of the user are there. Not what only DNF or Flatpak removes.
     pub erases: Vec<DataPath>,
+    /// What else the user must know. To say with [`uninstall_notices`](crate::uninstall_notices).
+    pub notices: Vec<UninstallNotice>,
     /// Succeeds if it is open: it is not uninstalled then. Same rights as `check`.
     pub check_open: Option<String>,
     /// What the user may have put in it, and that stays. To look for with
@@ -917,6 +921,7 @@ fn read_uninstall(is_software: bool, fields: &mut Fields) -> Option<Uninstall> {
         removes: fields.package_names("uninstall_removes"),
         user_commands: fields.optional("uninstall_user_commands"),
         erases: fields.list("uninstall_erases"),
+        notices: fields.list("uninstall_notices"),
         check_open: fields.optional("check_open"),
         user_data: fields.list("user_data"),
     };

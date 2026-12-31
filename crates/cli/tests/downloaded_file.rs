@@ -378,3 +378,52 @@ fn the_question_comes_after_the_restart_that_installs_the_updates() {
     assert_eq!(exit, Exit::Success, "{output}");
     assert_eq!(computer.given_files(), [Some(DOWNLOADED.to_owned())]);
 }
+
+/// The launcher is there, but its entry in the menu is not.
+fn incomplete() -> FakeComputer {
+    let in_place = "check = \"check launcher\"\ncheck_in_place = \"find launcher\"";
+    let catalogue = CATALOGUE.replace("check = \"check launcher\"", in_place);
+    let mut computer = with_downloads(&[DOWNLOADED]);
+    computer.machine = std::mem::take(&mut computer.machine)
+        .file(INSTALLED_CATALOGUE, &catalogue)
+        .command("find launcher", 0, "");
+    computer
+}
+
+/// With `--yes` too: there is nothing to give.
+#[test]
+fn what_is_missing_around_the_file_is_repaired_without_asking_for_it_again() {
+    for (options, answers) in [(&[][..], "y\n"), (&["--yes"], "")] {
+        let computer = incomplete();
+        let options = add(&["launcher", "theme"], options);
+        let (exit, output, errors) = run_apply(None, &computer, &options, answers);
+        assert_eq!((exit, errors.as_str()), (Exit::Success, ""), "{output}");
+        assert!(!output.contains("needs a file"), "{output}");
+        assert!(!output.contains("Left out"), "{output}");
+        assert_eq!(
+            computer.executed_in_session(),
+            ["install launcher", "install theme"]
+        );
+        assert_eq!(computer.given_files(), [None, None]);
+        let told = "   Incomplete: a part of it is missing. Its commands put it back, and its file \
+                    is already there: Pixodrome does not ask for it.\n";
+        assert_eq!(output.matches(told).count(), 1, "{output}");
+        assert!(!output.contains("Guided step"), "{output}");
+    }
+}
+
+#[test]
+fn the_plan_says_that_the_file_is_already_there() {
+    for (computer, incomplete) in [(incomplete(), true), (computer(), false)] {
+        for (list, options) in [
+            ("retained", &["plan", "--json", "--add", "launcher"][..]),
+            ("excluded", &["plan", "--json"]),
+        ] {
+            let output = run_command(None, &computer, options, "").1;
+            let document: Value = serde_json::from_str(&output).unwrap();
+            let mut entries = document[list].as_array().unwrap().iter();
+            let launcher = entries.find(|entry| entry["id"] == "launcher").unwrap();
+            assert_eq!(launcher["incomplete"], incomplete, "{list}");
+        }
+    }
+}

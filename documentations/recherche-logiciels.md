@@ -2,7 +2,7 @@
 
 Comment chaque logiciel que Fedora ne gère pas seule s'installe, se met à jour et se désinstalle. À lire avant d'écrire ou de changer un **logiciel** du catalogue. Ce que le mainteneur a décidé est dans la [feuille de route](../docs/feuille-de-route.md#5-infrastructure-des-logiciels), étape 5.
 
-Recherche du 31/12/2026. **Rien n'a été installé ni lancé**, sauf ce qui porte la mention d'un conteneur : aucune autre commande d'ici n'est vérifiée. [P] : source primaire. [T] : rapporté par un tiers. [D] : déduction.
+Recherche du 31/12/2026. **Rien n'a été installé ni lancé**, sauf ce qui porte la mention d'un conteneur ou « Constaté » : aucune autre commande d'ici n'est vérifiée. [P] : source primaire. [T] : rapporté par un tiers. [D] : déduction.
 
 ## Données de Steam, d'OpenRGB et de Fastfetch
 
@@ -17,34 +17,55 @@ Ce que `user_data` déclare dans `modifications.toml`. Aucune désinstallation n
 
 ## Lanceur d'Epic Games
 
+Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script est `system/pixodrome-epic-games`. **Pixodrome n'a jamais installé le vrai lanceur** : les essais emploient de fausses AppImage. « Lu » : fichier officiel 0.139.0 lu sans être lancé, dans des conteneurs Fedora 44 et 45, 31/12/2026. « Constaté » : relevé le 31/12/2026 sur ce qu'a laissé un usage du lanceur 0.139.0, sans Pixodrome, le 27/12/2026 (un PC AMD, Fedora 45 KDE).
+
 **Fichier**
 
-- [P] Page officielle : https://launcher.epicgames.com/ . Préversion. Fedora 43 et plus : une AppImage, x86-64, 176 Mo. Ni RPM, ni Flatpak, ni dépôt. Dernière version : 0.139.0, 18/12/2026 ([notes de version](https://launcher.epicgames.com/release-notes)).
-- [P] Aucune somme de contrôle sur la page, et la signature AppImage intégrée est vide. Epic publie une signature minisign de chaque version pour son outil de mise à jour, mais sa clé publique complète n'a pas été trouvée.
-- [P] Reconnaître une AppImage de type 2 sans la lancer : `41 49 02` à l'octet 8 ([spécification](https://github.com/AppImage/AppImageSpec/blob/master/draft.md)), confirmé sur ce fichier. Son `.desktop` et son icône sont dans un squashfs (zstd), dont la position change avec la version : la calculer. Extraction non essayée ; présence de `squashfs-tools` sur une Fedora neuve inconnue.
-- [P] libfuse est intégrée : `fuse-libs` est inutile. Il faut `fusermount3`, du paquet `fuse3`, que GNOME apporte par xdg-desktop-portal. [D] KDE aussi, très probablement.
+- [P] Page officielle : https://launcher.epicgames.com/ . Préversion. Fedora 43 et plus : une AppImage, x86-64, 176 Mo, `EpicGamesLauncher-x86_64.AppImage`, sans version dans le nom. Ni RPM, ni Flatpak, ni dépôt. Dernière version : 0.139.0, 18/12/2026 ([notes de version](https://launcher.epicgames.com/release-notes)).
+- [P] Aucune somme de contrôle sur la page, et la signature AppImage intégrée est vide. Epic publie une signature minisign de chaque version pour son outil de mise à jour, mais sa clé publique complète n'a pas été trouvée : **rien ne prouve l'origine du fichier**, et l'interface le dit.
+
+**Reconnaître sans lancer** (lu)
+
+- AppImage de type 2 : `7f 45 4c 46` à l'octet 0 et `41 49 02` à l'octet 8 ([spécification](https://github.com/AppImage/AppImageSpec/blob/master/draft.md)).
+- Ses fichiers sont dans un squashfs (zstd), juste après le programme. Sa position change avec la version : `e_shoff` (8 octets à 40) + `e_shentsize` (2 à 58) × `e_shnum` (2 à 60), petit-boutistes. On y trouve `hsqs`, et la taille utile sur 8 octets à +40.
+- **Complet si la taille du fichier atteint position + taille utile.** Il reste ensuite jusqu'à 4095 octets de remplissage, dont la perte ne gêne pas ; `unsquashfs` accepte et refuse les mêmes fichiers. Un trou au milieu échappe à ce contrôle. Seule une extraction complète le verrait : 574 Mo écrits, donc écartée.
+- `unsquashfs -o POSITION -cat FICHIER '*.desktop'` donne le `.desktop` de la racine, un lien que cette commande suit dans l'image, sans jamais en sortir. `.DirIcon` est un lien cassé. L'icône est dans `usr/share/icons/hicolor/256x256/apps/EpicGamesLauncher.png`.
+- Ce lanceur se reconnaît à `StartupWMClass=EpicGamesLauncher` et `MimeType=x-scheme-handler/com.epicgames.launcher;`, sans version. Une fausse AppImage peut les copier.
+- `squashfs-tools` n'est pas toujours là (absent du PC du relevé) : le paquet de Pixodrome l'exige. Versions 4.6.1 (Fedora 44) et 4.7.4 (Fedora 45).
+
+**Le lancer**
+
+- [P] libfuse est intégrée : `fuse-libs` est inutile. Il faut `fusermount3`, du paquet `fuse3`, exigé par `xdg-desktop-portal` (`rpm -q --whatrequires fuse3`, Fedora 45, 31/12/2026), donc là sous GNOME et KDE. Constaté : `fuse3` est là, l'AppImage démarre.
+- [P] Tant qu'elle est ouverte, un processus dont l'exécutable est l'AppImage elle-même sert ses fichiers ([code du runtime](https://github.com/AppImage/type2-runtime/blob/main/src/runtime/runtime.c)). Pixodrome sait ainsi que le lanceur est ouvert, même s'il vient de se remplacer. La variable `APPIMAGE` ne convient pas : un navigateur ouvert par le lanceur peut en hériter [D].
 
 **Mise à jour**
 
-- [P] Le lanceur se met à jour lui-même. [T] Il réécrit son propre fichier, au chemin de la variable `APPIMAGE` ([analyse non officielle](https://github.com/Zyhloh/Unofficial-EGL-Documentation/blob/HEAD/Launcher/SelfUpdate.md)). [D] Le fichier doit donc rester modifiable par l'utilisateur.
+- [P] Le lanceur se met à jour lui-même. [T] Il réécrit son propre fichier, au chemin de la variable `APPIMAGE` ([analyse non officielle](https://github.com/Zyhloh/Unofficial-EGL-Documentation/blob/HEAD/Launcher/SelfUpdate.md)). Le fichier et son dossier restent donc modifiables par l'utilisateur.
+- **Pas encore vu** : son nom et sa place après une vraie mise à jour.
 
 **Menu et liens**
 
-- [T] Il ne crée ni son entrée de menu, ni l'association des liens `com.epicgames.launcher://`. Son `.desktop` interne la déclare : garder `%u`, `MimeType=x-scheme-handler/com.epicgames.launcher;` et `StartupWMClass=EpicGamesLauncher` ([analyse](https://github.com/Zyhloh/Unofficial-EGL-Documentation/blob/HEAD/Launcher/Linux.md)).
+- [T] Il ne crée ni son entrée de menu, ni l'association des liens `com.epicgames.launcher://` ([analyse](https://github.com/Zyhloh/Unofficial-EGL-Documentation/blob/HEAD/Launcher/Linux.md)). Pixodrome écrit sa propre entrée, avec `%u`, `MimeType` et `StartupWMClass`, et ne recopie pas celle de l'AppImage, qui pourrait nommer un autre programme.
+- L'association vient de cette seule entrée : `mimeapps.list`, le choix de l'utilisateur, n'est pas modifié. Essayé dans un conteneur Fedora 44, 31/12/2026 : `gio open com.epicgames.launcher://…` lance l'AppImage, et `xdg-mime query default` donne cette entrée, puis plus rien après la désinstallation. Sous KDE, pas encore essayé.
+- `TryExec` cache l'entrée si le fichier n'est plus là ([spécification](https://specifications.freedesktop.org/desktop-entry/latest/)).
+- Constaté : **la connexion par le navigateur revient au lanceur sans association de liens**, par un port local. L'association sert aux liens de jeux.
+- Constaté : les raccourcis de jeux contiennent le chemin de l'AppImage. D'après son journal, le lanceur contrôle au démarrage qu'ils visent son propre chemin.
 
 **Données et désinstallation**
 
 | Quoi | Où [T] |
 |---|---|
-| Jeux | `~/Games` par défaut |
-| Réglages, journaux, connexion, Proton et préfixes des jeux | `~/.local/share/com.epicgames.eglv2` |
-| Cache | `~/.cache/com.epicgames.eglv2` |
-| Autres | trousseau de clés, démarrage automatique éventuel |
+| Jeux | `~/Games` par défaut, que d'autres lanceurs peuvent aussi employer |
+| Dossier de chaque jeu | `dir`, dans `~/.local/share/com.epicgames.eglv2/installations.jsonl` : une ligne JSON par changement ([format](https://github.com/Zyhloh/Unofficial-EGL-Documentation/blob/HEAD/Launcher/LocalData.md)) |
+| Réglages, journaux, connexion, Proton et préfixes des jeux | `~/.local/share/com.epicgames.eglv2`, sauf si `XDG_DATA_HOME` est défini, cas non pris en compte |
+| Cache, non déclaré | `~/.cache/com.epicgames.eglv2` |
+| Autres, laissés | trousseau de clés, démarrage automatique éventuel |
 
 - [T] Un préfixe peut contenir des sauvegardes absentes du nuage.
 - [P] Depuis la 0.117, les réglages du lanceur savent supprimer ses données. Aucune procédure propre à l'AppImage n'a été trouvée.
+- Constaté : le service d'Easy Anti-Cheat est dans le système, et n'appartient à aucun paquet. Un autre jeu peut s'en servir : il reste, et le bilan le dit. [T] Son unité s'appelle `easyanticheat_eos` ([code d'un autre projet](https://github.com/Crafer32/EasyAntiCheat-nosystemd/blob/HEAD/devuan/shim/systemctl)) ; nom à confirmer.
 
-**Paquet de Flathub**, `com.epicgames.launcher` : [P] non vérifié, tenu par un développeur de Heroic. Il part du `.deb` d'Epic, avec une somme fixée, coupe la mise à jour interne et remplace le Proton d'Epic par UMU-Proton ([dépôt](https://github.com/flathub/com.epicgames.launcher)). La 0.139.0 y est arrivée deux jours après Epic.
+**Paquet de Flathub**, `com.epicgames.launcher` : [P] non vérifié, tenu par un développeur de Heroic. Il part du `.deb` d'Epic, avec une somme fixée, coupe la mise à jour interne et remplace le Proton d'Epic par UMU-Proton ([dépôt](https://github.com/flathub/com.epicgames.launcher)). La 0.139.0 y est arrivée deux jours après Epic. Pixodrome le signale et le laisse.
 
 ## DaVinci Resolve
 
@@ -157,9 +178,12 @@ Aucun n'efface les données du logiciel dans le dossier personnel [D].
 
 ## À vérifier par un essai
 
-- [ ] Epic : le fichier garde-t-il son nom et sa place quand le lanceur se met à jour ? L'entrée de menu marche-t-elle encore ?
-- [ ] Epic : la connexion par le navigateur revient-elle au lanceur, sous GNOME et KDE ?
-- [ ] Epic : `fuse3` est-il là sur une Fedora KDE neuve ?
+- [ ] Epic : le fichier garde-t-il son nom et sa place quand le lanceur se met à jour ? L'entrée de menu marche-t-elle encore, et Pixodrome le voit-il toujours installé ? Impossible tant que la 0.139.0 est la dernière.
+- [ ] Epic : le vrai lanceur, installé par Pixodrome sous GNOME et KDE : entrée de menu, icône, fenêtre rattachée à cette entrée, connexion par le navigateur.
+- [ ] Epic : un lien `com.epicgames.launcher://` s'ouvre-t-il dans le lanceur sous KDE, et depuis un navigateur ?
+- [ ] Epic : la désinstallation est-elle refusée tant que le vrai lanceur est ouvert, fenêtre fermée mais icône encore dans la barre comprise ?
+- [ ] Epic : le nom du service d'Easy Anti-Cheat, une fois un jeu protégé installé : `systemctl list-unit-files '*nti*heat*'`. Le bilan en dépend.
+- [ ] Epic : un jeu installé dans un autre dossier que `~/Games` est-il montré avant la désinstallation ?
 - [ ] Resolve 21.2.2 sur Fedora 45 : installation, réparation, mise à jour par-dessus. Aucun essai publié n'a été trouvé.
 - [ ] Resolve : où sont vraiment les projets, et que laisse `-u`, règles udev comprises ?
 - [ ] OBS : la caméra virtuelle avec chaque module, vue par un navigateur et par Discord, sous GNOME et KDE.

@@ -126,6 +126,6 @@ pub use session_desktop::session_desktop;
 pub use setup_mode::{KERNEL_IN_USE_CHECK, OTHER_KERNELS_CHECK};
 pub use states::{RunCheck, State, UndeterminedReason};
 pub use unfinished_driver::{OutOfSpace, UNFINISHED_DRIVER_CHECK, UnfinishedDriver};
-pub use uninstall::uninstall_objections;
+pub use uninstall::{UninstallNotice, uninstall_notices, uninstall_objections};
 pub use unknown_code::UnknownCode;
 pub use user_data::{DataFound, DataPath, UserData, Whereabouts, user_data};
