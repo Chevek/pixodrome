@@ -203,7 +203,7 @@ Certains réglages appartiennent à l'utilisateur, comme les extensions GNOME ac
 
 L'assistant ne vérifie pas que le système est à jour : **c'est à l'interface de ne rien appliquer avant**. Elle se renseigne elle-même, sans root et sans télécharger de paquet. Rien de cela ne passe par les événements. Exemple complet : `crates/cli/src/requirement.rs`, `scheduled.rs` et `update.rs`.
 
-Exception : avec [`driver-module-missing`](plan-json.md#module-nvidia-manquant), la réparation du pilote passe avant toute mise à jour.
+Exception : avec [`driver-module-missing`](plan-json.md#module-nvidia-manquant), la réparation du pilote passe avant toute mise à jour. Une autre : [un code MOK perdu ou incertain](#le-code-mok-avant-les-mises-à-jour).
 
 **1. Une mise à jour est-elle déjà programmée ?** Une seule peut l'être à la fois. À regarder avant toute recherche, et de nouveau après chaque question.
 
@@ -340,11 +340,12 @@ L'interface garde le code, et le parcours ne le reçoit jamais : le bilan lui di
 | `WriteDown` | cette application a donné le code | le montrer de nouveau, avec les étapes de l'écran MOK (`requests`, dans l'ordre) et quoi faire s'il est perdu (`if_lost`) | oui |
 | `Find` | une application précédente l'a donné, et Pixodrome ne le connaît plus | les mêmes étapes, en disant de retrouver ce code | oui |
 | `Forget` | rien n'est enregistré | dire que l'écran MOK ne le demandera pas | non |
-| `AskAgain` | le code est incertain | conseiller de relancer avec les mêmes choix avant de redémarrer : cela annule les demandes en attente et donne un nouveau code. Si `is_earlier` vaut `false`, montrer aussi le code reçu : l'écran MOK le demandera peut-être | seulement si `is_earlier` vaut `true` |
+| `AskAgain` | le code est incertain | conseiller de relancer avec les mêmes choix avant de redémarrer : cela annule les demandes en attente et donne un nouveau code. Si `is_earlier` vaut `false`, montrer aussi le code reçu : l'écran MOK le demandera peut-être | aucun redémarrage n'est proposé |
+| `LeaveScreen` | le code est incertain, mais rien n'en donnerait un autre, et rien n'a besoin de la clé tant que Secure Boot est inactif | dire de choisir « Continue boot » si l'écran vient. La clé sera redemandée quand elle servira | non |
 
 **Application finie sans bilan** (`Ending::Interrupted`, par exemple) : ne pas construire la fin. Montrer l'interruption, puis suivre `CodeAdvice::without_report`, à qui l'interface dit si elle a reçu `mok-code` : si oui, le conseil est `AskAgain`. Aucun redémarrage n'est proposé, et les choix déjà retenus le restent.
 
-Un code incertain de cette application ne retient donc pas le redémarrage, s'il est proposé : `CodeAdvice::holds_restart` est seul à en décider.
+Avec `AskAgain`, le code, même noté, n'est peut-être pas le bon : la fin ne propose alors aucun redémarrage, et les choix ne sont pas retenus (décision du mainteneur, 31/12/2026). `CodeAdvice::allows_restart` est seul à en décider.
 
 **Code perdu.** `if_lost` dit quoi faire :
 
@@ -412,6 +413,19 @@ L'appeler une fois le bilan reçu, et aussi quand le plan n'a rien à exécuter.
 
 En Setup Mode, si quelque chose attend le redémarrage, seul le redémarrage normal est proposé : ce que cette application a changé n'est jugé qu'après lui. Les clés d'usine ne sont proposées qu'au passage suivant, si l'ordinateur est alors prêt.
 
+### Le code MOK avant les mises à jour
+
+Installer des mises à jour redémarre l'ordinateur : si une demande de clé d'une application précédente attend encore, l'écran MOK vient à ce moment. `flow::CodeBeforeUpdates::new` (`crates/application/src/flow/before_updates.rs`) le dit. L'appeler chaque fois que des mises à jour passent avant le plan, à installer ou déjà programmées, et avant tout téléchargement. `None` : rien n'attend.
+
+`advice` est `Find` : montrer les étapes, puis demander si l'utilisateur a encore le code. `AskAgain` : ne rien demander, car aucune réponse ne permet ce redémarrage. `LeaveScreen` : le montrer, puis continuer. `next` reçoit la réponse (sans réponse, c'est non) et dit la suite :
+
+| `UpdatesNext` | Quand | Ce que fait l'interface |
+|---|---|---|
+| `Updates` | il a le code, ou `LeaveScreen` | continuer comme d'habitude |
+| `ApplyFirst` | pas de code sûr, et ce plan en redonne un | appliquer ce plan avant les mises à jour, cette fois seulement. Sinon l'utilisateur serait bloqué : un nouveau code demande une application, et les mises à jour passent toujours avant (décision du mainteneur, 31/12/2026) |
+| `CancelScheduled` | pas de code sûr, une application en redonnerait un, mais une mise à jour est déjà programmée | s'arrêter, et dire de l'annuler avant de relancer : l'assistant root refuse toute application d'ici là |
+| `FollowAdvice` | pas de code sûr, et ce plan n'en redonne pas | s'arrêter, et renvoyer au conseil de `advice` |
+
 ### Demander le redémarrage
 
 `flow::RestartRequest` (`crates/application/src/flow/restart.rs`) est la seule façon de redémarrer, vers le firmware comprise. Elle va en deux temps, car le bureau peut fermer l'interface aussitôt :
@@ -421,7 +435,7 @@ En Setup Mode, si quelque chose attend le redémarrage, seul le redémarrage nor
 
 Après une application, ou sans rien à appliquer, `End` prépare cette demande et seul `End::restart_request` la donne : elle la refuse tant que le code MOK n'est pas noté, qu'une étape nécessaire au démarrage n'a pas abouti ou qu'un pilote se compile. `reason` y vaut `None`.
 
-**Limite : `RestartRequest::new` ne refuse rien.** Cette fonction est publique et ne vérifie aucun de ces trois dangers, même s'ils viennent d'une application précédente. Pour les redémarrages ci-dessous, c'est donc encore à l'interface d'y veiller. Une interface qui l'appellerait après une application, au lieu de passer par `End`, perdrait aussi cette protection. Ces vérifications viendront avec la [tranche 2](feuille-de-route.md#parcours-commun-aux-interfaces).
+**Limite : `RestartRequest::new` ne refuse rien.** Cette fonction est publique et ne vérifie aucun de ces trois dangers, même s'ils viennent d'une application précédente. Pour les redémarrages ci-dessous, c'est donc encore à l'interface d'y veiller : pour le code MOK, avec [`CodeBeforeUpdates`](#le-code-mok-avant-les-mises-à-jour). Une interface qui l'appellerait après une application, au lieu de passer par `End`, perdrait aussi cette protection. Ces vérifications viendront avec la [tranche 2](feuille-de-route.md#parcours-commun-aux-interfaces).
 
 Les redémarrages qu'elle sert à demander :
 
@@ -454,7 +468,7 @@ Après chaque étape, l'assistant note ce qui attend le redémarrage dans `/run/
 Le plan le lit et donne l'avertissement [`restart-expected`](plan-json.md#avant-tout). [La fin](#après-le-bilan) en tient compte : `RestartExpected` et `Unfinished` contiennent aussi ce qui vient des applications précédentes.
 
 - Une modification de `Unfinished` n'empêche plus de redémarrer dès qu'une application la réussit, ou que sa vérification la dit déjà faite. De même si une modification appliquée depuis, qui attend le redémarrage, l'annule.
-- Des demandes peuvent attendre l'écran MOK avec le code d'une application précédente : `CodeAdvice::Find`, ou `AskAgain` avec `is_earlier`. Dans les deux cas, le redémarrage attend que l'utilisateur dise avoir encore ce code. Voir [Le code MOK](#le-code-mok).
+- Des demandes peuvent attendre l'écran MOK avec le code d'une application précédente : `CodeAdvice::Find`, ou `AskAgain` avec `is_earlier`. Pour `Find`, le redémarrage attend que l'utilisateur dise avoir encore ce code ; pour `AskAgain`, il n'est pas proposé. Voir [Le code MOK](#le-code-mok).
 
 ## Choix retenus
 

@@ -184,7 +184,7 @@ _Avoid_: version maintenue, version compatible
 ### Mises à jour et redémarrage
 
 **Mise à jour préalable**:
-Mise à jour des paquets du système et des Flatpak, exigée avant l'application, sauf pour la **réparation du pilote**. Elle ne comprend ni les firmwares ni la **montée de version**.
+Mise à jour des paquets du système et des Flatpak, exigée avant l'application, sauf pour la **réparation du pilote**, ou si seule l'application peut redonner un **code MOK** perdu ou incertain. Elle ne comprend ni les firmwares ni la **montée de version**.
 _En anglais_: preliminary update, « system updates » à l'écran
 _Avoid_: mise à niveau, mise à jour disponible
 

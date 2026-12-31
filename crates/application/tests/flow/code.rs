@@ -53,11 +53,11 @@ commands = "install driver"
 "#;
 
 /// With Secure Boot. Everything is to do, and succeeds.
-fn computer(desktop: &str) -> FakeComputer {
+pub fn computer(desktop: &str) -> FakeComputer {
     with_secure_boot(true, desktop)
 }
 
-fn with_secure_boot(is_on: bool, desktop: &str) -> FakeComputer {
+pub fn with_secure_boot(is_on: bool, desktop: &str) -> FakeComputer {
     let machine = FakeMachine::fedora("45", desktop)
         .secure_boot(is_on, None)
         .file(INSTALLED_CATALOGUE, CATALOGUE)
@@ -172,38 +172,21 @@ fn a_code_that_nothing_will_ask_for_is_to_be_forgotten() {
     assert_eq!(computer.restarts(), [Restart::Normal]);
 }
 
-/// What `pixodrome-cli` has always done: the advice is to run Pixodrome again first, but nothing
-/// asks whether the user has a code. No restart is to be proposed there once the end has moved
-/// here (docs/feuille-de-route.md).
+/// That screen may ask for another code than the one that the user has: Pixodrome is to run again
+/// first, whichever application gave it.
 #[test]
-fn an_uncertain_code_of_this_application_does_not_hold_the_restart() {
+fn no_restart_is_proposed_with_an_uncertain_code() {
     for (_, name) in DESKTOPS {
         let computer = computer(name).when_run("request key", Execution::fails(1));
-        let end = end(&computer, &choices(&[], &[]));
-        let again = CodeAdvice::AskAgain { is_earlier: false };
-        assert_eq!(advice(&end), Some(&again));
-        assert_eq!(end.questions, [Question::Restart(During::Nothing)]);
-        let restart = Answers {
-            restart: true,
-            ..Answers::default()
-        };
-        end.restart_request(restart)
-            .unwrap()
-            .send(&computer)
-            .unwrap();
-        assert_eq!(computer.restarts(), [Restart::Normal]);
-    }
-}
-
-#[test]
-fn an_uncertain_code_of_an_earlier_application_holds_the_restart() {
-    for (_, name) in DESKTOPS {
-        let computer = computer(name).when_run("request key", Execution::fails(1));
-        end(&computer, &choices(&[], &[]));
-        let end = end(&computer, &choices(&[], &["key"]));
-        let again = CodeAdvice::AskAgain { is_earlier: true };
-        assert_eq!(advice(&end), Some(&again));
-        assert_waits_for_the_code(&computer, &end);
+        for (refused, is_earlier) in [(&[][..], false), (&["key"], true)] {
+            let end = end(&computer, &choices(&[], refused));
+            let again = CodeAdvice::AskAgain { is_earlier };
+            assert_eq!(advice(&end), Some(&again));
+            assert_proposes_no_restart(&end);
+            // As each time that no restart is proposed.
+            assert_eq!(saved(&computer), None);
+            assert_eq!(computer.asked_to_restart(), [""; 0]);
+        }
     }
 }
 

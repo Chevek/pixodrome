@@ -643,7 +643,7 @@ pub fn write_driver_build(
     )
 }
 
-fn write_code_advice(
+pub fn write_code_advice(
     output: &mut dyn Write,
     styles: Styles,
     plan: &Plan,
@@ -668,6 +668,16 @@ fn write_code_advice(
         (CodeAdvice::AskAgain { is_earlier: false }, Some(code)) => {
             write_uncertain_code(output, styles, plan, code)
         }
+        (CodeAdvice::LeaveScreen, _) => writeln!(
+            output,
+            "\n{}, choose \"Continue boot\": it would ask for a code that nobody can be sure of. \
+             Nothing needs that key while Secure Boot is off, and Pixodrome asks for it again, with \
+             a new code, once it is needed.",
+            styles.paint(
+                Style::Action,
+                "If a blue screen in English comes at the next start"
+            )
+        ),
         (CodeAdvice::AskAgain { .. }, _) => writeln!(
             output,
             "\n{}: run this command again with {}. It cancels the \
@@ -818,7 +828,7 @@ fn options_again(plan: &Plan, options: &str) -> String {
 
 /// Whether the user has the code: without it, the restart would lose the
 /// requests. Asked even with `--yes`. `None` for that of an earlier application.
-fn confirm_code(
+pub fn confirm_code(
     code: Option<&Secret>,
     input: &mut dyn BufRead,
     output: &mut dyn Write,
@@ -833,7 +843,7 @@ fn confirm_code(
     Ok(is_yes(&read_answer(input)?))
 }
 
-fn write_code_not_noted(
+pub fn write_code_not_noted(
     output: &mut dyn Write,
     styles: Styles,
     code: Option<&Secret>,

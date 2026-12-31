@@ -3,7 +3,7 @@
 
 use std::io::{self, BufRead, Write};
 
-use pixodrome_application::flow::RestartReason;
+use pixodrome_application::flow::{RestartReason, UpdatesNext};
 use pixodrome_application::session::{Ending, LogCopy};
 use pixodrome_application::transaction::{RemovalCause, Removed, Transaction};
 use pixodrome_application::update::flatpaks::UserFlatpaks;
@@ -22,7 +22,7 @@ use crate::restart;
 use crate::style::{Style, Styles};
 use crate::text::not_known;
 use crate::update_conditions::{show_needs, warn_if_metered, warn_if_on_battery};
-use crate::{Exit, Session, firmware_updates};
+use crate::{Exit, Session, code_before_updates, firmware_updates};
 
 /// How to do without the updates once they are scheduled.
 pub const UNDO: &str = "To cancel them instead: sudo dnf offline clean";
@@ -51,6 +51,13 @@ pub fn come_first(
         Requirement::Met => return Ok(Before::GoesOn(Flatpaks::default())),
         Requirement::Ends(exit) => return Ok(Before::Ends(exit)),
         Requirement::UpdatesFirst => {}
+    }
+    match code_before_updates::check(situation, session, output)? {
+        UpdatesNext::Updates => {}
+        UpdatesNext::ApplyFirst => return Ok(Before::GoesOn(Flatpaks::default())),
+        UpdatesNext::CancelScheduled | UpdatesNext::FollowAdvice => {
+            return Ok(Before::Ends(Exit::NothingApplied));
+        }
     }
     let styles = situation.styles;
     writeln!(

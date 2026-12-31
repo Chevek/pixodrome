@@ -6,6 +6,7 @@
 //! and codes, never sentences. What must be written for the user is written here, so that
 //! no interface forgets it.
 
+mod before_updates;
 mod code;
 mod end;
 mod plan;
@@ -14,6 +15,7 @@ mod resume;
 
 pub use crate::next_steps::{NextPass, NextPassStart};
 pub use crate::saved_choices::{Awaited, SavedChoices};
+pub use before_updates::{CodeBeforeUpdates, UpdatesNext};
 pub use code::{CodeAdvice, LostCode};
 pub use end::{Answers, End, EndInputs, Question, Remaining, RestartRefusal};
 pub use plan::{Planned, plan};
