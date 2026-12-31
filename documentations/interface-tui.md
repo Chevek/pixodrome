@@ -22,7 +22,7 @@ Ce document a la même autorité que `interface-gnome.md` et `interface-kde.md`,
 
 - **Styles nommés par leur sens**, dans `crates/cli/src/style.rs` : `Failed`, `Warning`, `Action`… Aucun texte ne choisit une couleur. Rien hors d'un terminal, ni avec `NO_COLOR` non vide.
 - **Couleurs** : celles du thème, sans le bleu, illisible sur fond noir dans plusieurs thèmes, ni couleurs en gras. Seule exception à la règle « jamais de couleur en dur » : les options et les citations d'un script, en bleu et orange fixes, choisis pour leur contraste.
-- **Retour à la ligne** aux mots, à la largeur du terminal (`wrap.rs`). Une commande à recopier n'est jamais coupée.
+- **Retour à la ligne** aux mots, à la largeur du terminal (`wrap.rs`). Une commande à recopier, ou une ligne à coller ailleurs, n'est jamais coupée.
 - **Sorties des commandes** sans caractère de contrôle, avec le dernier état d'une barre de progression (`printable`, dans `apply.rs`).
 - **Transactions DNF** : un mot et un symbole par paquet, `- remove`, `+ install`, `^ update`, `! blocked`.
 - **Ctrl+C et fermeture du terminal** demandent l'arrêt pendant l'application ou la désinstallation, et l'écho du terminal est rétabli après `pkexec` (`main.rs`).

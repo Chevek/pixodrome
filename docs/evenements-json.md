@@ -181,6 +181,7 @@ Les codes de `outcome`, dans `step-finished` et dans `report`.
 |---|---|
 | `uninstalled` | désinstallation seulement : commandes réussies, et sa vérification ne trouve plus le logiciel. Une réussite |
 | `applied` | commandes réussies, et vérification qui le confirme s'il y en a une. **Ne dit pas si l'effet est immédiat** : c'est `takes_effect`, dans le plan |
+| `parts-missing` (`parts`) | appliquée, mais sans ces parties, comme un greffon : les nommer. Ce qui la requiert continue. Tout n'est pourtant pas appliqué : une nouvelle application les réessaie |
 | `already-done` | seul root pouvait le savoir : déjà faite, ses commandes n'ont pas été lancées |
 | `awaiting-restart` | commandes réussies et demande enregistrée, mais rien n'est appliqué avant le redémarrage, où l'utilisateur confirme à l'écran MOK. Ni un échec, ni « appliquée » |
 | `extensions-off` | appliquée, mais sans effet : l'utilisateur a désactivé toutes les extensions GNOME, et Pixodrome ne change pas ce choix. Une réussite, à expliquer : elle sera active à la session qui suit leur réactivation. Seul `session::apply` le donne |
@@ -483,6 +484,7 @@ L'appeler une fois le bilan reçu, et aussi quand le plan n'a rien à exécuter.
 | `Kernel` | un avertissement sur un noyau, à répéter : `unsigned-kernels`, avec les seuls noyaux installés ; `default-kernel-ignored` ou `default-kernel-unknown`, si cette application a lancé le pilote ou le choix qu'il nomme, car un autre noyau peut démarrer ; `kernel-kept`, sans attendre l'analyse suivante |
 | `DriverBuild` | un pilote se compile encore, ou sa compilation a échoué : dire de ne pas redémarrer, et comment la suivre |
 | `Unfinished` | ce dont le démarrage a besoin et qui n'a pas abouti (`ids`). Déconseiller de redémarrer, dire d'appliquer de nouveau **sans refuser la modification** : la refuser ne lève pas la prudence |
+| `Afterwards` | une ligne que l'utilisateur colle lui-même ailleurs, comme dans les options de lancement d'un jeu (`told` : `explanation`, `line`), pour une modification (`id`) qui est là et qu'il a demandée, même déjà faite. Montrer la ligne telle quelle, facile à copier. Pixodrome ne la colle jamais lui-même |
 | `NewSession` | ce qui attend la prochaine session (`ids`), si rien n'attend un redémarrage |
 | `Choices` | ce que sont devenus les choix, si un redémarrage est proposé, ou s'il ne l'est pas seulement parce que la session est à distance, et qu'il reste quelque chose à faire ou à confirmer : comme `choices` dans [Demander le redémarrage](#demander-le-redémarrage) |
 | `MokCode` | quoi faire du code MOK, s'il y en a un : voir [Le code MOK](#le-code-mok) |
