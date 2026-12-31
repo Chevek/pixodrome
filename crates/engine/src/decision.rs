@@ -508,7 +508,8 @@ pub(crate) enum Note {
     LastKernelUnfinished,
     /// The personal key of an older Pixodrome is there: what it signed goes on working.
     FormerPersonalKey,
-    /// In Setup Mode, all is ready: the factory keys can come back.
+    /// In Setup Mode, all that is there is ready: the factory keys can come back, once nothing that the
+    /// start needs is left to run.
     RestoreFactoryKeys,
     /// In Setup Mode, they must not yet.
     NotReadyForFactoryKeys,

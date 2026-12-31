@@ -705,8 +705,8 @@ impl<'a> Steps<'a> {
         tell(is_protected(self.driver), Note::KernelWithoutDriver);
     }
 
-    /// Whether the factory keys can come back: only what this computer already is counts, never
-    /// what this decision would do.
+    /// Whether the factory keys could come back if nothing changed: only what this computer already is
+    /// counts, never what this decision would do. `decided/readiness.rs` knows what is left to run.
     fn is_ready(&self) -> bool {
         let facts = self.request.facts;
         let awaits_screen = match facts.keys.local {
@@ -741,18 +741,6 @@ impl<'a> Steps<'a> {
                     }
                 }
             };
-        let is_nothing_left = self.now.iter().all(|step| match step {
-            Step::AddEacEntry => true,
-            // Of no use to the kernel that starts, which stays as it is if this fails.
-            Step::SignCachyos => is_kernel_ready,
-            Step::EnrolUniversalBlueKey
-            | Step::EnrolLocalKey
-            | Step::InstallDriver(_)
-            | Step::FedoraByDefault
-            | Step::InstallCachyos(_)
-            | Step::CachyosByDefault
-            | Step::RemoveLocalKey => false,
-        });
         let is_driver_ready = match facts.driver {
             InstalledDriver::None => true,
             // Nothing uses one without a card.
@@ -763,11 +751,7 @@ impl<'a> Steps<'a> {
                 module == Module::Accepted && self.request.is_card_known()
             }
         };
-        is_nothing_left
-            && !facts.awaits_restart
-            && !awaits_screen
-            && is_kernel_ready
-            && is_driver_ready
+        !facts.awaits_restart && !awaits_screen && is_kernel_ready && is_driver_ready
     }
 }
 
