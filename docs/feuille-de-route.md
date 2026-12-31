@@ -20,7 +20,7 @@ Décidé par le mainteneur le 27/12/2026.
 | 2. Essai EAC v2 sur la machine AMD | Réussi le 27/12/2026, un essai reste (voir plus bas) |
 | 3. Mise à jour préalable et relance | Fait, [ticket nº 89](https://github.com/Chevek/pixodrome/issues/89), sauf l'ouverture automatique, reportée à l'étape 7 |
 | 4. Moteur ouvert aux autres bureaux, à la console et à SSH | Fait, [ticket nº 200](https://github.com/Chevek/pixodrome/issues/200) ; décisions dans les ADR [0001](adr/0001-moteur-commun-deux-interfaces-natives.md) et [0002](adr/0002-assistant-root-par-identifiants.md) |
-| 5. Infrastructure des logiciels | Spécifiée, [ticket nº 214](https://github.com/Chevek/pixodrome/issues/214) |
+| 5. Infrastructure des logiciels | Fait, [ticket nº 214](https://github.com/Chevek/pixodrome/issues/214) ; reste DaVinci Resolve, avec son propre ticket (voir plus bas) |
 | 6. Noyau OGC, et mises à jour hors dépôts | À spécifier |
 | 7. Interfaces : TUI, puis GNOME, puis KDE | À spécifier, après les étapes 4 à 6 dans cet ordre |
 | 8. Première liste de logiciels, traductions, distribution | À spécifier |
