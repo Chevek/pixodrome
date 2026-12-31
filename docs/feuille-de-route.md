@@ -2,7 +2,7 @@
 
 Ce qui reste à faire, et ce que le mainteneur a déjà décidé pour chaque étape. À lire avant toute spec et toute nouvelle étape. Ce qui existe est décrit ailleurs : [carte du code](architecture.md), [ADR](adr/), `documentations/`.
 
-**Prochaine étape à spécifier : la 4, le moteur ouvert aux autres bureaux**, une fois faite la tranche 1 du [parcours commun](#parcours-commun-aux-interfaces). Les étapes 1 à 3 et le lot 1 de la montée de version de Fedora sont faits.
+**Prochaine étape à spécifier : la 5, l'infrastructure des logiciels.** Les étapes 1 à 3, la tranche 1 du [parcours commun](#parcours-commun-aux-interfaces) et le lot 1 de la montée de version de Fedora sont faits. L'étape 4 est spécifiée, et reste à coder.
 
 ## Tenir ce document à jour
 
@@ -19,7 +19,7 @@ Décidé par le mainteneur le 27/12/2026.
 | 1. Corrections EAC v2 | Fait, [ticket nº 74](https://github.com/Chevek/pixodrome/issues/74) |
 | 2. Essai EAC v2 sur la machine AMD | Réussi le 27/12/2026, un essai reste (voir plus bas) |
 | 3. Mise à jour préalable et relance | Fait, [ticket nº 89](https://github.com/Chevek/pixodrome/issues/89), sauf l'ouverture automatique, reportée à l'étape 7 |
-| 4. Moteur ouvert aux autres bureaux, à la console et à SSH | À spécifier |
+| 4. Moteur ouvert aux autres bureaux, à la console et à SSH | Spécifié, [ticket nº 200](https://github.com/Chevek/pixodrome/issues/200) ; à coder |
 | 5. Infrastructure des logiciels | À spécifier |
 | 6. Noyau OGC, et mises à jour hors dépôts | À spécifier |
 | 7. Interfaces : TUI, puis GNOME, puis KDE | À spécifier, après les étapes 4 à 6 dans cet ordre |
@@ -56,7 +56,7 @@ Spec : [ticket nº 135](https://github.com/Chevek/pixodrome/issues/135). Décisi
 
 Un module commun, le **parcours** (`GLOSSARY.md`), dit l'ordre des questions et ce qui bloque la suite, pour toutes les interfaces. Il a déjà la fin, les choix retenus et le redémarrage. Le reste n'est encore écrit que dans `crates/cli/src/`, mêlé à l'affichage : [ADR 0012](adr/0012-un-parcours-commun-que-chaque-interface-mene.md).
 
-- **Tranche 1, avant l'étape 4** (la fin, les choix retenus, le redémarrage) : spec, [ticket nº 186](https://github.com/Chevek/pixodrome/issues/186).
+- **Tranche 1, avant l'étape 4** (la fin, les choix retenus, le redémarrage) : fait, [ticket nº 186](https://github.com/Chevek/pixodrome/issues/186).
 - **Tranche 2, premiers tickets de la première spec de l'étape 6 qui touche aux mises à jour** : les mises à jour d'abord, l'enchaînement depuis « Appliquer » (écrit deux fois aujourd'hui, dans `apply.rs` et `change.rs`), la question sur Secure Boot, et le refus d'un redémarrage dangereux hors de la fin (`RestartRequest::new` ne vérifie rien).
 
 Décisions du mainteneur, 31/12/2026, valables aussi pour la tranche 2 :
@@ -69,12 +69,9 @@ Décisions du mainteneur, 31/12/2026, valables aussi pour la tranche 2 :
 
 ## 4. Moteur ouvert aux autres bureaux, à la console et à SSH
 
-Aujourd'hui, l'analyse refuse une session sans GNOME ni KDE (`crates/engine/src/analysis.rs`), et l'assistant root aussi (`unsupported-desktop`, `crates/application/src/request.rs`).
+Spec : [ticket nº 200](https://github.com/Chevek/pixodrome/issues/200), et ses six sous-tickets. Elle contient les décisions du mainteneur du 31/12/2026 : quel bureau compte dans chaque session, ce que l'assistant root vérifie, qui redémarre l'ordinateur, et ce qui change à distance.
 
-- L'analyse et l'assistant acceptent une telle session, sans les modifications propres à un bureau. L'assistant refait ce constat lui-même ([ADR 0002](adr/0002-assistant-root-par-identifiants.md)).
-- Les bureaux testés restent GNOME et KDE. Ailleurs, la TUI le dit et ne montre que les modifications sans lien avec un bureau ([ADR 0001](adr/0001-moteur-commun-deux-interfaces-natives.md)).
-- Lire d'abord `documentations/essai-moteur.md`, « Trouver le bureau de la session » et « Arrêt et perte du terminal » : lancé depuis une console ou SSH, l'assistant est tué avec DNF à la fin de la session.
-- Pas encore décidé : ce que `pixodrome-cli` fait dans ce cas, et qui redémarre l'ordinateur, puisque la demande passe aujourd'hui par GNOME ou KDE (`crates/application/src/desktop_restart.rs`).
+Les bureaux testés restent GNOME et KDE ([ADR 0001](adr/0001-moteur-commun-deux-interfaces-natives.md)).
 
 ## 5. Infrastructure des logiciels
 
