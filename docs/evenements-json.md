@@ -330,25 +330,31 @@ L'assistant tire un nouveau code à chaque application, quand une modification d
 | `requests` | `enroll`, `delete`, dans l'ordre à suivre à l'écran MOK. Vide : rien n'est enregistré, l'écran ne viendra pas et le code ne sert à rien. Une demande que `mokutil` n'a pas pu lire est comptée |
 | `code_is_certain` | `false` si toutes les commandes qui ont reçu le code ont échoué. Une demande plus ancienne attend alors peut-être encore, avec son propre code : conseiller de relancer avant de redémarrer |
 
-L'interface :
+L'interface garde le code, et le parcours ne le reçoit jamais : elle lui dit seulement qu'il y en a eu un (`EndInputs::gave_mok_code`).
 
-1. montre le code dès `mok-code`, avec le conseil de le noter ou de le photographier, en minuscules, sans Maj ni Verr. Maj ;
-2. le montre de nouveau avec le bilan, et les étapes de l'écran MOK ;
-3. fait confirmer qu'il est noté avant de proposer le redémarrage, et ne le propose pas sinon ;
-4. dit quoi faire s'il est perdu : voir ci-dessous ;
-5. sans bilan (application interrompue), montre aussi le code, comme incertain.
+1. Elle montre le code dès `mok-code`, avec le conseil de le noter ou de le photographier, en minuscules, sans Maj ni Verr. Maj.
+2. À la fin, elle suit `Remaining::MokCode`, dont le `CodeAdvice` (`crates/application/src/flow/code.rs`) dit quoi faire du code :
 
-**Code perdu.** `End::lost_code` dit quoi faire :
+| `CodeAdvice` | Quand | Ce que l'interface en fait | Le redémarrage attend un oui à « code noté ? » |
+|---|---|---|---|
+| `WriteDown` | cette application a donné le code | le montrer de nouveau, avec les étapes de l'écran MOK (`requests`, dans l'ordre) et quoi faire s'il est perdu (`if_lost`) | oui |
+| `Find` | une application précédente l'a donné, et Pixodrome ne le connaît plus | les mêmes étapes, en disant de retrouver ce code | oui |
+| `Forget` | rien n'est enregistré | dire que l'écran MOK ne le demandera pas | non |
+| `AskAgain` | le code est incertain, ou l'application a fini sans bilan | conseiller de relancer avec les mêmes choix avant de redémarrer : cela annule les demandes en attente et donne un nouveau code. Si `is_earlier` vaut `false`, montrer aussi le code reçu : l'écran MOK le demandera peut-être | seulement si `is_earlier` vaut `true` |
 
-- `AskedAgain` : relancer la même application, avec les mêmes choix, refait les demandes avec un nouveau code. Avec `eac-entry-later`, nommer les choix de son `add`.
+Un code incertain de cette application ne retient donc pas le redémarrage, s'il est proposé : `CodeAdvice::holds_restart` est seul à en décider.
+
+**Code perdu.** `if_lost` dit quoi faire :
+
+- `AskedAgain` : relancer la même application, avec les mêmes choix, refait les demandes avec un nouveau code. Avec `eac-entry-later`, nommer les choix de son `add`, ici comme pour `AskAgain`.
 - `KeyLater` : Secure Boot est inactif. Choisir « Continue boot » à l'écran MOK, et la clé sera redemandée une fois Secure Boot actif.
 - `KeyBeforeSecureBoot` : de même, mais l'utilisateur s'apprête à activer Secure Boot. Relancer Pixodrome et demander de nouveau ce changement avant de l'activer.
 
-Les phrases et les étapes de l'écran sont dans `crates/cli/src/apply.rs`, fonction `write_mok_screen`.
+Les phrases et les étapes de l'écran sont dans `crates/cli/src/apply.rs`, fonctions `write_code_advice` et `write_mok_screen`.
 
 ## Après le bilan
 
-`flow::End::new` (`crates/application/src/flow/end.rs`) construit la fin : ce qui reste, dans l'ordre à montrer, et le redémarrage à proposer. **Une interface ne le décide pas elle-même.** Exemple : `finish` et `write_remaining`, dans `crates/cli/src/apply.rs`.
+`flow::End::new` (`crates/application/src/flow/end.rs`) construit la fin : ce qui reste, dans l'ordre à montrer, puis les questions à poser. **Une interface ne le décide pas elle-même.** Exemple : `finish` et `write_remaining`, dans `crates/cli/src/apply.rs`.
 
 L'appeler une fois le bilan reçu, et aussi quand le plan n'a rien à exécuter. `EndInputs` est le même dans les deux cas :
 
@@ -358,6 +364,7 @@ L'appeler une fois le bilan reçu, et aussi quand le plan n'a rien à exécuter.
 | `report` | le bilan. `None` s'il n'y avait rien à appliquer : le redémarrage est alors proposé de nouveau s'il est attendu, sauf si un pilote se compile encore ou si sa compilation a échoué. `None` aussi si l'application a fini sans bilan : rien du plan ne compte alors comme fait |
 | `is_resumed` | si les choix sont ceux d'une [reprise](#la-reprise) |
 | `before_secure_boot` | si le plan ne faisait que préparer l'activation de Secure Boot |
+| `gave_mok_code` | si cette application a envoyé `mok-code`. Jamais le code lui-même |
 
 **La construire enregistre** : le choix du noyau Fedora par défaut, puis les [choix](#choix-retenus), retenus ou oubliés. L'interface n'a rien à écrire. L'abandonner, par exemple en fermant la fenêtre, ne fait rien de plus : les choix sont déjà retenus, et rien ne redémarre.
 
@@ -379,14 +386,24 @@ L'appeler une fois le bilan reçu, et aussi quand le plan n'a rien à exécuter.
 | `Unfinished` | ce dont le démarrage a besoin et qui n'a pas abouti (`ids`). Déconseiller de redémarrer, dire d'appliquer de nouveau **sans refuser la modification** : la refuser ne lève pas la prudence |
 | `NewSession` | ce qui attend la prochaine session (`ids`), si rien n'attend un redémarrage |
 | `Choices` | ce que sont devenus les choix, si un redémarrage est proposé et qu'il reste quelque chose à faire ou à confirmer : comme `kept` dans [Demander le redémarrage](#demander-le-redémarrage) |
+| `MokCode` | quoi faire du code MOK, s'il y en a un : voir [Le code MOK](#le-code-mok) |
 
-| Autre champ de `End` | Ce que l'interface en fait |
+`questions` vient ensuite : deux au plus, dans l'ordre où les poser une par une, en s'arrêtant au premier non. Une fenêtre peut les réunir sur un seul écran. La liste est fermée aussi.
+
+| Question | Réponse, dans `Answers` |
 |---|---|
-| `restart` | la demande de redémarrage à proposer, normale ou vers le firmware (`during`), ou `None`. Ne l'envoyer qu'après un oui, et une fois le code MOK noté |
-| `earlier_mok_screen` | des demandes attendent l'écran MOK avec le code d'une application précédente. Voir [Redémarrage refusé](#redémarrage-refusé) |
-| `lost_code` | que faire si le code est perdu : voir [Le code MOK](#le-code-mok) |
+| `CodeIsNoted` : l'utilisateur a-t-il le code dont parle `MokCode` ? Seulement si un redémarrage est proposé | `code_is_noted` |
+| `Restart` : redémarrer, normalement ou vers le firmware (`during`) ? | `restart` |
 
-Quand `restart` est vide :
+`End::restart_request` reçoit les réponses, chacune par son nom. **Sans réponse, c'est non.** Elle rend la [demande de redémarrage](#demander-le-redémarrage), à envoyer, ou la refuse, et rien n'est alors demandé au bureau :
+
+| `RestartRefusal` | Raison |
+|---|---|
+| `NotProposed` | aucun redémarrage n'est proposé, quelles que soient les réponses : voir ci-dessous |
+| `CodeNotNoted` | l'utilisateur n'a pas dit avoir le code : redémarrer perdrait ses demandes de clé |
+| `NotAgreed` | il n'a pas dit oui au redémarrage |
+
+`questions` est vide, et le redémarrage refusé, quand :
 
 - rien n'attend de redémarrage ;
 - ou un redémarrage pourrait laisser la machine sans affichage ou incapable de démarrer : pilote non compilé (`DriverBuild`), ou une modification marquée `needed_to_start` dans le catalogue (pilote, noyau, clé de signature) qui n'a pas abouti. L'échec d'une autre, un réglage de la mémoire par exemple, n'empêche rien ;
@@ -403,7 +420,7 @@ En Setup Mode, si quelque chose attend le redémarrage, seul le redémarrage nor
 
 | `reason` | Situation |
 |---|---|
-| `Application` | après une application, ou sans rien à appliquer : `End` la prépare, dans `restart` |
+| `Application` | après une application, ou sans rien à appliquer : `End` la prépare, et `End::restart_request` la donne |
 | `SecureBoot` | vers les réglages du firmware, pour changer Secure Boot |
 | `PreparedUpdates` | nos mises à jour viennent d'être programmées |
 | `ScheduledUpdate` | une mise à jour l'était déjà, par Pixodrome (`is_ours`) ou par un autre programme |
@@ -431,7 +448,7 @@ Après chaque étape, l'assistant note ce qui attend le redémarrage dans `/run/
 Le plan le lit et donne l'avertissement [`restart-expected`](plan-json.md#avant-tout). [La fin](#après-le-bilan) en tient compte : `RestartExpected` et `Unfinished` contiennent aussi ce qui vient des applications précédentes.
 
 - Une modification de `Unfinished` n'empêche plus de redémarrer dès qu'une application la réussit, ou que sa vérification la dit déjà faite. De même si une modification appliquée depuis, qui attend le redémarrage, l'annule.
-- `earlier_mok_screen` : rappeler les étapes, ou conseiller de relancer si `code_is_certain` vaut `false`. Dans les deux cas, faire confirmer que l'utilisateur a encore ce code avant de proposer le redémarrage.
+- Des demandes peuvent attendre l'écran MOK avec le code d'une application précédente : `CodeAdvice::Find`, ou `AskAgain` avec `is_earlier`. Dans les deux cas, le redémarrage attend que l'utilisateur dise avoir encore ce code. Voir [Le code MOK](#le-code-mok).
 
 ## Choix retenus
 
