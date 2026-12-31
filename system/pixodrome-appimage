@@ -1,0 +1,22 @@
+#!/usr/bin/bash
+# Where the image of the files of an AppImage starts, to read it without ever running the file. A
+# download that was cut is told apart from another file. Always with the rights of the user.
+#
+#   pixodrome-appimage FILE      prints this byte, for "unsquashfs -o". 1: it is not an AppImage,
+#                                2: a part of it is missing
+set -euo pipefail
+
+# $2 bytes of the file from the byte $1, in hexadecimal, or as one number.
+bytes() { od -An -v -tx1 -j "$1" -N "$2" -- "$file" | tr -d ' \n'; }
+number() { od -An -v -t "u$2" --endian=little -j "$1" -N "$2" -- "$file" | tr -d ' \n'; }
+
+file="$1"
+[[ $(bytes 0 4) == 7f454c46 && $(bytes 8 3) == 414902 ]] || exit 1
+# Just after the program, whose header says where it ends. The end of the image may lack a few
+# bytes that hold nothing.
+size="$(stat -L -c %s -- "$file")" && ((size >= 64)) || exit 2
+start=$(($(number 40 8) + $(number 58 2) * $(number 60 2)))
+((start > 0 && start <= size - 96)) && [[ $(bytes "$start" 4) == 68737173 ]] || exit 2
+length="$(number $((start + 40)) 8)"
+((length > 0 && length <= size - start)) || exit 2
+echo "$start"

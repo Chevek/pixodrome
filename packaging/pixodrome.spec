@@ -46,6 +46,8 @@ Requires:       /usr/bin/skopeo
 Requires:       /usr/bin/pgrep
 # Reads what an AppImage says of itself, without running it.
 Requires:       /usr/bin/unsquashfs
+# Opens the file of DaVinci Resolve.
+Requires:       /usr/bin/unzip
 # Lists the links that a menu entry opens, in the home directory. GNOME needs it.
 Requires:       /usr/bin/update-desktop-database
 # Opens the page of a file that only the user can download, then finds it in their downloads folder.
