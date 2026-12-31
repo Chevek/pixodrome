@@ -5638,7 +5638,8 @@ fn is_justified(error: &ChoiceError, choices: &Choices, catalogue: &[Entry]) -> 
     }
 }
 
-/// Which machines and choices are drawn: another number, or several, like `1-200`.
+/// Which machines and choices are drawn: another number, or several, like `1-200`. Or a single
+/// [`Case`], as a failure names it.
 const SEEDS: &str = "PIXODROME_SEEDS";
 
 /// Always the same machines, unless [`SEEDS`] asks for others. The command that tries many is in
@@ -5646,13 +5647,22 @@ const SEEDS: &str = "PIXODROME_SEEDS";
 #[test]
 fn respects_every_rule_on_many_machines() {
     let Ok(asked) = std::env::var(SEEDS) else {
-        return respects_every_rule(None, processors());
+        return tell(&respects_every_rule(None, processors(), None), 1);
     };
+    if let Some(case) = Case::read(&asked) {
+        return tell(&respects_every_rule(case.seed, 1, Some(&case)), 1);
+    }
     let (first, last) = asked.split_once('-').unwrap_or((&asked, &asked));
-    let number = |text: &str| -> u64 { text.parse().expect("a number, or two like 1-200") };
+    let number = |text: &str| -> u64 {
+        let expected = "a number, two like 1-200, or a case like 7:1934:3";
+        text.parse().expect(expected)
+    };
     let (first, last) = (number(first), number(last));
+    if first == last {
+        return tell(&respects_every_rule(Some(first), processors(), None), 1);
+    }
     let next = AtomicU64::new(first);
-    let failed = Mutex::new(BTreeSet::new());
+    let failed = Mutex::new(Vec::new());
     std::thread::scope(|scope| {
         for _ in 0..processors() {
             scope.spawn(|| {
@@ -5661,21 +5671,74 @@ fn respects_every_rule_on_many_machines() {
                     if seed > last {
                         break;
                     }
-                    if std::panic::catch_unwind(|| respects_every_rule(Some(seed), 1)).is_err() {
-                        eprintln!("This was the seed {seed}\n");
-                        failed.lock().unwrap().insert(seed);
-                    }
+                    let cases = respects_every_rule(Some(seed), 1, None);
+                    failed.lock().unwrap().extend(cases);
                 }
             });
         }
     });
-    let failed = failed.into_inner().unwrap();
-    let tried = last + 1 - first;
+    tell(&failed.into_inner().unwrap(), last + 1 - first);
+}
+
+/// Fails with the name of each case that failed, whose message is above.
+fn tell(failed: &[Case], tried: u64) {
+    let seeds: BTreeSet<_> = failed.iter().map(|case| case.seed).collect();
+    let mut cases: Vec<_> = failed.iter().map(Case::to_string).collect();
+    cases.sort();
     assert!(
         failed.is_empty(),
-        "{} of {tried} seeds fail: {failed:?}",
-        failed.len()
+        "{} of {tried} seeds fail. To try a single case again, {SEEDS}=CASE, with one of these: {}",
+        seeds.len(),
+        cases.join(" ")
     );
+}
+
+/// One plan of a draw. Written `SEED:MACHINE:TURN`, or `usual:MACHINE:TURN` for the draw that is
+/// always the same.
+struct Case {
+    seed: Option<u64>,
+    machine: usize,
+    /// Which of the choices that are tried on this machine.
+    turn: usize,
+}
+
+impl Case {
+    fn read(text: &str) -> Option<Self> {
+        let parts: Vec<_> = text.split(':').collect();
+        let [seed, machine, turn] = parts[..] else {
+            return None;
+        };
+        let case = Self {
+            seed: match seed {
+                "usual" => None,
+                seed => Some(seed.parse().ok()?),
+            },
+            machine: machine.parse().ok()?,
+            turn: turn.parse().ok()?,
+        };
+        // Another one would try nothing, and succeed.
+        (case.machine < MACHINES && case.turn < CHOICES).then_some(case)
+    }
+}
+
+impl std::fmt::Display for Case {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self.seed {
+            Some(seed) => write!(f, "{seed}")?,
+            None => f.write_str("usual")?,
+        }
+        write!(f, ":{}:{}", self.machine, self.turn)
+    }
+}
+
+#[test]
+fn a_case_is_read_as_it_is_written() {
+    for text in ["1023:1934:3", "usual:0:11"] {
+        assert_eq!(Case::read(text).unwrap().to_string(), text);
+    }
+    for text in ["7", "1-200", "7:2000:0", "7:0:12", "7:0", "x:0:0"] {
+        assert!(Case::read(text).is_none(), "{text}");
+    }
 }
 
 fn processors() -> usize {
@@ -5685,10 +5748,13 @@ fn processors() -> usize {
 /// With 1,500, one draw in five misses a kernel compiled with GCC that comes after a key.
 const MACHINES: usize = 2_000;
 const CHOICES: usize = 12;
+/// Of the messages of each thread, for one draw: when all is broken, a few are enough.
+const TOLD: usize = 10;
 
 /// What the machines showed, to know that they are varied enough.
 #[derive(Default)]
 struct Seen<'c> {
+    failed: Vec<Case>,
     retained: BTreeSet<String>,
     excluded: BTreeSet<String>,
     replaced: BTreeSet<String>,
@@ -5710,6 +5776,7 @@ impl Seen<'_> {
                 *all.entry(key).or_insert(0) += times;
             }
         }
+        self.failed.extend(other.failed);
         self.retained.extend(other.retained);
         self.excluded.extend(other.excluded);
         self.replaced.extend(other.replaced);
@@ -5725,22 +5792,32 @@ impl Seen<'_> {
     }
 }
 
-/// Shares the machines between this number of threads: the same ones, whatever the number.
-fn respects_every_rule(seed: Option<u64>, threads: usize) {
+/// Shares the machines between this number of threads: the same ones, whatever the number. Returns
+/// what failed. With `only`, tries nothing else.
+fn respects_every_rule(seed: Option<u64>, threads: usize, only: Option<&Case>) -> Vec<Case> {
     let (catalogue, raw) = (catalogue(), raw_catalogue("modification"));
     let raw_leftovers = raw_catalogue("leftover");
     let mut seen = Seen::default();
     std::thread::scope(|scope| {
         let (catalogue, raw, raw_leftovers) = (&catalogue, &raw[..], &raw_leftovers[..]);
         let share = |rest| {
-            move || try_machines(catalogue, raw, raw_leftovers, seed, |n| n % threads == rest)
+            let is_mine = move |machine, turn| {
+                machine % threads == rest
+                    && only.is_none_or(|case| (case.machine, case.turn) == (machine, turn))
+            };
+            move || try_machines(catalogue, raw, raw_leftovers, seed, is_mine)
         };
         let shares: Vec<_> = (0..threads).map(|rest| scope.spawn(share(rest))).collect();
         for share in shares {
-            seen.add(share.join().expect("a machine breaks a rule: see above"));
+            seen.add(
+                share
+                    .join()
+                    .expect("a machine is not the simulated one: see above"),
+            );
         }
     });
     let Seen {
+        failed,
         retained,
         excluded,
         replaced,
@@ -5756,8 +5833,8 @@ fn respects_every_rule(seed: Option<u64>, threads: usize) {
     } = seen;
 
     // Other draws may miss a rare case, without breaking any rule.
-    if seed.is_some() {
-        return;
+    if seed.is_some() || only.is_some() || !failed.is_empty() {
+        return failed;
     }
     // The machines and the choices are varied enough to mean something.
     let all: BTreeSet<_> = raw.iter().map(|entry| entry.id.clone()).collect();
@@ -5813,15 +5890,16 @@ fn respects_every_rule(seed: Option<u64>, threads: usize) {
     println!("{precautions_seen:?}");
     assert_eq!(tampered.len(), 17, "{tampered:?}");
     assert_eq!(errors.len(), 4, "{errors:?}");
+    failed
 }
 
-/// Draws every machine, and tries those whose number is of this share.
+/// Draws every machine and its choices, and tries those whose numbers are of this share.
 fn try_machines<'c>(
     catalogue: &'c Catalogue,
     raw: &'c [Entry],
     raw_leftovers: &'c [Entry],
     seed: Option<u64>,
-    is_mine: impl Fn(usize) -> bool,
+    is_mine: impl Fn(usize, usize) -> bool,
 ) -> Seen<'c> {
     let mut random = Random::new(0x5049_4286_4dfb_4f4d, seed);
     // Apart, so that the machines and the choices stay the same.
@@ -5829,6 +5907,7 @@ fn try_machines<'c>(
     let others: Vec<_> = raw.iter().chain(raw_leftovers).collect();
     let mut seen = Seen::default();
     let Seen {
+        failed,
         retained,
         excluded,
         replaced,
@@ -5849,9 +5928,10 @@ fn try_machines<'c>(
             0 => Choices::default(),
             _ => choose(&mut random, raw, raw_leftovers),
         });
-        // Its own draws: how many it needs depends on its plans.
-        let mut tampering = Random::new(0x4845_4c50_4552, Some(tamperings.next()));
-        if !is_mine(number) {
+        // Its own draws for each plan: how many one needs depends on it, and a case is tried alone.
+        let tamperings: [_; CHOICES] =
+            std::array::from_fn(|_| Random::new(0x4845_4c50_4552, Some(tamperings.next())));
+        if !(0..CHOICES).any(|turn| is_mine(number, turn)) {
             continue;
         }
         let analysis = analysis(&simulated.machine, catalogue);
@@ -5891,347 +5971,374 @@ fn try_machines<'c>(
                 };
                 self::analysis(&machine, catalogue)
             });
-        for choices in drawn {
-            let case = || format!("machine {number}: {:?}\n{choices:?}", simulated.facts);
-            let plan = compute_plan(catalogue, &analysis, &choices);
-            let choices = about_this_computer(choices.clone(), raw, &simulated);
-            let plan = match plan {
-                Ok(plan) => plan,
-                Err(error) => {
-                    assert!(is_justified(&error, &choices, raw), "{error:?}\n{}", case());
-                    if let ChoiceError::PrerequisiteRefused {
-                        choice,
-                        prerequisite,
-                    } = &error
-                        && prerequisite == REMOVAL
-                    {
-                        let choice = raw.iter().find(|entry| entry.id == *choice).unwrap();
-                        assert!(!lifted(choice, raw, &simulated).is_empty(), "{}", case());
-                        lifting.insert((choice.id.as_str(), "refused"));
+        for (turn, (choices, mut tampering)) in drawn.into_iter().zip(tamperings).enumerate() {
+            if !is_mine(number, turn) {
+                continue;
+            }
+            // A rule that breaks here does not hide the next ones.
+            let tried = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let case = || format!("machine {number}: {:?}\n{choices:?}", simulated.facts);
+                let plan = compute_plan(catalogue, &analysis, &choices);
+                let choices = about_this_computer(choices.clone(), raw, &simulated);
+                let plan = match plan {
+                    Ok(plan) => plan,
+                    Err(error) => {
+                        assert!(is_justified(&error, &choices, raw), "{error:?}\n{}", case());
+                        if let ChoiceError::PrerequisiteRefused {
+                            choice,
+                            prerequisite,
+                        } = &error
+                            && prerequisite == REMOVAL
+                        {
+                            let choice = raw.iter().find(|entry| entry.id == *choice).unwrap();
+                            assert!(!lifted(choice, raw, &simulated).is_empty(), "{}", case());
+                            lifting.insert((choice.id.as_str(), "refused"));
+                        }
+                        let kind = format!("{error:?}");
+                        let kind = kind.split(' ').next().unwrap().to_owned();
+                        *errors.entry(kind).or_insert(0) += 1;
+                        return;
                     }
-                    let kind = format!("{error:?}");
-                    let kind = kind.split(' ').next().unwrap().to_owned();
-                    *errors.entry(kind).or_insert(0) += 1;
-                    continue;
-                }
-            };
-            // Refusals alone never bring a member of a group. One that is there may stay.
-            let without_refusals = Choices {
-                added: choices.added.clone(),
-                refused: Vec::new(),
-            };
-            if let Ok(before) = compute_plan(catalogue, &analysis, &without_refusals) {
-                let exclusive = |plan: &Plan| -> Vec<_> {
-                    let retained = plan.retained.iter().map(|r| r.modification.id.clone());
-                    let mut planned = Vec::from_iter(retained);
-                    planned.extend(after_the_local_key(plan));
-                    planned.retain(|id| {
-                        let mut raw = raw.iter();
-                        raw.any(|e| e.id == *id && e.text("choice").is_some())
-                    });
-                    planned
                 };
-                let (before, after) = (exclusive(&before), exclusive(&plan));
-                let is_new = |id: &String| !simulated.applied.contains(id);
-                let brought = after.iter().any(|id| !before.contains(id) && is_new(id));
-                assert!(!brought, "{before:?} then {after:?}\n{}", case());
-            }
-            let wrong = violations(&plan, raw, &simulated, &choices);
-            let to_run = plan.ids_to_run();
-            let there = (
-                &simulated.applied,
-                &simulated.unknown,
-                to_run,
-                &plan.warnings,
-            );
-            let signatures = (
-                simulated.driver_accepted,
-                simulated.signature_accepted,
-                simulated.kernel_in_use_accepted,
-                simulated.former_key_signs_kernels,
-            );
-            assert!(
-                wrong.is_empty(),
-                "{wrong:#?}\n{there:?}\n{signatures:?}\n{}",
-                case()
-            );
-            // The EAC entry is only promised if nothing else than the unknown key keeps it out.
-            let mut warnings = plan.warnings.iter();
-            let is_later = |w: &&Warning| matches!(w, Warning::EacEntryLater { .. });
-            if warnings.any(|w| is_later(&w)) {
-                let mut needed = vec!["secure-boot", "unknown-mok"];
-                let entry = raw.iter().find(|entry| entry.id == EAC).unwrap();
-                needed.extend(entry.list("when"));
-                let is_true = |name: &&str| simulated.facts[*name] == Some(true);
-                assert!(needed.iter().all(is_true), "{}", case());
-                assert!(plan.retained.iter().any(|r| r.modification.id == REMOVAL));
-                assert!(!choices.refused.iter().any(|id| id == EAC), "{}", case());
-                later_seen.insert(simulated.facts["setup-mode"]);
-            }
-            // The root helper accepts every plan, and nothing that breaks a rule.
-            let review = |list: &[String]| {
-                let list: Vec<_> = list.iter().map(String::as_str).collect();
-                let run = |script: &str, limit| simulated.machine.run(script, limit);
-                objections(&list, catalogue, &without_states, &run, &run)
-            };
-            // Only root can see that the unknown key is not the local one: nothing removes it then,
-            // nor asks for the key of a driver that its removal leads to.
-            let is_another_key = simulated.facts["unknown-mok"] == Some(true)
-                && !simulated.known_to_root.contains(MOK)
-                && !simulated.unknown.contains(MOK);
-            let accepts = |list: &[String]| {
-                let refused = review(list);
-                if is_another_key && breaks_the_decision(list, raw, &simulated) {
-                    assert!(!refused.is_empty(), "{list:?}\n{}", case());
-                } else {
-                    assert_eq!(refused, [], "{list:?}\n{}", case());
+                // Refusals alone never bring a member of a group. One that is there may stay.
+                let without_refusals = Choices {
+                    added: choices.added.clone(),
+                    refused: Vec::new(),
+                };
+                if let Ok(before) = compute_plan(catalogue, &analysis, &without_refusals) {
+                    let exclusive = |plan: &Plan| -> Vec<_> {
+                        let retained = plan.retained.iter().map(|r| r.modification.id.clone());
+                        let mut planned = Vec::from_iter(retained);
+                        planned.extend(after_the_local_key(plan));
+                        planned.retain(|id| {
+                            let mut raw = raw.iter();
+                            raw.any(|e| e.id == *id && e.text("choice").is_some())
+                        });
+                        planned
+                    };
+                    let (before, after) = (exclusive(&before), exclusive(&plan));
+                    let is_new = |id: &String| !simulated.applied.contains(id);
+                    let brought = after.iter().any(|id| !before.contains(id) && is_new(id));
+                    assert!(!brought, "{before:?} then {after:?}\n{}", case());
                 }
-            };
-            // If no card can be read, how much it refuses does not matter.
-            let is_unreadable = simulated.facts["gpu-nvidia-current"].is_none();
-            // So does it accept what comes before Secure Boot, where the user is asked.
-            let is = |detection| analysis.detection(detection);
-            let is_off = is(Detection::SecureBootAvailable) == Answer::Yes
-                && is(Detection::SecureBoot) == Answer::No
-                && is(Detection::SetupMode) == Answer::No;
-            if is_off && let Ok(first) = precautions(catalogue, &analysis, &choices, &plan) {
-                let ids = first.plan.ids_to_run();
-                let list: Vec<_> = ids.iter().map(|id| id.to_string()).collect();
-                accepts(&list);
-                let refused = not_accepted(&ids, raw, &simulated);
-                assert_eq!(refused, None, "after {ids:?}\n{}", case());
-                let protected = ids.iter().any(|id| id.starts_with("nvidia-signed"));
-                if protected {
-                    *precautions_seen.entry("driver").or_insert(0) += 1;
+                let wrong = violations(&plan, raw, &simulated, &choices);
+                let to_run = plan.ids_to_run();
+                let there = (
+                    &simulated.applied,
+                    &simulated.unknown,
+                    to_run,
+                    &plan.warnings,
+                );
+                let signatures = (
+                    simulated.driver_accepted,
+                    simulated.signature_accepted,
+                    simulated.kernel_in_use_accepted,
+                    simulated.former_key_signs_kernels,
+                );
+                assert!(
+                    wrong.is_empty(),
+                    "{wrong:#?}\n{there:?}\n{signatures:?}\n{}",
+                    case()
+                );
+                // The EAC entry is only promised if nothing else than the unknown key keeps it out.
+                let mut warnings = plan.warnings.iter();
+                let is_later = |w: &&Warning| matches!(w, Warning::EacEntryLater { .. });
+                if warnings.any(|w| is_later(&w)) {
+                    let mut needed = vec!["secure-boot", "unknown-mok"];
+                    let entry = raw.iter().find(|entry| entry.id == EAC).unwrap();
+                    needed.extend(entry.list("when"));
+                    let is_true = |name: &&str| simulated.facts[*name] == Some(true);
+                    assert!(needed.iter().all(is_true), "{}", case());
+                    assert!(plan.retained.iter().any(|r| r.modification.id == REMOVAL));
+                    assert!(!choices.refused.iter().any(|id| id == EAC), "{}", case());
+                    later_seen.insert(simulated.facts["setup-mode"]);
                 }
-                if is(Detection::PersonalKey) == Answer::Yes {
-                    let performance = simulated.applied.contains("nvidia-driver");
-                    let stays = performance && !protected;
-                    let seen = if stays {
-                        "signed driver"
+                // The root helper accepts every plan, and nothing that breaks a rule.
+                let review = |list: &[String]| {
+                    let list: Vec<_> = list.iter().map(String::as_str).collect();
+                    let run = |script: &str, limit| simulated.machine.run(script, limit);
+                    objections(&list, catalogue, &without_states, &run, &run)
+                };
+                // Only root can see that the unknown key is not the local one: nothing removes it then,
+                // nor asks for the key of a driver that its removal leads to.
+                let is_another_key = simulated.facts["unknown-mok"] == Some(true)
+                    && !simulated.known_to_root.contains(MOK)
+                    && !simulated.unknown.contains(MOK);
+                let accepts = |list: &[String]| {
+                    let refused = review(list);
+                    if is_another_key && breaks_the_decision(list, raw, &simulated) {
+                        assert!(!refused.is_empty(), "{list:?}\n{}", case());
                     } else {
-                        "personal key"
+                        assert_eq!(refused, [], "{list:?}\n{}", case());
+                    }
+                };
+                // If no card can be read, how much it refuses does not matter.
+                let is_unreadable = simulated.facts["gpu-nvidia-current"].is_none();
+                // So does it accept what comes before Secure Boot, where the user is asked.
+                let is = |detection| analysis.detection(detection);
+                let is_off = is(Detection::SecureBootAvailable) == Answer::Yes
+                    && is(Detection::SecureBoot) == Answer::No
+                    && is(Detection::SetupMode) == Answer::No;
+                if is_off && let Ok(first) = precautions(catalogue, &analysis, &choices, &plan) {
+                    let ids = first.plan.ids_to_run();
+                    let list: Vec<_> = ids.iter().map(|id| id.to_string()).collect();
+                    accepts(&list);
+                    let refused = not_accepted(&ids, raw, &simulated);
+                    assert_eq!(refused, None, "after {ids:?}\n{}", case());
+                    let protected = ids.iter().any(|id| id.starts_with("nvidia-signed"));
+                    if protected {
+                        *precautions_seen.entry("driver").or_insert(0) += 1;
+                    }
+                    if is(Detection::PersonalKey) == Answer::Yes {
+                        let performance = simulated.applied.contains("nvidia-driver");
+                        let stays = performance && !protected;
+                        let seen = if stays {
+                            "signed driver"
+                        } else {
+                            "personal key"
+                        };
+                        *precautions_seen.entry(seen).or_insert(0) += 1;
+                    }
+                    let key = if ids.is_empty() { "ready" } else { "first" };
+                    *precautions_seen.entry(key).or_insert(0) += 1;
+                }
+                // What is said before the plan is what it does, and what it would do if the
+                // user had changed Secure Boot.
+                if let Some(part) = &plan.secure_boot
+                    && let Some(is_on) = simulated.facts["secure-boot"]
+                {
+                    let side = |is_on| if is_on { &part.on } else { &part.off };
+                    let mut asking = choices.clone();
+                    asking.added.push(variant(&simulated));
+                    let told = |is_on, plan, analysis| {
+                        let asked = compute_plan(catalogue, analysis, &asking).ok();
+                        let (side, asked) = (side(is_on), asked.as_ref());
+                        is_told(side, is_on, plan, asked, raw, &simulated)
+                    };
+                    assert!(
+                        told(is_on, &plan, &analysis),
+                        "{:?}\n{}",
+                        side(is_on),
+                        case()
+                    );
+                    // Turning it on through Pixodrome may change the driver first, or be
+                    // refused: only what stays is compared.
+                    let stays = is_on
+                        || precautions(catalogue, &analysis, &Choices::default(), &plan).is_ok_and(
+                            |first| {
+                                let ids = first.plan.ids_to_run();
+                                !ids.iter().any(|id| id.starts_with("nvidia-signed"))
+                            },
+                        );
+                    if let Some(other) = &toggled
+                        && stays
+                        && let Ok(plan) = compute_plan(catalogue, other, &choices)
+                    {
+                        assert!(told(!is_on, &plan, other), "{:?}\n{}", side(!is_on), case());
+                        *precautions_seen.entry("other state").or_insert(0) += 1;
+                    }
+                }
+                let has = |kind: fn(&Warning) -> bool| plan.warnings.iter().any(kind);
+                let in_setup_mode = simulated.facts["setup-mode"] == Some(true);
+                if in_setup_mode {
+                    // When, is checked with the other rules.
+                    let seen = match has(|w| matches!(w, Warning::TurnSecureBootBackOn { .. })) {
+                        true => "factory keys",
+                        false => "factory keys later",
                     };
                     *precautions_seen.entry(seen).or_insert(0) += 1;
                 }
-                let key = if ids.is_empty() { "ready" } else { "first" };
-                *precautions_seen.entry(key).or_insert(0) += 1;
-            }
-            // What is said before the plan is what it does, and what it would do if the
-            // user had changed Secure Boot.
-            if let Some(part) = &plan.secure_boot
-                && let Some(is_on) = simulated.facts["secure-boot"]
-            {
-                let side = |is_on| if is_on { &part.on } else { &part.off };
-                let mut asking = choices.clone();
-                asking.added.push(variant(&simulated));
-                let told = |is_on, plan, analysis| {
-                    let asked = compute_plan(catalogue, analysis, &asking).ok();
-                    let (side, asked) = (side(is_on), asked.as_ref());
-                    is_told(side, is_on, plan, asked, raw, &simulated)
-                };
-                assert!(
-                    told(is_on, &plan, &analysis),
-                    "{:?}\n{}",
-                    side(is_on),
-                    case()
-                );
-                // Turning it on through Pixodrome may change the driver first, or be
-                // refused: only what stays is compared.
-                let stays = is_on
-                    || precautions(catalogue, &analysis, &Choices::default(), &plan).is_ok_and(
-                        |first| {
-                            let ids = first.plan.ids_to_run();
-                            !ids.iter().any(|id| id.starts_with("nvidia-signed"))
-                        },
-                    );
-                if let Some(other) = &toggled
-                    && stays
-                    && let Ok(plan) = compute_plan(catalogue, other, &choices)
+                let mut list: Vec<_> = plan.ids_to_run().iter().map(|id| id.to_string()).collect();
+                accepts(&list);
+                let mut lists = Vec::new();
+                // Too rare by chance: the local key, then each driver; or a driver alone, whose key
+                // Secure Boot may not have.
+                if list.iter().any(|id| id == MOK) || simulated.facts["secure-boot"] == Some(true) {
+                    let drivers = raw.iter().filter(|e| e.text("choice") == Some("nvidia"));
+                    lists
+                        .extend(drivers.map(|e| [&list[..], std::slice::from_ref(&e.id)].concat()));
+                }
+                // So is what conflicts with a modification that is there.
+                let there = |id: &&str| simulated.applied.contains(*id);
+                let conflicting = raw.iter().filter(|e| e.list("conflicts").iter().any(there));
+                lists
+                    .extend(conflicting.map(|e| [&list[..], std::slice::from_ref(&e.id)].concat()));
+                tamper(&mut tampering, &mut list, &others);
+                lists.push(list);
+                for list in lists {
+                    let found = review(&list);
+                    let right = is_acceptable(&list, raw, raw_leftovers, &simulated)
+                        && !breaks_the_decision(&list, raw, &simulated);
+                    let is_right = found.is_empty() == right || !found.is_empty() && is_unreadable;
+                    assert!(is_right, "{right} {found:?}\n{list:?}\n{}", case());
+                    if right {
+                        *tampered.entry("accepted".to_owned()).or_insert(0) += 1;
+                    }
+                    for objection in found {
+                        let code = format!("{objection:?}");
+                        let code = code.split(' ').next().unwrap().to_owned();
+                        *tampered.entry(code).or_insert(0) += 1;
+                    }
+                }
+                assert_eq!(plan.leftovers.len(), simulated.leftovers.len());
+                for (planned, (id, undetermined)) in plan.leftovers.iter().zip(&simulated.leftovers)
                 {
-                    assert!(told(!is_on, &plan, other), "{:?}\n{}", side(!is_on), case());
-                    *precautions_seen.entry("other state").or_insert(0) += 1;
-                }
-            }
-            let has = |kind: fn(&Warning) -> bool| plan.warnings.iter().any(kind);
-            let in_setup_mode = simulated.facts["setup-mode"] == Some(true);
-            if in_setup_mode {
-                // When, is checked with the other rules.
-                let seen = match has(|w| matches!(w, Warning::TurnSecureBootBackOn { .. })) {
-                    true => "factory keys",
-                    false => "factory keys later",
-                };
-                *precautions_seen.entry(seen).or_insert(0) += 1;
-            }
-            let mut list: Vec<_> = plan.ids_to_run().iter().map(|id| id.to_string()).collect();
-            accepts(&list);
-            let mut lists = Vec::new();
-            // Too rare by chance: the local key, then each driver; or a driver alone, whose key
-            // Secure Boot may not have.
-            if list.iter().any(|id| id == MOK) || simulated.facts["secure-boot"] == Some(true) {
-                let drivers = raw.iter().filter(|e| e.text("choice") == Some("nvidia"));
-                lists.extend(drivers.map(|e| [&list[..], std::slice::from_ref(&e.id)].concat()));
-            }
-            // So is what conflicts with a modification that is there.
-            let there = |id: &&str| simulated.applied.contains(*id);
-            let conflicting = raw.iter().filter(|e| e.list("conflicts").iter().any(there));
-            lists.extend(conflicting.map(|e| [&list[..], std::slice::from_ref(&e.id)].concat()));
-            tamper(&mut tampering, &mut list, &others);
-            lists.push(list);
-            for list in lists {
-                let found = review(&list);
-                let right = is_acceptable(&list, raw, raw_leftovers, &simulated)
-                    && !breaks_the_decision(&list, raw, &simulated);
-                let is_right = found.is_empty() == right || !found.is_empty() && is_unreadable;
-                assert!(is_right, "{right} {found:?}\n{list:?}\n{}", case());
-                if right {
-                    *tampered.entry("accepted".to_owned()).or_insert(0) += 1;
-                }
-                for objection in found {
-                    let code = format!("{objection:?}");
-                    let code = code.split(' ').next().unwrap().to_owned();
-                    *tampered.entry(code).or_insert(0) += 1;
-                }
-            }
-            assert_eq!(plan.leftovers.len(), simulated.leftovers.len());
-            for (planned, (id, undetermined)) in plan.leftovers.iter().zip(&simulated.leftovers) {
-                assert_eq!(planned.leftover.id, *id, "{}", case());
-                let drivers = raw.iter().filter(|e| e.text("choice") == Some("nvidia"));
-                let suited = drivers.filter(|driver| {
-                    suits(driver, &simulated) || !lifted(driver, raw, &simulated).is_empty()
-                });
-                let suited: Vec<_> = suited.map(|driver| driver.id.clone()).collect();
-                let entry = raw_leftovers.iter().find(|entry| entry.id == *id).unwrap();
-                let replacement = entry.text("replaced_by");
-                let on_request = simulated.replacement_on_request(&plan, id);
-                let is_retained = |by: &str| plan.retained.iter().any(|r| r.modification.id == by);
-                // The commands that would meet it, made to replace it or not.
-                let to_run = |by: &str| is_retained(by) && !simulated.done.contains(by);
-                let replacing = replacement.or(on_request).filter(|by| to_run(by));
-                let right = match &planned.outcome {
-                    // Every driver of the catalogue can replace the one of RPM Fusion.
-                    LeftoverOutcome::Uncertain { .. } => false,
-                    LeftoverOutcome::ReplacedIfPresent { by, reason } => {
-                        perhaps_replaced.insert(id.clone());
-                        replacing == Some(by.as_str()) && Some(reason) == undetermined.as_ref()
-                    }
-                    LeftoverOutcome::LeftInPlace(LeftInPlaceReason::Undetermined(reason)) => {
-                        replacing.is_none() && Some(reason) == undetermined.as_ref()
-                    }
-                    _ if undetermined.is_some() => false,
-                    LeftoverOutcome::Replaced { by } => {
-                        replaced.insert(id.clone());
-                        replacing == Some(by.as_str())
-                    }
-                    LeftoverOutcome::LeftInPlace(_) if replacing.is_some() => false,
-                    outcome if entry.text("commands").is_some() => {
-                        let having = |answer| -> Vec<&str> {
-                            let mut names = entry.list("when_none");
-                            names.retain(|name| simulated.facts[name] == answer);
-                            names
-                        };
-                        let (present, open) = (having(Some(true)), having(None));
-                        let names = |detections: &[Detection]| -> Vec<_> {
-                            detections.iter().map(|d| name_of(*d)).collect()
-                        };
-                        let refused = choices.refused.contains(id);
-                        let free = !refused && present.is_empty() && open.is_empty();
-                        assert_eq!(planned.to_run(), free, "{id}\n{}", case());
-                        let (kind, right) = match outcome {
-                            LeftoverOutcome::OwnAction { kind, absent } => {
-                                let expected = match kind {
-                                    ActionKind::Replace => "replace",
-                                    ActionKind::Remove => "remove",
-                                };
-                                let same = entry.text("action") == Some(expected);
-                                let all = names(absent) == entry.list("when_none");
-                                ("run", free && same && all)
-                            }
-                            LeftoverOutcome::LeftInPlace(reason) => match reason {
-                                LeftInPlaceReason::Refused => ("refused", refused),
-                                LeftInPlaceReason::RuledOut { detections } => (
-                                    "ruled out",
-                                    !present.is_empty() && names(detections) == present,
-                                ),
-                                LeftInPlaceReason::UndeterminedDetections { detections } => (
-                                    "undetermined",
-                                    present.is_empty()
-                                        && !open.is_empty()
-                                        && names(detections) == open,
-                                ),
-                                _ => ("other", false),
-                            },
-                            LeftoverOutcome::Replaced { .. }
-                            | LeftoverOutcome::ReplacedIfPresent { .. }
-                            | LeftoverOutcome::Uncertain { .. } => ("other", false),
-                        };
-                        own_outcomes.insert((id.clone(), kind));
-                        right
-                    }
-                    LeftoverOutcome::OwnAction { .. } => false,
-                    LeftoverOutcome::LeftInPlace(reason) => match reason {
-                        LeftInPlaceReason::Refused
-                        | LeftInPlaceReason::DriverModuleMissing
-                        | LeftInPlaceReason::RuledOut { .. }
-                        | LeftInPlaceReason::UndeterminedDetections { .. } => false,
-                        LeftInPlaceReason::Undetermined(_) => false,
-                        LeftInPlaceReason::ReplacementDone { by } => {
-                            (replacement == Some(by.as_str()) || on_request == Some(by.as_str()))
-                                && is_retained(by)
-                                && simulated.done.contains(by)
+                    assert_eq!(planned.leftover.id, *id, "{}", case());
+                    let drivers = raw.iter().filter(|e| e.text("choice") == Some("nvidia"));
+                    let suited = drivers.filter(|driver| {
+                        suits(driver, &simulated) || !lifted(driver, raw, &simulated).is_empty()
+                    });
+                    let suited: Vec<_> = suited.map(|driver| driver.id.clone()).collect();
+                    let entry = raw_leftovers.iter().find(|entry| entry.id == *id).unwrap();
+                    let replacement = entry.text("replaced_by");
+                    let on_request = simulated.replacement_on_request(&plan, id);
+                    let is_retained =
+                        |by: &str| plan.retained.iter().any(|r| r.modification.id == by);
+                    // The commands that would meet it, made to replace it or not.
+                    let to_run = |by: &str| is_retained(by) && !simulated.done.contains(by);
+                    let replacing = replacement.or(on_request).filter(|by| to_run(by));
+                    let right = match &planned.outcome {
+                        // Every driver of the catalogue can replace the one of RPM Fusion.
+                        LeftoverOutcome::Uncertain { .. } => false,
+                        LeftoverOutcome::ReplacedIfPresent { by, reason } => {
+                            perhaps_replaced.insert(id.clone());
+                            replacing == Some(by.as_str()) && Some(reason) == undetermined.as_ref()
                         }
-                        LeftInPlaceReason::ReplacementExcluded { by, reason } => {
-                            let mut excluded = plan.excluded.iter();
-                            let excluded = excluded.find(|e| e.modification.id == *by);
-                            let waits = matches!(reason, ExcludedReason::AwaitingLocalKey { .. });
-                            (replacement == Some(by.as_str())
-                                || waits
-                                    && entry.list("replaced_on_request_by").contains(&by.as_str()))
-                                && excluded.is_some_and(|e| e.reason == *reason)
+                        LeftoverOutcome::LeftInPlace(LeftInPlaceReason::Undetermined(reason)) => {
+                            replacing.is_none() && Some(reason) == undetermined.as_ref()
                         }
-                        LeftInPlaceReason::OnlyReported => {
-                            replacement.is_none()
-                                && on_request.is_none()
-                                && entry.text("keeps_whole").is_none()
-                                && (id != RPM_FUSION || suited.is_empty())
+                        _ if undetermined.is_some() => false,
+                        LeftoverOutcome::Replaced { by } => {
+                            replaced.insert(id.clone());
+                            replacing == Some(by.as_str())
                         }
-                        LeftInPlaceReason::KeepsRepositoryWhole { repository } => {
-                            entry.text("keeps_whole") == Some(repository.as_str())
-                                && (is_retained("multimedia-codecs")
-                                    || simulated.done.contains("multimedia-codecs"))
-                        }
-                        LeftInPlaceReason::PerhapsFiltered { repository, by } => {
-                            entry.text("keeps_whole") == Some(repository.as_str())
-                                && by == "multimedia-codecs"
-                                && !is_retained(by)
-                                && !simulated.done.contains(by)
-                        }
-                        LeftInPlaceReason::OnlyOnRequest { candidates } => {
-                            // Software suits every computer.
-                            let expected = match id == RPM_FUSION {
-                                true => suited.iter().map(String::as_str).collect(),
-                                false => entry.list("replaced_on_request_by"),
+                        LeftoverOutcome::LeftInPlace(_) if replacing.is_some() => false,
+                        outcome if entry.text("commands").is_some() => {
+                            let having = |answer| -> Vec<&str> {
+                                let mut names = entry.list("when_none");
+                                names.retain(|name| simulated.facts[name] == answer);
+                                names
                             };
-                            !candidates.is_empty()
-                                && *candidates == expected
-                                && on_request.is_none()
+                            let (present, open) = (having(Some(true)), having(None));
+                            let names = |detections: &[Detection]| -> Vec<_> {
+                                detections.iter().map(|d| name_of(*d)).collect()
+                            };
+                            let refused = choices.refused.contains(id);
+                            let free = !refused && present.is_empty() && open.is_empty();
+                            assert_eq!(planned.to_run(), free, "{id}\n{}", case());
+                            let (kind, right) = match outcome {
+                                LeftoverOutcome::OwnAction { kind, absent } => {
+                                    let expected = match kind {
+                                        ActionKind::Replace => "replace",
+                                        ActionKind::Remove => "remove",
+                                    };
+                                    let same = entry.text("action") == Some(expected);
+                                    let all = names(absent) == entry.list("when_none");
+                                    ("run", free && same && all)
+                                }
+                                LeftoverOutcome::LeftInPlace(reason) => match reason {
+                                    LeftInPlaceReason::Refused => ("refused", refused),
+                                    LeftInPlaceReason::RuledOut { detections } => (
+                                        "ruled out",
+                                        !present.is_empty() && names(detections) == present,
+                                    ),
+                                    LeftInPlaceReason::UndeterminedDetections { detections } => (
+                                        "undetermined",
+                                        present.is_empty()
+                                            && !open.is_empty()
+                                            && names(detections) == open,
+                                    ),
+                                    _ => ("other", false),
+                                },
+                                LeftoverOutcome::Replaced { .. }
+                                | LeftoverOutcome::ReplacedIfPresent { .. }
+                                | LeftoverOutcome::Uncertain { .. } => ("other", false),
+                            };
+                            own_outcomes.insert((id.clone(), kind));
+                            right
                         }
-                    },
+                        LeftoverOutcome::OwnAction { .. } => false,
+                        LeftoverOutcome::LeftInPlace(reason) => match reason {
+                            LeftInPlaceReason::Refused
+                            | LeftInPlaceReason::DriverModuleMissing
+                            | LeftInPlaceReason::RuledOut { .. }
+                            | LeftInPlaceReason::UndeterminedDetections { .. } => false,
+                            LeftInPlaceReason::Undetermined(_) => false,
+                            LeftInPlaceReason::ReplacementDone { by } => {
+                                (replacement == Some(by.as_str())
+                                    || on_request == Some(by.as_str()))
+                                    && is_retained(by)
+                                    && simulated.done.contains(by)
+                            }
+                            LeftInPlaceReason::ReplacementExcluded { by, reason } => {
+                                let mut excluded = plan.excluded.iter();
+                                let excluded = excluded.find(|e| e.modification.id == *by);
+                                let waits =
+                                    matches!(reason, ExcludedReason::AwaitingLocalKey { .. });
+                                (replacement == Some(by.as_str())
+                                    || waits
+                                        && entry
+                                            .list("replaced_on_request_by")
+                                            .contains(&by.as_str()))
+                                    && excluded.is_some_and(|e| e.reason == *reason)
+                            }
+                            LeftInPlaceReason::OnlyReported => {
+                                replacement.is_none()
+                                    && on_request.is_none()
+                                    && entry.text("keeps_whole").is_none()
+                                    && (id != RPM_FUSION || suited.is_empty())
+                            }
+                            LeftInPlaceReason::KeepsRepositoryWhole { repository } => {
+                                entry.text("keeps_whole") == Some(repository.as_str())
+                                    && (is_retained("multimedia-codecs")
+                                        || simulated.done.contains("multimedia-codecs"))
+                            }
+                            LeftInPlaceReason::PerhapsFiltered { repository, by } => {
+                                entry.text("keeps_whole") == Some(repository.as_str())
+                                    && by == "multimedia-codecs"
+                                    && !is_retained(by)
+                                    && !simulated.done.contains(by)
+                            }
+                            LeftInPlaceReason::OnlyOnRequest { candidates } => {
+                                // Software suits every computer.
+                                let expected = match id == RPM_FUSION {
+                                    true => suited.iter().map(String::as_str).collect(),
+                                    false => entry.list("replaced_on_request_by"),
+                                };
+                                !candidates.is_empty()
+                                    && *candidates == expected
+                                    && on_request.is_none()
+                            }
+                        },
+                    };
+                    assert!(right, "{id}: {:?}\n{}", planned.outcome, case());
+                }
+                if plan.retained.iter().any(|r| r.modification.id == REMOVAL) {
+                    let retained = plan.retained.iter().map(|r| r.modification);
+                    let mut drivers = retained.filter(|m| m.choice.as_deref() == Some("nvidia"));
+                    // With another card, the removal comes without a driver.
+                    let driver = drivers.next().map_or("none", |driver| &driver.id);
+                    lifting.insert((driver, "retained"));
+                    assert_eq!(simulated.facts["unknown-mok"], Some(true), "{}", case());
+                }
+                *plans += 1;
+                after_key.extend(after_the_local_key(&plan));
+                retained.extend(plan.retained.iter().map(|r| r.modification.id.clone()));
+                excluded.extend(plan.excluded.iter().map(|e| e.modification.id.clone()));
+            }));
+            if tried.is_err() {
+                let machine = number;
+                let case = Case {
+                    seed,
+                    machine,
+                    turn,
                 };
-                assert!(right, "{id}: {:?}\n{}", planned.outcome, case());
+                eprintln!("This was the case {case}\n");
+                failed.push(case);
+                if failed.len() == TOLD {
+                    return seen;
+                }
             }
-            if plan.retained.iter().any(|r| r.modification.id == REMOVAL) {
-                let retained = plan.retained.iter().map(|r| r.modification);
-                let mut drivers = retained.filter(|m| m.choice.as_deref() == Some("nvidia"));
-                // With another card, the removal comes without a driver.
-                let driver = drivers.next().map_or("none", |driver| &driver.id);
-                lifting.insert((driver, "retained"));
-                assert_eq!(simulated.facts["unknown-mok"], Some(true), "{}", case());
-            }
-            *plans += 1;
-            after_key.extend(after_the_local_key(&plan));
-            retained.extend(plan.retained.iter().map(|r| r.modification.id.clone()));
-            excluded.extend(plan.excluded.iter().map(|e| e.modification.id.clone()));
         }
     }
     seen
