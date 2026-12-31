@@ -507,7 +507,7 @@ Machines `off`, une GNOME et une KDE ; `secure-boot` pour l'étape 7. Refuser le
    - « Loaded Modules », dans `~/.var/app/com.obsproject.Studio/config/obs-studio/logs`, nomme les huit greffons.
    - Donner une touche à « Activer le mode studio » dans la fenêtre du bureau, ouvrir un terminal par-dessus, appuyer : OBS change de mode.
 2. **Caméra** : la démarrer dans OBS, puis ouvrir dans un navigateur une page servie par `http://localhost` qui appelle `getUserMedia` :
-   - aucun mot de passe ; l'image d'OBS dans Chromium. Dans Firefox, seulement après `systemctl --user restart wireplumber`.
+   - aucun mot de passe ; l'image d'OBS dans Chromium. Dans Firefox, seulement après la commande que le bilan donne, `systemctl --user restart wireplumber`.
    - Retirer `excludepkgs`, mettre à jour (`dnf upgrade` sur l'une, `dnf upgrade --offline` puis `dnf offline reboot` sur l'autre) : la caméra est là avec le nouveau noyau.
    - `uninstall obs-virtual-camera` pendant que le navigateur la montre : rien ne se ferme, et elle part au redémarrage. Sans application : elle quitte `lsmod` aussitôt.
 3. **Désinstaller OBS** : refusé tant qu'il est ouvert. Ensuite, plus rien dans le menu ; `apply --add obs-studio` rend les scènes.

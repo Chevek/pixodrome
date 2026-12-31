@@ -1754,6 +1754,11 @@ uninstall_commands = '''
 uninstall_removes = ["v4l2loopback*", "akmod-v4l2loopback", "kmod-v4l2loopback*", "akmods", "kernel-devel-matched"]
 uninstall_erases = ["/etc/modules-load.d/pixodrome-camera.conf", "/etc/modprobe.d/pixodrome-camera.conf"]
 
+# WirePlumber ne regarde la caméra qu'à l'ouverture de la session, avant qu'OBS Studio l'emploie.
+[modification.afterwards]
+explanation = "Firefox does not see the virtual camera by itself. After each login, start this camera in OBS Studio, then run this command in a terminal: Firefox sees it until you log out. The sound may stop for a moment. Chromium does not need this."
+line = "systemctl --user restart wireplumber"
+
 [[modification]]
 id = "openrgb"
 mode = "optional"
