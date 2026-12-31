@@ -140,10 +140,16 @@ impl<'a, 'i> Follower<'a, 'i> {
         Ok(follower)
     }
 
-    /// The steps that this modification needs: one of each list.
+    /// The steps that this modification needs: one of each list. What can also do with something else,
+    /// such as another graphics card, asks for no driver: it takes what comes.
     fn needed_by(&self, modification: &Modification) -> Vec<Vec<&'a Modification>> {
         let each = modification.requires.iter().map(std::slice::from_ref);
-        let groups = each.chain([modification.requires_any.as_slice()]);
+        let is_step = |id: &String| {
+            let mut modifications = self.catalogue.modifications.iter();
+            modifications.any(|m| m.id == *id && m.role.is_some())
+        };
+        let any = modification.requires_any.as_slice();
+        let groups = each.chain(any.iter().all(is_step).then_some(any));
         let steps = groups.map(|ids| {
             let modifications = self.catalogue.modifications.iter();
             modifications

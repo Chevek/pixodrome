@@ -622,6 +622,7 @@ fn write_remaining(
             let Afterwards { explanation, line } = told;
             return writeln!(output, "\n{explanation}\n\n{TO_COPY}{line}");
         }
+        Remaining::AppliedNotice { says, .. } => says.clone(),
         Remaining::KernelChoiceNotSaved { reason } => {
             let warning = format!(
                 "Your choice of the default kernel cannot be saved: {reason}. The next plan may \

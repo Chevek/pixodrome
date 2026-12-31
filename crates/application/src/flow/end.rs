@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::io;
 
 use pixodrome_engine::{
-    Afterwards, Catalogue, Choices, Machine, Plan, State, Warning, is_remote_session,
+    Afterwards, Catalogue, Choices, Machine, Plan, State, Warning, is_remote_session, notices_here,
 };
 
 use super::resume::state;
@@ -77,6 +77,8 @@ pub enum Remaining {
     /// What the user has to do to use this modification, asked for and there now. Also if this
     /// application did not run it: asking for it again says it again.
     Afterwards { id: String, told: Afterwards },
+    /// What the user would not guess about this modification, which this application just applied.
+    AppliedNotice { id: String, says: String },
     /// What became of the choices, if they are worth resuming after the restart.
     Choices(ChoicesOutcome),
     /// What to do with the code of the MOK screen. The last one: a question may follow about it.
@@ -187,6 +189,7 @@ impl End {
         }
         remaining.extend(what_remains(machine, &steps, report));
         remaining.extend(afterwards(plan, report));
+        remaining.extend(applied_notices(machine, plan, report));
         let outcome = restart.as_ref().map(|restart| restart.choices.clone());
         let outcome = outcome.filter(|outcome| *outcome != ChoicesOutcome::NotNeeded);
         remaining.extend(outcome.map(Remaining::Choices));
@@ -328,6 +331,31 @@ fn afterwards(plan: &Plan, report: &Report) -> impl Iterator<Item = Remaining> {
             told,
         })
     })
+}
+
+/// In the order of the plan, for what this application ran.
+fn applied_notices(machine: &dyn Machine, plan: &Plan, report: &Report) -> Vec<Remaining> {
+    let was_applied = |id: &str| {
+        let mut steps = report.steps.iter();
+        steps.any(|step| {
+            let is_there = matches!(
+                step.outcome,
+                Outcome::Applied | Outcome::PartsMissing { .. }
+            );
+            step.id == id && is_there
+        })
+    };
+    let modifications = plan.retained.iter().map(|retained| retained.modification);
+    let applied = modifications.filter(|modification| was_applied(&modification.id));
+    applied
+        .flat_map(|modification| {
+            let says = notices_here(&modification.applied_notices, machine);
+            says.into_iter().map(|says| Remaining::AppliedNotice {
+                id: modification.id.clone(),
+                says,
+            })
+        })
+        .collect()
 }
 
 fn secure_boot(steps: &NextSteps, report: &Report) -> Option<Remaining> {

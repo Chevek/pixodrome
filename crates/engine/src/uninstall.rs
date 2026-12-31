@@ -7,14 +7,14 @@ use crate::states::{LIMIT, Presence, interpret};
 use crate::user_data::erased_data;
 use crate::{
     Catalogue, Machine, Modification, Objection, RunCheck, State, Step, UndeterminedReason,
-    Uninstall,
 };
 
-/// What an uninstallation changes elsewhere, or leaves, and that the user would not guess.
+/// What an application or an uninstallation changes elsewhere, or leaves, and that the user would not
+/// guess.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct UninstallNotice {
-    /// A sentence that is true before the uninstallation and after it.
+pub struct Notice {
+    /// A sentence. For an uninstallation, it is true before it and after it.
     pub says: String,
     /// Succeeds if it concerns this computer. Absent: it always does. Same rules as
     /// [`Modification::check`].
@@ -22,12 +22,12 @@ pub struct UninstallNotice {
 }
 
 /// Those that concern this computer. Without an answer, a notice could be false: it is left out.
-pub fn uninstall_notices(uninstall: &Uninstall, machine: &dyn Machine) -> Vec<String> {
-    let concerns = |notice: &&UninstallNotice| {
+pub fn notices_here(notices: &[Notice], machine: &dyn Machine) -> Vec<String> {
+    let concerns = |notice: &&Notice| {
         let check = notice.check.as_deref();
         check.is_none_or(|script| interpret(machine.run(script, LIMIT), false) == State::Done)
     };
-    let notices = uninstall.notices.iter().filter(concerns);
+    let notices = notices.iter().filter(concerns);
     notices.map(|notice| notice.says.clone()).collect()
 }
 

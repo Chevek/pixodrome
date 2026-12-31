@@ -34,8 +34,8 @@
 # conflicts    modifications incompatibles
 # choice       groupe dont une seule modification peut être retenue
 # on_demand    appliquée seulement si une modification retenue la requiert. Si l'utilisateur ne
-#              donne pas le fichier d'un logiciel, ou refuse sa licence, ce que lui seul requiert est sauté avec lui, mais
-#              seulement avec ce champ : le mettre à ce qui ne sert qu'à un logiciel
+#              donne pas le fichier d'un logiciel, ou refuse sa licence, ce que lui seul requiert est
+#              sauté avec lui, mais seulement avec ce champ : le mettre à ce qui ne sert qu'à un logiciel
 # notice       avertissement affiché avant le choix
 # windows      équivalent dans l'univers Windows
 # summary      une phrase simple qui dit ce que font toutes les commandes, à la
@@ -114,6 +114,9 @@
 #              elle revient alors sans être demandée. Sinon, l'utilisateur l'ajoute pour réessayer
 # afterwards   { explanation = "…", line = "…" } : une ligne que l'utilisateur colle lui-même
 #              ailleurs, et ce qu'elle fait, en anglais. Montrées après le bilan si elle est là
+# applied_notices  ce que l'utilisateur ne devinerait pas, dit après le bilan si cette application
+#              vient de la faire : { says = "une phrase, en anglais" }. Avec check, mêmes règles que
+#              check, elle n'est dite que s'il réussit
 # guided       étape guidée (voir GLOSSARY.md), ce que seul l'utilisateur peut faire :
 #              "mok-screen"      : confirmer une clé à l'écran MOK, au démarrage suivant
 #              "downloaded-file" : télécharger un fichier, demandé juste avant « Appliquer ».
@@ -1334,6 +1337,94 @@ list=~/.local/share/com.epicgames.eglv2/installations.jsonl
 sed -nE 's#^.*"dir" *: *"(/([^"\\]|\\.)*)".*$#\1#p' "$list" | sed -E 's#\\(.)#\1#g' | sort -u
 ''' },
     { holds = "settings, and the files of the Windows games, such as their saves", path = "~/.local/share/com.epicgames.eglv2" },
+]
+
+# Tout ce qui demande root pour DaVinci Resolve. Les noms viennent des bibliothèques que ses
+# programmes demandent et qu'il ne contient pas (objdump -p, 21.0.4 et 21.2.2). OpenCL par ce qu'il
+# fournit : deux paquets de Fedora se valent, et s'excluent. Il en faut un même avec une carte
+# NVIDIA. La police sert aux titres en chinois, en japonais et en coréen.
+[[modification]]
+id = "davinci-resolve-packages"
+mode = "auto"
+on_demand = true
+category = "multimedia"
+title = "Libraries and Font for DaVinci Resolve"
+windows = "Visual C++ Redistributable"
+summary = "Installs the libraries that DaVinci Resolve needs, and a font for its titles in Chinese, Japanese and Korean."
+check = '''
+rpm -q alsa-lib apr apr-util at-spi2-atk cups-libs default-fonts-cjk-sans fontconfig libglvnd-opengl libXcursor libXi libXinerama libXrandr libXt libXtst libXxf86vm libxcrypt-compat libxkbcommon-x11 mesa-libGLU mtdev nss pulseaudio-libs xcb-util xcb-util-cursor xcb-util-image xcb-util-keysyms xcb-util-renderutil xcb-util-wm && rpm -q --whatprovides 'libOpenCL.so.1()(64bit)'
+'''
+commands = '''
+dnf install -y alsa-lib apr apr-util at-spi2-atk cups-libs default-fonts-cjk-sans fontconfig libglvnd-opengl libXcursor libXi libXinerama libXrandr libXt libXtst libXxf86vm libxcrypt-compat libxkbcommon-x11 mesa-libGLU mtdev nss pulseaudio-libs xcb-util xcb-util-cursor xcb-util-image xcb-util-keysyms xcb-util-renderutil xcb-util-wm 'libOpenCL.so.1()(64bit)'
+'''
+
+# Déplié dans le dossier personnel, sans lancer l'installeur de l'éditeur, qui exige root. Tout est
+# dans son script. Il ne s'ouvre pas sans une carte qui calcule : les pilotes « Protected Games »
+# contiennent CUDA. Voir documentations/recherche-logiciels.md.
+[[modification]]
+id = "davinci-resolve"
+mode = "optional"
+default = false
+category = "software"
+requires = ["davinci-resolve-packages"]
+requires_any = ["rocm", "cuda", "cuda-580xx", "nvidia-signed", "nvidia-signed-580xx", "intel-opencl"]
+title = "DaVinci Resolve"
+notice = "This is the free version. It reads neither H.264 nor H.265 video, nor AAC sound, which most phones, cameras and screen recorders make: such a video has no image or no sound in it, often without any error. It cannot export them either. Convert these videos before you edit them."
+windows = "DaVinci Resolve"
+summary = "Unpacks the file that you downloaded in a folder of Pixodrome in your home directory, without running the installer that it contains, and adds DaVinci Resolve to the menu of the apps, for your account only."
+source = "https://www.blackmagicdesign.com/products/davinciresolve"
+guided = "downloaded-file"
+file_page = "https://www.blackmagicdesign.com/products/davinciresolve"
+file_names = ["DaVinci_Resolve_*_Linux.zip", "DaVinci_Resolve_*_Linux.run"]
+check_file = '''
+/usr/libexec/pixodrome/pixodrome-davinci-resolve judge "$DOWNLOADED_FILE"
+'''
+space_needed = '''
+/usr/libexec/pixodrome/pixodrome-davinci-resolve space "$DOWNLOADED_FILE"
+'''
+prepare_file = '''
+/usr/libexec/pixodrome/pixodrome-davinci-resolve prepare "$DOWNLOADED_FILE" "$PREPARED_FOLDER"
+'''
+accepted_license = "~/.local/share/pixodrome/davinci-resolve/license.txt"
+check = '''
+/usr/libexec/pixodrome/pixodrome-davinci-resolve installed
+'''
+check_in_place = '''
+/usr/libexec/pixodrome/pixodrome-davinci-resolve kept
+'''
+user_commands = '''
+/usr/libexec/pixodrome/pixodrome-davinci-resolve install "${PREPARED_FOLDER:-}"
+'''
+applied_notices = [
+    { says = "DaVinci Resolve no longer needs the file that you downloaded: you can delete it." },
+]
+uninstall_summary = "Removes DaVinci Resolve, its icon and its entry in the menu of the apps."
+uninstall_user_commands = '''
+/usr/libexec/pixodrome/pixodrome-davinci-resolve remove
+'''
+uninstall_erases = ["~/.local/share/pixodrome/davinci-resolve", "~/.local/share/applications/pixodrome-davinci-resolve.desktop"]
+uninstall_notices = [
+    { says = "The color tables (LUTs) that you added to DaVinci Resolve are kept with your projects, in ~/.local/share/DaVinciResolve/Added LUTs. They come back if you install it again.", check = '''
+/usr/libexec/pixodrome/pixodrome-davinci-resolve added-tables
+''' },
+]
+check_open = '''
+/usr/libexec/pixodrome/pixodrome-davinci-resolve open
+'''
+user_data = [
+    { holds = "projects", find = '''
+/usr/libexec/pixodrome/pixodrome-davinci-resolve libraries
+''' },
+    { holds = "backups of projects, gallery images and temporary files", find = '''
+/usr/libexec/pixodrome/pixodrome-davinci-resolve media
+''' },
+    { holds = "captured media", path = "~/DaVinci Resolve Media" },
+    { holds = "backups of Fusion compositions", find = '''
+/usr/libexec/pixodrome/pixodrome-davinci-resolve documents
+''' },
+    { holds = "settings", path = "~/.local/share/DaVinciResolve/configs" },
+    { holds = "Fusion templates, macros and scripts", path = "~/.local/share/DaVinciResolve/Fusion" },
+    { holds = "color tables from an earlier installation", path = "~/.local/share/DaVinciResolve/Added LUTs" },
 ]
 
 # ───────────────────────────── Polices ────────────────────────────

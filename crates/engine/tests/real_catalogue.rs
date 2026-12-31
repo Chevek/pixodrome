@@ -18,7 +18,7 @@ use pixodrome_engine::{
     LeftoverRole, Machine, Modification, Objection, Obstacle, OlderKernelPossible, Plan,
     REBUILD_DRIVER, RefusedKernels, RetainedReason, Role, SecureBootEffect, SecureBootState,
     SoftwareLoss, StartingKernel, State, TakesEffect, UndeterminedReason, Warning, WayOut, analyse,
-    compute_plan, load_catalogue, objections, precautions, uninstall_notices, uninstall_objections,
+    compute_plan, load_catalogue, notices_here, objections, precautions, uninstall_objections,
     user_data,
 };
 
@@ -122,12 +122,13 @@ fn each_software_is_uninstalled_only_once_installed_and_closed() {
     let catalogue = catalogue();
     let software = catalogue.modifications.iter().filter(|m| m.is_software());
     let software: Vec<_> = software.map(|m| m.id.as_str()).collect();
-    // epic_games.rs tests the second, virtual_camera.rs the fourth.
+    // Each of the second, the third and the fifth has its file of tests.
     assert_eq!(
         software,
         [
             "steam",
             "epic-games",
+            "davinci-resolve",
             "obs-studio",
             "obs-virtual-camera",
             "openrgb",
@@ -221,6 +222,13 @@ fn each_software_says_where_the_data_of_the_user_are() {
                 "~/.local/share/fastfetch",
             ],
             "obs-virtual-camera" => &[],
+            // The others are where the folders of the user are: `tests/davinci-resolve.sh`.
+            "davinci-resolve" => &[
+                "~/DaVinci Resolve Media",
+                "~/.local/share/DaVinciResolve/configs",
+                "~/.local/share/DaVinciResolve/Fusion",
+                "~/.local/share/DaVinciResolve/Added LUTs",
+            ],
             _ => panic!("{id}: where are its data?"),
         };
         // All of them are there, in the home directory of alice.
@@ -5862,7 +5870,8 @@ fn respects_every_rule(seed: Option<u64>, threads: usize, only: Option<&Case>) -
     let expected = drivers
         .chain(kernels)
         .chain(others)
-        .chain(&["obs-virtual-camera"]);
+        // DaVinci Resolve needs the driver.
+        .chain(&["obs-virtual-camera", "davinci-resolve"]);
     let expected = expected.map(|id| id.to_string());
     assert_eq!(after_key, expected.collect(), "never after a key");
     // The removal with each signed driver, and the refusals that forbid both.
@@ -6496,7 +6505,7 @@ fn each_obs_studio_of_fedora_is_uninstalled_like_that_of_flathub() {
             uninstall_objections(&["obs-studio"], &catalogue, &run)
         };
         assert_eq!(objections(&there(0)), [], "{}", form.id);
-        let notices = uninstall_notices(uninstall, &there(0));
+        let notices = notices_here(&uninstall.notices, &there(0));
         assert_eq!(notices.len(), 1, "{notices:?}");
         assert!(notices[0].ends_with(settings), "{notices:?}");
         // Nothing tells where it comes from.
@@ -6526,7 +6535,7 @@ fn the_uninstallation_of_obs_studio_says_when_its_virtual_camera_stays() {
     ] {
         let machine = FakeMachine::fedora("45", "GNOME").other_commands(1);
         let machine = machine.command(needed, code, "");
-        let notices = uninstall_notices(obs.uninstall.as_ref().unwrap(), &machine);
+        let notices = notices_here(&obs.uninstall.as_ref().unwrap().notices, &machine);
         assert_eq!(notices, says);
     }
 }

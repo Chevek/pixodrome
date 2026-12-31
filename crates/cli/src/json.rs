@@ -540,6 +540,8 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         check_older_kernel: _,
         mok_request: _,
         check_extensions_off: _,
+        // It is up to the end of an application: `Remaining::AppliedNotice`.
+        applied_notices: _,
         // Apart from the plan.
         uninstall: _,
     } = modification;

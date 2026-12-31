@@ -714,7 +714,17 @@ fn shows_software_in_its_own_group_until_it_is_added() {
         .file(INSTALLED, REAL_CATALOGUE)
         .other_commands(1)
         .command("rpm -q steam", 0, "")
-        .command("rpm -q openrgb", 1, "");
+        .command("rpm -q openrgb", 1, "")
+        // DaVinci Resolve needs one that computes.
+        .pci(&[("0x1002", "0x744c", "0x030000")]);
+    let software_ids = [
+        "steam",
+        "epic-games",
+        "davinci-resolve",
+        "obs-studio",
+        "openrgb",
+        "fastfetch",
+    ];
     let software = |plan: &str| {
         let groups = groups(plan);
         let named = |start: &str| {
@@ -723,7 +733,7 @@ fn shows_software_in_its_own_group_until_it_is_added() {
             found.map(|(heading, ids)| (heading.to_string(), ids.join(" ")))
         };
         let rest = named("Would not be applied").unwrap().1;
-        for id in ["steam", "epic-games", "obs-studio", "openrgb", "fastfetch"] {
+        for id in software_ids {
             assert!(!rest.split(' ').any(|other| other == id), "{rest}");
         }
         for id in ["refine", "caffeine", "xwayland-video-bridge"] {
@@ -737,8 +747,8 @@ fn shows_software_in_its_own_group_until_it_is_added() {
     assert_eq!(
         software(&plan),
         Some((
-            "Software, only applied if you add it (5):".into(),
-            "steam epic-games obs-studio openrgb fastfetch".into()
+            "Software, only applied if you add it (6):".into(),
+            "steam epic-games davinci-resolve obs-studio openrgb fastfetch".into()
         ))
     );
     // Installed by the user, without Pixodrome.
@@ -754,8 +764,8 @@ fn shows_software_in_its_own_group_until_it_is_added() {
     assert_eq!(
         software(&plan),
         Some((
-            "Software, only applied if you add it (3):".into(),
-            "epic-games obs-studio fastfetch".into()
+            "Software, only applied if you add it (4):".into(),
+            "epic-games davinci-resolve obs-studio fastfetch".into()
         ))
     );
     let in_group = |start: &str, id: &str| {
@@ -768,7 +778,7 @@ fn shows_software_in_its_own_group_until_it_is_added() {
     in_group("Already done", "steam");
     in_group("Would be applied", "openrgb");
 
-    let all = ["steam", "epic-games", "obs-studio", "openrgb", "fastfetch"].map(|id| ["--add", id]);
+    let all = software_ids.map(|id| ["--add", id]);
     let (_, plan, _) = command(&[&["plan"], all.as_flattened()].concat(), &machine);
     assert_eq!(software(&plan), None);
 }

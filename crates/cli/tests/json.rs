@@ -304,7 +304,9 @@ fn gives_software_its_own_category() {
     let machine = FakeMachine::fedora("45", "GNOME")
         .file(INSTALLED, include_str!("../../../modifications.toml"))
         .other_commands(1)
-        .command("rpm -q steam", 0, "");
+        .command("rpm -q steam", 0, "")
+        // DaVinci Resolve needs one that computes.
+        .pci(&[("0x1002", "0x744c", "0x030000")]);
     let software = |arguments: &[&str], list: &str| {
         let (exit, plan) = plan_json(arguments, &machine);
         assert_eq!((exit, &plan["format"]), (Exit::Success, &json!(1)));
@@ -316,12 +318,20 @@ fn gives_software_its_own_category() {
     let all = json!([
         ["steam", "done"],
         ["epic-games", "to-do"],
+        ["davinci-resolve", "to-do"],
         ["obs-studio", "to-do"],
         ["openrgb", "to-do"],
         ["fastfetch", "to-do"]
     ]);
-    let added =
-        ["steam", "epic-games", "obs-studio", "openrgb", "fastfetch"].map(|id| ["--add", id]);
+    let added = [
+        "steam",
+        "epic-games",
+        "davinci-resolve",
+        "obs-studio",
+        "openrgb",
+        "fastfetch",
+    ]
+    .map(|id| ["--add", id]);
 
     assert_eq!(software(&[], "excluded"), all);
     assert_eq!(software(&[], "retained"), json!([]));

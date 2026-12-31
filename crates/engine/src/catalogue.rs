@@ -10,8 +10,8 @@ use toml::{Table, Value};
 use crate::downloaded_file::{is_file_name, is_official_page};
 use crate::role::check_roles;
 use crate::{
-    DataPath, Desktop, Detection, DownloadedFile, GuidedStep, LeftoverRole, License, Role,
-    UninstallNotice, UserData,
+    DataPath, Desktop, Detection, DownloadedFile, GuidedStep, LeftoverRole, License, Notice, Role,
+    UserData,
 };
 
 /// The only version of the file format that is understood.
@@ -265,6 +265,9 @@ pub struct Modification {
     pub takes_effect: Option<TakesEffect>,
     /// To say once it is there.
     pub afterwards: Option<Afterwards>,
+    /// What else the user must know once it was applied. To say with
+    /// [`notices_here`](crate::notices_here).
+    pub applied_notices: Vec<Notice>,
     /// Left undone or half done, it could leave the machine without a display or
     /// unable to start: no restart is proposed then.
     pub needed_to_start: bool,
@@ -309,8 +312,8 @@ pub struct Uninstall {
     /// of the user are there. As long as some of it is there, it can be uninstalled, even if its check
     /// no longer finds it. Not what only DNF or Flatpak removes.
     pub erases: Vec<DataPath>,
-    /// What else the user must know. To say with [`uninstall_notices`](crate::uninstall_notices).
-    pub notices: Vec<UninstallNotice>,
+    /// What else the user must know. To say with [`notices_here`](crate::notices_here).
+    pub notices: Vec<Notice>,
     /// Succeeds if it is open: it is not uninstalled then. Same rights as `check`.
     pub check_open: Option<String>,
     /// What the user may have put in it, and that stays. To look for with
@@ -886,6 +889,7 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         user_commands: fields.optional("user_commands"),
         takes_effect,
         afterwards: fields.optional("afterwards"),
+        applied_notices: fields.list("applied_notices"),
         needed_to_start: fields.optional("needed_to_start").unwrap_or_default(),
         check_pending: fields.optional("check_pending"),
         check_signer: fields.optional("check_signer"),
