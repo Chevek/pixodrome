@@ -8,7 +8,7 @@ Un logiciel comme l'AppImage d'Epic Games ou DaVinci Resolve s'installe avec des
 
 **Un fichier téléchargé par l'utilisateur ne va jamais à l'assistant root.** Rien ne prouve son origine, et l'assistant exécuterait en root ce qu'une interface compromise lui désigne. Une AppImage s'installe sans root, dans le dossier personnel. L'installeur de DaVinci Resolve, qui exige root, est lancé par le système, avec un mot de passe à part : l'utilisateur voit qu'il autorise le programme de Blackmagic, et non Pixodrome.
 
-Au 31/12/2026, rien de cela n'est écrit : étape 5 de la [feuille de route](../feuille-de-route.md#5-infrastructure-des-logiciels).
+Au 31/12/2026, rien de cela n'est écrit : [ticket nº 214](https://github.com/Chevek/pixodrome/issues/214), étape 5 de la [feuille de route](../feuille-de-route.md#5-infrastructure-des-logiciels).
 
 ## Considered Options
 

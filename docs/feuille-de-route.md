@@ -2,7 +2,7 @@
 
 Ce qui reste à faire, et ce que le mainteneur a déjà décidé pour chaque étape. À lire avant toute spec et toute nouvelle étape. Ce qui existe est décrit ailleurs : [carte du code](architecture.md), [ADR](adr/), `documentations/`.
 
-**Prochaine étape à spécifier : la 5, l'infrastructure des logiciels.** Les étapes 1 à 4, la tranche 1 du [parcours commun](#parcours-commun-aux-interfaces) et le lot 1 de la montée de version de Fedora sont faits.
+**Étape en cours : la 5, l'infrastructure des logiciels**, spécifiée dans le [ticket nº 214](https://github.com/Chevek/pixodrome/issues/214). **Prochaine étape à spécifier : la 6.** Les étapes 1 à 4, la tranche 1 du [parcours commun](#parcours-commun-aux-interfaces) et le lot 1 de la montée de version de Fedora sont faits.
 
 ## Tenir ce document à jour
 
@@ -20,7 +20,7 @@ Décidé par le mainteneur le 27/12/2026.
 | 2. Essai EAC v2 sur la machine AMD | Réussi le 27/12/2026, un essai reste (voir plus bas) |
 | 3. Mise à jour préalable et relance | Fait, [ticket nº 89](https://github.com/Chevek/pixodrome/issues/89), sauf l'ouverture automatique, reportée à l'étape 7 |
 | 4. Moteur ouvert aux autres bureaux, à la console et à SSH | Fait, [ticket nº 200](https://github.com/Chevek/pixodrome/issues/200) ; décisions dans les ADR [0001](adr/0001-moteur-commun-deux-interfaces-natives.md) et [0002](adr/0002-assistant-root-par-identifiants.md) |
-| 5. Infrastructure des logiciels | À spécifier |
+| 5. Infrastructure des logiciels | Spécifiée, [ticket nº 214](https://github.com/Chevek/pixodrome/issues/214) |
 | 6. Noyau OGC, et mises à jour hors dépôts | À spécifier |
 | 7. Interfaces : TUI, puis GNOME, puis KDE | À spécifier, après les étapes 4 à 6 dans cet ordre |
 | 8. Première liste de logiciels, traductions, distribution | À spécifier |
@@ -69,41 +69,17 @@ Décisions du mainteneur, 31/12/2026, valables aussi pour la tranche 2 :
 
 ## 5. Infrastructure des logiciels
 
-- Un logiciel est une modification optionnelle de `modifications.toml`, jamais cochée au départ, avec ses catégories (magasins de jeux, création…) et sa page « Logiciels » dans chaque interface. Steam y passe.
+Spec : [ticket nº 214](https://github.com/Chevek/pixodrome/issues/214), avec les décisions du mainteneur du 31/12/2026. Raisons : [ADR 0013](adr/0013-seuls-les-logiciels-se-desinstallent.md). Faits et sources : [recherche](../documentations/recherche-logiciels.md). Ici, seulement ce que la spec ne reprend pas.
+
 - **Outil ou logiciel ?** (décision du mainteneur, 28/12/2026) Un outil nécessaire au projet et généralement méconnu vient d'office ou coché : ProtonPlus, Warehouse, Sitra, Embellish, Flatseal. Un logiciel connu, ou l'alternative à un logiciel connu, dépend des usages : il est laissé au choix, décoché.
-- **Installer, mettre à jour et désinstaller** (décisions du mainteneur, 31/12/2026 ; raisons : [ADR 0013](adr/0013-seuls-les-logiciels-se-desinstallent.md) ; elles remplacent « installer seulement »). Certains logiciels, comme l'AppImage d'Epic Games ou DaVinci Resolve, demandent une installation et des réglages qu'aucun outil de Fedora ne gère : le retrait doit être aussi simple que l'installation.
-  - **Lesquels** : tous ceux de la page « Logiciels », d'où qu'ils viennent. Le reste du catalogue, outils compris, ne se désinstalle pas. La sélection reste courte.
-  - **Installé sans Pixodrome** : un paquet ou un Flatpak identique à celui du catalogue se désinstalle aussi. Une AppImage que l'utilisateur a rangée lui-même, jamais.
-  - **Données de l'utilisateur** (jeux, projets, réglages) : jamais supprimées. Pixodrome dit où elles sont et leur taille, et refuse une désinstallation qui risque d'en effacer.
-  - **Désinstaller est une action séparée du plan**, avec sa confirmation, sans mise à jour préalable. Le plan ne fait qu'ajouter : décocher ne retire rien.
-  - **Mises à jour** : Pixodrome ne fait rien si Fedora, Flathub ou le logiciel s'en chargent. Il s'en charge si personne ne le fait, ou si la mise à jour casse un réglage nécessaire sur Fedora, qu'il répare alors. Si l'éditeur impose un formulaire, il annonce la version, ouvre la page, puis installe le fichier téléchargé.
-  - **Annonce** : à l'ouverture de Pixodrome. La notification quotidienne vient à l'étape 6, avec celle des noyaux.
-  - **Ce qui part avec un logiciel** : tout ce qui a été ajouté pour lui seul, même lié au noyau, comme la caméra virtuelle d'OBS. Les clés Secure Boot et le noyau restent.
-  - **Bibliothèques devenues inutiles** : laissées, et Pixodrome le dit.
-- **Premiers logiciels** (décision du mainteneur, 31/12/2026) : Steam, OpenRGB et Fastfetch, déjà au catalogue. Refine, Caffeine et XWayland Video Bridge n'en sont pas.
-- **Fichier à télécharger** (décisions du mainteneur, 31/12/2026) : demandé juste avant « Appliquer », une fois le système à jour. Pixodrome ouvre la page officielle, propose le fichier trouvé dans Téléchargements, sinon l'utilisateur le choisit. Sans fichier, ce logiciel est sauté et le reste continue.
-- **AppImage d'Epic** (décisions du mainteneur, 31/12/2026)
-  - Vérifier sans la lancer que c'est une AppImage complète qui se présente comme le lanceur d'Epic. Dire que cela ne prouve pas son origine, et rappeler l'adresse officielle.
-  - La déplacer dans `~/.local/share/pixodrome/`, avec son entrée de menu et l'association de ses liens.
-  - Seule à appliquer, elle ne demande ni mot de passe ni mise à jour préalable. Avec d'autres modifications, la règle habituelle reste.
-  - Paquet Flathub déjà là : le signaler, ne proposer l'AppImage que sur demande explicite, ne jamais retirer ce paquet. Une AppImage rangée à la main peut être choisie comme fichier : Pixodrome la gère ensuite.
-- **OBS Studio** (décisions du mainteneur, 31/12/2026 ; [faits](../documentations/recherche-logiciels.md#obs-studio)) : celui de Flathub, le seul que ses développeurs recommandent sur Fedora, avec huit greffons : OBSVkCapture, PipeWireAudioCapture, BackgroundRemoval, MoveTransition, WaylandHotkeys, GStreamerVaapi, Gstreamer et DroidCam. Un greffon qui échoue n'empêche pas d'installer OBS. Les autres s'ajoutent depuis Flathub.
-  - **Caméra virtuelle** : une ligne à part, liée à OBS. Cochée avec lui si elle ne demande aucune nouvelle clé Secure Boot, sinon décochée, avec l'explication.
-  - **Son module** : celui du noyau avec CachyOS ; avec le noyau Fedora, celui de RPM Fusion si Secure Boot est inactif ou si la clé locale est déjà acceptée, sinon celui d'Universal Blue, avec sa clé. La clé locale n'est jamais créée pour la seule caméra : elle bloquerait les jeux protégés.
-  - **Le noyau n'est pas verrouillé pour elle** : après une mise à jour du noyau, elle peut manquer jusqu'à ce que Pixodrome installe le nouveau module.
-  - **Capture directe des jeux** (`obs-vkcapture`) : ajoutée dès la première version.
-  - **OBS de Fedora déjà là** : signalé, jamais remplacé d'office. Sur demande, remplacé après confirmation ; ses réglages restent sur le disque, et Pixodrome dit où.
-  - **Étapes** : OBS, ses greffons et la caméra à l'étape 5, sauf le module d'Universal Blue et le noyau OGC, à l'étape 6. D'ici là, Pixodrome dit que la caméra n'est pas encore proposée dans ce cas.
-- **Installeur de DaVinci Resolve** (décision du mainteneur, 31/12/2026) : le système le lance en root, avec un mot de passe à part. L'assistant root ne reçoit jamais ce fichier ; il fait les paquets avant, la réparation après. À confirmer par l'essai sur Fedora 45.
-- **Epic d'abord, DaVinci Resolve ensuite** (décision du mainteneur, 31/12/2026) : l'infrastructure est conçue pour les deux, presque opposés (sans root et se mettant à jour seul ; avec root et une réparation à refaire). Epic est écrit le premier. Resolve a son propre ticket, et entre dans la v1 si un essai réel réussit sur Fedora 45. Pour Epic, l'AppImage officielle, pas le paquet non vérifié de Flathub ; à revoir si Epic publie un RPM ou un Flatpak vérifié.
-
-Aujourd'hui, le catalogue n'a pas encore cette catégorie. `steam` y est déjà décoché : c'est le modèle.
-
-À étudier dans la spec : [une étape sans root à part entière](../documentations/recherche-architecture.md#5-une-étape-sans-root-à-part-entière), pour l'AppImage et l'étape guidée.
+- **DaVinci Resolve** (décisions du mainteneur, 31/12/2026) : son propre ticket, après l'infrastructure. Il entre dans la v1 si un essai réel réussit sur Fedora 45.
+  - Le système lance son installeur en root, avec un mot de passe à part. L'assistant root ne reçoit jamais ce fichier ; il fait les paquets avant, la réparation après. À confirmer par l'essai.
+  - Avec lui viennent les mises à jour que personne d'autre ne fait : Pixodrome annonce la version à son ouverture, ouvre la page de l'éditeur, installe le fichier que l'utilisateur a téléchargé, puis refait la réparation. Si l'utilisateur a mis à jour sans Pixodrome, il répare aussi.
+- **Lanceur d'Epic Games** : l'AppImage officielle, pas le paquet non vérifié de Flathub. À revoir si Epic publie un RPM ou un Flatpak vérifié.
 
 ## 6. Noyau OGC, et mises à jour hors dépôts
 
-La caméra virtuelle d'OBS avec le module d'Universal Blue, et avec le noyau OGC, vient aussi ici ([étape 5](#5-infrastructure-des-logiciels)).
+**La caméra virtuelle d'OBS** (décisions du mainteneur, 31/12/2026) vient aussi ici, avec le module d'Universal Blue : avec « Protected Games », avec le noyau OGC, et avec le noyau Fedora quand Secure Boot est actif sans clé locale. Sa clé est alors à confirmer une fois à l'écran MOK. Le noyau n'est pas verrouillé pour elle : après une mise à jour du noyau, elle peut manquer jusqu'à ce que Pixodrome installe le nouveau module. La notification quotidienne l'annonce, comme les mises à jour des logiciels.
 
 La première spec qui touche aux mises à jour commence par la tranche 2 du [parcours commun](#parcours-commun-aux-interfaces).
 

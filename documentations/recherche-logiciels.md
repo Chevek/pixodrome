@@ -97,13 +97,14 @@ Recherche du 31/12/2026. **Rien n'a été installé ni lancé** : aucune command
 
 | Noyau | Où est le module | Signé par |
 |---|---|---|
-| Fedora | `akmod-v4l2loopback` 0.15.4 de RPM Fusion, compilé sur place | clé locale, qu'EAC v2 refuse |
+| Fedora | `akmod-v4l2loopback` 0.15.4 de Terra (Fedora 44 et 45, `dnf repoquery`, 31/12/2026), ou de RPM Fusion, compilé sur place | clé locale, qu'EAC v2 refuse |
 | Fedora | image `akmods:main-44` ou `main-45` d'Universal Blue, tout prêt | clé d'Universal Blue |
 | OGC | image `akmods:ogc-44`, `ogc-45` ou `ogc-lts-45`, tout prêt | clé d'Universal Blue |
 | CachyOS | déjà dans ses paquets `*-modules` | clé de compilation du noyau [D] |
 
+- **Terra est retenu, pas RPM Fusion**, que l'[ADR 0004](../docs/adr/0004-terra-plutot-que-rpm-fusion.md) limite à FFmpeg. Avec « Protected Games », ni l'un ni l'autre : ce module garde `akmods`, et DNF refuse alors la montée de version ([essai](recherche-montee-de-version.md)).
 - [P] Images du 29/12/2026, lues sans rien installer : module 0.15.4 pour 7.3.11-200.fc44, 7.3.11-300.fc45, 7.3.9-ogc2.1.fc45 et 6.18.68-ogc1.1.fc45. Chaque module exige la version exacte de son noyau.
-- [P] Le paquet `v4l2loopback` de RPM Fusion pose `/usr/lib/modules-load.d/v4l2loopback.conf` et `/usr/lib/modprobe.d/98-v4l2loopback.conf`. [D] Avec CachyOS, il tirerait l'akmod pour rien, car ce noyau annonce une version 0.14.0 : écrire seulement ces deux réglages.
+- [P] Le paquet `v4l2loopback` de RPM Fusion pose `/usr/lib/modules-load.d/v4l2loopback.conf` et `/usr/lib/modprobe.d/98-v4l2loopback.conf`. [D] Avec CachyOS, il tirerait l'akmod pour rien, car ce noyau annonce une version 0.14.0 : écrire seulement ces deux réglages. Contenu du paquet de Terra : non lu.
 - [T] Des utilisateurs signalent « Unknown symbol » avec l'akmod ([Fedora 44](https://discussion.fedoraproject.org/t/v4l2loopback-error/197933), [Fedora 45](https://discussion.fedoraproject.org/t/attempts-to-get-v4l2loopback/208509)), sans cause confirmée.
 
 **Webcams et cartes d'acquisition** : [D] un appareil USB standard (UVC) ne demande rien. [P] Les cartes Blackmagic et certaines Elgato demandent un pilote à part.
