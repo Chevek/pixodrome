@@ -11,7 +11,8 @@ LACT_LIBADWAITA=https://github.com/ilya-zlobintsev/LACT/releases/download/v0.6.0
 # Without its database, then without rpm itself, nothing is said to be absent.
 case_no_answer() {
     local by_package=(davinci-helper extra-firmware intel-media-driver kernel-cachyos-headers lact-libadwaita lha
-        libva-intel-driver mesa-freeworld nvidia-rpmfusion other-cachyos-kernel rpmfusion-free-packages unace)
+        libva-intel-driver mesa-freeworld nvidia-rpmfusion obs-studio-package other-cachyos-kernel
+        rpmfusion-free-packages unace)
     start "$AMD"
     # The image has no flatpak.
     expect_plan undetermined font-downloader

@@ -437,6 +437,8 @@ pub struct Retained<'a> {
     pub modification: &'a Modification,
     pub reason: RetainedReason,
     pub state: State,
+    /// To do, but there all the same: its commands repair it.
+    pub is_incomplete: bool,
 }
 
 impl Retained<'_> {
@@ -494,6 +496,8 @@ pub struct Excluded<'a> {
     /// Absent if the modification neither suits the machine nor excludes one
     /// that does: it is not checked.
     pub state: Option<State>,
+    /// The same as [`Retained::is_incomplete`].
+    pub is_incomplete: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -847,6 +851,7 @@ pub(crate) fn tell<'a>(
                 _ => preselection_reason(modification, analysis),
             },
             state: analysis.state(modification),
+            is_incomplete: analysis.is_incomplete(modification),
         })
         .collect();
     let excluded: Vec<_> = catalogue
@@ -883,6 +888,7 @@ pub(crate) fn tell<'a>(
                 other_reasons: reasons.collect(),
                 state: is_relevant(modification, catalogue, analysis)
                     .then(|| analysis.state(modification)),
+                is_incomplete: analysis.is_incomplete(modification),
             })
         })
         .collect();

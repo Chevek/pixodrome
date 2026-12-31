@@ -88,6 +88,7 @@ Les mêmes champs dans `retained` et dans `excluded`.
 | `takes_effect` | code ou `null` | `restart` : l'effet attend le redémarrage. `new-session` : la prochaine session. `null` : tout de suite, ou à la prochaine ouverture de l'application concernée |
 | `afterwards` | objet ou `null` | une ligne que l'utilisateur colle lui-même ailleurs (`line`, à montrer telle quelle, jamais coupée), et ce qu'elle fait (`explanation`). À montrer [après le bilan](evenements-json.md#après-le-bilan) |
 | `state` | objet ou `null` | [son état](#état-dune-modification) |
+| `incomplete` | booléen | à faire, mais là quand même : il en manque une partie, que ses commandes remettent. Son fichier à télécharger est alors déjà à sa place, et n'est pas redemandé, quoi que dise `guided` |
 | `to_run` | booléen | ses commandes seraient exécutées. Toujours `false` dans `excluded` |
 | `reason` | objet | pourquoi elle est retenue ou écartée ; la raison principale si elle est écartée |
 | `other_reasons` | liste | **dans `excluded` seulement** : toutes les autres raisons, avec les mêmes codes. À montrer aussi, car corriger la première ne suffirait pas |
@@ -202,7 +203,7 @@ Une modification qui attend la clé locale peut en écarter une autre, qui a alo
 | `incompatible` (`with`) | incompatible avec ces modifications retenues, ou avec ce pilote en place : voir `kernel-needs-driver` |
 | `missing-prerequisites` (`missing`) | il lui faut ces modifications, qui ne sont pas retenues |
 | `no-alternative-prerequisite` (`candidates`) | il lui faut l'une de ces modifications, et aucune n'est retenue |
-| `leftover-in-place` (`leftover`) | ce reste tient la place du groupe, ou peut-être si sa présence est indéterminée. Seul l'utilisateur peut le remplacer, en l'ajoutant |
+| `leftover-in-place` (`leftover`) | ce reste tient la place du groupe, ou celle du logiciel, comme un OBS Studio de Fedora ; ou peut-être, si sa présence est indéterminée. Seul l'utilisateur peut le remplacer, en l'ajoutant. L'`explanation` du reste dit alors ce qui part, et où restent les réglages |
 | `unsupported-replacement` (`leftover`) | de même, mais elle ne sait pas encore le remplacer : **ne pas la proposer** |
 | `leftover-incompatible` (`leftovers`) | incompatible avec ces restes, trouvés ou indéterminés, sauf si l'utilisateur l'ajoute |
 
@@ -631,7 +632,7 @@ Les suivants ont aussi `modification` : son `id`, `#N` si elle n'en a pas, ou `n
 | `unknown-reference` | `field`, `id` | `field` nomme une modification qui n'existe pas |
 | `prerequisite-below` | `field`, `id` | ce prérequis vient après elle dans le fichier |
 | `essential-needs-refusable` | `field`, `id` | une indispensable dépend d'une modification qui peut être refusée |
-| `outside-group` | `field`, `id` | un reste nomme, dans `replaced_on_request_by`, une modification d'un autre groupe `choice` |
+| `outside-group` | `field`, `id` | un reste nomme, dans `replaced_on_request_by`, une modification d'un autre groupe `choice`, qui n'est pas un logiciel |
 | `missing-role` | `role` | des entrées ont un `role`, mais aucune n'a celui-ci |
 | `duplicate-role` | `role` | une entrée plus haut dans le fichier a déjà ce `role` |
 | `one-sided-conflict` | `id` | le conflit n'est déclaré que d'un côté |

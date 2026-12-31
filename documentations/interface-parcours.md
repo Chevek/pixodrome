@@ -54,7 +54,7 @@ Dans cet ordre (`text.rs`, `write_plan`) :
 4. Les avertissements, celui du module NVIDIA manquant toujours en premier, puis le redémarrage attendu, puis la fin de vie de Fedora, comme un avertissement et non une information : sa date, si elle est passée, et le dernier jour où Pixodrome agit (`end_of_life.rs`). Ensuite, avec « Protected Games » après une montée de version, le noyau resté sur l'ancienne version de Fedora, comme un avertissement aussi : lequel, ce que cela coûte, et si ce plan le remplace, sinon de revenir plus tard, sans confondre « rien de plus récent » et « recherche impossible » (`former_fedora_kernel.rs`). Puis, hors de GNOME et de KDE, bureau non testé ou aucun bureau, avec ce qui est installé et comment avoir ses modifications (`other_desktops.rs`, [tableau](../docs/adr/0001-moteur-commun-deux-interfaces-natives.md#hors-de-gnome-et-de-kde)) : il ne bloque rien. Si le menu de démarrage ignore le noyau par défaut, ou si on ne peut pas le savoir (`default_kernel.rs`), le dire avant tout ce qui parle de ce noyau, avec la commande qui le corrige. Avec « Performance » à appliquer, l'ancien noyau de Fedora qui viendra peut-être, avec sa taille (pas tant que ce pilote attend la clé locale) ; puis, dans les plans suivants, le noyau gardé (`kept_kernel.rs`), ou le module NVIDIA inachevé du dernier noyau, sa cause seulement si elle est prouvée, et sa réparation (`unfinished_driver.rs`).
 5. Déjà fait. Puis ce qui serait appliqué, numéroté dans l'ordre.
 6. Ce qui viendra plus tard, une fois la clé locale, ou celle d'Universal Blue, acceptée par Secure Boot.
-7. Les logiciels que l'utilisateur n'a pas ajoutés, dans leur propre groupe, absent s'il est vide. Aucun n'est coché au départ. Celui qui est déjà installé, même sans Pixodrome, y est « déjà fait ». Une fois ajouté, un logiciel passe au point 5, à sa place dans l'ordre. Celui qui vient avec un autre (`selected_with`), comme la caméra virtuelle d'OBS Studio, est coché avec lui et peut être refusé ; sans lui, il n'est pas montré. S'il ne peut pas venir encore, il est au point 8, avec sa raison et son `notice` : l'ajouter ne suffirait pas.
+7. Les logiciels que l'utilisateur n'a pas ajoutés, dans leur propre groupe, absent s'il est vide. Aucun n'est coché au départ. Celui qui est déjà installé, même sans Pixodrome, y est « déjà fait ». Une fois ajouté, un logiciel passe au point 5, à sa place dans l'ordre. Celui qui est là sous une autre forme, comme l'OBS Studio de Fedora, le dit : l'ajouter remplace l'autre, que le point 9 montre avec ce qui part et où restent ses réglages, avant l'accord. Celui qui vient avec un autre (`selected_with`), comme la caméra virtuelle d'OBS Studio, est coché avec lui et peut être refusé ; sans lui, il n'est pas montré. S'il ne peut pas venir encore, il est au point 8, avec sa raison et son `notice` : l'ajouter ne suffirait pas.
 8. Le reste de ce qui est écarté, avec toutes les raisons.
 9. Les restes, et ce que Pixodrome en fait.
 
@@ -87,6 +87,7 @@ Chaque modification a son titre, son équivalent Windows, sa raison, son état, 
 2. Chercher dans son dossier Téléchargements, quel que soit son nom. S'il y a un fichier possible, proposer le plus récent, avec son chemin complet, sans rien ouvrir. Sinon, ouvrir la page dans le navigateur. Sans bureau, ou à distance, rien ne s'ouvre : l'adresse suffit.
 3. Demander : prendre ce fichier, en indiquer un autre, chercher de nouveau, ouvrir la page, ou continuer sans.
 4. Un mauvais fichier est refusé avec sa raison, sans avoir été lancé et avant tout changement. La question revient, et ne le propose plus tant qu'il n'a pas changé.
+5. Ne rien demander si le fichier est déjà à sa place, et qu'il ne manque que le reste, comme l'entrée de menu : le plan dit que le logiciel est incomplet, et « Appliquer » le répare, même avec `--yes`.
 
 Sans fichier, ce logiciel est sauté avec ce qui en dépend, le bilan le dit, et le reste continue. S'il ne reste rien, « Appliquer » n'est pas demandé : le bilan vient tout de suite. Le chemin n'est pas retenu : après un redémarrage pour des mises à jour, la question revient.
 
@@ -113,13 +114,13 @@ Une action à part, que l'utilisateur demande pour un seul logiciel, qu'il ait �
 
 | Étape | Ce qui est montré ou demandé |
 |---|---|
-| 1. Refus | avant toute question, avec sa raison : l'ordinateur n'est pas pris en charge ; ce n'est pas un logiciel ; il n'est pas installé ; il est ouvert, à quitter d'abord ; une mise à jour est programmée, à installer d'abord en redémarrant, sauf si root n'a rien à retirer ; ses commandes effaceraient des données de l'utilisateur, à déplacer d'abord. Une vérification sans réponse refuse aussi |
+| 1. Refus | avant toute question, avec sa raison : l'ordinateur n'est pas pris en charge ; ce n'est pas un logiciel ; il n'est pas installé, même en partie ; il est ouvert, à quitter d'abord ; une mise à jour est programmée, à installer d'abord en redémarrant, sauf si root n'a rien à retirer ; ses commandes effaceraient des données de l'utilisateur, à déplacer d'abord. Une vérification sans réponse refuse aussi |
 | 2. Ce qui part | le titre, ce que font les commandes, ces commandes exactes, et les paquets qui partent |
-| 3. Ce qui reste | les fichiers et les réglages de l'utilisateur, avec l'emplacement et la taille de ceux qui sont là. Une taille longue à calculer est dite inconnue : elle ne retarde pas la question. Ne jamais proposer de les supprimer. Et les autres paquets venus avec lui, comme les bibliothèques, même si rien n'en a plus besoin |
+| 3. Ce qui reste | les fichiers et les réglages de l'utilisateur, avec l'emplacement et la taille de ceux qui sont là. Une taille longue à calculer est dite inconnue : elle ne retarde pas la question. Ne jamais proposer de les supprimer. Et les autres paquets venus avec lui, comme les bibliothèques, même si rien n'en a plus besoin. Puis ce que l'utilisateur ne devinerait pas (`uninstall_notices` du catalogue) : des raccourcis qui ne marcheront plus, un service qui reste |
 | 4. Question | « Désinstaller X ? » Entrée, une fenêtre fermée ou une absence de réponse : non |
 | 5. Mot de passe | comme pour une application : aucun si root n'a rien à retirer. La demande est jugée de nouveau. L'assistant root refuse aussi si une autre action est en cours |
 | 6. Progression | la sortie des commandes et la transaction DNF. Un autre paquet qui a besoin du logiciel bloque tout : le nommer, rien n'est retiré |
-| 7. Bilan | désinstallé ou non, pourquoi, ce qui reste encore, avec les mêmes emplacements et tailles, et où sont les journaux |
+| 7. Bilan | désinstallé ou non, pourquoi, ce qui reste encore, avec les mêmes emplacements et tailles, les mêmes phrases en plus, et où sont les journaux |
 
 ## À distance
 

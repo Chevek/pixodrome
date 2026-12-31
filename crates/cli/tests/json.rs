@@ -216,6 +216,7 @@ fn gives_the_whole_plan() {
                     "takes_effect": null,
                     "afterwards": null,
                     "reason": { "code": "essential" },
+                    "incomplete": false,
                     "state": { "code": "done" },
                     "to_run": false,
                 },
@@ -244,6 +245,7 @@ fn gives_the_whole_plan() {
                     "takes_effect": "new-session",
                     "afterwards": { "explanation": "Paste it on the phone.", "line": "pair me" },
                     "reason": { "code": "made-for-desktop", "desktop": "gnome" },
+                    "incomplete": false,
                     "state": { "code": "to-do" },
                     "to_run": true,
                 },
@@ -278,6 +280,7 @@ fn gives_the_whole_plan() {
                         "detections": ["btrfs", "cpu-x86-64-v3"],
                     },
                     "other_reasons": [{ "code": "incompatible", "with": ["phone"] }],
+                    "incomplete": false,
                     "state": { "code": "to-do" },
                     "to_run": false,
                 },
@@ -303,11 +306,13 @@ fn gives_software_its_own_category() {
     };
     let all = json!([
         ["steam", "done"],
+        ["epic-games", "to-do"],
         ["obs-studio", "to-do"],
         ["openrgb", "to-do"],
         ["fastfetch", "to-do"]
     ]);
-    let added = ["steam", "obs-studio", "openrgb", "fastfetch"].map(|id| ["--add", id]);
+    let added =
+        ["steam", "epic-games", "obs-studio", "openrgb", "fastfetch"].map(|id| ["--add", id]);
 
     assert_eq!(software(&[], "excluded"), all);
     assert_eq!(software(&[], "retained"), json!([]));

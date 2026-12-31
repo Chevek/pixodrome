@@ -88,6 +88,9 @@
 #              réussit si elle est là quand même, mais incomplète, comme un pilote sans
 #              son module. Ses commandes la réparent : le plan ne la remplace pas sans
 #              demande, et garde la clé qui la signe déjà
+#              Avec un fichier à télécharger, il répond que ce fichier est déjà à sa place : il
+#              n'est pas redemandé, et user_commands n'a pas de $DOWNLOADED_FILE.
+#              Un logiciel incomplet se désinstalle aussi
 # check_older_kernel  mêmes règles et mêmes droits que check, lancé si elle n'est pas là :
 #              dit si elle apporte un noyau plus ancien que ceux de la machine. 0 : non ;
 #              10 : oui, et elle écrit les deux versions, la sienne d'abord ; 11 ou 12 :
@@ -131,6 +134,9 @@
 #              contenu : si une donnée de user_data s'y trouve, ou si rien ne permet de le
 #              savoir, le logiciel n'est pas désinstallé. Pas ce que DNF ou Flatpak retire.
 #              Chemins complets, ou qui commencent par ~/, le dossier personnel
+# uninstall_notices  ce que l'utilisateur ne devinerait pas, dit avant la question puis au bilan :
+#              { says = "une phrase vraie avant et après" }. Avec check, mêmes règles que check,
+#              elle n'est dite que s'il réussit
 # check_open   mêmes règles et mêmes droits que check, mais réussit si le logiciel est ouvert,
 #              même par un autre utilisateur : il n'est alors pas désinstallé
 # user_data    où sont les données de l'utilisateur, qui restent toujours : une liste de
@@ -152,7 +158,7 @@
 #              est présent ; 126 si elle ne peut pas répondre
 # replaced_by  la modification dont les commandes le remplacent, si elle est
 #              retenue et à exécuter
-# replaced_on_request_by  modifications de son groupe dont les commandes le
+# replaced_on_request_by  modifications de son groupe, ou logiciels, dont les commandes le
 #              remplacent, une fois ajoutées par l'utilisateur ; ses « conflicts »
 #              ne comptent alors plus. Les autres du groupe ne sont pas proposées,
 #              et le plan avertit si l'utilisateur en ajoute une
@@ -1243,6 +1249,60 @@ done | sort -u
 ''' },
 ]
 
+# Une AppImage, seulement dans le dossier personnel, donc sans root. Tout est dans son script, qui
+# la reconnaît sans la lancer. Voir documentations/recherche-logiciels.md.
+[[modification]]
+id = "epic-games"
+mode = "optional"
+default = false
+category = "software"
+title = "Epic Games Launcher"
+windows = "Epic Games Launcher"
+summary = "Moves the launcher that you downloaded to a folder of Pixodrome in your home directory, and adds it to the menu of the apps, for your account only. It then updates itself."
+source = "https://launcher.epicgames.com/"
+guided = "downloaded-file"
+file_page = "https://launcher.epicgames.com/"
+file_names = ["EpicGamesLauncher*.AppImage"]
+check_file = '''
+/usr/libexec/pixodrome/pixodrome-epic-games judge "$DOWNLOADED_FILE"
+'''
+check = '''
+/usr/libexec/pixodrome/pixodrome-epic-games installed
+'''
+check_in_place = '''
+/usr/libexec/pixodrome/pixodrome-epic-games kept
+'''
+user_commands = '''
+/usr/libexec/pixodrome/pixodrome-epic-games install "${DOWNLOADED_FILE:-}"
+'''
+uninstall_summary = "Removes the launcher, its icon and its entry in the menu of the apps, which also opened the links to its games."
+uninstall_user_commands = '''
+/usr/libexec/pixodrome/pixodrome-epic-games remove
+'''
+uninstall_erases = ["~/.local/share/pixodrome/epic-games", "~/.local/share/applications/pixodrome-epic-games.desktop"]
+# Le service appartient au système et à aucun paquet : le lanceur l'installe pour certains jeux.
+uninstall_notices = [
+    { says = "The shortcuts that the launcher made for its games do not work without it." },
+    { says = "The Easy Anti-Cheat service stays on this computer: another game may use it.", check = '''
+systemctl list-unit-files --no-legend '[Ee]asy[Aa]nti[Cc]heat*' | grep -q .
+''' },
+]
+check_open = '''
+/usr/libexec/pixodrome/pixodrome-epic-games open
+'''
+user_data = [
+    # D'autres lanceurs emploient le même dossier.
+    { holds = "games, perhaps with those of other launchers", path = "~/Games" },
+    # Une ligne par installation ou par changement. Un dossier qui n'est plus là n'est pas montré.
+    { holds = "games in another folder", find = '''
+set -o pipefail
+list=~/.local/share/com.epicgames.eglv2/installations.jsonl
+[[ -e $list ]] || exit 0
+sed -nE 's#^.*"dir" *: *"(/([^"\\]|\\.)*)".*$#\1#p' "$list" | sed -E 's#\\(.)#\1#g' | sort -u
+''' },
+    { holds = "settings, and the files of the Windows games, such as their saves", path = "~/.local/share/com.epicgames.eglv2" },
+]
+
 # ───────────────────────────── Polices ────────────────────────────
 
 [[modification]]
@@ -1537,13 +1597,39 @@ rpm -q obs-studio-plugin-vkcapture-hook-libs.x86_64 obs-studio-plugin-vkcapture-
 # Un greffon à la fois : un seul nom refusé annule toute la commande de Flatpak. Ce qui échoue
 # après OBS Studio ne l'annule pas : check_parts le nomme.
 # Sans install_weak_deps, la bibliothèque apporterait l'OBS Studio de Fedora.
+# Celui de Fedora ne part qu'une fois celui de Flathub là, ce que dit seule son origine relue :
+# --reinstall peut ne rien remplacer et réussir. Il part avant les greffons : s'il échoue, il en
+# manque, et relancer ces commandes le retire. « rpm -e --test » ne retire rien, et refuse si un
+# autre paquet a besoin des siens. Un greffon de Fedora empêche celui de Flathub de venir.
 commands = '''
-flatpak install --system --noninteractive flathub com.obsproject.Studio
+old=
+if rpm -q obs-studio; then
+    old="$(rpm -qa --qf '%{name}\n' obs-studio obs-studio-libs obs-studio-plugin-{browser,droidcam,pwvideo,vaapi,vkcapture,vlc-video,webkitgtk})"
+    rpm -e --test $old
+fi
+from_fedora=0
+/usr/libexec/pixodrome/pixodrome-flatpak-from fedora com.obsproject.Studio || from_fedora=$?
+case $from_fedora in
+    0) flatpak install --system --noninteractive --reinstall flathub com.obsproject.Studio ;;
+    1) flatpak install --system --noninteractive flathub com.obsproject.Studio ;;
+    *) exit 126 ;;
+esac
+/usr/libexec/pixodrome/pixodrome-flatpak-from flathub com.obsproject.Studio
+[[ -z $old ]] || dnf remove -y $old
+there="$(flatpak list --system --runtime --columns=application,origin)"
+for plugin in $(awk '$2 == "fedora" && /^com\.obsproject\.Studio\.Plugin\./ { print $1 }' <<< "$there"); do
+    flatpak uninstall --system --noninteractive "$plugin"
+done
 for plugin in OBSVkCapture PipeWireAudioCapture BackgroundRemoval MoveTransition WaylandHotkeys GStreamerVaapi Gstreamer DroidCam; do
     flatpak install --system --noninteractive flathub "com.obsproject.Studio.Plugin.$plugin" || true
 done
 dnf install -y --setopt=install_weak_deps=False obs-studio-plugin-vkcapture-hook-libs.x86_64 obs-studio-plugin-vkcapture-hook-libs.i686 || true
 '''
+removes = [
+    "obs-studio", "obs-studio-libs", "obs-studio-plugin-browser", "obs-studio-plugin-droidcam",
+    "obs-studio-plugin-pwvideo", "obs-studio-plugin-vaapi", "obs-studio-plugin-vkcapture",
+    "obs-studio-plugin-vlc-video", "obs-studio-plugin-webkitgtk",
+]
 uninstall_summary = "Removes OBS Studio, what it needs to capture the image of a game, all its plugins, even those that you added yourself, and its virtual camera, even if another app also uses it."
 # OBS Studio en dernier : si la caméra ou la bibliothèque ne part pas, il est encore là, et la
 # désinstallation peut être relancée. Flatpak retire ses greffons avec lui. 3 : un autre paquet a
@@ -1895,6 +1981,29 @@ check = '''
 /usr/libexec/pixodrome/pixodrome-personal-key
 '''
 
+# Remplacés par OBS Studio de Flathub, seulement si l'utilisateur l'ajoute.
+[[leftover]]
+id = "obs-studio-package"
+title = "OBS Studio from the Packages of Fedora"
+explanation = "Another form of OBS Studio, that its developers do not make. If you ask for the one of Flathub, this one leaves with its plugins. Its scenes and settings stay in ~/.config/obs-studio, but the one of Flathub does not read them."
+check = '''
+rpm -q rpm || exit 126
+rpm -q obs-studio
+'''
+replaced_on_request_by = ["obs-studio"]
+
+# Il a le même identifiant que celui de Flathub, donc le même dossier de réglages. Sans Flatpak, il
+# ne peut pas être là.
+[[leftover]]
+id = "obs-studio-fedora-flatpak"
+title = "OBS Studio from the Flatpaks of Fedora"
+explanation = "Another form of OBS Studio, that its developers do not make. If you ask for the one of Flathub, this one leaves with its plugins. Its scenes and settings stay in ~/.var/app/com.obsproject.Studio, and the one of Flathub uses them."
+check = '''
+command -v flatpak || exit 1
+/usr/libexec/pixodrome/pixodrome-flatpak-from fedora com.obsproject.Studio
+'''
+replaced_on_request_by = ["obs-studio"]
+
 # Remplacés ou retirés par leurs propres commandes.
 
 # Fournit « kernel-headers », donc bloque celui de Fedora. Aucun dépôt actuel ne
@@ -1990,6 +2099,18 @@ others="$(awk -F'|' -v listed=",$filter," '$1 == "RPM Fusion" && $3 !~ /Key ID 6
 '''
 
 # Seulement signalés : laissés en place, sans commande.
+
+# Fait par un tiers, à partir du .deb d'Epic Games. Sans Flatpak, il ne peut pas être là.
+[[leftover]]
+id = "epic-games-flathub"
+conflicts = ["epic-games"]
+title = "Epic Games Launcher from Flathub"
+explanation = "The same launcher, but not packaged by Epic Games. It updates with your other Flathub apps. With the one that Pixodrome installs, there would be two launchers, each with its own settings and games."
+check = '''
+command -v flatpak || exit 1
+applications="$(flatpak list --app --columns=application)" || exit 126
+grep -qxF com.epicgames.launcher <<< "$applications"
+'''
 
 # distro.d sert à Fedora, et gdm.d à l'écran de connexion : ils ne sont pas lus.
 [[leftover]]
