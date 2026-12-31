@@ -9,6 +9,7 @@ Ce que Pixodrome décide selon la carte graphique, le noyau et l'état de Secure
 | Mettre ce fichier à jour après un changement du code ou du catalogue | `tools/decision-map.py` |
 | Explorer un ordinateur précis, dans un navigateur | `tools/decision-map.py --page DOSSIER`, puis ouvrir `index.html` (demande Graphviz) |
 | Voir ce qu'une décision changerait, avant de la coder | copier `modifications.toml`, changer la copie, puis `tools/decision-map.py --compare COPIE` |
+| Voir quels plans un changement déjà fait modifie, et sur quels ordinateurs | `tools/decision-map.py --compare main`, ou une autre version de Git, sans toucher aux fichiers |
 
 `tools/check.sh` échoue si un seul des 48 941 plans simulés change, même sans effet sur un dessin (empreinte : `f0941b5a24d2`), ou si un nom du code n'a pas de définition. Il ne vérifie pas le sens des phrases écrites à la main : les relire alors. Pourquoi ces choix, et ce qui a été écarté : [`recherche-decisions-materiel.md`](../documentations/recherche-decisions-materiel.md).
 

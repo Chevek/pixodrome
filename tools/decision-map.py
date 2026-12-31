@@ -5,6 +5,7 @@
   tools/decision-map.py --check         only says whether it still follows the code
   tools/decision-map.py --page DIR      writes the interactive page there, to open in a browser
   tools/decision-map.py --compare FILE  what this other catalogue would change, before any code
+  tools/decision-map.py --compare main  what changed since this version of Git, in the code or the catalogue
 
 The answers come from crates/cli/examples/decision-map.rs, which asks the real engine about
 thousands of simulated computers. The French words are in tools/decision-map/words.toml: each
@@ -15,10 +16,13 @@ import argparse
 import collections
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
+import tempfile
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,12 +46,34 @@ KEYS = ["universal-blue-key", "secure-boot-mok", "akmods-key-removal"]
 
 
 def ask(*arguments):
+    return Answers(json.loads(run_engine(ROOT, *arguments)))
+
+
+def run_engine(source, *arguments, **environment):
     command = ["cargo", "run", "--locked", "-q", "--profile", "test", "-p", "pixodrome-cli"]
     command += ["--example", "decision-map", "--", *arguments]
-    result = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE)
+    result = subprocess.run(command, cwd=source, stdout=subprocess.PIPE, env=os.environ | environment)
     if result.returncode:
         sys.exit("The engine did not answer: see above.")
-    return Answers(json.loads(result.stdout))
+    return result.stdout
+
+
+def ask_version(commit):
+    """The answers of this commit, which never change: they are kept. The files of the project stay
+    as they are, and so does what is built from them."""
+    kept = ROOT / f"target/decision-map/{commit}.json"
+    if not kept.is_file():
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=kept.parent) as work:
+            source, answer = Path(work, "source"), Path(work, "answer")
+            source.mkdir()
+            archive = subprocess.run(["git", "archive", commit], cwd=ROOT, stdout=subprocess.PIPE, check=True).stdout
+            subprocess.run(["tar", "-x", "-C", source], input=archive, check=True)
+            if not (source / "crates/cli/examples/decision-map.rs").is_file():
+                sys.exit("This version is older than the map: it cannot answer.")
+            answer.write_bytes(run_engine(source, CARGO_TARGET_DIR=f"{work}/build"))
+            answer.replace(kept)
+    return Answers(json.loads(kept.read_bytes()))
 
 
 class Answers:
@@ -501,33 +527,83 @@ def wrapped(text, width):
     return "\\n".join(lines)
 
 
-def compare(path):
-    now, then = ask(), ask(str(Path(path).resolve()))
-    for name, answers in (("modifications.toml", now), (path, then)):
+# The changes that touch the most situations.
+SHOWN = 20
+
+
+def compare(other):
+    if Path(other).is_file():
+        sides = ("these files", ask), (other, lambda: ask(str(Path(other).resolve())))
+    elif commit := git("rev-parse", "--verify", "--quiet", f"{other}^{{commit}}"):
+        sides = (f"{other} ({commit[:7]})", lambda: ask_version(commit)), ("these files", ask)
+    else:
+        sys.exit(f"{other} is neither a catalogue nor a version of Git.")
+    with ThreadPoolExecutor() as pool:
+        old, new = pool.map(lambda side: side[1](), sides)
+    for (name, _), answers in zip(sides, (old, new)):
         plans = set(answers.cases.values())
         lists = {tuple(plan.retained) for plan in plans}
         warnings = {tuple(plan.warnings) for plan in plans}
         print(f"{name}: {len(answers.cases)} situations, {len(lists)} lists of modifications, {len(warnings)} sets of warnings")
-    if gone := len(now.cases.keys() - then.cases.keys()):
-        print(f"{gone} situations have no meaning any more")
-    both = [(case, plan, then.cases[case]) for case, plan in now.cases.items() if case in then.cases]
-    more, less, count, details = collections.Counter(), collections.Counter(), 0, 0
-    for _, old, new in both:
-        same = old.entries() == new.entries()
-        old, new = ({*plan.retained, *plan.others, *(f"warning {code}" for code in plan.warnings)} for plan in (old, new))
-        count += old != new
-        details += old == new and not same
-        more.update(new - old)
-        less.update(old - new)
-    print(f"{count} situations would get other modifications or warnings:")
-    for sign, names in (("+", more), ("-", less)):
-        for name, times in names.most_common():
-            print(f"  {sign} {name}: {times}")
-    print(f"{details} others would only get another reason, state or detail")
-    changed = [(case, old.summary(), new.summary()) for case, old, new in both if old.summary() != new.summary()]
-    print(f"{len(changed)} of them, another driver, key, kernel or entry. The first ones:")
-    for case, old, new in changed[:20]:
-        print(" ", " ".join(case), ":", old, "->", new)
+    if old.axes != new.axes:
+        sys.exit(f"They do not simulate the same computers: {', '.join(old.axes)}, then {', '.join(new.axes)}.")
+    if gone := len(old.cases.keys() - new.cases.keys()):
+        print(f"{gone} situations are not simulated any more")
+    if added := len(new.cases.keys() - old.cases.keys()):
+        print(f"{added} situations were not simulated before")
+    ways = collections.defaultdict(list)
+    both = [case for case in old.cases if case in new.cases]
+    for case in both:
+        if changes := differences(old.cases[case], new.cases[case]):
+            ways[tuple(changes)].append(case)
+    print(f"{sum(map(len, ways.values()))} situations get another plan. Different changes: {len(ways)}")
+    ordered = sorted(ways.items(), key=lambda way: -len(way[1]))
+    if ordered[SHOWN:]:
+        names = collections.Counter()
+        for changes, cases in ordered:
+            names.update({name: len(cases) for name in changes})
+        print("\n".join(f"  {name}: {times}" for name, times in names.most_common()))
+    for changes, cases in ordered[:SHOWN]:
+        print(f"\n{len(cases)} situations")
+        for name in changes:
+            print(f"  {name}")
+        for index, axis in enumerate(new.axes):
+            values = {case[index] for case in cases}
+            if values != {case[index] for case in both}:
+                print(f"    only with {axis}: {', '.join(value for value in new.values[axis] if value in values)}")
+        print("    for example", " ".join(cases[0]))
+        before, after = old.cases[cases[0]], new.cases[cases[0]]
+        if before.summary() != after.summary():
+            print("     ", " ".join(before.summary()), "->", " ".join(after.summary()))
+        for name, fields in differences(before, after).items():
+            for field, values in fields.items():
+                print(f"      {name.split()[-1]}, {field}:", " -> ".join(json.dumps(value) for value in values))
+    if ordered[SHOWN:]:
+        print(f"\n{len(ordered) - SHOWN} other changes, with fewer situations, are not shown")
+
+
+def differences(old, new):
+    """What another plan adds (+), leaves out (-) or tells otherwise (~), with the old and the new value
+    of each field that differs."""
+    if old.entries() == new.entries():
+        return {}
+    old_parts, new_parts = parts_of(old), parts_of(new)
+    found = {}
+    for name in sorted({*old_parts, *new_parts}):
+        before, after = old_parts.get(name), new_parts.get(name)
+        if before is None or after is None:
+            found[f"{'+' if before is None else '-'} {name}"] = {}
+        elif before != after:
+            fields = [field for field in {**before, **after} if before.get(field) != after.get(field)]
+            found[f"~ {name}"] = {field: (before.get(field), after.get(field)) for field in fields}
+    return found or {"~ the order": {}}
+
+
+def parts_of(plan):
+    parts = {name: {} for name in plan.others} | plan.retained
+    parts |= {f"excluded {name}": entry for name, entry in plan.excluded.items()}
+    parts |= {f"leftover {entry['id']}": entry for entry in plan.leftovers}
+    return parts | {f"warning {code}": entry for code, entry in plan.warnings.items()}
 
 
 def main():
@@ -548,7 +624,7 @@ def main():
     if options.check:
         if not DOCUMENT.is_file() or DOCUMENT.read_text() != text:
             sys.exit(f"{DOCUMENT.relative_to(ROOT)} does not follow the code any more: run tools/decision-map.py, "
-                     "read what changed, then the words about it in tools/decision-map/")
+                     "read what changed (--compare main), then the words about it in tools/decision-map/")
         return print("ok   the map of the decisions follows the code")
     DOCUMENT.write_text(text)
 
