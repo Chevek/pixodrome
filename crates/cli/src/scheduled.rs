@@ -3,7 +3,7 @@
 
 use std::io::{self, Write};
 
-use pixodrome_application::flow::RestartReason;
+use pixodrome_application::flow::{RestartReason, UpdatesNext};
 use pixodrome_application::update::last::waits_for_restart;
 use pixodrome_application::update::scheduled::{Scheduled, scheduled};
 use pixodrome_engine::Machine;
@@ -14,7 +14,7 @@ use crate::restart;
 use crate::style::Style;
 use crate::update::asks;
 use crate::update_conditions::warn_if_on_battery;
-use crate::{Exit, Session};
+use crate::{Exit, Session, code_before_updates};
 
 /// What the next restart installs.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -143,6 +143,9 @@ pub fn comes_first(
     let is_ours = waiting == Waiting::Ours;
     let reason = RestartReason::ScheduledUpdate { is_ours };
     let request = restart::prepare(situation, reason, situation.ids_to_run(), output)?;
+    if code_before_updates::check(situation, session, output)? != UpdatesNext::Updates {
+        return Ok(Requirement::Ends(Exit::NothingApplied));
+    }
     let question = "Restart now to install it? [y/N]";
     if !asks(output, styles, question, session.input)? {
         writeln!(

@@ -66,7 +66,7 @@ Les autres questions. Vue d'ensemble : `docs/architecture.md`.
 
 ## Quand les mises à jour sont exigées
 
-L'exigence est tenue par l'interface, pas par l'assistant. Elle vaut avant toute application où il reste quelque chose à faire ; `plan` n'en parle pas. Il n'y a pas de « continuer quand même » (décision du mainteneur, 27/12/2026).
+L'exigence est tenue par l'interface, pas par l'assistant. Elle vaut avant toute application où il reste quelque chose à faire ; `plan` n'en parle pas. Il n'y a pas de « continuer quand même » (décision du mainteneur, 27/12/2026). Deux exceptions : la réparation du pilote NVIDIA, et un [code MOK perdu ou incertain](../docs/evenements-json.md#le-code-mok-avant-les-mises-à-jour), que seule une application peut redonner (31/12/2026).
 
 | Ce que trouve `apply` | Suite | Avec `--yes` |
 |---|---|---|

@@ -4,6 +4,7 @@
 mod apply;
 mod bash;
 mod change;
+mod code_before_updates;
 mod commands;
 mod default_kernel;
 mod driver_module;

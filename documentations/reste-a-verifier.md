@@ -90,6 +90,7 @@ Tout ce qui reste à y voir :
 
 En machine virtuelle ou en conteneur :
 
+- Une demande de clé qui attend, puis des mises à jour : l'écran MOK vient au redémarrage qui les installe, et sans le code, l'application passe avant et en donne un nouveau. Vu sur l'ordinateur simulé seulement (31/12/2026).
 - Choix retenus sans question avant le redémarrage pour une mise à jour de Discover (essai Q, étape 2), puis repris. Fait en conteneur seulement ; pour nos mises à jour, vu en machine virtuelle le 31/12/2026.
 - « Performance » à la place d'un autre pilote, Secure Boot actif : manquer l'écran MOK, retrouver le même pilote, puis confirmer la clé et finir avec `apply --resume`.
 - Q, étapes 3 et 4, jusqu'au bout sur les deux versions de Fedora.

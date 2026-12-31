@@ -65,7 +65,7 @@ Décisions du mainteneur, 31/12/2026, valables aussi pour la tranche 2 :
 - **Pas de phrases dans le parcours** : elles restent dans `pixodrome-cli` jusqu'à ce que la façon de traduire soit choisie, avant la TUI.
 - Une nouvelle question sur une partie déjà déplacée s'écrit dans le parcours, jamais dans `pixodrome-cli`.
 - **Code MOK incertain : ne plus proposer le redémarrage**, seulement le conseil de relancer, que ce code vienne de cette application ou d'une précédente. Fait.
-- **Redémarrer pour des mises à jour alors qu'une demande de clé attend** : montrer d'abord les étapes de l'écran MOK et demander si l'utilisateur a encore le code. Sans oui, pas de redémarrage. Vaut pour nos mises à jour et pour celles déjà programmées. Dans la même petite PR. Défaut reproduit le 31/12/2026 sur l'ordinateur simulé.
+- **Redémarrer pour des mises à jour alors qu'une demande de clé attend** : montrer d'abord les étapes de l'écran MOK et demander si l'utilisateur a encore le code. Sans oui, pas de redémarrage : l'application passe alors **avant les mises à jour, cette fois seulement**, car elle seule donne un nouveau code. Impossible si une mise à jour est déjà programmée, que root protège : dire de l'annuler d'abord. Fait.
 
 ## 4. Moteur ouvert aux autres bureaux, à la console et à SSH
 

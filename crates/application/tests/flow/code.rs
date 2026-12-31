@@ -53,11 +53,11 @@ commands = "install driver"
 "#;
 
 /// With Secure Boot. Everything is to do, and succeeds.
-fn computer(desktop: &str) -> FakeComputer {
+pub fn computer(desktop: &str) -> FakeComputer {
     with_secure_boot(true, desktop)
 }
 
-fn with_secure_boot(is_on: bool, desktop: &str) -> FakeComputer {
+pub fn with_secure_boot(is_on: bool, desktop: &str) -> FakeComputer {
     let machine = FakeMachine::fedora("45", desktop)
         .secure_boot(is_on, None)
         .file(INSTALLED_CATALOGUE, CATALOGUE)

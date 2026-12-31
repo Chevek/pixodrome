@@ -412,6 +412,19 @@ L'appeler une fois le bilan reçu, et aussi quand le plan n'a rien à exécuter.
 
 En Setup Mode, si quelque chose attend le redémarrage, seul le redémarrage normal est proposé : ce que cette application a changé n'est jugé qu'après lui. Les clés d'usine ne sont proposées qu'au passage suivant, si l'ordinateur est alors prêt.
 
+### Le code MOK avant les mises à jour
+
+Installer des mises à jour redémarre l'ordinateur : si une demande de clé d'une application précédente attend encore, l'écran MOK vient à ce moment. `flow::CodeBeforeUpdates::new` (`crates/application/src/flow/before_updates.rs`) le dit. L'appeler chaque fois que des mises à jour passent avant le plan, à installer ou déjà programmées, et avant tout téléchargement. `None` : rien n'attend.
+
+`advice` est `Find` : montrer les étapes, puis demander si l'utilisateur a encore le code. Ou `AskAgain` : ne rien demander, car aucune réponse ne permet ce redémarrage. `next` reçoit la réponse (sans réponse, c'est non) et dit la suite :
+
+| `UpdatesNext` | Quand | Ce que fait l'interface |
+|---|---|---|
+| `Updates` | il a le code | continuer comme d'habitude |
+| `ApplyFirst` | pas de code sûr, et ce plan en redonne un | appliquer ce plan avant les mises à jour, cette fois seulement. Sinon l'utilisateur serait bloqué : un nouveau code demande une application, et les mises à jour passent toujours avant (décision du mainteneur, 31/12/2026) |
+| `CancelScheduled` | pas de code sûr, et une mise à jour est déjà programmée | s'arrêter, et dire de l'annuler avant de relancer : l'assistant root refuse toute application d'ici là |
+| `FollowAdvice` | pas de code sûr, et ce plan n'en redonne pas | s'arrêter, et renvoyer au conseil de `advice` |
+
 ### Demander le redémarrage
 
 `flow::RestartRequest` (`crates/application/src/flow/restart.rs`) est la seule façon de redémarrer, vers le firmware comprise. Elle va en deux temps, car le bureau peut fermer l'interface aussitôt :
@@ -421,7 +434,7 @@ En Setup Mode, si quelque chose attend le redémarrage, seul le redémarrage nor
 
 Après une application, ou sans rien à appliquer, `End` prépare cette demande et seul `End::restart_request` la donne : elle la refuse tant que le code MOK n'est pas noté, qu'une étape nécessaire au démarrage n'a pas abouti ou qu'un pilote se compile. `reason` y vaut `None`.
 
-**Limite : `RestartRequest::new` ne refuse rien.** Cette fonction est publique et ne vérifie aucun de ces trois dangers, même s'ils viennent d'une application précédente. Pour les redémarrages ci-dessous, c'est donc encore à l'interface d'y veiller. Une interface qui l'appellerait après une application, au lieu de passer par `End`, perdrait aussi cette protection. Ces vérifications viendront avec la [tranche 2](feuille-de-route.md#parcours-commun-aux-interfaces).
+**Limite : `RestartRequest::new` ne refuse rien.** Cette fonction est publique et ne vérifie aucun de ces trois dangers, même s'ils viennent d'une application précédente. Pour les redémarrages ci-dessous, c'est donc encore à l'interface d'y veiller : pour le code MOK, avec [`CodeBeforeUpdates`](#le-code-mok-avant-les-mises-à-jour). Une interface qui l'appellerait après une application, au lieu de passer par `End`, perdrait aussi cette protection. Ces vérifications viendront avec la [tranche 2](feuille-de-route.md#parcours-commun-aux-interfaces).
 
 Les redémarrages qu'elle sert à demander :
 

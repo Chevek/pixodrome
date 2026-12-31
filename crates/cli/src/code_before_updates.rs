@@ -1,0 +1,71 @@
+//! The sentences about the code of the MOK screen before the updates, whose restart brings that
+//! screen. The flow decides what comes next.
+
+use std::io::{self, Write};
+
+use pixodrome_application::flow::{CodeAdvice, CodeBeforeUpdates, UpdatesNext};
+use pixodrome_application::update::scheduled::{Scheduled, scheduled};
+
+use crate::Session;
+use crate::apply::{Situation, confirm_code, write_code_advice, write_code_not_noted};
+use crate::style::Style;
+
+/// Shows the steps of that screen and asks for the code, if a request waits for it. Says why if
+/// the updates do not come next.
+pub fn check(
+    situation: &Situation,
+    session: &mut Session,
+    output: &mut dyn Write,
+) -> io::Result<UpdatesNext> {
+    let (machine, plan) = (situation.machine, situation.plan);
+    let Some(code) = CodeBeforeUpdates::new(machine, plan, situation.before_secure_boot) else {
+        return Ok(UpdatesNext::Updates);
+    };
+    let styles = situation.styles;
+    let has_code = if matches!(code.advice, CodeAdvice::Find { .. }) {
+        writeln!(
+            output,
+            "\nSystem updates are waiting, and this computer restarts to install them."
+        )?;
+        write_code_advice(output, styles, plan, None, &code.advice)?;
+        confirm_code(None, session.input, output, styles)?
+    } else {
+        writeln!(
+            output,
+            "\n{}: system updates are waiting, but the restart that installs them may show a blue \
+             screen, and nothing says which code it would ask for.",
+            styles.paint(Style::Warning, "Warning")
+        )?;
+        false
+    };
+    let next = code.next(has_code);
+    match next {
+        UpdatesNext::Updates => {}
+        UpdatesNext::ApplyFirst => writeln!(
+            output,
+            "\n{}, without the updates: they cancel what waits for the blue screen, and give a new \
+             code. Run this command again after the restart to install the updates.",
+            styles.paint(Style::Action, "This time, your changes come first")
+        )?,
+        UpdatesNext::CancelScheduled => {
+            let how = match scheduled(machine) {
+                Some(Scheduled::Updates | Scheduled::FedoraUpgrade) => {
+                    "To cancel it: sudo dnf offline clean"
+                }
+                _ => "To cancel it, use the tool that scheduled it.",
+            };
+            writeln!(
+                output,
+                "\nNot restarted. {}: cancel the scheduled update, then run this command again \
+                 with the options that you used then. {how}\nIf you restart before that, choose \
+                 \"Continue boot\" on the blue screen: the requests are then lost.",
+                styles.paint(Style::Action, "To get a new code")
+            )?;
+        }
+        UpdatesNext::FollowAdvice if matches!(code.advice, CodeAdvice::AskAgain { .. }) => {
+            write_code_advice(output, styles, plan, None, &code.advice)?;
+        }
+        UpdatesNext::FollowAdvice => write_code_not_noted(output, styles, None)?,
+    }
+    Ok(next)
+}

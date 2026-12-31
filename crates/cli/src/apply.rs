@@ -643,7 +643,7 @@ pub fn write_driver_build(
     )
 }
 
-fn write_code_advice(
+pub fn write_code_advice(
     output: &mut dyn Write,
     styles: Styles,
     plan: &Plan,
@@ -818,7 +818,7 @@ fn options_again(plan: &Plan, options: &str) -> String {
 
 /// Whether the user has the code: without it, the restart would lose the
 /// requests. Asked even with `--yes`. `None` for that of an earlier application.
-fn confirm_code(
+pub fn confirm_code(
     code: Option<&Secret>,
     input: &mut dyn BufRead,
     output: &mut dyn Write,
@@ -833,7 +833,7 @@ fn confirm_code(
     Ok(is_yes(&read_answer(input)?))
 }
 
-fn write_code_not_noted(
+pub fn write_code_not_noted(
     output: &mut dyn Write,
     styles: Styles,
     code: Option<&Secret>,
