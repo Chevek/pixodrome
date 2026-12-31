@@ -1,0 +1,39 @@
+# Every night, asks the engine about simulated machines that were never tried. tools/check.sh always
+# draws the same ones. What to do with a failure is in docs/architecture.md.
+name: Random machines
+
+on:
+  schedule:
+    - cron: "47 1 * * *"
+  workflow_dispatch:
+  # To try a change of this file itself.
+  pull_request:
+    paths: [.github/workflows/random-machines.yml, tools/next-seeds.sh]
+
+permissions:
+  contents: read
+  # To know whether the last night succeeded.
+  actions: read
+
+concurrency:
+  group: random-machines-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  random-machines:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Choose the seeds
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          seeds="$(tools/next-seeds.sh)"
+          echo "PIXODROME_SEEDS=$seeds" | tee -a "$GITHUB_ENV"
+      # Before the limit of the job: GitHub would call that a cancelled run, which nobody is told of.
+      # Without holding back the messages, so that they are there even then.
+      - name: Try them
+        run: >-
+          timeout --kill-after=1m 50m cargo test --locked --release -p pixodrome-engine
+          --test real_catalogue respects_every_rule -- --nocapture
