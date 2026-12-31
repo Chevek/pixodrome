@@ -58,7 +58,7 @@ nothing_waits() { ls -l / "$offline"; [[ ! -L /system-update && -z $(ls "$offlin
 helper_ended() { for _ in {1..300}; do pgrep -x pixodrome-helpe > /dev/null || return 0; sleep 0.2; done; false; }
 # The question that precedes the restart, or this other text.
 prepared() { for _ in {1..300}; do ! grep -qF "${2:-Restart now to install them?}" "$1" || return 0; sleep 0.1; done; false; }
-# The helper refuses a user without a desktop: runuser plays the display manager.
+# As a user has one at the screen: runuser plays the display manager.
 log_into_gnome() {
     for _ in {1..300}; do busctl status org.freedesktop.login1 > /dev/null 2>&1 && break; sleep 0.2; done
     systemd-run --unit=polkitd-test /usr/lib/polkit-1/polkitd --no-debug

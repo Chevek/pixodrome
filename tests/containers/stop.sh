@@ -142,7 +142,7 @@ begun() { for _ in {1..300}; do ! test -e /root/begun || return 0; sleep 0.1; do
 again() { helper_ended; rm -f /root/begun /root/ended /next; ! rpm -q tree || rpm -e tree; }
 # "! command" would not end a script run with "bash -e".
 refute() { if "$@"; then echo "succeeds: $*"; return 1; fi; }
-# The helper refuses a user without a desktop: runuser plays the display manager.
+# As a user has one at the screen: runuser plays the display manager.
 log_into_gnome() {
     systemctl stop display-manager-test || true
     systemd-run --unit=display-manager-test --collect --setenv=XDG_CURRENT_DESKTOP=GNOME \
@@ -261,10 +261,11 @@ END' || fail "the container cannot be prepared"
         grep -F "do not put this computer to sleep, turn it off or close its lid" /root/output
         grep -F -- "- Next Step (next): applied" /root/output
         mv -f /root/systemd-inhibit /usr/bin/'
-    expect "without logind, the list is refused: it also names the desktop" '
+    expect "without logind, it warns and goes on too" '
         again; systemctl mask --runtime --now systemd-logind
-        code=0; "${apply[@]}" > /root/output 2>&1 || code=$?; tail -n 2 /root/output
-        [[ $code == 7 ]]; refute test -e /root/begun
+        "${apply[@]}" > /root/output 2>&1; tail -n 40 /root/output
+        grep -F "did not let Pixodrome block sleep and shutdown" /root/output
+        grep -F -- "- Next Step (next): applied" /root/output
         systemctl unmask --runtime systemd-logind; systemctl start systemd-logind; log_into_gnome'
     expect "Ctrl+C at the password changes nothing, and gives the terminal back" '
         again; rm /etc/polkit-1/rules.d/00-test.rules; sleep 2

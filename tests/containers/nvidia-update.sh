@@ -82,7 +82,7 @@ show_card() {
     local card=/sys/bus/pci/devices/0000:01:00.0
     mkdir -p "$card"; echo 0x10de > "$card/vendor"; echo 0x2684 > "$card/device"; echo 0x030000 > "$card/class"
 }
-# The helper refuses a user without a desktop: runuser plays the display manager.
+# As a user has one at the screen: runuser plays the display manager.
 log_into_gnome() {
     show_card
     for _ in {1..300}; do busctl status org.freedesktop.login1 > /dev/null 2>&1 && break; sleep 0.2; done
