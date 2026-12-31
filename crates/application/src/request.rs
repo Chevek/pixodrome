@@ -47,7 +47,6 @@ pub(crate) fn analyse_machine(machine: &dyn Machine) -> Result<Analysis, Vec<Ref
             | Refusal::FedoraAtomic
             | Refusal::VersionTooOld { .. }
             | Refusal::UnknownVersion { .. }
-            // Only for a session.
             | Refusal::Unreadable { .. } => RefusalReason::UnsupportedMachine,
         }]
     })
