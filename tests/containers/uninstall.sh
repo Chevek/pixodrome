@@ -335,6 +335,13 @@ try_epic_games() {
 }
 
 # Its packages by root, then the rest by alice alone, from the false file that she gives.
+# This computer may have no graphics card: crates/engine/tests/davinci_resolve.rs tries each one.
+only_have_resolve() {
+    only_have davinci-resolve
+    sed -i '/^requires_any = /d; /^notice_if_only = /d' "$work/catalogue.toml"
+    podman cp "$work/catalogue.toml" "$container:/usr/share/pixodrome/modifications.toml"
+}
+
 try_davinci_resolve() {
     local before packages all data folder=/home/alice/.local/share/pixodrome/davinci-resolve
     local entry=/home/alice/.local/share/applications/pixodrome-davinci-resolve.desktop
@@ -343,10 +350,7 @@ try_davinci_resolve() {
         fail "tests/davinci-resolve.sh fails with the tools of this Fedora"
     ok "the script of DaVinci Resolve, with the tools of this Fedora"
 
-    only_have davinci-resolve
-    # This computer may have no graphics card: crates/engine/tests/davinci_resolve.rs tries each one.
-    sed -i '/^requires_any = /d; /^notice_if_only = /d' "$work/catalogue.toml"
-    podman cp "$work/catalogue.toml" "$container:/usr/share/pixodrome/modifications.toml"
+    only_have_resolve
     as_alice 'mkdir -p ~/Downloads ~/.config ~/Films ~/.local/share/DaVinciResolve/"Resolve Project Library"
         echo "XDG_VIDEOS_DIR=\"\$HOME/Films\"" > ~/.config/user-dirs.dirs
         /tmp/repository/tests/fake-resolve ~/Downloads/DaVinci_Resolve_21.0.4_Linux.zip' || fail "no false file"
@@ -410,6 +414,7 @@ try_davinci_resolve() {
 
     # The one of its own installer: another program takes its place.
     inside 'install -D /usr/bin/true /opt/resolve/bin/resolve' || fail "no official installation"
+    only_have_resolve
     before="$(home)" packages="$(whole)"
     as_alice 'pixodrome-cli apply --add davinci-resolve --yes < /dev/null' || true
     same_home "$before" "$(home)" || fail "a second one is there"
@@ -418,6 +423,7 @@ try_davinci_resolve() {
     uninstall 7 davinci-resolve --yes
     shown 'To remove it yourself, run "sudo /opt/resolve/installer -u"'
     inside '[[ -e /opt/resolve/bin/resolve ]]; rm -r /opt/resolve' || fail "it did not stay"
+    have_all
     ok "the one of its installer stays, alone, and the command that removes it is said"
 }
 
