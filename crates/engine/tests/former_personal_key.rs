@@ -369,6 +369,45 @@ fn an_incomplete_driver_is_not_ready_for_secure_boot() {
     assert!(first.contains(&SIGNED_DRIVER.into()), "{first:?}");
 }
 
+/// Nothing tells whether it signed the kernel, and the user refuses the signature that would settle it:
+/// the request says so at once, before any key is asked for. Next to the kernel of Fedora, which starts,
+/// the kernel stays as it is, even if it is known not to start.
+#[test]
+fn a_kernel_that_is_asked_for_without_its_signature_is_answered() {
+    let catalogue = catalogue();
+    let answer = |machine: &FakeMachine, added: &[&str]| {
+        let mut analysis = analyse(machine).unwrap();
+        analysis.check_states(machine, &catalogue);
+        let choices = Choices {
+            added: added.iter().map(|id| id.to_string()).collect(),
+            refused: vec![LOCAL_SIGNING.into()],
+        };
+        compute_plan(&catalogue, &analysis, &choices)
+    };
+    let there = || with_key(&catalogue, RADEON, on, &[LTO]);
+    for machine in [there(), confirmed(&catalogue, there())] {
+        let unknown = machine.command(FORMER_KEY_KERNELS_CHECK, 126, "");
+        for id in [LTO, DEFAULT, "sched-ext"] {
+            let refused = ChoiceError::PrerequisiteRefused {
+                choice: id.into(),
+                prerequisite: LOCAL_SIGNING.into(),
+            };
+            assert_eq!(answer(&unknown, &[id]).unwrap_err(), refused);
+        }
+    }
+    for code in [1, 126] {
+        let machine = confirmed(&catalogue, there()).command(FORMER_KEY_KERNELS_CHECK, code, "");
+        let plan = answer(&machine, &[LTO, "kernel-fedora-default"]).unwrap();
+        assert!(plan.retained.iter().any(|r| r.modification.id == LTO));
+        let is_told = plan.warnings.iter().any(|warning| match warning {
+            Warning::RefusedKernels { refused, .. } => code == 1 && refused.kernels == [LTO],
+            Warning::KernelsUnknown { kernels, .. } => code == 126 && kernels == &[LTO],
+            _ => false,
+        });
+        assert!(is_told, "{:?}", plan.warnings);
+    }
+}
+
 /// It signs nothing new: next to a kernel that it signed, another one waits for the local key.
 #[test]
 fn a_new_kernel_needs_the_local_key() {

@@ -365,7 +365,8 @@ impl<'a> Steps<'a> {
             && request.signed().is_some_and(|signed| {
                 let verdict = request.verdict(signed, false);
                 let is_left = verdict == KernelVerdict::Working && !self.is_cachyos_by_default();
-                signed != Signed::LocalKey && (is_refused(verdict) || is_left)
+                let is_unknown = verdict == KernelVerdict::Unknown && self.is_checked();
+                signed != Signed::LocalKey && (is_refused(verdict) || is_left || is_unknown)
             })
     }
 
