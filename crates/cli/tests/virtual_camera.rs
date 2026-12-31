@@ -60,7 +60,7 @@ mode = "optional"
 default = false
 category = "software"
 selected_with = "studio"
-when_none = ["secure-boot"]
+needs_module = true
 requires = ["studio"]
 conflicts = ["signed-driver"]
 title = "Virtual Camera"
@@ -89,7 +89,17 @@ const RADEON: (&str, &str) = ("0x1002", "0x744c");
 const RTX_5090: (&str, &str) = ("0x10de", "0x2b85");
 
 /// Where these are applied from the start.
-fn computer((vendor, card): (&str, &str), secure_boot: bool, applied: &[&str]) -> FakeComputer {
+fn computer(card: (&str, &str), secure_boot: bool, applied: &[&str]) -> FakeComputer {
+    computer_lacking("", card, secure_boot, applied)
+}
+
+/// Without this part of the camera.
+fn computer_lacking(
+    part: &str,
+    (vendor, card): (&str, &str),
+    secure_boot: bool,
+    applied: &[&str],
+) -> FakeComputer {
     let roles = [
         ("fast-driver", "performance-driver"),
         ("signed-driver", "protected-driver"),
@@ -98,7 +108,7 @@ fn computer((vendor, card): (&str, &str), secure_boot: bool, applied: &[&str]) -
         .with_roles(CATALOGUE, &roles)
         .pci(&[(vendor, card, "0x030000")])
         .secure_boot(secure_boot, None)
-        .command("missing parts of camera", 0, "");
+        .printing_command("missing parts of camera", part);
     let ids = ["fast-driver", "signed-driver", "studio", "camera", "memory"];
     FakeComputer::new(ids.iter().fold(machine, |machine, id| {
         let check = format!("check {id}");
@@ -185,7 +195,7 @@ fn the_plan_says_that_it_is_lost() {
         "{output}"
     );
 
-    let there = computer(RTX_5090, true, &applied);
+    let there = computer_lacking("signature\n", RADEON, true, &applied[1..]);
     let expected = json!({
         "code": "software-lost", "id": "camera", "cause": { "code": "secure-boot" },
     });
@@ -211,5 +221,7 @@ fn turning_secure_boot_on_says_first_that_it_is_lost() {
         assert_eq!(errors, "");
         assert!(output.contains("To turn Secure Boot on"), "{output}");
         assert_eq!(output.contains(warning), said, "{output}");
+        let why = "No key that it accepts signs its module.";
+        assert_eq!(output.contains(why), said, "{output}");
     }
 }

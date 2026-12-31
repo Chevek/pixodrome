@@ -18,6 +18,11 @@
 #              une indispensable ne peut dépendre que d'indispensables
 # selected_with  seulement un logiciel, et un logiciel que son requires cite : retenu avec lui, sauf
 #              refus. Sans lui, le plan n'en dit rien, sauf s'il est déjà là
+# needs_module  seulement un logiciel : il ne sert à rien sans un module du noyau, compilé ici pour
+#              le noyau de Fedora, que Secure Boot peut refuser. La clé locale le signe si elle est
+#              enrôlée, et il ne la demande jamais. Un noyau CachyOS par défaut a déjà ce module.
+#              S'il manque après un changement de noyau ou de clé, le logiciel revient d'office :
+#              check_parts doit le dire (crates/engine/src/software_module.rs)
 # requires_if_nvidia  avec une carte NVIDIA pour laquelle un pilote existe, ou une
 #              carte que rien ne permet de reconnaître, au moins une de celles-ci
 # role         l'étape de la décision du noyau, du pilote et de la clé que cette entrée réalise
@@ -782,7 +787,6 @@ default = false
 category = "kernel"
 when = ["cpu-x86-64-v3"]
 when_none = ["gpu-nvidia-current", "gpu-nvidia-580xx"]
-conflicts = ["obs-virtual-camera"]
 title = "CachyOS Kernel"
 windows = "No equivalent: Windows only has the kernel of Microsoft"
 notice = "May improve responsiveness when the processor is very busy. No gain in frames per second is demonstrated. If Secure Boot is off, open Pixodrome before you turn it on: otherwise, this kernel no longer starts. With Secure Boot, this kernel protects itself less than the one of Fedora: a program that runs as administrator can still change it while it runs. This source also replaces akmods, the tool of Fedora that builds drivers on this computer, with its own version, which this kernel needs."
@@ -811,7 +815,7 @@ default = false
 category = "kernel"
 when = ["cpu-x86-64-v3", "gpu-nvidia-current"]
 when_none = ["gpu-nvidia-580xx"]
-conflicts = ["nvidia-signed", "nvidia-signed-580xx", "obs-virtual-camera"]
+conflicts = ["nvidia-signed", "nvidia-signed-580xx"]
 title = "CachyOS Kernel"
 windows = "No equivalent: Windows only has the kernel of Microsoft"
 notice = "May improve responsiveness when the processor is very busy. No gain in frames per second is demonstrated. If Secure Boot is off, open Pixodrome before you turn it on: otherwise, this kernel no longer starts. With Secure Boot, this kernel protects itself less than the one of Fedora: a program that runs as administrator can still change it while it runs."
@@ -837,7 +841,7 @@ default = false
 category = "kernel"
 when = ["cpu-x86-64-v2"]
 when_any = ["cpu-x86-64-v2-only", "gpu-nvidia-580xx"]
-conflicts = ["nvidia-signed", "nvidia-signed-580xx", "obs-virtual-camera"]
+conflicts = ["nvidia-signed", "nvidia-signed-580xx"]
 title = "CachyOS Kernel"
 windows = "No equivalent: Windows only has the kernel of Microsoft"
 notice = "May improve responsiveness when the processor is very busy. No gain in frames per second is demonstrated. If Secure Boot is off, open Pixodrome before you turn it on: otherwise, this kernel no longer starts. With Secure Boot, this kernel protects itself less than the one of Fedora: a program that runs as administrator can still change it while it runs."
@@ -1677,26 +1681,27 @@ user_data = [
 explanation = "OBS Studio can capture the image of a game directly. In Steam, open the Properties of the game and paste this line in its Launch Options. Then add a Game Capture source in OBS Studio. Never do this for a game with an anti-cheat: it could ban you. Once OBS Studio is uninstalled, the line does nothing."
 line = "env OBS_VKCAPTURE=1 %command%"
 
-# Le module v4l2loopback de Terra, compilé ici pour le noyau de Fedora (docs/adr/0004,
-# documentations/recherche-logiciels.md). Rien ne le signe : pas encore avec Secure Boot. Le pilote
-# « Protected Games » se passe d'akmods, et l'emporterait. Un noyau CachyOS a déjà son module.
+# Avec le noyau de Fedora, le module v4l2loopback de Terra, compilé ici (docs/adr/0004,
+# documentations/recherche-logiciels.md) : la clé locale le signe si Secure Boot l'accepte déjà, et la
+# caméra ne la demande jamais. Un noyau CachyOS a déjà son module : seuls ses réglages manquent. Le
+# pilote « Protected Games » se passe d'akmods, et l'emporterait.
 [[modification]]
 id = "obs-virtual-camera"
 mode = "optional"
 default = false
 category = "software"
 selected_with = "obs-studio"
-when_none = ["secure-boot"]
+needs_module = true
 requires = ["terra", "obs-studio"]
-conflicts = ["nvidia-signed", "nvidia-signed-580xx", "kernel-cachyos-lto", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
+conflicts = ["nvidia-signed", "nvidia-signed-580xx"]
 title = "Virtual Camera for OBS Studio"
-notice = "Not available yet with Secure Boot, with the NVIDIA driver \"Protected Games\" or with a CachyOS kernel. If you turn Secure Boot on or choose this driver later, this camera stops working. The rest of OBS Studio does not need it."
+notice = "Not available yet with the NVIDIA driver \"Protected Games\". With Secure Boot, it needs a CachyOS kernel, or the key of this computer already confirmed on the MOK screen: it never asks for this key by itself. If you choose this driver or remove this key later, this camera stops working. The rest of OBS Studio does not need it."
 windows = "OBS Virtual Camera"
-summary = "Lets other apps, such as a video call, use the image of OBS Studio as a webcam. Installs v4l2loopback, an addition to the Linux kernel, builds it on this computer for the kernel that starts by default, and loads it at each startup."
+summary = "Lets other apps, such as a video call, use the image of OBS Studio as a webcam. Loads v4l2loopback, an addition to the Linux kernel, at each startup. A CachyOS kernel already has it. For the kernel of Fedora, installs it and builds it on this computer."
 takes_effect = "restart"
 source = "https://github.com/v4l2loopback/v4l2loopback"
 check = '''
-rpm -q akmod-v4l2loopback
+test -e /etc/modules-load.d/pixodrome-camera.conf || rpm -q akmod-v4l2loopback
 '''
 check_parts = '''
 /usr/libexec/pixodrome/pixodrome-camera missing
@@ -1709,6 +1714,7 @@ uninstall_commands = '''
 /usr/libexec/pixodrome/pixodrome-camera remove
 '''
 uninstall_removes = ["v4l2loopback*", "akmod-v4l2loopback", "kmod-v4l2loopback*", "akmods", "kernel-devel-matched"]
+uninstall_erases = ["/etc/modules-load.d/pixodrome-camera.conf", "/etc/modprobe.d/pixodrome-camera.conf"]
 
 [[modification]]
 id = "openrgb"
@@ -1974,7 +1980,6 @@ replaced_by = "amd-codecs"
 [[leftover]]
 id = "other-cachyos-kernel"
 role = "other-cachyos"
-conflicts = ["obs-virtual-camera"]
 title = "Other CachyOS Kernel"
 explanation = "A CachyOS kernel that Pixodrome does not install, or whose main package was removed. It stays in the startup menu, and may no longer receive updates."
 check = '''

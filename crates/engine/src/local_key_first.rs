@@ -22,6 +22,13 @@ impl<'a> NextPass<'a> {
         self.waiting.iter().any(|m| m.id == modification.id)
     }
 
+    /// Whether nothing of this pass needs this key yet. Software that waits for it says nothing of a
+    /// driver that comes with it.
+    pub(crate) fn is_only_for_later(&self, key: &str) -> bool {
+        let is_signed = |m: &&Modification| m.signed_by.as_deref() == Some(key);
+        self.key.id == key && self.waiting.iter().any(is_signed)
+    }
+
     pub(crate) fn keeps(&self, id: &str) -> bool {
         self.kept.contains(&id)
     }

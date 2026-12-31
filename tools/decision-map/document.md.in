@@ -84,7 +84,7 @@ Sans demande, un ordinateur neuf garde toujours le noyau Fedora.
 
 ### OBS Studio est demandé : sa caméra virtuelle vient-elle ?
 
-C'est un module, compilé sur l'ordinateur et que rien ne signe encore ([`recherche-logiciels.md`](../documentations/recherche-logiciels.md)). Avec le même pilote ou le même noyau demandé au lieu d'être déjà là, la réponse est la même.
+C'est un module ([`recherche-logiciels.md`](../documentations/recherche-logiciels.md)). Un noyau CachyOS l'a déjà. Pour celui de Fedora, il est compilé sur l'ordinateur, et la clé locale le signe si Secure Boot l'accepte déjà : la caméra ne la demande jamais. Avec le même pilote ou le même noyau demandé au lieu d'être déjà là, la réponse est la même.
 
 {{drawing-camera}}
 
