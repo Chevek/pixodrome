@@ -6,7 +6,7 @@ Un logiciel comme l'AppImage d'Epic Games ou DaVinci Resolve s'installe avec des
 
 **Part avec un logiciel tout ce qui a été ajouté pour lui seul**, même lié au noyau, comme le module de la caméra virtuelle d'OBS Studio. Restent les clés Secure Boot, le noyau, les bibliothèques devenues inutiles, et toujours les données de l'utilisateur. Une désinstallation qui risque d'en effacer est refusée.
 
-**Un fichier téléchargé par l'utilisateur ne va jamais à l'assistant root.** Rien ne prouve son origine, et l'assistant exécuterait en root ce qu'une interface compromise lui désigne. Une AppImage s'installe sans root, dans le dossier personnel. L'installeur de DaVinci Resolve, qui exige root, est lancé par le système, avec un mot de passe à part : l'utilisateur voit qu'il autorise le programme de Blackmagic, et non Pixodrome.
+**Un fichier téléchargé par l'utilisateur ne va jamais à l'assistant root.** Rien ne prouve son origine, et l'assistant exécuterait en root ce qu'une interface compromise lui désigne. Une AppImage s'installe donc sans root, dans le dossier personnel. DaVinci Resolve aussi : son fichier est une AppImage, que Pixodrome déplie, sans lancer l'installeur de l'éditeur, qui exige root (décision du mainteneur, 31/12/2026, après essai : [faits](../../documentations/recherche-logiciels.md#davinci-resolve)). L'assistant root n'installe que les paquets dont Resolve a besoin, par leur identifiant.
 
 Au 31/12/2026, le groupe des logiciels dans le plan, leur désinstallation (`crates/application/src/flow/uninstall.rs`) et ce qu'elle dit des données de l'utilisateur (`crates/engine/src/user_data.rs`) sont écrits, comme les étapes sans root et la question sur le fichier téléchargé (`crates/application/src/flow/downloaded_file.rs`), mais pas les mises à jour : [ticket nº 214](https://github.com/Chevek/pixodrome/issues/214), étape 5 de la [feuille de route](../feuille-de-route.md#5-infrastructure-des-logiciels).
 
@@ -16,9 +16,11 @@ Au 31/12/2026, le groupe des logiciels dans le plan, leur désinstallation (`cra
 - **Tout pouvoir annuler** : dangereux pour un pilote ou un remplacement de paquets.
 - **Désinstaller seulement ce que Fedora ne gère pas** : l'utilisateur devrait savoir d'où vient chaque logiciel.
 - **Donner le fichier à l'assistant root** : un seul mot de passe, mais la règle de l'ADR 0002 tomberait.
+- **Lancer l'installeur de DaVinci Resolve en root, avec un mot de passe à part**, décision précédente : il donne `/opt/resolve` à l'utilisateur et ouvre des périphériques à tous. Resolve marche sans lui.
 
 ## Consequences
 
 - Chaque logiciel demande trois essais, sur chaque version de Fedora : installer, mettre à jour, désinstaller. La sélection reste donc courte.
-- DaVinci Resolve demandera deux ou trois mots de passe.
+- DaVinci Resolve n'est installé que pour un utilisateur, et sans les règles qui servent aux pupitres de son éditeur.
+- Pixodrome doit montrer lui-même la licence de DaVinci Resolve, car déplier le fichier saute cet accord.
 - Une désinstallation qui a besoin de root est refusée si une mise à jour attend le redémarrage : DNF abandonnerait celle-ci, car la base des paquets aurait changé. Sans root, aucun paquet ne change : elle reste possible.

@@ -2,7 +2,7 @@
 
 La seule liste de ce qui n'a pas encore été essayé dans Pixodrome, rangée par matériel nécessaire. À lire avant d'écrire « vérifié », avant de publier, ou quand un nouveau matériel est disponible. État au 31/12/2026.
 
-Pas ici : les pistes pour des fonctions futures, dans « Reste à essayer » ou « À essayer » de [`recherche-configuration-par-noyau.md`](recherche-configuration-par-noyau.md), [`recherche-noyaux-signes.md`](recherche-noyaux-signes.md), [`recherche-relance-apres-redemarrage.md`](recherche-relance-apres-redemarrage.md), [`recherche-logiciels.md`](recherche-logiciels.md) et [`recherche-mises-a-jour.md`](recherche-mises-a-jour.md), et de [`interface-tui.md`](interface-tui.md) pour la TUI.
+Pas ici : les pistes pour des fonctions futures, dans « Reste à essayer » ou « À essayer » de [`recherche-configuration-par-noyau.md`](recherche-configuration-par-noyau.md), [`recherche-noyaux-signes.md`](recherche-noyaux-signes.md), [`recherche-relance-apres-redemarrage.md`](recherche-relance-apres-redemarrage.md), [`recherche-logiciels.md`](recherche-logiciels.md), [`recherche-convertisseur.md`](recherche-convertisseur.md) et [`recherche-mises-a-jour.md`](recherche-mises-a-jour.md), et de [`interface-tui.md`](interface-tui.md) pour la TUI.
 
 **Tenir la liste à jour** : une ligne essayée quitte cette liste, et son résultat, avec sa date et la version de Fedora, va dans le document du sujet ou dans [`resultats-machine-virtuelle.md`](resultats-machine-virtuelle.md). Une étape changée et pas encore refaite s'y ajoute.
 
