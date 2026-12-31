@@ -258,13 +258,9 @@ pub fn write_progress(
     in_progress: Option<&str>,
 ) -> io::Result<()> {
     match event {
-        Event::SessionNotLeft { detail } => writeln!(
-            output,
-            "{}: the system did not let Pixodrome run apart from your session ({}).\n\
-             Until the report, do not log out and do not close this session.\n",
-            styles.paint(Style::Warning, "Warning"),
-            printable(detail)
-        ),
+        Event::SessionNotLeft { detail } => {
+            write_session_not_left(output, styles, detail, "Until the report")
+        }
         Event::SleepNotBlocked { detail } => writeln!(
             output,
             "{}: the system did not let Pixodrome block sleep and shutdown ({}).\n\
@@ -348,6 +344,22 @@ pub fn write_progress(
         | Event::HeldBack(_)
         | Event::UpdateReport(_) => Ok(()),
     }
+}
+
+/// `until` begins the advice: how long the end of the session would end the root helper too.
+pub fn write_session_not_left(
+    output: &mut dyn Write,
+    styles: Styles,
+    detail: &str,
+    until: &str,
+) -> io::Result<()> {
+    writeln!(
+        output,
+        "{}: the system did not let Pixodrome run apart from your session ({}).\n\
+         {until}, do not log out and do not close this session.\n",
+        styles.paint(Style::Warning, "Warning"),
+        printable(detail)
+    )
 }
 
 /// What DNF is about to do: the removals, then the installations, then the updates,
@@ -1109,7 +1121,8 @@ fn objection(objection: &Objection) -> String {
         Objection::Duplicate { id } => format!("{id} is in it twice"),
         Objection::OtherDesktop { id, desktops } => {
             let names: Vec<_> = desktops.iter().copied().map(desktop).collect();
-            format!("{id} is made for another desktop: {}", names.join(", "))
+            let names = names.join(" and ");
+            format!("{id} is made only for {names}, which is not installed")
         }
         Objection::NotDetected { id, detections } => {
             let names = detection_names(detections);

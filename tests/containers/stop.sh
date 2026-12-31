@@ -306,7 +306,7 @@ END' || fail "the container cannot be prepared"
     expect "by SSH, the plan is the one of the only desktop installed" '
         again; cp $catalogue /root/; cp /root/desktops.toml $catalogue
         "${by_ssh[@]}" env > /root/environment; refute grep XDG_CURRENT_DESKTOP /root/environment
-        apply_by_ssh gnome; test -e /gnome-only; refute grep -F "installed. This plan" /root/sentences'
+        apply_by_ssh gnome; test -e /gnome-only; refute grep -F "You can still use Pixodrome here" /root/sentences'
     # sudo and su forget the variable of SSH: logind still knows.
     expect "by SSH, logind and SSH each tell that the session is remote, and nobody else" '
         remote="loginctl show-session auto --property=Remote --value"
@@ -331,7 +331,7 @@ END' || fail "the container cannot be prepared"
         rm -r $dropin; systemctl daemon-reload; systemctl restart systemd-logind'
     expect "by SSH without any desktop, it has what suits every computer, and says so" '
         apply_by_ssh; refute test -e /gnome-only
-        grep -F "neither GNOME nor KDE Plasma is installed. This plan has what suits every computer" /root/sentences'
+        grep -F "neither GNOME nor KDE Plasma is installed. You can still use Pixodrome here" /root/sentences'
     expect "by SSH with both, it asks to run Pixodrome in one of them" '
         apply_by_ssh gnome plasma; refute test -e /gnome-only
         grep -F "GNOME and KDE Plasma are both installed" /root/sentences

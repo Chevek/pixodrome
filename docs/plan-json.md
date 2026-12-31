@@ -161,7 +161,7 @@ Mêmes codes dans `reason`, dans `other_reasons`, et dans la raison `replacement
 
 | Code | Sens |
 |---|---|
-| `other-desktop` (`desktops`) | faite pour ces autres bureaux |
+| `other-desktop` (`desktops`) | faite seulement pour ces bureaux, et le plan est pour un autre, ou pour aucun (`desktop` vaut `null`). Sans bureau, ne pas parler d'un « autre bureau » : l'un d'eux est peut-être installé |
 | `not-detected` (`detections`) | il faudrait tout cela, et cela manque |
 | `none-detected` (`detections`) | il faudrait l'une de ces détections, et aucune n'est là |
 | `ruled-out` (`detections`, parfois `lifted_by`) | ces détections l'excluent. Si l'utilisateur l'ajoute quand même, la modification `lifted_by` vient avec elle et y met fin : à proposer comme un choix, jamais d'office |
@@ -252,7 +252,7 @@ Les tableaux suivent l'ordre de la liste, à garder à l'affichage. *Information
 | `restart-expected` | `modifications`, `unfinished`, `mok_screen` | Des applications précédentes attendent un redémarrage, ou une demande attend l'écran MOK. Voir le détail ci-dessous |
 | `end-of-life` | `fedora`, `end`, `ended`, `last_day` | La fin de vie de cette version de Fedora est proche, ou passée : conseiller la montée de version. Voir le détail ci-dessous |
 | `kernel-of-former-fedora` | `kernel`, `kernel_fedora`, `fedora`, `replacement` | Après une [montée de version](../GLOSSARY.md), « Protected Games » garde le noyau de l'ancienne version de Fedora, qui n'a plus de mises à jour. Un avertissement, pas une information. Voir le détail ci-dessous |
-| `untested-desktop` | `found`, `installed` | La session est celle d'un autre bureau : aucune modification propre à GNOME ou à KDE n'est proposée. Dire que ce n'est pas un [bureau testé](../GLOSSARY.md), que le plan peut quand même être appliqué, et, pour chaque bureau d'`installed`, qu'y ouvrir Pixodrome donne ses modifications |
+| `untested-desktop` | `found`, `installed` | La session est celle d'un autre bureau : aucune modification propre à GNOME ou à KDE n'est proposée. Dire que ce n'est pas un [bureau testé](../GLOSSARY.md), que Pixodrome s'utilise quand même, sans promettre que tout s'applique (`driver-module-missing` peut l'empêcher), et, pour chaque bureau d'`installed`, qu'y ouvrir Pixodrome donne ses modifications |
 | `no-desktop` | `installed` | Une console ou SSH, sans bureau à retenir. `installed` vide : aucun bureau trouvé. Sinon il a `gnome` et `kde` : dire d'ouvrir Pixodrome dans le bureau voulu |
 | `default-kernel-ignored` | `driver`, `kernel_choice`, `command` | Le menu de démarrage démarre toujours la même ligne : `GRUB_DEFAULT` n'est pas `saved` dans `/etc/default/grub`. Ce que les autres avertissements disent du noyau par défaut est sans effet tant que l'utilisateur ne l'a pas corrigé. Voir le détail ci-dessous |
 | `default-kernel-unknown` | `driver`, `kernel_choice`, `check_command`, `command` | Ce fichier est illisible : le menu ignore peut-être le noyau par défaut. Ne pas l'affirmer |

@@ -13,7 +13,7 @@ use pixodrome_application::{Event, FailureReason, UpdateOutcome, UpdatePhase, Up
 
 use crate::apply::{
     Situation, create_copy, is_yes, printable, read_answer, refusal, write_logs, write_progress,
-    write_removed, write_transaction,
+    write_removed, write_session_not_left, write_transaction,
 };
 use crate::flatpaks::{self, Flatpaks};
 use crate::held_back::write_held_back;
@@ -275,6 +275,10 @@ impl Progress<'_, '_> {
                 writeln!(output, "The update goes on.")
             }
             Event::HeldBack(held) => write_held_back(output, styles, held),
+            // The preparation ends with a question, and often without a report.
+            Event::SessionNotLeft { detail } => {
+                write_session_not_left(output, styles, detail, "Until this command ends")
+            }
             Event::Transaction { transaction, .. } => write_summary(output, styles, transaction),
             Event::UpdateChanged => writeln!(
                 output,

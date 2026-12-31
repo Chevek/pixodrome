@@ -4,11 +4,15 @@ use pixodrome_engine::Desktop;
 
 use crate::text::desktop;
 
+/// True for every plan, even one that only repairs the NVIDIA driver, or that has nothing.
+const STILL_USABLE: &str = "You can still use Pixodrome here: this plan has nothing made only for \
+     GNOME or KDE Plasma";
+
 /// `found` is what the session announces.
 pub fn untested(found: &str, installed: &[Desktop]) -> String {
     let mut text = format!(
         "Pixodrome is not tested with your desktop, {found:?}, only with GNOME and KDE Plasma. \
-         This plan has what suits every desktop, and you can apply it"
+         {STILL_USABLE}"
     );
     match installed {
         [] => {}
@@ -29,14 +33,14 @@ pub fn untested(found: &str, installed: &[Desktop]) -> String {
 /// The session has none. `installed`: none or several.
 pub fn none(installed: &[Desktop]) -> String {
     if installed.is_empty() {
-        return "no desktop was found: this session has none, and neither GNOME nor KDE Plasma is \
-                installed. This plan has what suits every computer, and you can apply it"
-            .into();
+        return format!(
+            "no desktop was found: this session has none, and neither GNOME nor KDE Plasma is \
+                installed. {STILL_USABLE}"
+        );
     }
     format!(
-        "{} are both installed, and this session does not tell which one you use. This plan has \
-         what suits every desktop, and you can apply it. For what is made for one of them, log in \
-         to it, then run Pixodrome there",
+        "{} are both installed, and this session does not tell which one you use. \
+         {STILL_USABLE}. For what is made for one of them, log in to it, then run Pixodrome there",
         names(installed)
     )
 }

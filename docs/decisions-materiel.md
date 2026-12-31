@@ -691,7 +691,7 @@ Nombre de résultats différents selon la carte, toutes situations comprises :
 
 | Code | Écartée parce que |
 | --- | --- |
-| `other-desktop` | elle est faite pour un autre bureau |
+| `other-desktop` | elle est faite pour un bureau, et le plan est pour un autre ou pour aucun |
 | `not-detected` | il manque un matériel ou un réglage nécessaire |
 | `none-detected` | rien de ce qui la rendrait utile n'a été trouvé |
 | `ruled-out` | quelque chose sur l'ordinateur l'exclut |
