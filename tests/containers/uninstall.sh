@@ -482,6 +482,7 @@ try_version() {
     inside 'install -d /tmp/repository' || fail "no folder"
     podman cp "$here/tests" "$container:/tmp/repository/"
     podman cp "$here/system" "$container:/tmp/repository/"
+    podman cp "$here/modifications.toml" "$container:/tmp/repository/"
     # First: it needs neither Terra nor the network.
     try_epic_games
     try_davinci_resolve
