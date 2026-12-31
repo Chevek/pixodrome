@@ -3,13 +3,15 @@
 use std::borrow::Cow;
 use std::io;
 
-use pixodrome_engine::{Catalogue, Choices, Machine, Plan, State, Warning, is_remote_session};
+use pixodrome_engine::{
+    Afterwards, Catalogue, Choices, Machine, Plan, State, Warning, is_remote_session,
+};
 
 use super::resume::state;
 use super::{ChoicesOutcome, CodeAdvice, During, RestartRequest};
 use crate::next_steps::{NextPass, NextSteps, without_root};
 use crate::saved_choices::{self, SavedChoices};
-use crate::{DriverBuild, Report, kernel_choice};
+use crate::{DriverBuild, Outcome, Report, kernel_choice};
 
 /// What the interface knows once nothing more is to be applied.
 #[derive(Debug, Clone, Copy)]
@@ -72,6 +74,9 @@ pub enum Remaining {
     Unfinished { ids: Vec<String> },
     /// To log out, then in again, to use these. No restart waits, which would do it too.
     NewSession { ids: Vec<String> },
+    /// What the user has to do to use this modification, asked for and there now. Also if this
+    /// application did not run it: asking for it again says it again.
+    Afterwards { id: String, told: Afterwards },
     /// What became of the choices, if they are worth resuming after the restart.
     Choices(ChoicesOutcome),
     /// What to do with the code of the MOK screen. The last one: a question may follow about it.
@@ -181,6 +186,7 @@ impl End {
             remaining.push(Remaining::KernelChoiceNotSaved { reason });
         }
         remaining.extend(what_remains(machine, &steps, report));
+        remaining.extend(afterwards(plan, report));
         let outcome = restart.as_ref().map(|restart| restart.choices.clone());
         let outcome = outcome.filter(|outcome| *outcome != ChoicesOutcome::NotNeeded);
         remaining.extend(outcome.map(Remaining::Choices));
@@ -284,6 +290,28 @@ fn what_remains(machine: &dyn Machine, steps: &NextSteps, report: &Report) -> Ve
         remaining.push(Remaining::NewSession { ids });
     }
     remaining
+}
+
+/// In the order of the plan.
+fn afterwards(plan: &Plan, report: &Report) -> impl Iterator<Item = Remaining> {
+    let is_there = |id: &str, state: &State| {
+        let step = report.steps.iter().find(|step| step.id == id);
+        step.map_or(state.is_applied(), |step| {
+            matches!(
+                step.outcome,
+                Outcome::Applied | Outcome::PartsMissing { .. } | Outcome::AlreadyDone
+            )
+        })
+    };
+    let retained = plan.retained.iter();
+    retained.filter_map(move |retained| {
+        let modification = retained.modification;
+        let told = modification.afterwards.clone()?;
+        is_there(&modification.id, &retained.state).then(|| Remaining::Afterwards {
+            id: modification.id.clone(),
+            told,
+        })
+    })
 }
 
 fn secure_boot(steps: &NextSteps, report: &Report) -> Option<Remaining> {

@@ -510,6 +510,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         removes,
         user_commands,
         takes_effect,
+        afterwards,
         // What the engine alone needs: the reason and the state tell the result.
         default: _,
         desktops: _,
@@ -522,6 +523,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         check_needs_root: _,
         check_without_root: _,
         check_reports_updates: _,
+        check_parts: _,
         check_pending: _,
         check_signer: _,
         check_in_place: _,
@@ -553,6 +555,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         "removes": removes,
         "user_commands": user_commands,
         "takes_effect": takes_effect,
+        "afterwards": afterwards,
         "reason": reason,
         "state": state,
         "to_run": to_run,
@@ -1058,6 +1061,7 @@ pub fn state(state: &State, check: Option<&str>) -> Value {
         State::ToDo => json!({ "code": "to-do" }),
         State::Done => json!({ "code": "done" }),
         State::UpdateAvailable => json!({ "code": "update-available" }),
+        State::PartsMissing { parts } => json!({ "code": "parts-missing", "parts": parts }),
         State::Undetermined { reason } => {
             json!({ "code": "undetermined", "reason": undetermined_reason(reason, check) })
         }

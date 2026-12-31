@@ -203,6 +203,9 @@ pub struct Modification {
     /// The check can also report an available update, or that it could not look
     /// for one. The modification is then applied.
     pub check_reports_updates: bool,
+    /// Prints the parts that are missing, one on each line, once `check` has found it: its commands
+    /// go on when one of them fails. Same rights as `check`.
+    pub check_parts: Option<String>,
     /// One plain sentence: what all its commands do.
     pub summary: String,
     /// Run as root. `None` if root has nothing to do.
@@ -215,6 +218,8 @@ pub struct Modification {
     pub user_commands: Option<String>,
     /// When its effect starts. Absent: at once.
     pub takes_effect: Option<TakesEffect>,
+    /// To say once it is there.
+    pub afterwards: Option<Afterwards>,
     /// Left undone or half done, it could leave the machine without a display or
     /// unable to start: no restart is proposed then.
     pub needed_to_start: bool,
@@ -367,6 +372,16 @@ pub enum TakesEffect {
     Restart,
     /// The user logs out, then in again. A restart does it too.
     NewSession,
+}
+
+/// What the user has to do to use it, which Pixodrome does not do.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Afterwards {
+    /// Whole sentences: where the line goes, and where it must not.
+    pub explanation: String,
+    /// To copy as it is.
+    pub line: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -774,11 +789,13 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         check_needs_root: fields.optional("check_needs_root").unwrap_or_default(),
         check_without_root: fields.optional("check_without_root"),
         check_reports_updates: fields.optional("check_reports_updates").unwrap_or_default(),
+        check_parts: fields.optional("check_parts"),
         summary: fields.required("summary").unwrap_or_default(),
         commands: fields.commands("commands", "user_commands"),
         removes: fields.package_names("removes"),
         user_commands: fields.optional("user_commands"),
         takes_effect,
+        afterwards: fields.optional("afterwards"),
         needed_to_start: fields.optional("needed_to_start").unwrap_or_default(),
         check_pending: fields.optional("check_pending"),
         check_signer: fields.optional("check_signer"),

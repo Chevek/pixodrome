@@ -63,7 +63,9 @@ whole() { podman exec "$container" rpm -qa --qf '%{nevra} %{installtime}\n' | so
 create_data() {
     inside 'install -d -o alice -g alice /srv/games' || fail "no other folder"
     podman exec --user alice --workdir /home/alice "$container" bash -euo pipefail -c '
-        mkdir -p .local/share/Steam/steamapps .config/OpenRGB .config/fastfetch/closed /srv/games/steamapps
+        mkdir -p .local/share/Steam/steamapps .config/OpenRGB .config/fastfetch/closed /srv/games/steamapps \
+            .var/app/com.obsproject.Studio/config
+        head -c 4M /dev/urandom > .var/app/com.obsproject.Studio/config/scenes
         head -c 5M /dev/urandom > .local/share/Steam/steamapps/game
         head -c 3M /dev/urandom > /srv/games/steamapps/game
         head -c 2M /dev/urandom > .config/OpenRGB/test.orp
@@ -72,7 +74,7 @@ create_data() {
         chmod 000 .config/fastfetch/closed' >> "$work/log" 2>&1 || fail "no data"
 }
 data() {
-    podman exec "$container" bash -c 'find /home/alice/.local/share/Steam /home/alice/.config /srv/games \
+    podman exec "$container" bash -c 'find /home/alice/{.local/share/Steam,.config,.var} /srv/games \
         -printf "%p %m %u %T@ " \( -type f -exec sha256sum {} \; -o -printf "\n" \)' | sort
 }
 
@@ -104,6 +106,53 @@ steam_leaves() {
     twice "games in another folder, 3.0 MiB: /srv/games/steamapps"
     [[ $(grep -c '^   - .*: /' "$work/output") == 4 ]] || fail "other data are said"
     ok "Steam: where the games stay, and their size"
+}
+
+flatpaks() { podman exec "$container" flatpak list --system --columns=ref,origin | sort; }
+# OBS Studio and its plugins come from Flathub, and the library that captures games from Fedora.
+obs_studio() {
+    local obs=com.obsproject.Studio library=obs-studio-plugin-vkcapture-hook-libs installed before
+    # Flatpak refuses to replace a plugin of another repository: one that really fails.
+    inside "dnf install -y flatpak
+        flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+        flatpak install --system --noninteractive --no-deps flathub org.gnome.Calculator
+        flatpak remote-add --system other https://dl.flathub.org/repo/flathub.flatpakrepo
+        flatpak install --system --noninteractive other $obs.Plugin.DroidCam" || fail "Flatpak is not ready"
+    before="$(flatpaks | grep -v "$obs")"
+    helper third-party-repositories obs-studio
+    grep -qF '"outcome":{"code":"parts-missing","parts":["plugin DroidCam"]}' "$work/output" ||
+        fail "the plugin that failed is not named"
+    ok "a plugin that fails is named, and OBS Studio is there"
+    inside "flatpak uninstall --system --noninteractive $obs.Plugin.DroidCam
+        flatpak remote-delete --system other" || fail "the other repository stays"
+    helper third-party-repositories obs-studio
+    grep -qF '"id":"obs-studio","outcome":{"code":"applied"}' "$work/output" || fail "it is not tried again"
+    inside "rpm -q $library.x86_64 $library.i686
+        refute rpm -q obs-studio; refute rpm -q obs-studio-plugin-vkcapture" || fail "wrong packages"
+    installed="$(flatpaks)"
+    [[ $(grep "$obs" <<< "$installed" | grep -c "flathub$") == 9 ]] || fail "not all from Flathub: $installed"
+    ok "the next application brings it: eight plugins from Flathub, without the OBS Studio of Fedora"
+
+    open_program obs
+    is_kept obs-studio "obs-studio is open" software-open
+    close_program
+    # Added by the user, who even asked Flatpak to keep it.
+    inside "flatpak install --system --noninteractive flathub $obs.Plugin.SceneSwitcher
+        flatpak pin --system runtime/$obs.Plugin.SceneSwitcher/x86_64/stable" || fail "no other plugin"
+    leaves obs-studio "$library"
+    twice "scenes and settings, 4.0 MiB: /home/alice/.var/app/$obs"
+    shown "all its plugins, even those that you added yourself"
+    # The other Flatpak, and all the runtimes.
+    [[ $(flatpaks) == "$(grep -v "$obs" <<< "$installed")" ]] || fail "wrong Flatpaks: $(flatpaks)"
+    [[ -z $(comm -23 <(echo "$before") <(flatpaks)) ]] || fail "another Flatpak left"
+    inside 'env OBS_VKCAPTURE=1 true' || fail "a game with the line cannot start"
+    ok "all the plugins leave, and no other Flatpak"
+
+    helper obs-studio
+    [[ $(flatpaks) == "$installed" ]] || fail "installed again, it is not the same: $(flatpaks)"
+    leaves obs-studio "$library"
+    twice "scenes and settings, 4.0 MiB: /home/alice/.var/app/$obs"
+    ok "installed again, it is the same"
 }
 
 # Tries to uninstall this software, by the interface then by root alone: nothing changes.
@@ -309,6 +358,7 @@ try_version() {
     # What the first uninstallation left is there again.
     steam_leaves steam steam-arch-transition
     leaves fastfetch fastfetch
+    obs_studio
     podman rm --force --time 0 "$container" > /dev/null
 }
 

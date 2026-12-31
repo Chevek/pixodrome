@@ -291,8 +291,7 @@ impl Checks<'_> {
                 })
             }
             Step::Uninstall(software, _) => {
-                let state = self.with_its_rights(software, |run| software.verify_presence(run));
-                uninstalled(state)
+                uninstalled(self.with_its_rights(software, |run| software.verify_presence(run)))
             }
             // Its check succeeds as long as it is there.
             Step::Leftover(leftover, _) => {
@@ -333,6 +332,7 @@ impl Checks<'_> {
 pub(crate) fn outcome_of(state: Option<State>) -> Result<Outcome, FailureReason> {
     match state {
         None | Some(State::Done) => Ok(Outcome::Applied),
+        Some(State::PartsMissing { parts }) => Ok(Outcome::PartsMissing { parts }),
         Some(State::Undetermined { reason }) => Ok(Outcome::Unconfirmed { reason }),
         Some(State::ToDo | State::UpdateAvailable) => Err(FailureReason::StillToDo),
     }

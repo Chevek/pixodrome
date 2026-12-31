@@ -90,20 +90,29 @@ fn the_catalogue_carries_out_every_step_of_the_decision() {
     );
 }
 
-/// Whoever installed it: its package alone tells it, and the user can see whether it is open.
+/// Whoever installed it: its package or its Flatpak alone tells it, and the user can see whether it is open.
 #[test]
 fn each_software_is_uninstalled_only_once_installed_and_closed() {
     let catalogue = catalogue();
     let software = catalogue.modifications.iter().filter(|m| m.is_software());
     let software: Vec<_> = software.map(|m| m.id.as_str()).collect();
     // epic_games.rs tests the second.
-    assert_eq!(software, ["steam", "epic-games", "openrgb", "fastfetch"]);
+    assert_eq!(
+        software,
+        ["steam", "epic-games", "obs-studio", "openrgb", "fastfetch"]
+    );
     for (id, is_installed, is_open, removes) in [
         (
             "steam",
             "rpm -q steam",
             "pgrep -x steam",
             &["steam", "steam-arch-transition"][..],
+        ),
+        (
+            "obs-studio",
+            "/usr/libexec/pixodrome/pixodrome-flatpak-from flathub com.obsproject.Studio",
+            "pgrep -x obs",
+            &["obs-studio-plugin-vkcapture-hook-libs"],
         ),
         (
             "openrgb",
@@ -131,10 +140,12 @@ fn each_software_is_uninstalled_only_once_installed_and_closed() {
         assert_eq!(found(1, 0), [Objection::NotInstalled { id: id.clone() }]);
         let step = catalogue.uninstall_step(&id).unwrap();
         assert_eq!(step.removes(), removes);
-        assert_eq!(
-            step.commands().map(str::trim),
-            Some(&*format!("dnf remove -y {id}"))
-        );
+        if id != "obs-studio" {
+            assert_eq!(
+                step.commands().map(str::trim),
+                Some(&*format!("dnf remove -y {id}"))
+            );
+        }
     }
     for other in catalogue.modifications.iter().filter(|m| !m.is_software()) {
         assert!(catalogue.uninstall_step(&other.id).is_none());
@@ -151,6 +162,7 @@ fn each_software_says_where_the_data_of_the_user_are() {
         let places: &[&str] = match id {
             "steam" => &["~/.local/share/Steam", "~/.steam"],
             "epic-games" => &["~/Games", "~/.local/share/com.epicgames.eglv2"],
+            "obs-studio" => &["~/.var/app/com.obsproject.Studio"],
             "openrgb" => &["~/.config/OpenRGB", "/etc/openrgb"],
             "fastfetch" => &[
                 "~/.config/fastfetch",
@@ -3758,6 +3770,13 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
             4 => machine.command(check.trim(), 12, ""),
             _ => machine.command(check.trim(), 1, ""),
         };
+        if let Some(parts) = entry.text("check_parts") {
+            let missing = apart.one_in(2);
+            machine = machine.printing_command(parts, if missing { "a plugin\n" } else { "" });
+            if missing && done.remove(&entry.id) {
+                outdated.insert(entry.id.clone());
+            }
+        }
         if let Some(in_place) = entry.text("check_in_place") {
             machine = machine.command(in_place.trim(), 1, "");
             if !succeeds && code == 5 {
@@ -5370,7 +5389,8 @@ fn processors() -> usize {
     std::thread::available_parallelism().map_or(1, |n| n.get())
 }
 
-const MACHINES: usize = 1_500;
+/// With 1,500, one draw in five misses a kernel compiled with GCC that comes after a key.
+const MACHINES: usize = 2_000;
 const CHOICES: usize = 12;
 
 /// What the machines showed, to know that they are varied enough.
@@ -5751,6 +5771,10 @@ fn try_machines<'c>(
                 let drivers = raw.iter().filter(|e| e.text("choice") == Some("nvidia"));
                 lists.extend(drivers.map(|e| [&list[..], std::slice::from_ref(&e.id)].concat()));
             }
+            // So is what conflicts with a modification that is there.
+            let there = |id: &&str| simulated.applied.contains(*id);
+            let conflicting = raw.iter().filter(|e| e.list("conflicts").iter().any(there));
+            lists.extend(conflicting.map(|e| [&list[..], std::slice::from_ref(&e.id)].concat()));
             tamper(&mut tampering, &mut list, &others);
             lists.push(list);
             for list in lists {

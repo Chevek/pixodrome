@@ -654,6 +654,8 @@ Nombre de résultats différents selon la carte, toutes situations comprises :
 | `file_names` | noms que ce fichier peut avoir |
 | `check_file` | réussit si le fichier donné est le bon, sans le lancer |
 | `commands` | commandes exécutées en root |
+| `check_parts` | nomme les parties qui manquent, comme un greffon, à ce qui est installé |
+| `afterwards` | une ligne à coller ailleurs, montrée après le bilan, et ce qu'elle fait |
 | `user_commands` | commandes exécutées dans la session |
 | `removes` | paquets que ses commandes peuvent retirer ; tout autre retrait bloque |
 | `mok_request` | dit si elle fera une demande à l'écran MOK |
@@ -776,6 +778,7 @@ Champs et conduite à tenir : [`plan-json.md`](plan-json.md).
 | `to-do` | à faire |
 | `done` | déjà faite |
 | `update-available` | faite, une version plus récente existe |
+| `parts-missing` | faite, mais des parties manquent, comme un greffon |
 | `undetermined` | sans réponse : ni oui ni non |
 
 ### Les scripts
@@ -809,6 +812,7 @@ Champs et conduite à tenir : [`plan-json.md`](plan-json.md).
 | `pixodrome-local-key-removal` | demande la suppression de la clé locale, une fois que rien n'a plus besoin d'elle | le catalogue |
 | `pixodrome-downloaded-file` | cherche dans le dossier Téléchargements le fichier que seul l'utilisateur peut télécharger, sans jamais le lancer | le parcours, juste avant « Appliquer » |
 | `pixodrome-epic-games` | reconnaît le lanceur d'Epic Games sans le lancer, le range dans le dossier personnel, avec son entrée de menu, et le retire ; jamais en root | le catalogue |
+| `pixodrome-flatpak-from` | dit si un Flatpak est installé pour tous les utilisateurs, et vient de ce dépôt | les vérifications d'OBS Studio et de ses greffons |
 | `pixodrome-user-data` | dit où sont les données de l'utilisateur pour un logiciel, et leur taille | le moteur, avant une désinstallation |
 
 ## Ce que cette carte ne montre pas

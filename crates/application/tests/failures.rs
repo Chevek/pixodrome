@@ -93,6 +93,7 @@ fn summary(report: &Report) -> Vec<String> {
         let id = &step.id;
         match &step.outcome {
             Outcome::Applied => format!("{id}: applied"),
+            Outcome::PartsMissing { .. } => format!("{id}: parts-missing"),
             Outcome::ExtensionsOff => format!("{id}: extensions-off"),
             Outcome::Unconfirmed { .. } => format!("{id}: unconfirmed"),
             Outcome::SessionPending => format!("{id}: session-pending"),
