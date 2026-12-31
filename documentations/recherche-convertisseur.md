@@ -1,0 +1,83 @@
+# Recherche : le convertisseur pour DaVinci Resolve
+
+Ce que le convertisseur doit lire et produire, comment il pilote `ffmpeg`, et ce qui reste à vérifier. À lire avant sa spec et avant d'écrire son moteur. Ce que le mainteneur a décidé est dans la [feuille de route](../docs/feuille-de-route.md#5-infrastructure-des-logiciels), étape 5 ; ce que Resolve lit, dans [`recherche-logiciels.md`](recherche-logiciels.md#davinci-resolve).
+
+Mesures du 31/12/2026, en conteneur, Fedora 44, `ffmpeg` 8.1.4 de RPM Fusion, un PC AMD. [P] : source primaire. [T] : rapporté par un tiers. [D] : déduction. **[M] : de mémoire, à vérifier.**
+
+## Formats proposés
+
+Listes validées par le mainteneur le 31/12/2026. `ffmpeg` a produit chacun de ces formats, et Resolve 21.0.4 a lu l'image et le son de chaque codec du premier tableau.
+
+**Avant le montage**, vers ce que Resolve lit
+
+| Format | Pour quoi |
+|---|---|
+| **DNxHR HQ + PCM, `.mov`** | au départ ; HQX si la vidéo est en 10 bits |
+| DNxHR SQ + PCM, `.mov` | plus léger |
+| ProRes 422 HQ + PCM, `.mov` | échanger avec un Mac |
+| ProRes 4444 + PCM, `.mov` | garder la transparence |
+| CineForm + PCM, `.mov` | autre format de montage |
+| FFV1 + PCM, `.mkv` | aucune perte, fichiers énormes |
+| APV + PCM, `.mov` | format de montage le plus récent |
+| AV1 + PCM, `.mkv` | peu de place, montage moins fluide [D] |
+
+Laissés de côté : MPEG-2, MPEG-4 et VP9, lus mais sans avantage.
+
+**Après le montage, par usage** : plusieurs à la fois
+
+| Usage | Format | Limite |
+|---|---|---|
+| **Partager partout**, au départ | H.264 + AAC, `.mp4` | |
+| YouTube | H.264 High + AAC-LC 48 kHz, `.mp4`, index au début du fichier (`faststart`), qualité élevée | [P] [réglages conseillés](https://support.google.com/youtube/answer/1722171) |
+| TikTok, Instagram | H.264 + AAC, `.mp4` ; 1080 × 1920 si le montage est vertical | [T] seulement |
+| WhatsApp | H.264 + AAC, 720p | [P] [64 Mo](https://faq.whatsapp.com/823886715479103/), page sans date |
+| Discord | H.264 + AAC | [T] [20 Mo](https://www.dexerto.com/entertainment/discord-raises-free-upload-limit-to-20mb-after-lowering-it-two-years-ago-3398251/) sans abonnement, depuis le 14/08/2026 |
+| Clé USB pour la télé | H.264, ou H.265 si la vidéo est en 4K | |
+| Site web | VP9 + Opus, `.webm` | |
+| Garder une copie | H.265 10 bits, haute qualité | |
+
+**Après le montage, par appareils**, dans « Autres formats »
+
+| Format | Appareils visés [M] |
+|---|---|
+| MPEG-2 + MP2, `.mpg` | époque du DVD |
+| Xvid + MP3, `.avi` | lecteurs « DivX », années 2000 |
+| H.264 *baseline* 720p + AAC, `.mp4` | premiers smartphones, vers 2010 |
+| **H.264 + AAC, `.mp4`**, au départ | presque tout |
+| H.265 + AAC, `.mp4` | TV 4K et téléphones, depuis 2016 environ |
+| H.265 10 bits + AAC, `.mp4` | appareils récents, couleurs plus fines |
+| VP9 + Opus, `.webm` | web et Android |
+| AV1 10 bits + AAC, `.mp4` | matériel depuis 2020 environ |
+| H.266 + AAC, `.mp4` | le plus récent, encore très peu lu |
+
+## Tailles et durées
+
+- 1080p à 30 images par seconde : DNxHR LB 339 Mo par minute, SQ 1 091, HQ 1 651. En 4K, environ quatre fois plus [D].
+- Sur un processeur puissant, 10 s de vidéo 1080p : H.264 4,5 s, H.265 10,7 s, AV1 3,6 s. H.266 : 12,3 s pour 3 s de vidéo.
+
+## Piloter `ffmpeg`
+
+- Le `ffmpeg` de Fedora (`ffmpeg-free`) n'a pas de décodeur H.265 : il faut celui de RPM Fusion, que le catalogue installe.
+- **Le pilotage est écrit par nous** (décision du mainteneur, 31/12/2026) : `ffmpeg -nostats -progress pipe:1` donne l'avancement dans un format prévu pour les programmes, `ffprobe -of json` décrit une vidéo.
+- **`ffmpeg` ne choisit jamais la carte graphique pour écrire** : sans rien préciser, un `.mp4` passe par `libx264`, donc par le processeur. Nommer seulement l'encodeur de la carte échoue, et laisse un fichier vide. Avec VA-API, il faut l'appareil, puis le transfert de l'image : `-vaapi_device /dev/dri/renderD128 … -vf format=nv12,hwupload -c:v h264_vaapi`. Le numéro de l'appareil change d'un PC à l'autre. Pour lire, `-hwaccel auto` cherche seul.
+- **Ce que la carte AMD sait écrire dépend de Mesa** : celui de Fedora n'écrit que l'AV1 ; celui de Terra, que le catalogue installe (`amd-codecs`), écrit aussi H.264 et H.265.
+- Réglages prévus : NVENC pour NVIDIA, VA-API pour AMD et Intel. Seul AMD a été essayé. La carte n'est proposée qu'après avoir vraiment écrit une seconde de vidéo.
+
+**Outils écartés**
+
+| Outil | Pourquoi |
+|---|---|
+| [ffmpeg-sidecar](https://github.com/nathanbabcock/ffmpeg-sidecar) 2.7.1 | ne choisit pas la carte ; lit les messages écrits pour les humains ; 4 741 lignes pour en éviter environ 70 |
+| [ff-encode](https://docs.rs/crate/ff-encode/0.14.4) | lie les bibliothèques de FFmpeg : notre paquet serait à refaire à chaque grande version |
+| [hwcodec](https://docs.rs/crate/hwcodec/0.1.0) | AV1 et VP9 seulement |
+| GStreamer 1.28.10 | ses encodeurs matériels ont le rang 0 : il prend le processeur |
+| [HandBrake](https://handbrake.fr/docs/en/latest/technical/video-vcn.html) | demande `amf-amdgpu-pro`, pilote propriétaire, avec une carte AMD |
+
+## À vérifier avant ou pendant la spec
+
+- [ ] Les époques et appareils marqués [M], et les réglages de TikTok et d'Instagram sur une page officielle.
+- [ ] Les limites de WhatsApp et de Discord, qui changent souvent : l'utilisateur peut les modifier.
+- [ ] Écrire avec une carte NVIDIA (NVENC) et une carte Intel (VA-API).
+- [ ] Une vidéo de téléphone aux images par seconde irrégulières, rendue régulière : le son reste-t-il synchronisé après le montage ?
+- [ ] Une vidéo HDR : ce que Resolve en garde après conversion en DNxHR HQX.
+- [ ] Une vidéo tournée, dont la rotation n'est qu'une indication dans le fichier.

@@ -215,6 +215,7 @@ Une version est retirée à sa fin de vie officielle (décision du mainteneur, 2
 - Application et commande : `crates/application/tests/` et `crates/cli/tests/`, avec `fake_computer`, qui simule aussi les commandes. `crates/cli/tests/harness` lance `apply` de bout en bout avec le vrai assistant.
 - Un script de `system/` : `tests/*.sh`.
 - Vraies commandes : `tests/containers/README.md`. Vraie session et vrai démarrage : `tests/vm/`.
+- DaVinci Resolve, ouvert et piloté dans un conteneur : `tools/resolve.sh`, [mode d'emploi](../tools/resolve/README.md). À la main seulement : il faut son fichier, que le dépôt ne peut pas contenir.
 
 ## Garder cette carte à jour
 

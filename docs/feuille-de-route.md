@@ -2,7 +2,7 @@
 
 Ce qui reste à faire, et ce que le mainteneur a déjà décidé pour chaque étape. À lire avant toute spec et toute nouvelle étape. Ce qui existe est décrit ailleurs : [carte du code](architecture.md), [ADR](adr/), `documentations/`.
 
-**Étape en cours : la 5, l'infrastructure des logiciels**, spécifiée dans le [ticket nº 214](https://github.com/Chevek/pixodrome/issues/214). **Prochaine étape à spécifier : la 6.** Les étapes 1 à 4, la tranche 1 du [parcours commun](#parcours-commun-aux-interfaces) et le lot 1 de la montée de version de Fedora sont faits.
+**Étape en cours : la 5, l'infrastructure des logiciels**, spécifiée dans le [ticket nº 214](https://github.com/Chevek/pixodrome/issues/214). Il en reste DaVinci Resolve ([nº 232](https://github.com/Chevek/pixodrome/issues/232)) et son convertisseur ([nº 233](https://github.com/Chevek/pixodrome/issues/233)), spécifiés. **Prochaine étape à spécifier : la 6.** Les étapes 1 à 4, la tranche 1 du [parcours commun](#parcours-commun-aux-interfaces) et le lot 1 de la montée de version de Fedora sont faits.
 
 ## Tenir ce document à jour
 
@@ -20,7 +20,7 @@ Décidé par le mainteneur le 27/12/2026.
 | 2. Essai EAC v2 sur la machine AMD | Réussi le 27/12/2026, un essai reste (voir plus bas) |
 | 3. Mise à jour préalable et relance | Fait, [ticket nº 89](https://github.com/Chevek/pixodrome/issues/89), sauf l'ouverture automatique, reportée à l'étape 7 |
 | 4. Moteur ouvert aux autres bureaux, à la console et à SSH | Fait, [ticket nº 200](https://github.com/Chevek/pixodrome/issues/200) ; décisions dans les ADR [0001](adr/0001-moteur-commun-deux-interfaces-natives.md) et [0002](adr/0002-assistant-root-par-identifiants.md) |
-| 5. Infrastructure des logiciels | Fait, [ticket nº 214](https://github.com/Chevek/pixodrome/issues/214) ; reste DaVinci Resolve, avec son propre ticket (voir plus bas) |
+| 5. Infrastructure des logiciels | Fait, [ticket nº 214](https://github.com/Chevek/pixodrome/issues/214) ; restent DaVinci Resolve, [nº 232](https://github.com/Chevek/pixodrome/issues/232), et son convertisseur, [nº 233](https://github.com/Chevek/pixodrome/issues/233), spécifiés |
 | 6. Noyau OGC, et mises à jour hors dépôts | À spécifier |
 | 7. Interfaces : TUI, puis GNOME, puis KDE | À spécifier, après les étapes 4 à 6 dans cet ordre |
 | 8. Première liste de logiciels, traductions, distribution | À spécifier |
@@ -72,9 +72,11 @@ Décisions du mainteneur, 31/12/2026, valables aussi pour la tranche 2 :
 Spec : [ticket nº 214](https://github.com/Chevek/pixodrome/issues/214), avec les décisions du mainteneur du 31/12/2026. Raisons : [ADR 0013](adr/0013-seuls-les-logiciels-se-desinstallent.md). Faits et sources : [recherche](../documentations/recherche-logiciels.md). Ici, seulement ce que la spec ne reprend pas.
 
 - **Outil ou logiciel ?** (décision du mainteneur, 28/12/2026) Un outil nécessaire au projet et généralement méconnu vient d'office ou coché : ProtonPlus, Warehouse, Sitra, Embellish, Flatseal. Un logiciel connu, ou l'alternative à un logiciel connu, dépend des usages : il est laissé au choix, décoché.
-- **DaVinci Resolve** (décisions du mainteneur, 31/12/2026) : son propre ticket, après l'infrastructure. Il entre dans la v1 si un essai réel réussit sur Fedora 45.
-  - Le système lance son installeur en root, avec un mot de passe à part. L'assistant root ne reçoit jamais ce fichier ; il fait les paquets avant, la réparation après. À confirmer par l'essai.
-  - Avec lui viennent les mises à jour que personne d'autre ne fait : Pixodrome annonce la version à son ouverture, ouvre la page de l'éditeur, installe le fichier que l'utilisateur a téléchargé, puis refait la réparation. Si l'utilisateur a mis à jour sans Pixodrome, il répare aussi.
+- **DaVinci Resolve** (décisions du mainteneur, 31/12/2026) : spécifié, [ticket nº 232](https://github.com/Chevek/pixodrome/issues/232). Il entre dans la v1 si un essai réussit sur un vrai PC, avec Fedora 45. Faits mesurés : [`recherche-logiciels.md`](../documentations/recherche-logiciels.md#davinci-resolve).
+- **Convertisseur pour DaVinci Resolve** (décisions du mainteneur, 31/12/2026) : spécifié, [ticket nº 233](https://github.com/Chevek/pixodrome/issues/233), que Resolve n'attend pas. Formats, usages et mesures : [`recherche-convertisseur.md`](../documentations/recherche-convertisseur.md). Restent pour plus tard :
+  - à l'étape 7, ses interfaces GNOME, KDE et TUI, chacune après celle de Pixodrome et selon les mêmes règles. Celle qui est installée suit le bureau : GNOME, KDE, ou TUI ailleurs. Les usages d'abord ; les autres choix dans un volet « Autres formats », jamais « Avancé » ;
+  - à l'étape 8, son paquet dans un dépôt, sans lequel il ne peut pas arriver avec Resolve.
+- **Essais de DaVinci Resolve** (décision du mainteneur, 31/12/2026) : avec `tools/resolve.sh` ([mode d'emploi](../tools/resolve/README.md)) et la 21.0.4, qui accepte les scripts, sauf pour essayer une version précise.
 - **OBS Studio de Fedora** (décision du mainteneur, 31/12/2026) : `uninstall obs-studio` le désinstalle aussi, en paquet ou en Flatpak, car l'utilisateur n'a pas à savoir d'où vient son logiciel. Celui de Flathub installé pour un seul utilisateur (`--user`) est seulement expliqué.
 - **GStreamerVaapi** (décision du mainteneur, 31/12/2026) : ce greffon d'OBS reste dans la liste. Il ne fait planter OBS que sans le dossier `/dev/dri/by-path`, donc dans nos conteneurs. Pas de ticket chez son auteur.
 - **Lanceur d'Epic Games** : l'AppImage officielle, pas le paquet non vérifié de Flathub. À revoir si Epic publie un RPM ou un Flatpak vérifié.

@@ -15,7 +15,7 @@ missing = []
 for path in map(Path, sorted(files)):
     if not path.is_file() or path.parts[:2] == ("system", "keys"):
         continue
-    mark, lines = ("//!" if path.suffix == ".rs" else "#"), path.read_text().splitlines()
+    mark, lines = {".rs": "//!", ".lua": "--"}.get(path.suffix, "#"), path.read_text().splitlines()
     if path.suffix == ".py":
         mark = ""
         lines = [lines[0], *"\n".join(lines).split('"""')[1:2]] if '"""' in "\n".join(lines) else lines

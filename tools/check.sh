@@ -52,7 +52,7 @@ run_check() {
 # this "wait" for ever and fill the disk with "pid ... is not a child of this shell".
 trap 'trap "" INT TERM; kill $(jobs -p); exit 130' INT TERM
 
-scripts=(shellcheck -x system/pixodrome-* system/*.install tests/*.sh tests/fake-* tests/*/*.sh packaging/*.sh tools/*.sh .claude/hooks/*.sh)
+scripts=(shellcheck -x system/pixodrome-* system/*.install tests/*.sh tests/fake-* tests/*/*.sh packaging/*.sh tools/*.sh tools/*/*.sh .claude/hooks/*.sh)
 
 # cargo already uses every processor, and its commands wait for each other.
 check format cargo fmt --check

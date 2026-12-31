@@ -70,32 +70,67 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 
 ## DaVinci Resolve
 
+**Ce qui a été essayé** : la version gratuite 21.0.4, avec `tools/resolve.sh` ([mode d'emploi](../tools/resolve/README.md)), sur un PC AMD, en conteneur, Fedora 44 et 45, le 31/12/2026. La 21.2.2 ne l'a été que pour l'installation, l'ouverture, le montage et l'export. « Mesuré » renvoie à ces essais. L'écran y est virtuel : ni vraie session, ni SELinux, ni lecture en direct, ni NVIDIA, ni Intel.
+
 **Fichier**
 
-- [P] Version 21.2.2, 15/12/2026. Formulaire obligatoire (`requiresRegistration`, [index officiel](https://www.blackmagicdesign.com/api/support/us/downloads.json)). Aucune somme de contrôle vue.
-- [P] La dernière version se lit sans formulaire : https://www.blackmagicdesign.com/api/support/latest-stable-version/davinci-resolve/linux
-- [T] Un `.zip`, qui contient un `.run`, lui-même une AppImage.
+- [P] Version 21.2.2, 15/12/2026 ; [dernière version](https://www.blackmagicdesign.com/api/support/latest-stable-version/davinci-resolve/linux), lisible sans formulaire. Le site demande un formulaire pour télécharger (`requiresRegistration`, [index officiel](https://www.blackmagicdesign.com/api/support/us/downloads.json)). Aucune somme de contrôle vue.
+- Un `.zip`, qui contient un `.run`, lui-même une AppImage. La glib livrée est la 2.68.4 dans la 21.0.4, la 2.82.4 dans la 21.2.2.
 - [P] [Configuration demandée](https://www.blackmagicdesign.com/support/content/readme/11690d9607014e7584a3818a6d69d955) : Rocky Linux 8.6, 32 Go de mémoire, carte graphique dédiée de 4 Go, OpenCL 1.2 ou CUDA 12.8, pilote NVIDIA 580.119.02 ou plus récent. Fedora n'est pas citée.
 
-**Installation sur Fedora** : [T] [guide essayé sur Fedora 44 GNOME avec AMD](https://github.com/sebaszap123-dev/davinci-resolve-fedora-amd), Resolve 21.0.3, 29/07/2026.
+**Installation sans root** (mesuré)
 
-- En root, dans `/opt/resolve` : `SKIP_PACKAGE_CHECK=1 ./DaVinci_Resolve_…_Linux.run -i -y -a`. Le contrôle des paquets échoue parce qu'il cherche `zlib`, que Fedora remplace par `zlib-ng`.
-- Paquets : `libxcrypt-compat libcurl mesa-libGLU fuse-libs apr apr-util xcb-util-wm xcb-util-image xcb-util-keysyms xcb-util-renderutil libxkbcommon-x11`, et `rocm-opencl` avec une carte AMD.
-- **Conflit de bibliothèques** : écarter `libglib-2.0`, `libgio-2.0` et `libgmodule-2.0` de `/opt/resolve/libs`, et `libgobject` si le plantage continue. Autre moyen connu, avec les versions 18 : `LD_PRELOAD` de celles de Fedora, écrit dans le `.desktop`.
-- L'installeur pose aussi des règles udev et des entrées de menu, et, au moins jusqu'à la version 18, crée `/var/BlackmagicDesign/DaVinci Resolve`.
+- `./DaVinci_Resolve_…_Linux.run --appimage-extract` déplie tout dans le dossier en cours, en une dizaine de secondes : 6,9 Go pour la 21.0.4, 8,5 Go pour la 21.2.2. `bin/resolve` s'ouvre ensuite tel quel, sans aucune réparation. Il écrit beaucoup de lignes : les envoyer dans un fichier.
+- **Sans même lancer le fichier** : une fois le `.run` sorti du `.zip` (4 Go, 10 s, presque aucune compression), `unsquashfs -o DÉBUT -d DOSSIER` donne les mêmes 6,9 Go en une seconde sur un disque rapide, et `-cat` lit aussitôt `License.html`, 64 lignes de texte. `DÉBUT` se calcule comme dans `system/pixodrome-epic-games`. Essayé avec la 21.0.4, Fedora 45, 31/12/2026. Il faut donc environ 13 Go libres pour la 21.2.2 : le `.run`, puis le dossier déplié.
+- Le dossier `LUT` du logiciel contient celles de l'éditeur ; l'utilisateur peut y ajouter les siennes [D].
+- Paquets installés avant : la liste est dans `tools/resolve/inside.sh`, sous « What Resolve asks for ». `libxcrypt-compat` manque sur un Fedora ordinaire, et `rocm-opencl` est nécessaire avec une carte AMD.
+- Déplier saute la licence, que l'installeur officiel fait accepter. Elle est dans `License.html`, dans le dossier `docs` du logiciel déplié : la clause 7 interdit de modifier et de copier le logiciel.
+- **Pourquoi pas l'installeur en root** (scripts de la 21.0.4 lus, pas lancés) : il donne `/opt/resolve` à l'utilisateur (`chown -R`), donc plus rien n'y serait sûr à lancer en root ; il ouvre à tous les périphériques `hidraw*` (règle udev, mode 0777) et `/var/BlackmagicDesign`. Il refuse aussi Fedora, faute d'un paquet nommé `zlib`, sauf avec `SKIP_PACKAGE_CHECK=1`. Ses règles udev servent aux pupitres de l'éditeur : sans root, [D] ceux-ci ne marcheront pas.
+
+**La réparation de glib ne sert plus** (mesuré)
+
+- Les guides font retirer la glib livrée, ou imposer celle de Fedora par `LD_PRELOAD`. La cause : une 18.6.6 demande `librsvg-2.so.2` à Fedora, qui charge Pango et gdk-pixbuf, trop récents pour la glib 2.68.4 : 13 symboles introuvables (`ldd -r`, Fedora 45).
+- Les 21.0.4 et 21.2.2 ne demandent plus `librsvg` : aucun symbole introuvable. Huit essais de la 21.0.4 (Fedora 44 et 45, réglages de GNOME et de KDE, avec et sans `LD_PRELOAD`) donnent le même résultat.
+- Rien d'officiel n'annonce ce changement, et ArchWiki, l'AUR, nixpkgs et Gentoo gardent leur contournement (lus le 31/12/2026).
+- À contrôler à chaque version : `tools/resolve.sh libraries`.
+
+**Sans micro, l'export ne finit jamais** (mesuré, 21.0.4 et 21.2.2, Fedora 44 et 45)
+
+- Sans aucune **entrée** son, le moteur audio attend sans fin, et rien ne l'explique à l'écran. Une sortie son ne suffit pas. Un micro factice ajouté pendant le blocage le débloque en une ou deux secondes.
+- [T] Signalé en partie chez [CachyOS](https://discuss.cachyos.org/t/davinci-resolve-studio-21-0-no-audio-no-meters-as-normal-user-works-only-as-root-pipewire-nvidia/30781) et [EndeavourOS](https://forum.endeavouros.com/t/no-sound-in-davinci-not-aac/79121).
+- Un vrai PC sans micro n'a pas été essayé : le retour de la sortie son peut y servir d'entrée.
+
+**Formats de la version gratuite** (mesuré, 21.0.4, carte AMD : image comparée à l'original, volume du son)
+
+| | Lu | Pas lu |
+|---|---|---|
+| Image | DNxHR LB, SQ, HQ, HQX et 444 (`.mov` ; HQ aussi en `.mxf`), ProRes 422 HQ et 4444, CineForm, FFV1, AV1 en 8 et 10 bits, APV, VP8, VP9, MPEG-2, MPEG-4, MJPEG, PNG | H.264, H.265, H.266 ; DNxHR en `.mkv` |
+| Son | PCM 16, 24 et 32 bits, ALAC, MP3, FLAC en `.mkv` | AAC, AC-3, E-AC-3, Opus, Vorbis |
+
+- **Un son que Resolve ne lit pas est muet, sans aucune erreur.** Pour l'AAC et l'AC-3, il affiche même leur nom.
+- En `.mp4`, il n'exporte qu'en « YUV 422 10-bit » (APV) : aucun MP4 courant sans le [convertisseur](recherche-convertisseur.md).
+- [P] La [liste officielle de la 21.1](https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_21_Supported_Codec_List.pdf) réserve H.264 et H.265 à Studio, et l'AV1 aux cartes NVIDIA. L'AV1 est pourtant lu ici avec une carte AMD.
+
+**Deux puces graphiques** (mesuré, 21.0.4) : même avec `DRI_PRIME=1`, qui choisit la carte de l'affichage, Resolve prend parfois pour **calculer** la petite puce du processeur. Avec `ROCR_VISIBLE_DEVICES=0`, il ne voit et ne prend que la grosse carte. Le numéro 0 n'est pas garanti sur un autre PC. Si l'affichage est dessiné par le processeur (rendu logiciel), Resolve reste à « Loading color page ».
+
+**Langues et polices** (mesuré, 21.0.4)
+
+- Resolve contient sa police, Open Sans : un titre est identique avec et sans le paquet de Fedora. Il est correct en anglais, allemand, espagnol, français, polonais, portugais, russe et turc.
+- **En chinois, japonais et coréen, un titre n'est que des carrés vides** : Resolve ne change pas de police seul. Avec « Noto Sans CJK SC », « JP » ou « KR » choisie dans le titre, il est correct. Paquet : `default-fonts-cjk-sans`.
+- Interface : anglais, allemand, chinois simplifié, coréen, espagnol, français, italien, japonais, portugais, russe, thaï, vietnamien. **Ni polonais ni turc.**
 
 **Mise à jour**
 
-- [P] Le logiciel sait chercher une nouvelle version ([manuel 21.1](https://documents.blackmagicdesign.com/UserManuals/DaVinci_Resolve_21.1_Reference_Manual.pdf), p. 10 et 106). Son comportement sous Linux n'est pas décrit.
-- [T] L'installeur récrit `/opt/resolve/libs` : **la réparation est à refaire à chaque mise à jour**.
+- Resolve annonce lui-même une nouvelle version à son ouverture. « Download » ouvre dans le navigateur le lien direct du `.zip`, sans formulaire (mesuré).
+- Installer par-dessus l'ancienne version garde ses anciennes bibliothèques (mesuré avec l'installeur, sans root) : déplier dans un nouveau dossier, puis y reprendre `.license` et `LUT`.
 - [P] Un projet ouvert en 21.2.2 ne s'ouvre plus en 20.3.2.
+- [P] Depuis la 21.1, la version gratuite n'accepte plus les scripts Python ([notes](https://www.blackmagicdesign.com/support/content/readme/59dd4eef1f4941c29fb8dc48b33f5c87)). Nos essais par script demandent donc la 21.0.4.
 
-**Désinstallation**
+**Données et désinstallation**
 
-- [P] Relancer l'installeur et choisir la désinstallation. [T] Ou `/opt/resolve/installer -u`, en root.
-- **Risque de perte** : [T] un ancien message place la base de projets dans `/opt/resolve`. Ne jamais effacer ce dossier, ni `/var/BlackmagicDesign`, sans avoir regardé. `~/.local/share/DaVinciResolve` contient aussi des données de l'utilisateur [P].
-
-**Licence** : seule une copie de 2021 a été lue. Elle interdit de redistribuer le logiciel ; aucune clause vue sur l'installation automatisée.
+- Les projets sont dans `~/.local/share/DaVinciResolve/Resolve Project Library`. Resolve crée aussi `~/DaVinci Resolve Media` et `~/Documents/BlackmagicDesign`. Dans son propre dossier, il n'a écrit que `logs/` (mesuré).
+- [T] Une ancienne version, installée en root, a pu mettre la base de projets dans `/opt/resolve`. Ne jamais effacer ce dossier, ni `/var/BlackmagicDesign`, sans avoir regardé.
+- Pour une installation officielle dans `/opt/resolve` : [P] relancer l'installeur et choisir la désinstallation ; [T] ou `/opt/resolve/installer -u`, en root.
 
 ## OBS Studio
 
@@ -229,8 +264,12 @@ Aucun n'efface les données du logiciel dans le dossier personnel [D].
 
 Seulement pour des fonctions futures. Ce qui manque à celles qui existent est dans [`reste-a-verifier.md`](reste-a-verifier.md).
 
-- [ ] Resolve 21.2.2 sur Fedora 45 : installation, réparation, mise à jour par-dessus. Aucun essai publié n'a été trouvé.
-- [ ] Resolve : où sont vraiment les projets, et que laisse `-u`, règles udev comprises ?
+- [ ] Resolve dans une vraie session, GNOME puis KDE : ouverture, lecture, montage, export, et SELinux.
+- [ ] Resolve sur un vrai PC sans micro, ou micro désactivé : l'export finit-il ?
+- [ ] Resolve sur un PC à deux puces graphiques : laquelle calcule, et comment désigner la bonne à coup sûr ?
+- [ ] Resolve avec NVIDIA, puis avec Intel seul.
+- [ ] Resolve : une mise à jour dans un nouveau dossier retrouve-t-elle les projets, les réglages et l'accord de licence ?
+- [ ] Convertisseur : ce qui manque est dans [`recherche-convertisseur.md`](recherche-convertisseur.md#à-vérifier-avant-ou-pendant-la-spec).
 - [ ] OBS : la caméra virtuelle avec le module d'Universal Blue, puis avec celui d'un noyau CachyOS.
 - [ ] Module d'Universal Blue sans verrou du noyau : que fait DNF de ce paquet quand il retire l'ancien noyau ?
 - [ ] EAC v2 accepte-t-il un démarrage avec `v4l2loopback` signé par Universal Blue ?

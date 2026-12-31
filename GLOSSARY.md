@@ -63,6 +63,16 @@ Fichier que seul l'utilisateur peut prendre sur la page officielle d'un logiciel
 _En anglais_: downloaded file
 _Avoid_: installeur, pièce jointe
 
+**Convertisseur**:
+Programme séparé, « Pixodrome Converter », qui vient et repart avec DaVinci Resolve. Il convertit une vidéo **avant le montage**, vers un format que la version gratuite de Resolve lit, ou **après le montage**, vers un format à partager. L'original n'est jamais modifié.
+_En anglais_: converter (`pixodrome-converter`)
+_Avoid_: encodeur, transcodeur
+
+**Usage d'une vidéo**:
+Ce que l'utilisateur veut faire d'une vidéo après le montage, comme la mettre sur YouTube ou la lire sur une télé. Le **convertisseur** en déduit le format et la taille. Plusieurs à la fois donnent un fichier chacune.
+_En anglais_: use
+_Avoid_: destination, préréglage, profil
+
 **Équivalent Windows**:
 Nom connu d'un utilisateur de Windows pour ce que fait une modification.
 _En anglais_: `windows`, « On Windows » à l'écran
