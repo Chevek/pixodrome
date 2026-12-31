@@ -88,6 +88,19 @@ fn prepares_waits_for_the_agreement_then_arms() {
 }
 
 #[test]
+fn says_that_the_end_of_the_session_would_end_it_and_goes_on() {
+    let computer = computer().staying_in_the_session();
+    let events = events(&computer, &[ARGUMENT], true);
+    assert_eq!(events[0], prepared()[0]);
+    assert_eq!(
+        events[1],
+        json!({ "event": "session-not-left", "detail": "no systemd" })
+    );
+    assert_eq!(events[2..6], prepared()[1..]);
+    assert_eq!(events.last().unwrap()["outcome"]["code"], "armed");
+}
+
+#[test]
 fn the_end_of_the_input_cancels_and_cleans() {
     let computer = computer();
     let events = events(&computer, &[ARGUMENT], false);

@@ -403,6 +403,18 @@ fn a_second_application_is_refused_with_its_reason() {
 }
 
 #[test]
+fn asks_not_to_log_out_when_the_end_of_the_session_would_end_it() {
+    let computer = computer().staying_in_the_session();
+    let (exit, output, _) = apply(&computer, &["--yes"], "");
+    assert_eq!(exit, Exit::Success);
+    let warning = "\
+Warning: the system did not let Pixodrome run apart from your session (no systemd).
+Until the report, do not log out and do not close this session.
+";
+    assert!(output.contains(warning), "{output}");
+}
+
+#[test]
 fn warns_when_sleep_cannot_be_blocked() {
     let computer = computer().without_logind();
     let (exit, output, _) = apply(&computer, &["--yes"], "");

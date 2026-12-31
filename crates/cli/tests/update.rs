@@ -92,6 +92,16 @@ fn installs_the_updates_during_the_restart_then_applies() {
     assert_eq!(exit, Exit::Success);
 }
 
+#[test]
+fn asks_not_to_log_out_when_the_end_of_the_session_would_end_the_preparation() {
+    let computer = computer(updates()).staying_in_the_session();
+    let (_, output, _) = apply(&computer, &[], "y\ny\n");
+    let (before, _) = output.split_once(RESTART).unwrap();
+    let warning = "do not log out and do not close this session.";
+    assert!(before.contains(warning), "{before}");
+    assert!(computer.has_installed_the_updates());
+}
+
 /// Nothing is prepared nor armed, whatever starts this computer again.
 fn assert_nothing_waits(computer: &FakeComputer) {
     assert!(!computer.has_a_prepared_update());

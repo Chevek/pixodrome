@@ -255,6 +255,13 @@ pub fn write_progress(
     in_progress: Option<&str>,
 ) -> io::Result<()> {
     match event {
+        Event::SessionNotLeft { detail } => writeln!(
+            output,
+            "{}: the system did not let Pixodrome run apart from your session ({}).\n\
+             Until the report, do not log out and do not close this session.\n",
+            styles.paint(Style::Warning, "Warning"),
+            printable(detail)
+        ),
         Event::SleepNotBlocked { detail } => writeln!(
             output,
             "{}: the system did not let Pixodrome block sleep and shutdown ({}).\n\

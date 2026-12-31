@@ -16,6 +16,8 @@ La mise à jour préalable est une action fixe, sans paramètre : ni nom de paqu
 
 `pkexec` vide l'environnement, mais transmet le reste de la session : umask, limites de ressources, signaux ignorés ou bloqués, minuterie, priorité, ordonnancement, processeurs autorisés, score OOM (mesuré le 25/12/2026 sur Fedora 44 et 45). Un script de l'utilisateur pourrait ainsi rendre modifiables par tous les fichiers créés en root, ou interrompre une transaction. L'assistant rétablit donc des valeurs normales avant toute autre action.
 
+Lancé depuis une console ou par SSH, il ferait encore partie de la session de l'utilisateur, et la fermer de force le tuerait avec DNF, au milieu d'une transaction. Il se place donc aussitôt dans sa propre unité systemd, `pixodrome-helper-PID.scope` dans `system.slice`, pour ses deux actions et sur tous les bureaux (décision du mainteneur, 31/12/2026). Il garde le même processus, son entrée et sa sortie : la fin de l'interface demande toujours l'arrêt. Il le demande à systemd par `busctl`, avec l'appel que fait `systemd-run --scope`. Cette commande-ci prend la place du programme qui la lance, puis se termine si l'unité est refusée : il ne resterait rien pour continuer. Sans cette unité, l'application continue et l'interface demande de ne pas fermer la session.
+
 ## Considered Options
 
 - **Service D-Bus système** : survivrait mieux à un plantage de l'interface, mais bien plus lourd.

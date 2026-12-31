@@ -384,6 +384,22 @@ fn a_second_application_is_refused_before_any_command() {
 }
 
 #[test]
+fn says_that_the_end_of_the_session_would_end_it_and_goes_on() {
+    let computer = computer()
+        .staying_in_the_session()
+        .without_logind()
+        .when_run("dnf upgrade -y", Execution::succeeds());
+    let events = events(&computer, &["update"]);
+    assert_eq!(events[0]["event"], "started");
+    assert_eq!(
+        events[1],
+        json!({ "event": "session-not-left", "detail": "no systemd" })
+    );
+    assert_eq!(events[2]["event"], "sleep-not-blocked");
+    assert_eq!(outcomes(&events), [json!({ "code": "applied" })]);
+}
+
+#[test]
 fn says_that_the_computer_may_go_to_sleep_and_goes_on() {
     let computer = computer()
         .without_logind()

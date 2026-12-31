@@ -76,6 +76,9 @@ pub struct FakeComputer {
     /// Whether the helper has told that it stops.
     stopping: (Mutex<bool>, Condvar),
     already_applying: bool,
+    stays_in_the_session: bool,
+    /// Whether the helper has tried to leave the session of the user.
+    tried_to_leave: AtomicBool,
     without_logind: bool,
     awake: Arc<AtomicBool>,
     restarts: Restarts,
@@ -386,6 +389,8 @@ impl FakeComputer {
             stopped_from_the_start: false,
             stopping: Default::default(),
             already_applying: false,
+            stays_in_the_session: false,
+            tried_to_leave: AtomicBool::default(),
             without_logind: false,
             awake: Arc::default(),
             restarts: Restarts::default(),
@@ -534,6 +539,12 @@ impl FakeComputer {
     /// Another application is in progress.
     pub fn already_applying(mut self) -> Self {
         self.already_applying = true;
+        self
+    }
+
+    /// The helper cannot have a unit of its own.
+    pub fn staying_in_the_session(mut self) -> Self {
+        self.stays_in_the_session = true;
         self
     }
 
@@ -740,7 +751,19 @@ impl Executor for FakeComputer {
         self.machine.run(script, limit)
     }
 
+    fn leave_session(&self) -> io::Result<()> {
+        self.tried_to_leave.store(true, Ordering::SeqCst);
+        if self.stays_in_the_session {
+            return Err(io::Error::other("no systemd"));
+        }
+        Ok(())
+    }
+
     fn be_alone(&self) -> io::Result<Option<Hold>> {
+        assert!(
+            self.tried_to_leave.load(Ordering::SeqCst),
+            "the end of the session could end what follows"
+        );
         Ok((!self.already_applying).then(|| Box::new(()) as Hold))
     }
 

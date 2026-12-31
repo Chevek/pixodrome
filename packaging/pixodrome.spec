@@ -28,6 +28,8 @@ Requires:       libdnf5-plugin-actions
 Requires:       /usr/bin/pkexec
 # The helper runs the checks with the rights of the user.
 Requires:       /usr/bin/setpriv
+# Takes the helper out of the session of the user.
+Requires:       /usr/bin/busctl
 # Blocks sleep and shutdown during an application.
 Requires:       /usr/bin/systemd-inhibit
 # The helper leaves the signals and the priority of the session with them.

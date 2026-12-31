@@ -51,6 +51,7 @@ Le point d'entrée pour chaque question.
 | Contrôle EAC | `crates/engine/src/eac.rs`, `eac/signatures.rs` ; phrases : `crates/cli/src/eac.rs` ; mêmes règles dans `system/97-pixodrome-eac.install` |
 | Déroulement d'une application, échec, arrêt | `crates/application/src/apply.rs`, `rules.rs`, `stop.rs` |
 | Assistant root : entrée, refus, verrou | `crates/application/src/helper.rs`, `request.rs`, `executor.rs` |
+| L'unité systemd de l'assistant root, hors de la session de l'utilisateur | `crates/application/src/own_unit.rs`, appelé en premier par `serve` dans `helper.rs`, pour les deux actions ; phrase, `write_progress` dans `crates/cli/src/apply.rs` ; essai, `tests/containers/stop.sh` ; `documentations/essai-moteur.md` |
 | Retrait de paquet bloqué | `crates/application/src/transaction.rs`, `check.rs`, `control.rs`, `packaging/pixodrome.actions` |
 | Mise à jour préalable | `crates/application/src/update.rs` et `update/` ; écran : `crates/cli/src/update.rs`, `requirement.rs`, `scheduled.rs` |
 | Fin : ce qui reste après une application, dans quel ordre, les choix à retenir ou à oublier, les questions, le redémarrage refusé | `crates/application/src/flow/end.rs`, d'après `next_steps.rs` et `saved_choices.rs` ; phrases : `finish` et `write_remaining` dans `crates/cli/src/apply.rs` ; tests : `crates/application/tests/flow/`, `crates/cli/tests/apply.rs` |
@@ -146,12 +147,13 @@ Lire d'abord l'[ADR 0002](adr/0002-assistant-root-par-identifiants.md) : des ide
 L'assistant refuse **avant** la première commande, dans cet ordre :
 
 1. `forget_inherited` : rien de la session ne survit dans le processus root.
-2. `authorise` : l'utilisateur vient de `pkexec`, et une seule action tourne à la fois.
-3. `publish_local_key` : le certificat de la clé locale est publié, pour le plan suivant. Un échec n'arrête rien : la liste est jugée avec la clé d'`akmods`, pas avec cette copie. Si la liste est refusée et que cette étape a changé ce que le plan savait, le refus dit aussi de relancer (`run-again`).
-4. Une nouvelle analyse de la machine et de ses bureaux installés, et le jugement de la liste (`request.rs`).
-5. Pour une application : aucune mise à jour programmée, de qui que ce soit, sauf pour réparer le module NVIDIA. Pour une mise à jour préalable : aucune de PackageKit, d'un outil inconnu ou pour changer de version de Fedora ; elle remplace les autres.
-6. Le contrôle DNF bloque vraiment (`Control::blocks`).
-7. Le journal s'ouvre, en dernier : une liste refusée n'en a pas.
+2. `leave_session` : le processus passe dans sa propre unité systemd. Un échec n'arrête rien, et l'interface le dit (`session-not-left`).
+3. `authorise` : l'utilisateur vient de `pkexec`, et une seule action tourne à la fois.
+4. `publish_local_key` : le certificat de la clé locale est publié, pour le plan suivant. Un échec n'arrête rien : la liste est jugée avec la clé d'`akmods`, pas avec cette copie. Si la liste est refusée et que cette étape a changé ce que le plan savait, le refus dit aussi de relancer (`run-again`).
+5. Une nouvelle analyse de la machine et de ses bureaux installés, et le jugement de la liste (`request.rs`).
+6. Pour une application : aucune mise à jour programmée, de qui que ce soit, sauf pour réparer le module NVIDIA. Pour une mise à jour préalable : aucune de PackageKit, d'un outil inconnu ou pour changer de version de Fedora ; elle remplace les autres.
+7. Le contrôle DNF bloque vraiment (`Control::blocks`).
+8. Le journal s'ouvre, en dernier : une liste refusée n'en a pas.
 
 L'aiguillage est dans `helper::run` (`crates/application/src/helper.rs`), le côté interface dans `crates/application/src/update/session.rs`. Compléter `docs/evenements-json.md`, « Lancer l'assistant » et « Refus ». Une demande avec un paramètre contredit l'ADR 0002 : la décision revient au mainteneur.
 
