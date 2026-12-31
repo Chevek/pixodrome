@@ -474,7 +474,8 @@ login() {
     die "the session does not open: look at a screenshot"
 }
 
-# Never by SSH alone: Pixodrome would not see the same desktop, nor pkexec show its window.
+# Not by SSH alone, which is another trial: Pixodrome would not be in this desktop, and pkexec
+# would ask for the password in the terminal.
 # What it asks is answered by "type", from elsewhere: this waits for its end.
 terminal() {
     parse "${1:-}"

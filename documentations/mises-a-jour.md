@@ -219,7 +219,7 @@ Toujours par `flow::RestartRequest`, après un oui, pour que le bureau laisse en
 
 Essayé [VM P] : GNOME et KDE, Fedora 44 et 45.
 
-**Dans un autre bureau, ou depuis une console ou SSH sans GNOME ni KDE ouvert** : `systemctl reboot`. Chaque question sur un redémarrage dit avant que toutes les applications seront fermées sans rien demander, et la réponse par défaut reste non. Rien de propre à Xfce ou à un autre bureau. Ne pas s'adresser à un bureau installé mais fermé : l'appel pourrait lancer son service de fermeture. À distance, logind demande un mot de passe pour redémarrer (`allow_any` vaut `auth_admin_keep` dans `org.freedesktop.login1.policy`), et `systemctl` le demande dans le terminal ; devant l'ordinateur, il n'en demande pas [lu, Fedora 45]. Un mauvais mot de passe donne « Call to Reboot failed: Access denied », que Pixodrome montre.
+**Dans un autre bureau, ou depuis une console ou SSH sans GNOME ni KDE ouvert** : `systemctl reboot`. Chaque question sur un redémarrage dit avant que toutes les applications seront fermées sans rien demander, et la réponse par défaut reste non. Rien de propre à Xfce ou à un autre bureau. Ne pas s'adresser à un bureau installé mais fermé : l'appel pourrait lancer son service de fermeture. À distance, logind demande un mot de passe pour redémarrer (`allow_any` vaut `auth_admin_keep` dans `org.freedesktop.login1.policy`), et `systemctl` le demande dans le terminal ; devant l'ordinateur, il n'en demande pas (machines virtuelles Fedora 44 et 45, 31/12/2026). Un mauvais mot de passe donne « Call to Reboot failed: Access denied », que Pixodrome montre.
 
 ### Bureau ouvert, vu d'une console ou de SSH
 
@@ -230,7 +230,13 @@ Un utilisateur connecté par SSH partage le bus D-Bus de son bureau (`/run/user/
 
 `org.kde.Shutdown` est lancé par D-Bus dès qu'on l'appelle, même KDE fermé ; `org.gnome.SessionManager` ne l'est pas. Avant d'appeler KDE depuis une autre session, Pixodrome vérifie donc encore `org.kde.ksmserver` : l'utilisateur a pu fermer KDE pendant la question.
 
-Depuis une console devant l'ordinateur, le bureau ouvert sur une autre console n'est pas la session active. polkit y demande un mot de passe pour redémarrer (`allow_inactive` vaut `auth_admin_keep`) [lu, Fedora 45]. Ce que GNOME et KDE affichent alors, et ce qu'ils font sans réponse, reste à essayer : Pixodrome dit seulement qu'un mot de passe peut être demandé, et que l'ordinateur peut redémarrer sans réponse.
+Ce que ce bureau montre, et ce qui suit sans réponse (machines virtuelles Fedora 44 et 45, 31/12/2026, [essai AE](essai-machine-virtuelle.md#ae-console-ssh-et-xfce)) :
+
+- **Depuis une console devant l'ordinateur** : la demande s'affiche dans le bureau, sur son autre console. Aucun mot de passe, bien que sa session ait `Active=no` : `pkcheck` répond oui pour `ksmserver`, car l'utilisateur est actif sur la console (`loginctl show-user`, `State=active`). Sans réponse, GNOME redémarre après une minute, KDE après deux.
+- **Par SSH, écran verrouillé** : GNOME affiche sa demande par-dessus l'écran verrouillé, et Échap l'annule, même pour rallumer l'écran. KDE ne montre rien avant d'être déverrouillé. Les deux redémarrent quand même sans réponse.
+- **`Ctrl+C`** dans la console ou par SSH ne retire pas la demande : le bureau redémarre.
+- KDE sans document ouvert ne demande rien, et redémarre en quelques secondes.
+- Pas essayé : un autre utilisateur devant l'écran. L'utilisateur du bureau n'est alors plus actif, et polkit peut demander un mot de passe.
 
 Dans la session d'un autre bureau, rien n'est cherché : ses propres applications seraient fermées sans avertissement.
 

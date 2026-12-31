@@ -100,6 +100,13 @@ fn what_the_desktop_does(asked: RestartingDesktop) -> String {
              this computer, not here."
         ),
     };
+    let locked = match (asked.screen, asked.desktop) {
+        // GNOME shows it over its locked screen.
+        (Screen::Distant, Desktop::Kde) => {
+            "If that screen is locked, only unlocking it shows this."
+        }
+        _ => "",
+    };
     let asks = match asked.desktop {
         Desktop::Gnome => {
             "GNOME may name the applications that have unsaved work, and ask you to confirm."
@@ -108,25 +115,20 @@ fn what_the_desktop_does(asked: RestartingDesktop) -> String {
             "KDE Plasma may close your applications first, and they may ask you to save your work."
         }
     };
-    let without_answer = match (asked.screen, asked.desktop) {
-        (Screen::OtherConsole, _) => {
-            "It may also ask for a password, and may restart even without an answer"
+    let without_answer = match asked.desktop {
+        Desktop::Gnome => "Without an answer, it restarts after a minute.",
+        Desktop::Kde => {
+            "Without an answer, it restarts after two minutes: only its notification can cancel \
+             that."
         }
-        (_, Desktop::Gnome) => "Without an answer, it restarts after a minute",
-        (_, Desktop::Kde) => "Without an answer, it restarts after two minutes",
     };
-    let cancel = match asked.desktop {
-        Desktop::Gnome => ".",
-        Desktop::Kde => ": only its notification can cancel that.",
-    };
-    let without_answer = format!("{without_answer}{cancel}");
     let own_terminal = match (asked.screen, asked.desktop) {
         (Screen::OfThisSession, Desktop::Kde) => {
             "If the terminal warns that pixodrome-cli is still running, close it anyway."
         }
         _ => "",
     };
-    sentences(&[&place, asks, &without_answer, own_terminal])
+    sentences(&[&place, locked, asks, without_answer, own_terminal])
 }
 
 /// Asks the desktop or systemd to restart, and says so if it does not.

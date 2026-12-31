@@ -32,9 +32,8 @@ pub enum Screen {
     /// The user sees it: this is the desktop of the session.
     OfThisSession,
     /// The user is in a console in front of the computer, and has the desktop open on another one:
-    /// Ctrl+Alt and a function key show it. It is not active then, and polkit wants a password
-    /// before it restarts the computer: how that shows, and what comes without an answer, is not
-    /// known.
+    /// Ctrl+Alt and a function key show it. It is not active then, but polkit wants no password
+    /// from it all the same: the console in front of the computer belongs to the same user.
     OtherConsole,
     /// The session is remote: only someone in front of the computer sees it.
     Distant,
