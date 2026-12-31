@@ -8,7 +8,7 @@ use pixodrome_engine::{
 };
 
 use crate::style::{Style, Styles};
-use crate::text::desktop;
+use crate::text::system;
 
 /// Makes the EAC entry again. The commands of the modification have installed this hook. They
 /// do not run again while the entry is there, even if grubby has changed it since.
@@ -23,11 +23,7 @@ pub fn write_check(
     check: &EacCheck,
 ) -> io::Result<()> {
     let heading = |text: &str| styles.paint(Style::Heading, text);
-    let title = format!(
-        "EAC check for Fedora {} with {}",
-        analysis.fedora,
-        desktop(analysis.desktop)
-    );
+    let title = format!("EAC check for {}", system(analysis));
     writeln!(output, "{}", heading(&title))?;
     writeln!(
         output,

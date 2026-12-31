@@ -15,6 +15,7 @@ use crate::former_fedora_kernel::FormerFedoraKernel;
 use crate::former_key::{
     former_key_signs_kernels, is_driver_signed_locally, mok_keys_sign_kernels,
 };
+use crate::installed_desktops::installed_desktops;
 use crate::kept_kernel::{KeptKernel, accepts_fedora, kept_kernel};
 use crate::setup_mode::{accepts_kernel_in_use, accepts_other_kernels};
 use crate::states::{
@@ -38,7 +39,10 @@ pub const SUPPORTED_FEDORA: [u32; 2] = [44, 45];
 pub struct Analysis {
     /// Version of Fedora.
     pub fedora: u32,
-    pub desktop: Desktop,
+    /// That of the session. None for root, which only looks at what is installed.
+    pub desktop: Option<Desktop>,
+    /// Those whose modifications suit this machine.
+    pub(crate) desktops: Vec<Desktop>,
     brand: Option<Brand>,
     detections: Detections,
     local_key: LocalKey,
@@ -130,7 +134,7 @@ impl Analysis {
 
     /// The same, for the root helper and for the decision about the kernel, the driver and the key
     /// only. All the checks run as root: the user could change what a program of the user answers.
-    /// It comes after [`analyse_for`], and only looks at what the plan looks at.
+    /// It comes after [`analyse_as_root`], and only looks at what the plan looks at.
     pub(crate) fn check_decision_states(&mut self, catalogue: &Catalogue, run_as_root: &RunCheck) {
         self.states = check_states_as_root(catalogue, self, run_as_root);
         self.check_kernels(catalogue, run_as_root);
@@ -220,14 +224,26 @@ pub enum Refusal {
 
 /// Analyses the machine for the session where this program runs.
 pub fn analyse(machine: &dyn Machine) -> Result<Analysis, Refusal> {
-    analyse_for(machine, || machine.env_var("XDG_CURRENT_DESKTOP"))
+    analyse_with(machine, || {
+        let announced = machine.env_var("XDG_CURRENT_DESKTOP");
+        let announced = announced.filter(|value| !value.is_empty());
+        match announced.as_deref().and_then(recognise_desktop) {
+            Some(desktop) => Ok((Some(desktop), vec![desktop])),
+            None => Err(Refusal::UnsupportedDesktop { found: announced }),
+        }
+    })
 }
 
-/// The same, for the session where this gives `XDG_CURRENT_DESKTOP`: `pkexec`
-/// clears the environment of the root helper.
-pub fn analyse_for(
+/// The same for the root helper, which does not trust the session: the modifications of every
+/// installed desktop suit the machine, and those of the others never do.
+pub fn analyse_as_root(machine: &dyn Machine) -> Result<Analysis, Refusal> {
+    analyse_with(machine, || Ok((None, installed_desktops(machine))))
+}
+
+/// `desktops` gives that of the session, then those whose modifications suit the machine.
+fn analyse_with(
     machine: &dyn Machine,
-    desktop: impl FnOnce() -> Option<String>,
+    desktops: impl FnOnce() -> Result<(Option<Desktop>, Vec<Desktop>), Refusal>,
 ) -> Result<Analysis, Refusal> {
     let unreadable = |path| Refusal::Unreadable { path };
 
@@ -245,16 +261,14 @@ pub fn analyse_for(
     }
     let fedora = supported_version(os_release_field(&os_release, "VERSION_ID"))?;
     let end_of_life = end_of_life(fedora, os_release_field(&os_release, SUPPORT_END), machine)?;
-    let announced = desktop().filter(|value| !value.is_empty());
-    let Some(desktop) = announced.as_deref().and_then(recognise_desktop) else {
-        return Err(Refusal::UnsupportedDesktop { found: announced });
-    };
+    let (desktop, desktops) = desktops()?;
     let detections = detect(machine);
     let former_key_signs_kernels = former_key_signs_kernels(machine, &detections);
     let mok_keys_sign_kernels = mok_keys_sign_kernels(machine, &detections);
     Ok(Analysis {
         fedora,
         desktop,
+        desktops,
         brand: detect_brand(machine),
         detections,
         former_key_signs_kernels,

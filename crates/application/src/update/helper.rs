@@ -15,7 +15,7 @@ use super::{ARM, CLEAN, IS_ARMED, STEP, UpdateOutcome, UpdatePhase, UpdateReport
 use crate::apply::run_script;
 use crate::control::{Control, LIMIT, Problem};
 use crate::helper::{Channel, authorise, lock, open_log, serve};
-use crate::request::analyse_session;
+use crate::request::analyse_machine;
 use crate::transaction::Removals;
 use crate::{
     Commands, Event, Executor, FORMAT, FailureReason, Outcome, Output, RefusalReason, User,
@@ -49,7 +49,7 @@ fn accept(
     channel: &Mutex<Channel>,
 ) -> Result<(), Vec<RefusalReason>> {
     let (user, _alone) = authorise(machine, executor)?;
-    analyse_session(&user, machine)?;
+    analyse_machine(machine)?;
     executor.publish_local_key();
     if blocks_an_update(machine).is_some() {
         return Err(vec![RefusalReason::OtherUpdateScheduled]);

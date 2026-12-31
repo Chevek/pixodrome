@@ -344,15 +344,19 @@ fn a_refused_list_says_why() {
 
 #[test]
 fn a_list_that_no_longer_suits_the_machine_changes_nothing() {
-    // The interface believes that it runs in GNOME.
-    let computer = computer().logged_into(None);
+    // The interface believes that it runs in GNOME, which is not installed.
+    let catalogue = CATALOGUE.replace("id = \"fonts\"", "id = \"fonts\"\ndesktops = [\"gnome\"]");
+    let mut computer = computer();
+    computer.machine = std::mem::take(&mut computer.machine)
+        .file(INSTALLED_CATALOGUE, &catalogue)
+        .with_desktops(&["plasma"]);
     let (exit, _, errors) = apply(&computer, &["--yes"], "");
     assert_eq!(exit, Exit::NothingApplied);
     assert_eq!(computer.executed(), [""; 0]);
     assert_eq!(
         errors,
-        "The administrator program refused this list: it found no GNOME or KDE Plasma session \
-         opened for you by the login screen. Nothing was changed.\n"
+        "The administrator program refused this list: fonts is made for another desktop: GNOME. \
+         Nothing was changed.\n"
     );
 }
 

@@ -1073,9 +1073,6 @@ pub fn refusal(reason: &RefusalReason) -> String {
         RefusalReason::PastEndOfLife { fedora, end, today } => {
             end_of_life::past(*fedora, *end, *today)
         }
-        RefusalReason::UnsupportedDesktop => {
-            "it found no GNOME or KDE Plasma session opened for you by the login screen".into()
-        }
         RefusalReason::RunAgain => {
             "Pixodrome has just checked whether the unknown key that Secure Boot accepts is the one \
              made on this computer, which only the administrator can do: run the same command \

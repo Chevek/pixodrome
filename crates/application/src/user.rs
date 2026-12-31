@@ -1,5 +1,4 @@
-//! The user who asks for the application, and the desktop of their session, as root finds
-//! them without trusting the interface.
+//! The user who asks for the application, as root finds them without trusting the interface.
 
 use std::time::Duration;
 
@@ -36,27 +35,6 @@ impl User {
             uid,
             gid,
             home,
-        })
-    }
-
-    /// `XDG_CURRENT_DESKTOP` as the display manager gave it to the session of this
-    /// user. The interface cannot choose it: root started the process where it is
-    /// read, the child of the leader of the session. `logind` has a property for
-    /// the desktop too, but GDM leaves it empty.
-    pub(crate) fn desktop(&self, machine: &dyn Machine) -> Option<String> {
-        const NAME: &[u8] = b"XDG_CURRENT_DESKTOP=";
-        let script = format!(
-            r#"session="$(loginctl show-user {} --property=Display --value)" && [[ $session ]] &&
-leader="$(loginctl show-session "$session" --property=Leader --value)" && (( leader > 1 )) &&
-cat /proc/"$leader"/task/*/children"#,
-            self.uid
-        );
-        let children = machine.run(&script, LIMIT).ok()?.stdout;
-        children.split_whitespace().find_map(|child| {
-            let environment = machine.read_bytes(&format!("/proc/{child}/environ")).ok()?;
-            let mut variables = environment.split(|byte| *byte == 0);
-            let value = variables.find_map(|variable| variable.strip_prefix(NAME))?;
-            String::from_utf8(value.into()).ok()
         })
     }
 }

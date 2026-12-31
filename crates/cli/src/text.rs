@@ -43,11 +43,7 @@ pub fn write_plan(
     commands: Option<&Display>,
 ) -> io::Result<()> {
     let heading = |text: &str| styles.paint(Style::Heading, text);
-    let title = format!(
-        "Pixodrome plan for Fedora {} with {}",
-        analysis.fedora,
-        desktop(analysis.desktop)
-    );
+    let title = format!("Pixodrome plan for {}", system(analysis));
     writeln!(output, "{}", heading(&title))?;
     writeln!(
         output,
@@ -1432,6 +1428,15 @@ pub fn app_store(desktop: Desktop) -> &'static str {
     match desktop {
         Desktop::Gnome => "Software",
         Desktop::Kde => "Discover",
+    }
+}
+
+/// The version of Fedora, and the desktop of the session if there is one.
+pub fn system(analysis: &Analysis) -> String {
+    let fedora = format!("Fedora {}", analysis.fedora);
+    match analysis.desktop {
+        Some(found) => format!("{fedora} with {}", desktop(found)),
+        None => fedora,
     }
 }
 

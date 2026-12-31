@@ -162,7 +162,7 @@ fn end_of(
         report: report.as_ref(),
         choices: &planned.choices,
         catalogue: &catalogue,
-        desktop: analysis.desktop,
+        desktop: analysis.desktop.unwrap(),
         is_resumed: given.is_none(),
         before_secure_boot,
     };
