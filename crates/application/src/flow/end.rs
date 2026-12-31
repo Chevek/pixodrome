@@ -1,4 +1,4 @@
-//! The end: what remains once nothing more is to be applied, and what is kept for the user.
+//! The end: what remains once nothing more is to be applied, and what is saved for the user.
 
 use std::borrow::Cow;
 use std::io;
@@ -6,7 +6,7 @@ use std::io;
 use pixodrome_engine::{Catalogue, Choices, Desktop, Machine, Plan, State, Warning};
 
 use super::resume::state;
-use super::{CodeAdvice, During, Kept, RestartRequest};
+use super::{ChoicesOutcome, CodeAdvice, During, RestartRequest};
 use crate::next_steps::{NextPass, NextSteps, without_application};
 use crate::saved_choices::{self, SavedChoices};
 use crate::{DriverBuild, Report, kernel_choice};
@@ -16,32 +16,30 @@ use crate::{DriverBuild, Report, kernel_choice};
 pub struct EndInputs<'a> {
     /// Computed before the application.
     pub plan: &'a Plan<'a>,
-    /// The final one. `None` if the plan has nothing to run. Also if the application ended without
-    /// one: then nothing of the plan counts as done.
+    /// The final one. `None` only if the plan has nothing to run. After an application that ended
+    /// without one, build no [`End`]: it could forget the choices, and propose a restart. Follow
+    /// [`CodeAdvice::without_report`] instead.
     pub report: Option<&'a Report>,
     /// Those that the plan follows: [`super::Planned::choices`].
     pub choices: &'a Choices,
     pub catalogue: &'a Catalogue,
     pub desktop: Desktop,
-    /// Whether the choices are those that were kept before a restart.
+    /// Whether the choices are those that were saved before a restart.
     pub is_resumed: bool,
     /// Whether the plan only prepared the computer for Secure Boot, off for now.
     pub before_secure_boot: bool,
-    /// Whether this application sent [`crate::Event::MokCode`]. The interface keeps the code
-    /// itself, to show it again.
-    pub gave_mok_code: bool,
 }
 
 /// Something to show at the end. A closed list: an interface that does not know one of them does
 /// not compile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Remaining {
-    /// The kept choices have served, but cannot be removed, for this reason: they may be
+    /// The saved choices have served, but cannot be removed, for this reason: they may be
     /// recalled for nothing.
     ChoicesNotForgotten { reason: String },
-    /// The choice of the default kernel cannot be kept, or forgotten, for this reason: the next
+    /// The choice of the default kernel cannot be saved, or forgotten, for this reason: the next
     /// plan may change this kernel, and the user has to give the choice again then.
-    KernelChoiceNotKept { reason: String },
+    KernelChoiceNotSaved { reason: String },
     /// An earlier application already waited for a restart. All that waits for it now, by
     /// identifier.
     RestartExpected { ids: Vec<String> },
@@ -73,7 +71,7 @@ pub enum Remaining {
     /// To log out, then in again, to use these. No restart waits, which would do it too.
     NewSession { ids: Vec<String> },
     /// What became of the choices, if they are worth resuming after the restart.
-    Choices(Kept),
+    Choices(ChoicesOutcome),
     /// What to do with the code of the MOK screen. The last one: a question may follow about it.
     MokCode(CodeAdvice),
 }
@@ -109,7 +107,7 @@ pub enum RestartRefusal {
 }
 
 /// What an interface shows and asks at the end. Giving it up does nothing more: what is to be
-/// kept already is, and nothing restarts.
+/// saved already is, and nothing restarts.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct End {
@@ -123,7 +121,7 @@ pub struct End {
 }
 
 impl End {
-    /// Keeps the choice of the default kernel, then keeps the choices for after the restart, or
+    /// Saves the choice of the default kernel, then the choices for after the restart, or
     /// forgets them if they have served. A failure to write is one of [`Self::remaining`], and
     /// prevents nothing.
     pub fn new(machine: &dyn Machine, inputs: &EndInputs) -> Self {
@@ -135,7 +133,6 @@ impl End {
             desktop,
             is_resumed: _,
             before_secure_boot,
-            gave_mok_code,
         } = *inputs;
         let report = report.map_or_else(
             || Cow::Owned(without_application(plan, machine)),
@@ -159,13 +156,13 @@ impl End {
         }
         if let Err(error) = kernel {
             let reason = error.to_string();
-            remaining.push(Remaining::KernelChoiceNotKept { reason });
+            remaining.push(Remaining::KernelChoiceNotSaved { reason });
         }
         remaining.extend(what_remains(&steps, report));
-        let kept = restart.as_ref().map(|restart| restart.kept.clone());
-        let kept = kept.filter(|kept| *kept != Kept::NotNeeded);
-        remaining.extend(kept.map(Remaining::Choices));
-        let code = CodeAdvice::new(&steps, report, gave_mok_code, before_secure_boot);
+        let outcome = restart.as_ref().map(|restart| restart.choices.clone());
+        let outcome = outcome.filter(|outcome| *outcome != ChoicesOutcome::NotNeeded);
+        remaining.extend(outcome.map(Remaining::Choices));
+        let code = CodeAdvice::new(&steps, report, before_secure_boot);
         let waits_for_code = code.as_ref().is_some_and(CodeAdvice::holds_restart);
         let mut questions = Vec::new();
         if let Some(restart) = &restart {
@@ -183,8 +180,8 @@ impl End {
         }
     }
 
-    /// The restart to ask for, with [`RestartRequest::send`], if these answers allow it. What it
-    /// kept is already in [`Self::remaining`].
+    /// The restart to ask for, with [`RestartRequest::send`], if these answers allow it. What became
+    /// of the choices is already in [`Self::remaining`].
     pub fn restart_request(&self, answers: Answers) -> Result<&RestartRequest, RestartRefusal> {
         let request = self.restart.as_ref().ok_or(RestartRefusal::NotProposed)?;
         if self.waits_for_code && !answers.code_is_noted {
@@ -197,7 +194,7 @@ impl End {
     }
 }
 
-/// Forgets the kept choices once nothing is left to resume. Those that this plan does not follow
+/// Forgets the saved choices once nothing is left to resume. Those that this plan does not follow
 /// stay, unless all that remained of them is done.
 fn forget_if_served(machine: &dyn Machine, inputs: &EndInputs, report: &Report) -> io::Result<()> {
     let plan = inputs.plan;

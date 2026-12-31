@@ -1,11 +1,11 @@
-//! The restart: the choices are kept and what comes is told first, then the desktop is asked.
+//! The restart: the choices are saved and what comes is told first, then the desktop is asked.
 
 use std::io;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use pixodrome_application::flow::{Awaited, During, Kept, RestartReason, RestartRequest};
+use pixodrome_application::flow::{Awaited, ChoicesOutcome, During, RestartReason, RestartRequest};
 use pixodrome_application::session::{NotRestarted, Restart, Restarter};
 use pixodrome_engine::{CommandOutput, Desktop};
 
@@ -64,11 +64,11 @@ fn keeps_the_choices_and_tells_what_comes_then_restarts() {
             let request = request(&computer, desktop, reason);
             assert_eq!(request.during, during, "{reason:?}");
             let remaining = ids(&["tool"]);
-            assert_eq!(request.kept, Kept::Saved { remaining });
-            let kept = saved(&computer).unwrap();
-            assert_eq!(kept.awaited, awaited, "{reason:?}");
-            assert_eq!(kept.choices, choices(&["tool"], &["fonts"]));
-            assert_eq!(kept.remaining, ["tool"]);
+            assert_eq!(request.choices, ChoicesOutcome::Saved { remaining });
+            let found = saved(&computer).unwrap();
+            assert_eq!(found.awaited, awaited, "{reason:?}");
+            assert_eq!(found.choices, choices(&["tool"], &["fonts"]));
+            assert_eq!(found.remaining, ["tool"]);
             // An interface that stops there restarts nothing.
             assert_eq!(computer.asked_to_restart(), [""; 0]);
 
@@ -126,8 +126,8 @@ fn choices_that_cannot_be_saved_do_not_prevent_the_restart() {
             let computer = computer(name);
             prevent_saving(&computer);
             let request = request(&computer, desktop, reason);
-            let Kept::NotSaved { remaining, reason } = &request.kept else {
-                panic!("{:?}", request.kept);
+            let ChoicesOutcome::NotSaved { remaining, reason } = &request.choices else {
+                panic!("{:?}", request.choices);
             };
             assert_eq!(remaining, &["tool"]);
             assert!(reason.contains("Is a directory"), "{reason}");

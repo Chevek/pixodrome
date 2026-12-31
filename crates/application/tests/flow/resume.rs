@@ -1,4 +1,4 @@
-//! The choices kept for after a restart: what an interface learns of them, and the plan that
+//! The choices saved for after a restart: what an interface learns of them, and the plan that
 //! they give once the computer is back.
 
 use std::fs;
@@ -156,7 +156,7 @@ fn says_what_has_changed_since_the_choices_were_saved() {
 }
 
 #[test]
-fn resumes_after_the_restart_what_was_kept_before_it() {
+fn resumes_after_the_restart_what_was_saved_before_it() {
     let computer = ready();
     let catalogue = catalogue();
     let given = choices(&["tool"], &["fonts"]);
@@ -165,20 +165,36 @@ fn resumes_after_the_restart_what_was_kept_before_it() {
     let machine = &computer.machine;
     let request = RestartRequest::new(machine, Desktop::Gnome, reason, &given, remaining);
     // The session is only opened again, or the user goes on without restarting.
-    let kept = saved(&computer).unwrap();
-    assert_eq!(kept.has_restarted, Some(false));
-    assert!(!kept.reminder_is_due());
+    let found = saved(&computer).unwrap();
+    assert_eq!(found.has_restarted, Some(false));
+    assert!(!found.reminder_is_due());
     assert_eq!(resume(&computer, &catalogue).changes.to_do, ["tool"]);
 
     request.send(&computer).unwrap();
-    let kept = saved(&computer).unwrap();
-    assert_eq!(kept.has_restarted, Some(true));
-    assert!(kept.reminder_is_due());
+    let found = saved(&computer).unwrap();
+    assert_eq!(found.has_restarted, Some(true));
+    assert!(found.reminder_is_due());
     // What an interface with other choices says of them.
-    assert_eq!(kept.choices, given);
+    assert_eq!(found.choices, given);
     let resumed = resume(&computer, &catalogue);
     assert_eq!(resumed.planned.choices, given);
     assert_eq!(resumed.planned.plan.ids_to_run(), ["tool"]);
+}
+
+#[test]
+fn says_that_choices_are_saved_when_the_user_gives_others() {
+    let computer = ready();
+    assert_eq!(SavedChoices::left_unused(&computer.machine), None);
+
+    // Even before the restart that they wait for.
+    let given = choices(&["tool"], &["fonts"]);
+    let reason = RestartReason::PreparedUpdates;
+    let machine = &computer.machine;
+    RestartRequest::new(machine, Desktop::Gnome, reason, &given, ids(&["tool"]));
+    let unused = SavedChoices::left_unused(machine).unwrap();
+    assert_eq!(unused.choices, given);
+    // They can still be resumed instead.
+    assert_eq!(saved(&computer), Some(unused));
 }
 
 #[test]
@@ -188,9 +204,9 @@ fn does_not_recall_the_choices_if_it_does_not_know_whether_the_computer_restarte
     let machine = std::mem::take(&mut computer.machine);
     let boot_id = "/proc/sys/kernel/random/boot_id";
     computer.machine = machine.unreadable(boot_id, ErrorKind::PermissionDenied);
-    let kept = saved(&computer).unwrap();
-    assert_eq!(kept.has_restarted, None);
-    assert!(!kept.reminder_is_due());
+    let found = saved(&computer).unwrap();
+    assert_eq!(found.has_restarted, None);
+    assert!(!found.reminder_is_due());
 }
 
 #[test]

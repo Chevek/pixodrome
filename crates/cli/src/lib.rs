@@ -335,9 +335,9 @@ impl Failure {
 }
 
 /// The choices to apply, once it is known that there are some.
-enum Wanted<'a> {
+enum Wanted {
     Given(Choices),
-    Resumed(&'a SavedChoices),
+    Resumed(SavedChoices),
 }
 
 /// `apply`: the questions, the plan, then its application.
@@ -350,22 +350,24 @@ fn show_and_apply(
     errors: &mut dyn Write,
 ) -> io::Result<Result<Exit, Failure>> {
     let styles = Styles::new(session.terminal.is_some(), machine);
-    let saved = SavedChoices::read(machine);
-    let wanted = match (choices, &saved) {
-        (ApplyChoices::Given(choices), Some(saved)) => {
-            resume::write_unused(saved, styles, output)?;
+    let wanted = match choices {
+        ApplyChoices::Given(choices) => {
+            if let Some(unused) = SavedChoices::left_unused(machine) {
+                resume::write_unused(&unused, styles, output)?;
+            }
             Wanted::Given(choices)
         }
-        (ApplyChoices::Given(choices), None) => Wanted::Given(choices),
-        (ApplyChoices::Saved, Some(saved)) => Wanted::Resumed(saved),
-        (ApplyChoices::Saved, None) => {
-            writeln!(
-                errors,
-                "There is nothing to resume: no choices are saved, they are more than 30 days \
-                 old, or they cannot be read. Nothing was changed. To start again: pixodrome-cli \
-                 apply"
-            )?;
-            return Ok(Ok(Exit::NothingApplied));
+        ApplyChoices::Saved => {
+            let Some(saved) = SavedChoices::read(machine) else {
+                writeln!(
+                    errors,
+                    "There is nothing to resume: no choices are saved, they are more than 30 days \
+                     old, or they cannot be read. Nothing was changed. To start again: \
+                     pixodrome-cli apply"
+                )?;
+                return Ok(Ok(Exit::NothingApplied));
+            };
+            Wanted::Resumed(saved)
         }
     };
     // The helper only reads the installed catalogue.
@@ -378,7 +380,7 @@ fn show_and_apply(
         Wanted::Given(choices) => flow::plan(machine, &catalogue, &analysis, choices),
         Wanted::Resumed(saved) => match saved.resume(machine, &catalogue, &analysis) {
             Ok(resumed) => {
-                resume::write_changes(saved, &resumed, styles, output)?;
+                resume::write_changes(&saved, &resumed, styles, output)?;
                 Ok(resumed.planned)
             }
             Err(error) => Err(error),

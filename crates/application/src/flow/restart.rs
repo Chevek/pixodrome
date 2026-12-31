@@ -1,5 +1,5 @@
 //! The restart, in two steps, as the desktop may close the interface at once: the choices
-//! are kept and what comes is told, then the desktop is asked.
+//! are saved and what comes is told, then the desktop is asked.
 
 use pixodrome_engine::{Choices, Desktop, Machine};
 
@@ -75,7 +75,7 @@ impl During {
 /// What became of the choices. `remaining` is what is still to do or to confirm after the
 /// restart, by identifier: empty if only the settings of the firmware remain.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Kept {
+pub enum ChoicesOutcome {
     /// Nothing remains after this restart.
     NotNeeded,
     /// To resume after the restart. The user can forget them, and must know it.
@@ -88,8 +88,8 @@ pub enum Kept {
     },
 }
 
-impl Kept {
-    /// Keeps the choices, instead of the earlier ones.
+impl ChoicesOutcome {
+    /// Saves the choices, instead of the earlier ones.
     fn new(
         machine: &dyn Machine,
         during: During,
@@ -115,7 +115,7 @@ impl Kept {
 }
 
 /// A restart that can be asked for. To show before that. Without [`Self::send`], nothing
-/// restarts, and the choices stay kept.
+/// restarts, and the choices stay saved.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct RestartRequest {
@@ -126,13 +126,18 @@ pub struct RestartRequest {
     /// restarts after a while.
     pub desktop: Desktop,
     pub during: During,
-    pub kept: Kept,
+    pub choices: ChoicesOutcome,
 }
 
 impl RestartRequest {
-    /// Keeps the choices, instead of the earlier ones. To call before the question about the
+    /// Saves the choices, instead of the earlier ones. To call before the question about the
     /// restart, so that no answer loses them. For [`RestartReason::ChangedPackages`], only
     /// after a yes: without this restart, the application goes on.
+    ///
+    /// **Refuses nothing.** It does not check that the user has a code that waits for the MOK
+    /// screen, that what the next start needs has succeeded, nor that no driver is being built:
+    /// only [`super::End::restart_request`] does. Until these restarts have their own checks here
+    /// (docs/feuille-de-route.md, second part of the flow), the interface has to make sure of it.
     ///
     /// `remaining` is what the plan still has to do: [`pixodrome_engine::Plan::ids_to_run`].
     pub fn new(
@@ -142,13 +147,13 @@ impl RestartRequest {
         choices: &Choices,
         remaining: Vec<String>,
     ) -> Self {
-        let kept = Kept::new(machine, reason.during(), choices, Some(remaining));
+        let during = reason.during();
         Self {
             reason: Some(reason),
             restart: reason.restart(),
             desktop,
-            during: reason.during(),
-            kept,
+            during,
+            choices: ChoicesOutcome::new(machine, during, choices, Some(remaining)),
         }
     }
 
@@ -167,7 +172,7 @@ impl RestartRequest {
             restart,
             desktop,
             during,
-            kept: Kept::new(machine, during, choices, remaining),
+            choices: ChoicesOutcome::new(machine, during, choices, remaining),
         }
     }
 

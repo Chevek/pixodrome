@@ -1,15 +1,15 @@
-//! The end: what remains, in the order to show it, and what is kept for the user.
+//! The end: what remains, in the order to show it, and what is saved for the user.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use pixodrome_application::flow::{
-    Answers, Awaited, During, End, EndInputs, Kept, NextPass, NextPassStart, Question, Remaining,
-    RestartReason, RestartRefusal, RestartRequest, plan,
+    Answers, Awaited, ChoicesOutcome, During, End, EndInputs, NextPass, NextPassStart, Question,
+    Remaining, RestartReason, RestartRefusal, RestartRequest, plan,
 };
 use pixodrome_application::session::{self, Ending, NotRestarted, Restart};
-use pixodrome_application::{DriverBuild, Event, Outcome, Report, StepReport};
+use pixodrome_application::{DriverBuild, Outcome, Report, StepReport};
 use pixodrome_engine::{
     Choices, Desktop, ExpectedRestart, INSTALLED_CATALOGUE, KeptKernel, Machine, Plan,
     StartingKernel, Warning, analyse, load_catalogue,
@@ -111,20 +111,25 @@ pub const YES: Answers = Answers {
 
 /// Applies the plan of these choices, if it has something to run, then builds the end.
 pub fn end(computer: &FakeComputer, choices: &Choices) -> End {
-    end_of(computer, Some(choices), false)
+    end_of(computer, Some(choices), false).unwrap()
 }
 
 /// The same, for what only prepares the computer before the user turns Secure Boot on.
 pub fn end_before_secure_boot(computer: &FakeComputer, choices: &Choices) -> End {
-    end_of(computer, Some(choices), true)
+    end_of(computer, Some(choices), true).unwrap()
 }
 
-/// The same, for the choices that were kept.
+/// The same, for the choices that were saved.
 fn end_of_resumption(computer: &FakeComputer) -> End {
-    end_of(computer, None, false)
+    end_of(computer, None, false).unwrap()
 }
 
-fn end_of(computer: &FakeComputer, given: Option<&Choices>, before_secure_boot: bool) -> End {
+/// `None` if the application ends without a report.
+fn end_of(
+    computer: &FakeComputer,
+    given: Option<&Choices>,
+    before_secure_boot: bool,
+) -> Option<End> {
     let machine = &computer.machine;
     let catalogue = machine.read_file(INSTALLED_CATALOGUE).unwrap();
     let catalogue = load_catalogue(&catalogue).unwrap();
@@ -142,30 +147,26 @@ fn end_of(computer: &FakeComputer, given: Option<&Choices>, before_secure_boot: 
     let to_run = plan.ids_to_run();
     let modifications: Vec<_> = plan.retained.iter().map(|r| r.modification).collect();
     let in_session = computer.in_session(&modifications);
-    let mut gave_mok_code = false;
-    let mut listener = |event: &Event| gave_mok_code |= matches!(event, Event::MokCode { .. });
     let report = if to_run.is_empty() {
         None
     } else {
-        match session::apply(computer, &to_run, None, &in_session, &mut listener) {
+        match session::apply(computer, &to_run, None, &in_session, &mut |_| ()) {
             Ending::Finished(report) => Some(report),
-            Ending::Interrupted => None,
+            // An interface builds no end without a report.
+            Ending::Interrupted => return None,
             other => panic!("{other:?}"),
         }
     };
-    End::new(
-        machine,
-        &EndInputs {
-            plan: &plan,
-            report: report.as_ref(),
-            choices: &planned.choices,
-            catalogue: &catalogue,
-            desktop: analysis.desktop,
-            is_resumed: given.is_none(),
-            before_secure_boot,
-            gave_mok_code,
-        },
-    )
+    let inputs = EndInputs {
+        plan: &plan,
+        report: report.as_ref(),
+        choices: &planned.choices,
+        catalogue: &catalogue,
+        desktop: analysis.desktop,
+        is_resumed: given.is_none(),
+        before_secure_boot,
+    };
+    Some(End::new(machine, &inputs))
 }
 
 /// Nor does it give one to an interface that asks for it all the same.
@@ -184,7 +185,7 @@ fn keeps_the_choices_then_proposes_the_restart() {
         let remaining = ids(&["key"]);
         assert_eq!(
             end.remaining,
-            [Remaining::Choices(Kept::Saved { remaining })]
+            [Remaining::Choices(ChoicesOutcome::Saved { remaining })]
         );
         assert_eq!(saved(&computer).unwrap().choices, choices);
         // A window closed there loses nothing, and restarts nothing.
@@ -295,17 +296,17 @@ fn a_resumption_that_fails_or_is_stopped_keeps_the_choices() {
     let computer = computer("GNOME").when_run("install tool", Execution::fails(1));
     end(&computer, &choices(&["tool"], &["fonts"]));
     computer.start_again();
-    let kept = saved(&computer);
+    let earlier = saved(&computer);
 
     // Nothing waits for a restart any more, so none is proposed.
     let failed = end_of_resumption(&computer);
     assert_proposes_no_restart(&failed);
-    assert_eq!(saved(&computer), kept);
+    assert_eq!(saved(&computer), earlier);
 
     let computer = computer.stopped_from_the_start();
     let stopped = end_of_resumption(&computer);
     assert_proposes_no_restart(&stopped);
-    assert_eq!(saved(&computer), kept);
+    assert_eq!(saved(&computer), earlier);
 }
 
 #[test]
@@ -314,26 +315,26 @@ fn a_resumption_that_ends_without_a_report_keeps_the_choices() {
     end(&computer, &choices(&["tool"], &["fonts"]));
     computer.start_again();
     computer.machine.change_command("check kernel", 1, "");
-    let kept = saved(&computer);
+    let earlier = saved(&computer);
 
-    // Killed during the first step: whether the next start works is not known.
+    // Killed during the first step.
     let computer = computer.killed_after(2);
-    let interrupted = end_of_resumption(&computer);
-    assert_proposes_no_restart(&interrupted);
-    assert_eq!(saved(&computer), kept);
+    assert!(end_of(&computer, None, false).is_none());
+    assert_eq!(computer.asked_to_restart(), [""; 0]);
+    assert_eq!(saved(&computer), earlier);
 }
 
 #[test]
-fn choices_kept_earlier_stay_until_all_that_remained_of_them_is_done() {
+fn choices_saved_earlier_stay_until_all_that_remained_of_them_is_done() {
     let computer = computer("KDE").when_run("request key", Execution::fails(1));
     end(&computer, &choices(&["key", "tool"], &["fonts"]));
     computer.start_again();
-    let kept = saved(&computer);
-    assert_eq!(kept.as_ref().unwrap().remaining, ["key"]);
+    let earlier = saved(&computer);
+    assert_eq!(earlier.as_ref().unwrap().remaining, ["key"]);
 
     // With other choices, the application succeeds, but not for these.
     end(&computer, &choices(&[], &[]));
-    assert_eq!(saved(&computer), kept);
+    assert_eq!(saved(&computer), earlier);
 
     computer.machine.change_command("check key", 0, "");
     end(&computer, &choices(&[], &[]));
@@ -341,7 +342,7 @@ fn choices_kept_earlier_stay_until_all_that_remained_of_them_is_done() {
 }
 
 /// Whether the next plans keep the kernel of Fedora by default.
-fn fedora_is_kept(computer: &FakeComputer) -> bool {
+fn fedora_is_saved(computer: &FakeComputer) -> bool {
     fedora_choice(computer).is_file()
 }
 
@@ -350,21 +351,21 @@ fn fedora_choice(computer: &FakeComputer) -> PathBuf {
 }
 
 #[test]
-fn the_choice_of_the_kernel_is_kept_then_forgotten() {
+fn the_choice_of_the_kernel_is_saved_then_forgotten() {
     for (_, name) in DESKTOPS {
         let computer = computer(name);
         end(&computer, &choices(&["fedora"], &[]));
-        assert!(fedora_is_kept(&computer));
+        assert!(fedora_is_saved(&computer));
 
         // Without giving it again.
         end(&computer, &choices(&[], &[]));
-        assert!(fedora_is_kept(&computer));
+        assert!(fedora_is_saved(&computer));
 
         end(&computer, &choices(&[], &["fedora"]));
-        assert!(!fedora_is_kept(&computer));
+        assert!(!fedora_is_saved(&computer));
         // Without anything to apply either.
         end(&computer, &choices(&["fedora"], &[]));
-        assert!(fedora_is_kept(&computer));
+        assert!(fedora_is_saved(&computer));
     }
 }
 
@@ -375,8 +376,8 @@ fn what_cannot_be_written_is_told_and_prevents_nothing() {
     fs::create_dir_all(fedora_choice(&computer)).unwrap();
     let end = end(&computer, &choices(&["fedora", "key"], &["fonts"]));
     let [
-        Remaining::KernelChoiceNotKept { reason },
-        Remaining::Choices(Kept::NotSaved { remaining, .. }),
+        Remaining::KernelChoiceNotSaved { reason },
+        Remaining::Choices(ChoicesOutcome::NotSaved { remaining, .. }),
     ] = &end.remaining[..]
     else {
         panic!("{:?}", end.remaining);
@@ -427,11 +428,11 @@ fn in_setup_mode_the_firmware_only_comes_after_a_normal_restart() {
     for (_, name) in DESKTOPS {
         let computer = in_setup_mode(name);
         let first = end(&computer, &choices(&[], &["fonts"]));
-        let kept = |remaining: &[&str]| {
+        let saved_with = |remaining: &[&str]| {
             let remaining = ids(remaining);
-            Remaining::Choices(Kept::Saved { remaining })
+            Remaining::Choices(ChoicesOutcome::Saved { remaining })
         };
-        let expected = [Remaining::RestartBeforeSecureBoot, kept(&[])];
+        let expected = [Remaining::RestartBeforeSecureBoot, saved_with(&[])];
         assert_eq!(first.remaining, expected);
         assert_eq!(first.questions, [Question::Restart(During::Nothing)]);
         let restart = first.restart_request(YES).unwrap();
@@ -443,7 +444,7 @@ fn in_setup_mode_the_firmware_only_comes_after_a_normal_restart() {
             panic!("{:?}", then.remaining);
         };
         assert!(matches!(warning, Warning::TurnSecureBootBackOn { .. }));
-        assert_eq!(last, &kept(&[]));
+        assert_eq!(last, &saved_with(&[]));
         assert_eq!(then.questions, [Question::Restart(During::OpensFirmware)]);
         let restart = then.restart_request(YES).unwrap();
         assert_eq!(restart.during, During::OpensFirmware);
@@ -506,9 +507,9 @@ fn a_restart_that_the_desktop_does_not_do_loses_nothing() {
 fn assert_nothing_is_lost(computer: &FakeComputer, awaited: Awaited) {
     assert_eq!(computer.restarts(), []);
     assert!(!computer.next_restart_opens_firmware());
-    let kept = saved(computer).unwrap();
-    assert_eq!(kept.awaited, awaited);
-    assert_eq!(kept.has_restarted, Some(false));
+    let found = saved(computer).unwrap();
+    assert_eq!(found.awaited, awaited);
+    assert_eq!(found.has_restarted, Some(false));
 }
 
 /// Every warning that the end repeats, which no computer has all at once.
@@ -577,7 +578,6 @@ fn what_remains_is_always_in_the_same_order() {
         desktop: Desktop::Gnome,
         is_resumed: false,
         before_secure_boot: false,
-        gave_mok_code: false,
     };
     let end = End::new(&computer.machine, &inputs);
     let next_pass = NextPass {

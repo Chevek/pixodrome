@@ -1,5 +1,5 @@
 //! The sentences of a restart: every command that restarts the computer goes through here,
-//! and the flow keeps the choices and asks the desktop.
+//! and the flow saves the choices and asks the desktop.
 
 use std::io::{self, Write};
 
@@ -9,7 +9,7 @@ use pixodrome_engine::Desktop;
 
 use crate::Terminal;
 use crate::apply::Situation;
-use crate::resume::write_kept;
+use crate::resume::write_outcome;
 use crate::style::Style;
 use crate::text::desktop;
 use crate::update::UNDO;
@@ -49,7 +49,7 @@ impl Notes {
     }
 }
 
-/// Keeps the choices and says so, before a restart that the user agreed to or is about to be
+/// Saves the choices and says so, before a restart that the user agreed to or is about to be
 /// asked for. `remaining` is what is still to do: see [`RestartRequest::new`].
 pub fn prepare(
     situation: &Situation,
@@ -59,7 +59,7 @@ pub fn prepare(
 ) -> io::Result<RestartRequest> {
     let (machine, choices) = (situation.machine, situation.choices);
     let request = RestartRequest::new(machine, situation.desktop, reason, choices, remaining);
-    write_kept(&request.kept, situation.styles, output)?;
+    write_outcome(&request.choices, situation.styles, output)?;
     Ok(request)
 }
 

@@ -1,22 +1,26 @@
-//! The choices kept for after a restart: what is said of them, what `apply --resume`
+//! The choices saved for after a restart: what is said of them, what `apply --resume`
 //! makes of them, and the line that recalls them in a new terminal.
 
 use std::io::{self, Write};
 
-use pixodrome_application::flow::{Kept, Resumed, SavedChoices};
+use pixodrome_application::flow::{ChoicesOutcome, Resumed, SavedChoices};
 use pixodrome_engine::{Choices, Machine};
 
 use crate::Exit;
 use crate::style::{Style, Styles};
 use crate::text::choice_error;
 
-/// Says that the choices are kept, before a restart. Not a question: the user can give them up
+/// Says what became of the choices, before a restart. Not a question: the user can give them up
 /// later.
-pub fn write_kept(kept: &Kept, styles: Styles, output: &mut dyn Write) -> io::Result<()> {
-    let (remaining, not_saved) = match kept {
-        Kept::NotNeeded => return Ok(()),
-        Kept::Saved { remaining } => (remaining, None),
-        Kept::NotSaved { remaining, reason } => (remaining, Some(reason)),
+pub fn write_outcome(
+    outcome: &ChoicesOutcome,
+    styles: Styles,
+    output: &mut dyn Write,
+) -> io::Result<()> {
+    let (remaining, not_saved) = match outcome {
+        ChoicesOutcome::NotNeeded => return Ok(()),
+        ChoicesOutcome::Saved { remaining } => (remaining, None),
+        ChoicesOutcome::NotSaved { remaining, reason } => (remaining, Some(reason)),
     };
     writeln!(output)?;
     if !remaining.is_empty() {

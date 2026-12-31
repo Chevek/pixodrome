@@ -1,4 +1,4 @@
-//! The choices kept for after a restart: whether to recall them, and the plan that they give
+//! The choices saved for after a restart: whether to recall them, and the plan that they give
 //! once the computer is back, with what has changed since.
 
 use pixodrome_engine::{
@@ -44,6 +44,13 @@ pub struct Changes {
 }
 
 impl SavedChoices {
+    /// The saved choices, if there are any, for a user who gives others to apply instead of
+    /// resuming them: to say, before the plan, that they exist, that this application does not
+    /// use them, and how to resume them. They stay saved: [`super::End`] says until when.
+    pub fn left_unused(machine: &dyn Machine) -> Option<Self> {
+        Self::read(machine)
+    }
+
     /// Whether to recall these choices to the user, who has not asked for them: only once the
     /// computer has restarted.
     pub fn reminder_is_due(&self) -> bool {

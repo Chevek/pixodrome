@@ -14,8 +14,9 @@ pub struct Planned<'a> {
     pub choices: Choices,
 }
 
-/// The plan for these choices. The only way to get one, for every interface: one that computed
-/// it alone would forget the default kernel that the user chose. To call again whenever the
+/// The plan for these choices. Every interface gets it here, or from
+/// [`super::SavedChoices::resume`]: [`compute_plan`] alone would forget the default kernel that the
+/// user chose. To call again whenever the
 /// user changes a choice, with the same analysis. The kernel of Fedora by default, once
 /// unticked, must be among the refused ones: it would come back otherwise.
 pub fn plan<'a>(
