@@ -94,7 +94,6 @@ Tout ce qui reste à y voir :
 
 En machine virtuelle ou en conteneur :
 
-- La caméra virtuelle d'OBS Studio avec Secure Boot actif et la clé locale, avec un noyau CachyOS, et après le passage de l'un à l'autre : module chargé après un redémarrage, OBS sans mot de passe, image dans Chromium. Fait sans Secure Boot, avec le noyau de Fedora ([essai AF](essai-machine-virtuelle.md#af-logiciels), 31/12/2026).
 - Le vrai lanceur d'Epic Games, une fois connecté à un compte : la connexion par le navigateur, un lien qui lance un jeu, les raccourcis de ses jeux. Fait jusqu'à l'écran de connexion ([essai AF](essai-machine-virtuelle.md#af-logiciels), 31/12/2026).
 - Le lanceur d'Epic Games après sa propre mise à jour : même nom, même place, mêmes droits, entrée de menu qui marche, toujours vu comme installé. Il faut un compte connecté, et une version plus récente que la 0.139.0.
 - Une étape qui échoue après avoir enregistré sa demande de clé, sans rien d'autre qui attende un redémarrage : Pixodrome s'en souvient, prévient de l'écran MOK et applique avant les mises à jour. Vu sur l'ordinateur simulé seulement (31/12/2026, PR nº 198).

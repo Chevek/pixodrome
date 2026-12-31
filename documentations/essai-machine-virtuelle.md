@@ -500,7 +500,7 @@ Machines : `44-gnome-secure-boot` et `45-gnome-secure-boot`, puis `44-kde-secure
 
 ## AF. Logiciels
 
-Machines `off`, une GNOME et une KDE. Refuser les autres modifications (`--refuse ID`), sauf `terra`, obligatoire. Si l'essai comprend un nouveau noyau : installer d'abord l'avant-dernier depuis [Koji](https://koji.fedoraproject.org/koji/packageinfo?packageID=8), avec `kernel-devel` et `kernel-devel-matched`, retirer le plus récent (`rpm -e`), et écrire `excludepkgs=kernel,kernel-core,kernel-modules*,kernel-devel*` dans `/etc/dnf/dnf.conf`.
+Machines `off`, une GNOME et une KDE ; `secure-boot` pour l'étape 7. Refuser les autres modifications (`--refuse ID`), sauf `terra`, obligatoire. Si l'essai comprend un nouveau noyau : installer d'abord l'avant-dernier depuis [Koji](https://koji.fedoraproject.org/koji/packageinfo?packageID=8), avec `kernel-devel` et `kernel-devel-matched`, retirer le plus récent (`rpm -e`), et écrire `excludepkgs=kernel,kernel-core,kernel-modules*,kernel-devel*` dans `/etc/dnf/dnf.conf`.
 
 1. **OBS** : `apply --add obs-studio`, redémarrer, l'ouvrir depuis le menu :
    - la caméra vient avec lui ; `lsmod` montre `v4l2loopback`, `/dev/video0` existe.
@@ -520,3 +520,15 @@ Machines `off`, une GNOME et une KDE. Refuser les autres modifications (`--refus
    - Le vrai : s'arrêter à l'écran de connexion. Seul le mainteneur accepte des conditions ou se connecte.
 6. **Steam, OpenRGB, Fastfetch** : les appliquer, puis `uninstall` de chacun :
    - fenêtre du mot de passe, un seul paquet retiré, plus rien dans le menu, données gardées et nommées.
+7. **Caméra avec Secure Boot actif**. Ne pas refuser `obs-virtual-camera` ni `secure-boot-mok`. Avant chaque redémarrage, quitter OBS : sinon il pose une question au démarrage suivant, sans rien ouvrir. À chaque fois, comparer `lsmod`, `modinfo -F signer v4l2loopback` et l'image dans Chromium :
+   - `apply --add obs-studio` : OBS vient, la caméra non, et aucune clé n'est demandée (`mokutil --list-new` vide).
+   - `apply --add secure-boot-mok --add obs-studio`, écran MOK quitté par « Continue boot » : la caméra attend, et le passage suivant redemande la clé avec un autre code. Écran confirmé : le passage suivant l'apporte, signée par la clé locale.
+   - Secure Boot éteint dans le firmware, caméra installée, puis Secure Boot rallumé : module refusé, le plan le dit. Clé confirmée : le passage suivant recompile et signe.
+   - `apply --add kernel-cachyos-lto`, puis `--add kernel-fedora-default`, puis de nouveau `--add kernel-cachyos-lto` : la caméra revient à chaque fois, en un passage au plus après le redémarrage.
+   - `uninstall obs-virtual-camera` : la clé et le noyau restent. `apply --add akmods-key-removal`, « Delete MOK » confirmé : le module est refusé, l'ordinateur et OBS s'ouvrent.
+8. **Désinstaller l'OBS de Fedora** : `dnf install obs-studio` sur une machine, `flatpak install --system fedora com.obsproject.Studio` sur l'autre, une scène dans chacun, puis `uninstall obs-studio` :
+   - refusé tant qu'il est ouvert ; ensuite tout part, même si les deux formes sont là, et la question comme le bilan nomment les dossiers de réglages, qui restent.
+9. **SELinux**, à la fin, sur chaque machine, en root :
+   - `getenforce` : « Enforcing ». Refus : `ausearch -m AVC,USER_AVC`, et `journalctl | grep 'avc:  denied'`, sans `-b`, pour tous les démarrages. Le journal seul montre ceux d'une mise à jour hors ligne, où `auditd` ne tourne pas.
+   - Étiquettes : `restorecon -Rnv` sur `/etc/modules-load.d`, `/etc/modprobe.d`, `/etc/kernel/install.d`, `/etc/dnf/libdnf5-plugins/actions.d`, `/var/lib/pixodrome`, `/var/log/pixodrome`, `/lib/modules/*/extra` et `~/.local/share/pixodrome` n'affiche rien.
+   - Résultat du 31/12/2026, sur les six machines de cet essai : Enforcing partout, aucune étiquette à changer, aucun refus lié à OBS, à sa caméra, au lanceur d'Epic, à une désinstallation ou à l'assistant root. Les seuls refus viennent de services de Fedora, sous GNOME : `systemd-hostnamed` pendant une mise à jour hors ligne (Fedora 45), `systemd-resolved` une fois (Fedora 44).
