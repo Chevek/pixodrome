@@ -18,11 +18,12 @@ use crate::unfinished_driver;
 
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, ChoiceError, Desktop, Detection, Excluded, ExcludedReason,
-    FedoraDefault, FormerKeyStep, KernelRefusal, LIST_ENROLLED_KEYS, LOCAL_KEY_REMOVAL,
+    FedoraDefault, FormerKeyStep, GuidedStep, KernelRefusal, LIST_ENROLLED_KEYS, LOCAL_KEY_REMOVAL,
     LOCAL_KEY_REQUEST, LeftInPlaceReason, LeftoverOutcome, Mode, Modification, NotReady,
     NotReadyReason, Plan, PlannedLeftover, REBUILD_DRIVER, REBUILD_OTHER_MODULES,
     REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL, Refusal, RefusedKernels, Retained,
-    RetainedReason, SUPPORTED_FEDORA, StartingKernel, State, UndeterminedReason, Warning, WayOut,
+    RetainedReason, SUPPORTED_FEDORA, SoftwareLoss, StartingKernel, State, UndeterminedReason,
+    Warning, WayOut,
 };
 
 /// What the user reads the plan for.
@@ -127,6 +128,24 @@ pub fn write_plan(
         entry.write(output, styles)?;
     }
 
+    // Adding what something else keeps out would not be enough.
+    let comes_if_added = |excluded: &&Excluded| {
+        excluded.modification.is_software()
+            && matches!(
+                excluded.reason,
+                ExcludedReason::NotSelected | ExcludedReason::Refused
+            )
+    };
+    let (software, excluded): (Vec<_>, Vec<_>) = excluded.into_iter().partition(comes_if_added);
+    if !software.is_empty() {
+        let count = software.len();
+        let title = format!("Software, only applied if you add it ({count}):");
+        writeln!(output, "\n{}", heading(&title))?;
+    }
+    for excluded in software {
+        Entry::excluded(excluded, analysis.desktop, not_now).write(output, styles)?;
+    }
+
     let title = format!("Would not be applied ({}):", excluded.len());
     writeln!(output, "\n{}", heading(&title))?;
     for excluded in excluded {
@@ -173,6 +192,7 @@ struct Entry<'a> {
     also: Vec<String>,
     /// Absent if it was not checked.
     state: Option<&'a State>,
+    is_incomplete: bool,
     /// How to show the commands, if they are to show.
     commands: Option<&'a Display>,
 }
@@ -185,6 +205,7 @@ impl<'a> Entry<'a> {
             why: format!("Why: {}", retained_reason(&retained.reason)),
             also: Vec::new(),
             state: Some(&retained.state),
+            is_incomplete: retained.is_incomplete,
             commands: commands.filter(|_| retained.to_run()),
         }
     }
@@ -202,6 +223,7 @@ impl<'a> Entry<'a> {
             why: format!("Why not: {}", reason(&excluded.reason)),
             also: excluded.other_reasons.iter().map(reason).collect(),
             state,
+            is_incomplete: excluded.is_incomplete,
             commands: commands.filter(|_| state.is_none_or(State::to_run)),
         }
     }
@@ -246,9 +268,25 @@ impl<'a> Entry<'a> {
             let warning = styles.paint(Style::Warning, "Warning");
             writeln!(output, "   {warning}: {notice}")?;
         }
-        if modification.guided {
+        let needs_file = matches!(modification.guided, Some(GuidedStep::DownloadedFile(_)));
+        if needs_file && self.is_incomplete {
+            let incomplete = styles.paint(Style::Action, "Incomplete");
+            writeln!(
+                output,
+                "   {incomplete}: a part of it is missing. Its commands put it back, and its file \
+                 is already there: Pixodrome does not ask for it."
+            )?;
+        } else if let Some(step) = &modification.guided {
             let guided = styles.paint(Style::Action, "Guided step");
-            writeln!(output, "   {guided}: this one will need an action from you")?;
+            let action = match step {
+                GuidedStep::MokScreen => "this one will need an action from you".into(),
+                GuidedStep::DownloadedFile(file) => format!(
+                    "you download its file yourself, and Pixodrome asks for it just before \
+                     applying. Official page: {}",
+                    file.page
+                ),
+            };
+            writeln!(output, "   {guided}: {action}")?;
         }
         if let Some(display) = self.commands {
             Steps::from(modification).write(output, display)?;
@@ -829,7 +867,7 @@ pub fn warning(warning: &Warning, desktop: Option<Desktop>) -> String {
             starts_on,
         } => {
             let until_then = if kept.is_empty() {
-                let refused = "Secure Boot would refuse a CachyOS kernel that only this key signs";
+                let refused = "Secure Boot would refuse what only this key signs";
                 match starts_with(*starts_on) {
                     Some(start) if *starts_on == Some(StartingKernel::Fedora) => {
                         format!("{refused}, so {start}")
@@ -1023,6 +1061,26 @@ pub fn warning(warning: &Warning, desktop: Option<Desktop>) -> String {
         Warning::AppliedRefused { id } => {
             format!("you refused {id}, which is already applied. {NO_UNDO}")
         }
+        Warning::InstalledSoftwareRefused { id } => format!(
+            "you refused {id}, which is already installed. A plan never removes anything: to \
+             uninstall it, run \"pixodrome-cli uninstall {id}\""
+        ),
+        Warning::SoftwareLost { id, cause } => match cause {
+            SoftwareLoss::RemovedBy { by } => format!(
+                "{id} leaves with {by}, retained below, unless another package needs it: this driver \
+                 removes the tool that builds its module, an addition to the Linux kernel. The rest \
+                 works as before"
+            ),
+            SoftwareLoss::SecureBoot => format!(
+                "{id} does not work with Secure Boot, which refuses its module, an addition to the \
+                 Linux kernel. The rest works as before. To remove it: pixodrome-cli uninstall {id}"
+            ),
+            SoftwareLoss::KeyRemoved => format!(
+                "{id} no longer works with Secure Boot once the key of this computer is removed: this \
+                 key signs its module, an addition to the Linux kernel, or would have to. The rest works as before. To remove it: \
+                 pixodrome-cli uninstall {id}"
+            ),
+        },
     }
 }
 
@@ -1230,6 +1288,9 @@ fn retained_reason(reason: &RetainedReason) -> String {
             format!("needed by {}", modifications.join(", "))
         }
         RetainedReason::RequiredBy { choice } => format!("needed by {choice}, which you added"),
+        RetainedReason::SelectedWith { software } => {
+            format!("comes with {software}, unless you refuse it")
+        }
     }
 }
 
@@ -1381,7 +1442,7 @@ fn left_in_place_reason(reason: &LeftInPlaceReason, plan_desktop: Option<Desktop
 
 fn state_style(state: &State) -> Style {
     match state {
-        State::ToDo | State::UpdateAvailable => Style::ToDo,
+        State::ToDo | State::UpdateAvailable | State::PartsMissing { .. } => Style::ToDo,
         State::Done => Style::Done,
         State::Undetermined { .. } => Style::Undetermined,
     }
@@ -1392,10 +1453,17 @@ fn state_text(state: &State) -> String {
         State::ToDo => "to do".into(),
         State::Done => "already done".into(),
         State::UpdateAvailable => "applied, an update is available".into(),
+        State::PartsMissing { parts } => parts_missing(parts),
         State::Undetermined { reason } => {
             format!("undetermined, {}", undetermined_reason(reason))
         }
     }
+}
+
+/// Of a modification that is there without them.
+pub fn parts_missing(parts: &[String]) -> String {
+    let parts = printable(&parts.join(", "));
+    format!("applied, but these parts of it are missing: {parts}")
 }
 
 pub fn undetermined_reason(reason: &UndeterminedReason) -> String {

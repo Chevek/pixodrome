@@ -204,6 +204,158 @@ fn needs_a_default_for_optional_modifications_only() {
 }
 
 #[test]
+fn software_is_optional_and_never_selected_at_first() {
+    let with = |mode, fields: &str| {
+        let fields = format!("category = \"software\"\n{UNINSTALL}\n{fields}");
+        violations(&catalogue(&[("steam", mode, &fields)]))
+    };
+    let selected = |field: &str| {
+        let field = field.into();
+        of("steam", Rule::SoftwareSelectedAtFirst { field })
+    };
+    assert_eq!(with("optional", "default = false"), []);
+    assert_eq!(with("optional", "default = true"), [selected("default")]);
+    // The first possible one of a group is retained, whatever its default.
+    let grouped = "default = false\nchoice = \"store\"";
+    assert_eq!(with("optional", grouped), [selected("choice")]);
+    for mode in ["essential", "auto"] {
+        assert_eq!(with(mode, ""), [of("steam", Rule::SoftwareNotOptional)]);
+    }
+}
+
+#[test]
+fn only_software_comes_with_what_it_needs() {
+    let with = |category: &str, requires: &str| {
+        let studio = format!("category = \"software\"\ndefault = false\n{UNINSTALL}");
+        let uninstall = if category == "software" {
+            UNINSTALL
+        } else {
+            ""
+        };
+        let camera = format!(
+            "category = \"{category}\"\ndefault = false\nselected_with = \"studio\"\n\
+             {requires}\n{uninstall}"
+        );
+        violations(&catalogue(&[
+            ("studio", "optional", &studio),
+            ("camera", "optional", &camera),
+        ]))
+    };
+    let refused = || {
+        let id = "studio".into();
+        [of("camera", Rule::SelectedWithoutNeed { id })]
+    };
+    let needs = "requires = [\"studio\"]";
+    assert_eq!(with("software", needs), []);
+    assert_eq!(with("software", ""), refused());
+    assert_eq!(with("tools", needs), refused());
+}
+
+#[test]
+fn only_software_says_that_it_needs_a_module() {
+    let with = |fields: &str| {
+        let fields = format!("default = false\nneeds_module = true\n{fields}");
+        violations(&catalogue(&[("camera", "optional", &fields)]))
+    };
+    assert_eq!(with(&format!("category = \"software\"\n{UNINSTALL}")), []);
+    assert_eq!(
+        with("category = \"tools\""),
+        [of("camera", Rule::ModuleOutsideSoftware)]
+    );
+}
+
+/// The least that software says of its uninstallation.
+const UNINSTALL: &str = "uninstall_summary = \"\"\nuninstall_commands = \"\"";
+
+#[test]
+fn software_says_how_to_uninstall_it_and_nothing_else_can() {
+    let with = |category: &str, fields: &str| {
+        let fields = format!("category = \"{category}\"\ndefault = false\n{fields}");
+        violations(&catalogue(&[("steam", "optional", &fields)]))
+    };
+    assert_eq!(
+        with("software", ""),
+        [of("steam", Rule::SoftwareWithoutUninstallation)]
+    );
+    let field = "uninstall_summary".into();
+    assert_eq!(
+        with("software", "uninstall_commands = \"\""),
+        [of("steam", Rule::MissingField { field })]
+    );
+    let name = "steam/data".into();
+    assert_eq!(
+        with(
+            "software",
+            &format!(
+                "{UNINSTALL}\nuninstall_removes = [\"steam\", \"steam/data\"]\ncheck_open = \"\""
+            )
+        ),
+        [of("steam", Rule::InvalidPackageName { name })]
+    );
+    for field in [
+        "uninstall_summary = \"\"",
+        "uninstall_commands = \"\"",
+        "uninstall_removes = []",
+        "uninstall_erases = []",
+        "check_open = \"\"",
+        "user_data = []",
+    ] {
+        let name = field.split(' ').next().unwrap().to_owned();
+        assert_eq!(
+            with("tools", field),
+            [of(
+                "steam",
+                Rule::UninstallationOutsideSoftware { field: name }
+            )]
+        );
+    }
+}
+
+#[test]
+fn software_says_exactly_where_the_data_of_the_user_are() {
+    let with = |field: &str| {
+        let fields = format!("category = \"software\"\ndefault = false\n{UNINSTALL}\n{field}");
+        violations(&catalogue(&[("steam", "optional", &fields)]))
+    };
+    let invalid = |field: &str, message: &str| {
+        let (field, message) = (field.into(), message.into());
+        [of("steam", Rule::InvalidValue { field, message })]
+    };
+    let found =
+        r#"user_data = [{ holds = "games", path = "~/Games" }, { holds = "games", find = "" }]"#;
+    assert_eq!(with(found), []);
+    assert_eq!(with(r#"uninstall_erases = ["/opt/steam", "~/.steam"]"#), []);
+    for path in [
+        "",
+        "/",
+        "~",
+        "~/",
+        "Games",
+        "$HOME/Games",
+        "~/Games/",
+        "~//Games",
+        "~/../bob",
+        "/opt/.",
+    ] {
+        let why = format!("{path:?} is not a full path, nor one that starts with `~/`");
+        let erases = format!("uninstall_erases = [\"{path}\"]");
+        assert_eq!(with(&erases), invalid("uninstall_erases", &why));
+        let data = format!("user_data = [{{ holds = \"games\", path = \"{path}\" }}]");
+        assert_eq!(with(&data), invalid("user_data", &why));
+    }
+    let one = "either `path` or `find` is needed, and not both";
+    for data in [
+        r#"{ holds = "games" }"#,
+        r#"{ holds = "games", path = "/opt/steam", find = "" }"#,
+    ] {
+        assert_eq!(
+            with(&format!("user_data = [{data}]")),
+            invalid("user_data", one)
+        );
+    }
+}
+
+#[test]
 fn reports_all_the_errors_at_once() {
     let source = catalogue(&[
         ("first", "sometimes", "wen = []\nguidded = true"),
@@ -552,6 +704,56 @@ fn a_leftover_is_only_replaced_on_request_by_its_own_group() {
     );
 }
 
+/// Otherwise nothing would ever read these fields.
+#[test]
+fn another_form_is_one_of_software() {
+    let source = |fields: &str| {
+        let software = "[[modification]]\nid = \"studio\"\nmode = \"optional\"\ndefault = false\n\
+                        category = \"software\"\ntitle = \"\"\nwindows = \"\"\nsummary = \"\"\n\
+                        commands = \"\"\nuninstall_summary = \"\"\nuninstall_commands = \"\"\n";
+        with_leftovers(&[]) + software + &format!("[[leftover]]\n{}\n{fields}\n", bare("lha"))
+    };
+    for named in [
+        "counts_as = \"studio\"",
+        "replaced_on_request_by = [\"studio\"]",
+        "conflicts = [\"studio\"]",
+    ] {
+        assert_eq!(violations(&source(named)), [], "{named}");
+        let removed = source(&format!("{named}\nremoved_with = \"rm\""));
+        assert_eq!(violations(&removed), [], "{named}");
+    }
+    let outside = |field: &str| {
+        let field = field.into();
+        leftover("lha", Rule::OtherFormOutsideSoftware { field })
+    };
+    for (fields, field) in [
+        ("counts_as = \"steam\"", "counts_as"),
+        ("removed_with = \"rm\"", "removed_with"),
+        ("uninstalled_as = \"steam\"", "uninstalled_as"),
+        ("uninstalled_as = \"nothing\"", "uninstalled_as"),
+        (
+            "conflicts = [\"steam\"]\nremoved_with = \"rm\"",
+            "removed_with",
+        ),
+    ] {
+        assert_eq!(violations(&source(fields)), [outside(field)], "{fields}");
+    }
+    // Its commands remove this form, or the user does.
+    let form = "replaced_on_request_by = [\"studio\"]\nuninstalled_as = \"studio\"";
+    assert_eq!(violations(&source(form)), []);
+    let fields = vec!["removed_with".into(), "uninstalled_as".into()];
+    assert_eq!(
+        violations(&source(&format!("{form}\nremoved_with = \"rm\""))),
+        [leftover("lha", Rule::SeveralOutcomes { fields })]
+    );
+    let message = load_catalogue(&source("counts_as = \"steam\"")).unwrap_err();
+    assert_eq!(
+        message.to_string(),
+        "1 error\n- leftover lha: `counts_as` is only for another form of software, and this \
+         leftover names none"
+    );
+}
+
 #[test]
 fn a_repository_kept_whole_comes_with_what_filters_it() {
     for (fields, missing) in [
@@ -700,6 +902,92 @@ fn an_effect_waits_for_a_restart_or_a_new_session() {
     );
 }
 
+/// A small catalogue where root has nothing to do for these ones.
+fn for_the_user(modifications: &[(&str, &str, &str)]) -> String {
+    catalogue(modifications).replace("commands = \"\"\n", "user_commands = \"\"\n")
+}
+
+#[test]
+fn the_commands_of_the_session_are_enough() {
+    let loaded = load_catalogue(&for_the_user(&[("menu", "auto", "")])).unwrap();
+    let menu = &loaded.modifications[0];
+    assert_eq!(menu.commands, None);
+    assert_eq!(menu.user_commands.as_deref(), Some(""));
+
+    // For an uninstallation too, whatever installed it.
+    let software = "default = false\ncategory = \"software\"\nuninstall_summary = \"\"\n";
+    let store = |commands: &str| {
+        let fields = format!("{software}{commands} = \"\"");
+        violations(&catalogue(&[("store", "optional", &fields)]))
+    };
+    assert_eq!(store("uninstall_commands"), []);
+    assert_eq!(store("uninstall_user_commands"), []);
+    assert_eq!(
+        violations(&catalogue(&[("store", "optional", software)])),
+        [of("store", Rule::SoftwareWithoutUninstallation)]
+    );
+    let field = "uninstall_user_commands".into();
+    let tool = catalogue(&[("tool", "auto", "uninstall_user_commands = \"\"")]);
+    assert_eq!(
+        violations(&tool),
+        [of("tool", Rule::UninstallationOutsideSoftware { field })]
+    );
+}
+
+/// Root would never read them: they would be ignored in silence.
+#[test]
+fn what_is_only_for_root_needs_root_commands() {
+    for (field, value) in [
+        ("check_needs_root", "true"),
+        ("mok_request", "\"\""),
+        ("removes", "[\"menu\"]"),
+        ("takes_effect", "\"restart\""),
+    ] {
+        let fields = format!("{field} = {value}");
+        assert_eq!(violations(&catalogue(&[("menu", "auto", &fields)])), []);
+        let field = field.into();
+        assert_eq!(
+            violations(&for_the_user(&[("menu", "auto", &fields)])),
+            [of("menu", Rule::RootFieldWithoutCommands { field })]
+        );
+    }
+    let next_session = "takes_effect = \"new-session\"";
+    assert_eq!(
+        violations(&for_the_user(&[("menu", "auto", next_session)])),
+        []
+    );
+    let software = "default = false\ncategory = \"software\"\nuninstall_summary = \"\"\n\
+                    uninstall_user_commands = \"\"\nuninstall_removes = [\"store\"]";
+    let source = catalogue(&[("store", "optional", software)]);
+    assert_eq!(
+        load_catalogue(&source).unwrap_err().to_string(),
+        "1 error\n- store: `uninstall_removes` is only for what root runs, and it has no commands \
+         for root"
+    );
+}
+
+/// Root goes first, with a single password.
+#[test]
+fn root_never_waits_for_the_session() {
+    let menu = for_the_user(&[("menu", "auto", "")]);
+    for field in ["requires", "requires_any", "requires_if_nvidia"] {
+        let needs = format!("{field} = [\"menu\"]");
+        let after = |source: String| {
+            let added = source.replace("format = 1\n", "");
+            load_catalogue(&format!("{menu}{added}"))
+        };
+        assert!(after(for_the_user(&[("theme", "auto", &needs)])).is_ok());
+        let error = after(catalogue(&[("theme", "auto", &needs)])).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "1 error\n- theme: `{field}` names `menu`, which only runs in the session, after \
+                 the commands of root"
+            )
+        );
+    }
+}
+
 /// Every role, each on its own entry: the steps of the decision, then what the machine may have.
 fn with_roles(modifications: &[&str], leftovers: &[&str]) -> String {
     let entries: Vec<_> = modifications
@@ -796,4 +1084,77 @@ fn a_role_is_of_its_kind_of_entry() {
 #[test]
 fn a_catalogue_without_any_role_is_accepted() {
     assert_eq!(violations(&catalogue(&[("some", "auto", "")])), []);
+}
+
+/// A modification that only runs in the session, with these fields.
+fn with_a_file(fields: &str) -> String {
+    format!(
+        "format = 1\n[[modification]]\nid = \"launcher\"\nmode = \"auto\"\ntitle = \"\"\n\
+         windows = \"\"\nsummary = \"\"\nuser_commands = \"\"\n{fields}\n"
+    )
+}
+
+const FILE: &str = "guided = \"downloaded-file\"\nfile_page = \"https://launcher.example/\"\n\
+                    file_names = [\"Launcher*.AppImage\"]\ncheck_file = \"\"\n";
+
+#[test]
+fn a_downloaded_file_has_its_page_its_names_and_its_check() {
+    assert_eq!(violations(&with_a_file(FILE)), []);
+    let missing = |field: &str| {
+        let field = field.into();
+        of("launcher", Rule::MissingField { field })
+    };
+    assert_eq!(
+        violations(&with_a_file("guided = \"downloaded-file\"")),
+        ["file_page", "file_names", "check_file"].map(missing)
+    );
+}
+
+#[test]
+fn only_a_downloaded_file_has_these_fields() {
+    for guided in ["guided = \"mok-screen\"", ""] {
+        let field = "file_page".into();
+        assert_eq!(
+            violations(&with_a_file(&format!(
+                "{guided}\nfile_page = \"https://a.example/\""
+            ))),
+            [of("launcher", Rule::FileFieldOutsideGuidedStep { field })]
+        );
+    }
+}
+
+/// docs/adr/0013: nothing proves where it comes from.
+#[test]
+fn root_never_receives_a_downloaded_file() {
+    let source = with_a_file(&format!("{FILE}commands = \"\""));
+    assert_eq!(
+        violations(&source),
+        [of("launcher", Rule::DownloadedFileForRoot)]
+    );
+}
+
+#[test]
+fn refuses_a_page_that_a_browser_cannot_trust_and_names_that_find_nothing() {
+    for (field, right, wrong) in [
+        (
+            "file_page",
+            "https://launcher.example/",
+            "http://launcher.example/",
+        ),
+        (
+            "file_page",
+            "https://launcher.example/",
+            "https://launcher.example/ --help",
+        ),
+        ("file_page", "https://launcher.example/", "https://"),
+        ("file_names", "Launcher*.AppImage", "Downloads/Launcher"),
+        ("file_names", "[\"Launcher*.AppImage\"]", "[]"),
+    ] {
+        let source = with_a_file(&FILE.replace(right, wrong));
+        let found = violations(&source);
+        assert!(
+            matches!(&found[..], [(_, Rule::InvalidValue { field: found, .. })] if found == field),
+            "{wrong}: {found:?}"
+        );
+    }
 }

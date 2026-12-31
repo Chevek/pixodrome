@@ -15,8 +15,8 @@ use crate::suitability::is_relevant;
 use crate::{
     ActionKind, Analysis, Answer, Catalogue, ContraryOption, Desktop, Detection, Disposition,
     EndOfLife, ExpectedRestart, FormerFedoraKernel, KeptKernel, KernelReplacement, Leftover, Mode,
-    Modification, OwnAction, RefusedKernels, SecureBoot, State, UndeterminedReason,
-    UnfinishedDriver,
+    Modification, OwnAction, RefusedKernels, SecureBoot, SoftwareLoss, State, Step,
+    UndeterminedReason, UnfinishedDriver,
 };
 
 /// What the user decided, by identifier.
@@ -68,16 +68,31 @@ pub struct Plan<'a> {
     pub leftovers: Vec<PlannedLeftover<'a>>,
 }
 
-impl Plan<'_> {
-    /// What an application of this plan has to run, by identifier and in order:
-    /// the modifications, then the leftovers that have their own commands.
-    pub fn ids_to_run(&self) -> Vec<&str> {
+impl<'a> Plan<'a> {
+    /// What an application of this plan has to run, in order: the modifications, then the
+    /// leftovers that have their own commands.
+    pub fn steps_to_run(&self) -> Vec<Step<'a>> {
         let retained = self.retained.iter().filter(|retained| retained.to_run());
         let leftovers = self.leftovers.iter().filter(|planned| planned.to_run());
+        let leftovers = leftovers.filter_map(|planned| {
+            let leftover = planned.leftover;
+            Some(Step::Leftover(leftover, leftover.own_action()?))
+        });
         retained
-            .map(|retained| retained.modification.id.as_str())
-            .chain(leftovers.map(|planned| planned.leftover.id.as_str()))
+            .map(|retained| Step::Modification(retained.modification))
+            .chain(leftovers)
             .collect()
+    }
+
+    /// The same, by identifier.
+    pub fn ids_to_run(&self) -> Vec<&'a str> {
+        self.steps_to_run().iter().map(Step::id).collect()
+    }
+
+    /// Whether one of them needs root. If not, applying this plan needs neither a password nor the
+    /// preliminary update.
+    pub fn needs_root(&self) -> bool {
+        self.steps_to_run().iter().any(Step::needs_root)
     }
 }
 
@@ -323,6 +338,11 @@ pub enum Warning {
     },
     /// The user refused it, but it is applied. It stays on the system too.
     AppliedRefused { id: String },
+    /// The same for software: it stays too, but its own action can uninstall it.
+    InstalledSoftwareRefused { id: String },
+    /// This installed software leaves with this plan, or does nothing with Secure Boot. In place of
+    /// the ones above.
+    SoftwareLost { id: String, cause: SoftwareLoss },
 }
 
 /// The plan runs this driver, which is built on this computer. If it cannot be for a recent kernel,
@@ -419,6 +439,8 @@ pub struct Retained<'a> {
     pub modification: &'a Modification,
     pub reason: RetainedReason,
     pub state: State,
+    /// To do, but there all the same: its commands repair it.
+    pub is_incomplete: bool,
 }
 
 impl Retained<'_> {
@@ -434,7 +456,7 @@ pub enum RetainedReason {
     UsefulToEveryone,
     SelectedByDefault,
     /// Already applied, it stays the first of its group of exclusive choices. Or it is an
-    /// installed CachyOS kernel.
+    /// installed CachyOS kernel, or software whose module is to come back.
     AlreadyApplied,
     /// These detections make it the first of its group.
     PreferredWith {
@@ -455,6 +477,10 @@ pub enum RetainedReason {
     NeededBy {
         modifications: Vec<String>,
     },
+    /// It completes this software, which the plan retains.
+    SelectedWith {
+        software: String,
+    },
     MadeForDesktop(Desktop),
     /// These detections make it useful.
     Detected {
@@ -472,6 +498,8 @@ pub struct Excluded<'a> {
     /// Absent if the modification neither suits the machine nor excludes one
     /// that does: it is not checked.
     pub state: Option<State>,
+    /// The same as [`Retained::is_incomplete`].
+    pub is_incomplete: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -809,6 +837,12 @@ pub(crate) fn tell<'a>(
                 {
                     RetainedReason::RefusedKernels(refused.clone())
                 }
+                _ if let Some(software) = selection.software_behind(modification) => {
+                    RetainedReason::SelectedWith {
+                        software: software.into(),
+                    }
+                }
+                _ if resolution.comes_back(modification) => RetainedReason::AlreadyApplied,
                 _ if modification.on_demand
                     || !resolution.is_preselected(modification)
                         && modification.choice.is_none() =>
@@ -820,6 +854,7 @@ pub(crate) fn tell<'a>(
                 _ => preselection_reason(modification, analysis),
             },
             state: analysis.state(modification),
+            is_incomplete: analysis.is_incomplete(modification),
         })
         .collect();
     let excluded: Vec<_> = catalogue
@@ -856,6 +891,7 @@ pub(crate) fn tell<'a>(
                 other_reasons: reasons.collect(),
                 state: is_relevant(modification, catalogue, analysis)
                     .then(|| analysis.state(modification)),
+                is_incomplete: analysis.is_incomplete(modification),
             })
         })
         .collect();
@@ -935,7 +971,9 @@ fn found_outcome<'a>(
                     undetermined: None,
                 };
             }
-            (Disposition::Reported, None) => LeftInPlaceReason::OnlyReported,
+            (Disposition::Reported | Disposition::CountsAs(_), None) => {
+                LeftInPlaceReason::OnlyReported
+            }
             (Disposition::ReplacedBy(by), None) => {
                 let by = by.clone();
                 if selection.contains(&by) {

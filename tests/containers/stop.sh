@@ -91,6 +91,34 @@ check = "test -e /gnome-only"
 commands = "touch /gnome-only"
 END
 
+# Root has nothing to do there.
+cat > "$work/session.toml" <<'END'
+format = 1
+
+[[modification]]
+id = "slow"
+mode = "auto"
+title = "Slow Step"
+windows = "None"
+summary = "Takes a few seconds in the session."
+check = "test -e ~/ended"
+user_commands = '''
+touch /tmp/begun
+sleep 3
+echo "still heard"
+touch ~/ended
+'''
+
+[[modification]]
+id = "next"
+mode = "auto"
+title = "Next Step"
+windows = "None"
+summary = "Must not start after a stop."
+check = "test -e ~/next"
+user_commands = "touch ~/next"
+END
+
 # In place of the one of Fedora: its transaction lasts long enough to be interrupted.
 cat > "$work/tree.spec" <<'END'
 Name: tree
@@ -236,6 +264,7 @@ try_version() {
     podman cp "$work/terminal.py" "$container:/root/terminal.py"
     podman cp "$work/tree.spec" "$container:/root/tree.spec"
     podman cp "$work/desktops.toml" "$container:/root/desktops.toml"
+    podman cp "$work/session.toml" "$container:/root/session.toml"
     # The unit of polkit has a sandbox that a rootless container cannot set up. Nothing is
     # applied before the updates of the system.
     inside 'dnf upgrade -y --refresh; dnf install -y /root/pixodrome.rpm systemd dbus-broker python3 procps-ng util-linux \
@@ -272,6 +301,21 @@ END' || fail "the container cannot be prepared"
         grep -F -- "- Slow Step (slow): applied" /root/output
         grep -F -- "- Next Step (next): not started" /root/output
         grep -x "ended with 8" /root/output'
+    # The terminal sends Ctrl+C to the commands too, unless they are out of its reach.
+    expect "so does Ctrl+C without root, which is not even started" '
+        again; cp $catalogue /root/; cp /root/session.toml $catalogue; ln -s /tmp/begun /root/begun
+        ls /var/log/pixodrome > /root/logs
+        in_terminal ctrl-c "${apply[@]}"
+        grep -F "Stopping: Slow Step is being finished, and nothing else will start." /root/output
+        grep -F "still heard" /root/output
+        grep -F -- "- Slow Step (slow): applied" /root/output
+        grep -F -- "- Next Step (next): not started" /root/output
+        grep -x "ended with 8" /root/output
+        test -e /home/alice/ended; refute test -e /home/alice/next
+        ls /var/log/pixodrome | diff /root/logs -
+        "${apply[@]}" < /dev/null; test -e /home/alice/next
+        ls /var/log/pixodrome | diff /root/logs -
+        mv /root/modifications.toml $catalogue'
     expect "so does a terminal that closes" '
         again
         in_terminal close setpriv --reuid=alice --regid=alice --init-groups \
@@ -342,7 +386,7 @@ END' || fail "the container cannot be prepared"
         "${apply[@]}" > /root/first 2>&1 & begun
         code=0; "${apply[@]}" > /root/output 2>&1 || code=$?
         tail -n 2 /root/output; [[ $code == 7 ]]
-        grep -F "Pixodrome is already applying modifications or preparing updates on this computer," /root/output
+        grep -F "Pixodrome is already changing this computer or preparing updates," /root/output
         refute "${as_alice[@]}" flock --nonblock /run/pixodrome.lock true
         refute systemctl poweroff --check-inhibitors=yes
         manager="org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager"

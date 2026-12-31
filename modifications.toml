@@ -3,16 +3,26 @@
 # id           nom stable, en minuscules et tirets : --add, --refuse et le JSON l'emploient
 # title        ce que l'utilisateur lit dans la liste, en anglais, sans jargon
 # category     pour regrouper à l'écran, l'une de : base, desktop, fonts, gaming,
-#              graphics, kernel, multimedia, privacy, security, tools
+#              graphics, kernel, multimedia, privacy, security, software, tools
 # source       page officielle qui documente ce qui est fait
 # mode         "essential" : indispensable, ne peut pas être refusée
 #              "auto"      : retenue d'office, peut être refusée
 #              "optional"  : au choix ; "default" dit si elle est cochée au départ
+#              Un logiciel (category = "software", voir GLOSSARY.md), que le plan montre à
+#              part, est toujours optionnel, avec default = false et sans choice : ce champ
+#              retient d'office le premier possible de son groupe
 # when         détections toutes nécessaires     when_any  une seule suffit
 # when_none    aucune ne doit être présente
 # desktops     bureaux concernés (absent = tous)
 # requires     modifications à appliquer avant ; requires_any : au moins une ;
 #              une indispensable ne peut dépendre que d'indispensables
+# selected_with  seulement un logiciel, et un logiciel que son requires cite : retenu avec lui, sauf
+#              refus. Sans lui, le plan n'en dit rien, sauf s'il est déjà là
+# needs_module  seulement un logiciel : il ne sert à rien sans un module du noyau, compilé ici pour
+#              le noyau de Fedora, que Secure Boot peut refuser. La clé locale le signe si elle est
+#              enrôlée, et il ne la demande jamais. Un noyau CachyOS par défaut a déjà ce module.
+#              S'il manque après un changement de noyau ou de clé, le logiciel revient d'office :
+#              check_parts doit le dire (crates/engine/src/software_module.rs)
 # requires_if_nvidia  avec une carte NVIDIA pour laquelle un pilote existe, ou une
 #              carte que rien ne permet de reconnaître, au moins une de celles-ci
 # role         l'étape de la décision du noyau, du pilote et de la clé que cette entrée réalise
@@ -42,7 +52,9 @@
 #              de simples échecs
 # commands     bash -e, exécuté en root : s'arrête à la première erreur ;
 #              TARGET_USER est l'utilisateur de la session. Leur entrée est vide,
-#              sauf avec mok_request
+#              sauf avec mok_request. Absent si root n'a rien à faire : user_commands est
+#              alors obligatoire. Sans elles, ni role, ni check_needs_root, ni mok_request, ni
+#              removes, ni takes_effect = "restart"
 # mok_request  bash, exécuté en root juste avant les commandes, mêmes règles que
 #              check : réussit si elles vont faire une demande à l'écran MOK. Sans
 #              réponse, c'est oui. Pixodrome tire alors un code, le même pour toute
@@ -59,7 +71,10 @@
 # user_commands  bash -e, exécuté dans la session, sans root, une fois toutes les
 #              commandes root terminées, et seulement si celles-ci ont réussi ;
 #              check vient après, dans la session. L'application a pu s'arrêter
-#              entre les deux : check ne doit pas réussir avant elles
+#              entre les deux : check ne doit pas réussir avant elles.
+#              Sans commands, l'étape entière se passe de root : ni mot de passe, ni mise à jour
+#              préalable pour elle seule. Elle vient après toutes celles de root : une
+#              modification qui a des commands ne peut donc pas la requérir
 # takes_effect  "restart" : l'effet attend le redémarrage ; "new-session" : la
 #              prochaine ouverture de session. Absent : l'effet est immédiat, ou
 #              vient à la prochaine ouverture de l'application concernée
@@ -78,6 +93,9 @@
 #              réussit si elle est là quand même, mais incomplète, comme un pilote sans
 #              son module. Ses commandes la réparent : le plan ne la remplace pas sans
 #              demande, et garde la clé qui la signe déjà
+#              Avec un fichier à télécharger, il répond que ce fichier est déjà à sa place : il
+#              n'est pas redemandé, et user_commands n'a pas de $DOWNLOADED_FILE.
+#              Un logiciel incomplet se désinstalle aussi
 # check_older_kernel  mêmes règles et mêmes droits que check, lancé si elle n'est pas là :
 #              dit si elle apporte un noyau plus ancien que ceux de la machine. 0 : non ;
 #              10 : oui, et elle écrit les deux versions, la sienne d'abord ; 11 ou 12 :
@@ -85,7 +103,56 @@
 # check_extensions_off  seulement avec user_commands : mêmes règles que check, mais
 #              réussit si l'utilisateur a désactivé toutes les extensions GNOME.
 #              Lancé après check : le bilan le dit, et ce choix ne change pas
-# guided       demande une action de l'utilisateur
+# check_parts  mêmes règles et mêmes droits que check, lancé si elle est appliquée : écrit une
+#              ligne en anglais par partie qui manque, comme un greffon, ou rien. Elle compte
+#              alors comme appliquée, le plan et le bilan nomment ces parties, et ses commandes
+#              les réessaient. Un échec : état indéterminé
+# check_lost   seulement avec check_parts : mêmes règles que check, lancé s'il manque des parties.
+#              Réussit si quelque chose a changé depuis ses commandes, comme le noyau par défaut :
+#              elle revient alors sans être demandée. Sinon, l'utilisateur l'ajoute pour réessayer
+# afterwards   { explanation = "…", line = "…" } : une ligne que l'utilisateur colle lui-même
+#              ailleurs, et ce qu'elle fait, en anglais. Montrées après le bilan si elle est là
+# guided       étape guidée (voir GLOSSARY.md), ce que seul l'utilisateur peut faire :
+#              "mok-screen"      : confirmer une clé à l'écran MOK, au démarrage suivant
+#              "downloaded-file" : télécharger un fichier, demandé juste avant « Appliquer ».
+#              Sans lui, la modification est sautée, avec ce qui la requiert. Les trois champs
+#              suivants vont avec, tous obligatoires, et user_commands sans commands : root ne
+#              reçoit jamais ce fichier (docs/adr/0013)
+# file_page    adresse de la page officielle, en https://, ouverte dans le navigateur
+# file_names   motifs de bash pour le nom du fichier, sans tenir compte des majuscules :
+#              ["Launcher*.AppImage"]. Le plus récent du dossier Téléchargements est proposé
+# check_file   mêmes règles que check : réussit si $DOWNLOADED_FILE, un chemin complet, est ce
+#              fichier, sans jamais le lancer. Sinon, sa dernière ligne dit pourquoi, en anglais,
+#              sans majuscule ni point : "it is not complete". user_commands a la même variable, et
+#              peut venir bien plus tard, une fois root passé : échouer si le fichier n'y est plus
+#
+# Seulement pour un logiciel, qui a toujours le premier, et au moins l'un des deux suivants
+# (docs/adr/0013) :
+# uninstall_summary  une phrase simple qui dit ce qui part, mêmes règles que summary
+# uninstall_commands  bash -e, exécuté en root, comme commands : retire le logiciel et ce qui
+#              n'est venu que pour lui, d'où qu'il vienne, jamais les données de l'utilisateur.
+#              Réussi si check échoue ensuite
+# uninstall_user_commands  bash -e, exécuté dans la session, sans root, une fois celles de root
+#              réussies. Seules, elles n'exigent aucun mot de passe. Avec celles de root, check doit
+#              réussir jusqu'à leur fin : sinon, arrêtées entre les deux, rien ne les relancerait
+# uninstall_removes  seulement avec uninstall_commands : les paquets qui partent, mêmes règles
+#              que removes. Un autre paquet qui en a besoin n'y est pas : il bloque alors la
+#              désinstallation, exprès
+# uninstall_erases  fichiers et dossiers que ces commandes effacent elles-mêmes, avec tout leur
+#              contenu : si une donnée de user_data s'y trouve, ou si rien ne permet de le
+#              savoir, le logiciel n'est pas désinstallé. Pas ce que DNF ou Flatpak retire.
+#              Tant qu'il en reste, le logiciel se désinstalle, même si check ne le reconnaît plus
+#              Chemins complets, ou qui commencent par ~/, le dossier personnel
+# uninstall_notices  ce que l'utilisateur ne devinerait pas, dit avant la question puis au bilan :
+#              { says = "une phrase vraie avant et après" }. Avec check, mêmes règles que check,
+#              elle n'est dite que s'il réussit
+# check_open   mêmes règles et mêmes droits que check, mais réussit si le logiciel est ouvert,
+#              même par un autre utilisateur : il n'est alors pas désinstallé
+# user_data    où sont les données de l'utilisateur, qui restent toujours : une liste de
+#              { holds = "ce que c'est, en anglais", path = "~/…" }. Montrées, avec leur
+#              taille, si elles sont là. Un endroit que l'utilisateur choisit dans le logiciel :
+#              find à la place de path, du bash avec les mêmes règles que check, qui écrit un
+#              chemin complet par ligne, ou rien
 #
 # [[leftover]] décrit un reste (voir GLOSSARY.md), sans affirmer son origine :
 # id           jamais celui d'une modification ni d'un autre reste
@@ -100,10 +167,12 @@
 #              est présent ; 126 si elle ne peut pas répondre
 # replaced_by  la modification dont les commandes le remplacent, si elle est
 #              retenue et à exécuter
-# replaced_on_request_by  modifications de son groupe dont les commandes le
+# replaced_on_request_by  modifications de son groupe, ou logiciels, dont les commandes le
 #              remplacent, une fois ajoutées par l'utilisateur ; ses « conflicts »
 #              ne comptent alors plus. Les autres du groupe ne sont pas proposées,
 #              et le plan avertit si l'utilisateur en ajoute une
+# counts_as    le logiciel que ce reste est déjà, sous une forme que rien ne remplace : il compte
+#              comme installé, et Pixodrome n'en installe pas un second, même sur demande
 # keeps_whole  nom du dépôt qui met ce reste à jour : Pixodrome ne le filtre pas
 #              tant que le reste est là, et le plan le dit
 # filtered_by  obligatoire avec keeps_whole : la modification qui pose ce filtre
@@ -117,7 +186,14 @@
 #              autre paquet : rpm -e, jamais dnf remove
 # when_none    avec commands : aucune de ces détections ne doit être présente ;
 #              indéterminée, elle laisse aussi le reste en place
-# Un reste a au plus un de ces champs : replaced_by, replaced_on_request_by,
+# uninstalled_as  seulement pour une autre forme d'un logiciel : ce logiciel, dont les commandes de
+#              désinstallation retirent aussi cette forme. Elles ne retirent rien si sa présence
+#              est indéterminée
+# removed_with  à la place du précédent, si Pixodrome ne désinstalle pas cette forme, que
+#              replaced_on_request_by, conflicts ou counts_as nomme : la commande que l'utilisateur
+#              lance lui-même pour la retirer. Désinstaller ce logiciel la donne, au lieu de dire
+#              qu'il n'est pas installé
+# Un reste a au plus un de ces champs : replaced_by, replaced_on_request_by, counts_as,
 # keeps_whole, commands. Sans aucun, il est seulement signalé.
 #
 # Les textes affichés sont en anglais, langue source des traductions gettext.
@@ -247,7 +323,7 @@ when = ["secure-boot"]
 # Pour ce qu'elle signe : le pilote « Performance », et le noyau CachyOS, qui exige ce processeur.
 when_any = ["gpu-nvidia-current", "gpu-nvidia-580xx", "cpu-x86-64-v2"]
 conflicts = ["nvidia-signed", "nvidia-signed-580xx", "akmods-key-removal", "eac-boot-entry"]
-guided = true
+guided = "mok-screen"
 title = "Secure Boot Key of This Computer (MOK)"
 notice = "Games that use Easy Anti-Cheat v2 refuse to start while this key is enrolled. At the next start, a blue screen in English, the MOK screen, asks for a code: Pixodrome creates it, shows it as soon as it needs it, and again at the end. Write it down or take a photo of it. If another program already asked for something on that screen, its request is cancelled: ask that program for it again."
 windows = "Driver signature enforcement"
@@ -301,7 +377,7 @@ role = "enrol-universal-blue-key"
 mode = "auto"
 category = "security"
 on_demand = true
-guided = true
+guided = "mok-screen"
 title = "Secure Boot Key of Universal Blue (MOK)"
 notice = "The NVIDIA driver for protected games cannot load with Secure Boot until this key is enrolled. At the next start, a blue screen in English, the MOK screen, asks for a code: Pixodrome creates it, shows it as soon as it needs it, and again at the end. Write it down or take a photo of it. If another program already asked for something on that screen, its request is cancelled: ask that program for it again."
 windows = "Driver signature enforcement"
@@ -474,8 +550,8 @@ category = "graphics"
 when = ["gpu-nvidia-current", "secure-boot-available"]
 when_none = ["unknown-mok"]
 requires = ["terra"]
-conflicts = ["secure-boot-mok", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
-guided = true
+conflicts = ["secure-boot-mok", "kernel-cachyos-gcc", "kernel-cachyos-lts", "obs-virtual-camera"]
+guided = "mok-screen"
 title = "NVIDIA Driver: Protected Games"
 notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and driver updates arrive together, a little later. Downloads about 800 MB. Removes akmods and kernel-devel-matched, tools that build drivers on this computer, even if you installed them yourself, unless something else needs them. If its key is not enrolled yet, at the next start a blue screen in English, the MOK screen, asks for a code: Pixodrome creates it, shows it as soon as it needs it, and again at the end. Write it down or take a photo of it. If another program already asked for something on that screen, its request is cancelled: ask that program for it again."
 windows = "GeForce driver"
@@ -505,7 +581,8 @@ printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share
 '''
 # Ceux de RPM Fusion, puis ceux de Terra dont le nom porte la série, et ceux que nvidia-driver-common
 # réunit pour la série actuelle. akmods et kernel-devel-matched, qui ont compilé l'ancien pilote,
-# feraient refuser la montée de version de Fedora (documentations/recherche-montee-de-version.md).
+# feraient refuser la montée de version de Fedora (documentations/recherche-montee-de-version.md) :
+# la caméra virtuelle d'OBS, qu'ils compilent, part avec eux.
 removes = [
     "xorg-x11-drv-nvidia*", "akmod-nvidia*", "kmod-nvidia*", "libnvidia-cfg-580xx",
     "libnvidia-fbc-580xx", "libnvidia-gpucomp-580xx", "libnvidia-ml-580xx",
@@ -513,6 +590,7 @@ removes = [
     "nvidia-modprobe-*", "nvidia-persistenced-580xx", "nvidia-settings-*",
     "nvidia-xconfig-580xx", "xorg-x11-nvidia-580xx",
     "libnvidia-cfg", "libnvidia-gpucomp", "libnvidia-ml", "akmods", "kernel-devel-matched",
+    "v4l2loopback*", "akmod-v4l2loopback", "kmod-v4l2loopback*",
 ]
 
 [[modification]]
@@ -525,8 +603,8 @@ category = "graphics"
 when = ["gpu-nvidia-580xx", "secure-boot-available"]
 when_none = ["unknown-mok"]
 requires = ["terra"]
-conflicts = ["secure-boot-mok", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
-guided = true
+conflicts = ["secure-boot-mok", "kernel-cachyos-gcc", "kernel-cachyos-lts", "obs-virtual-camera"]
+guided = "mok-screen"
 title = "NVIDIA Driver for GTX 900 and 10 Series: Protected Games"
 notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and driver updates arrive together, a little later. Downloads about 800 MB. Removes akmods and kernel-devel-matched, tools that build drivers on this computer, even if you installed them yourself, unless something else needs them. If its key is not enrolled yet, at the next start a blue screen in English, the MOK screen, asks for a code: Pixodrome creates it, shows it as soon as it needs it, and again at the end. Write it down or take a photo of it. If another program already asked for something on that screen, its request is cancelled: ask that program for it again."
 windows = "GeForce driver (legacy)"
@@ -563,7 +641,7 @@ removes = [
     "nvidia-modprobe-*", "nvidia-persistenced-580xx", "nvidia-settings-*",
     "nvidia-xconfig-580xx", "xorg-x11-nvidia-580xx",
     "nvidia-driver-common", "nvidia-xconfig", "xorg-x11-nvidia", "akmods",
-    "kernel-devel-matched",
+    "kernel-devel-matched", "v4l2loopback*", "akmod-v4l2loopback", "kmod-v4l2loopback*",
 ]
 
 [[modification]]
@@ -920,7 +998,7 @@ when = ["secure-boot-available", "unknown-mok", "removable-mok"]
 requires = ["kernel-fedora-default"]
 requires_if_nvidia = ["nvidia-signed", "nvidia-signed-580xx"]
 conflicts = ["secure-boot-mok", "kernel-cachyos-local-signing"]
-guided = true
+guided = "mok-screen"
 title = "Remove the Secure Boot Key of This Computer (MOK)"
 notice = """
 At the next start, a blue screen in English, the MOK screen, asks you to confirm with a code: Pixodrome \
@@ -1156,7 +1234,7 @@ dnf install -y libcec
 id = "steam"
 mode = "optional"
 default = false
-category = "gaming"
+category = "software"
 requires = ["terra"]
 title = "Steam"
 windows = "Steam"
@@ -1167,6 +1245,80 @@ rpm -q steam
 commands = '''
 dnf install -y steam
 '''
+uninstall_summary = "Removes Steam and its entry in the menu of the apps."
+uninstall_commands = '''
+dnf remove -y steam
+'''
+# Le second exige Steam : il reste sur un ordinateur où Steam est passé de 32 à 64 bits.
+uninstall_removes = ["steam", "steam-arch-transition"]
+check_open = '''
+pgrep -x steam
+'''
+user_data = [
+    { holds = "games, their saves and settings", path = "~/.local/share/Steam" },
+    { holds = "other settings", path = "~/.steam" },
+    # Celui du premier dossier est déjà dans le précédent : il n'est dit qu'une fois.
+    { holds = "games in another folder", find = '''
+set -o pipefail
+for list in ~/.local/share/Steam/{steamapps,config}/libraryfolders.vdf; do
+    [[ ! -e $list ]] || sed -nE 's#^\s*"path"\s+"(/.*)"\s*$#\1/steamapps#p' "$list" || exit 1
+done | sort -u
+''' },
+]
+
+# Une AppImage, seulement dans le dossier personnel, donc sans root. Tout est dans son script, qui
+# la reconnaît sans la lancer. Voir documentations/recherche-logiciels.md.
+[[modification]]
+id = "epic-games"
+mode = "optional"
+default = false
+category = "software"
+title = "Epic Games Launcher"
+windows = "Epic Games Launcher"
+summary = "Moves the launcher that you downloaded to a folder of Pixodrome in your home directory, and adds it to the menu of the apps, for your account only. It then updates itself."
+source = "https://launcher.epicgames.com/"
+guided = "downloaded-file"
+file_page = "https://launcher.epicgames.com/"
+file_names = ["EpicGamesLauncher*.AppImage"]
+check_file = '''
+/usr/libexec/pixodrome/pixodrome-epic-games judge "$DOWNLOADED_FILE"
+'''
+check = '''
+/usr/libexec/pixodrome/pixodrome-epic-games installed
+'''
+check_in_place = '''
+/usr/libexec/pixodrome/pixodrome-epic-games kept
+'''
+user_commands = '''
+/usr/libexec/pixodrome/pixodrome-epic-games install "${DOWNLOADED_FILE:-}"
+'''
+uninstall_summary = "Removes the launcher, its icon and its entry in the menu of the apps, which also opened the links to its games."
+uninstall_user_commands = '''
+/usr/libexec/pixodrome/pixodrome-epic-games remove
+'''
+uninstall_erases = ["~/.local/share/pixodrome/epic-games", "~/.local/share/applications/pixodrome-epic-games.desktop"]
+# Le service appartient au système et à aucun paquet : le lanceur l'installe pour certains jeux.
+uninstall_notices = [
+    { says = "The shortcuts that the launcher made for its games do not work without it." },
+    { says = "The Easy Anti-Cheat service stays on this computer: another game may use it.", check = '''
+systemctl list-unit-files --no-legend '[Ee]asy[Aa]nti[Cc]heat*' | grep -q .
+''' },
+]
+check_open = '''
+/usr/libexec/pixodrome/pixodrome-epic-games open
+'''
+user_data = [
+    # D'autres lanceurs emploient le même dossier.
+    { holds = "games, perhaps with those of other launchers", path = "~/Games" },
+    # Une ligne par installation ou par changement. Un dossier qui n'est plus là n'est pas montré.
+    { holds = "games in another folder", find = '''
+set -o pipefail
+list=~/.local/share/com.epicgames.eglv2/installations.jsonl
+[[ -e $list ]] || exit 0
+sed -nE 's#^.*"dir" *: *"(/([^"\\]|\\.)*)".*$#\1#p' "$list" | sed -E 's#\\(.)#\1#g' | sort -u
+''' },
+    { holds = "settings, and the files of the Windows games, such as their saves", path = "~/.local/share/com.epicgames.eglv2" },
+]
 
 # ───────────────────────────── Polices ────────────────────────────
 
@@ -1434,10 +1586,184 @@ flatpak install --system --noninteractive flathub com.github.tchx84.Flatseal
 '''
 
 [[modification]]
+id = "obs-studio"
+mode = "optional"
+default = false
+category = "software"
+requires = ["third-party-repositories"]
+title = "OBS Studio"
+windows = "OBS Studio"
+summary = "Installs OBS Studio, an app to record the screen or stream it live, with eight plugins and what it needs to capture the image of a game."
+source = "https://flathub.org/apps/com.obsproject.Studio"
+check = '''
+command -v flatpak > /dev/null || exit 1
+/usr/libexec/pixodrome/pixodrome-flatpak-from flathub com.obsproject.Studio
+'''
+check_parts = '''
+for plugin in OBSVkCapture PipeWireAudioCapture BackgroundRemoval MoveTransition WaylandHotkeys GStreamerVaapi Gstreamer DroidCam; do
+    code=0
+    /usr/libexec/pixodrome/pixodrome-flatpak-from flathub "com.obsproject.Studio.Plugin.$plugin" || code=$?
+    case $code in
+        0) ;;
+        1) echo "plugin $plugin" ;;
+        *) exit 126 ;;
+    esac
+done
+rpm -q rpm > /dev/null || exit 126
+rpm -q obs-studio-plugin-vkcapture-hook-libs.x86_64 obs-studio-plugin-vkcapture-hook-libs.i686 > /dev/null ||
+    echo "library that captures games"
+'''
+# Un greffon à la fois : un seul nom refusé annule toute la commande de Flatpak. Ce qui échoue
+# après OBS Studio ne l'annule pas : check_parts le nomme.
+# Sans install_weak_deps, la bibliothèque apporterait l'OBS Studio de Fedora.
+# Celui de Fedora ne part que s'il est fermé, et une fois celui de Flathub là, ce que dit seule
+# son origine relue : --reinstall peut ne rien remplacer et réussir. Il part avant les greffons :
+# s'il échoue, il en manque, et relancer ces commandes le retire. « rpm -e --test » ne retire rien,
+# et refuse si un autre paquet a besoin des siens, dont deux greffons de RPM Fusion, distroav et
+# x264. Un greffon Flatpak de Fedora empêche celui de Flathub de venir.
+commands = '''
+rpm -q rpm || exit 126
+old=
+if rpm -q obs-studio; then
+    old="$(rpm -qa --qf '%{name}\n' obs-studio obs-studio-{devel,libs} obs-studio-plugin-{browser,distroav,droidcam,pwvideo,vaapi,vkcapture,vlc-video,webkitgtk,x264})"
+    rpm -e --test $old
+fi
+from_fedora=0
+/usr/libexec/pixodrome/pixodrome-flatpak-from fedora com.obsproject.Studio || from_fedora=$?
+[[ $from_fedora == [01] ]] || exit 126
+if [[ -n $old || $from_fedora == 0 ]]; then
+    found=0
+    pgrep -x obs || found=$?
+    if [[ $found == 0 ]]; then
+        echo "OBS Studio is open, perhaps without a window or by another user: quit it, then apply this again"
+        exit 1
+    fi
+    [[ $found == 1 ]] || exit 126
+fi
+if [[ $from_fedora == 0 ]]; then
+    flatpak install --system --noninteractive --reinstall flathub com.obsproject.Studio
+else
+    flatpak install --system --noninteractive flathub com.obsproject.Studio
+fi
+/usr/libexec/pixodrome/pixodrome-flatpak-from flathub com.obsproject.Studio
+[[ -z $old ]] || dnf remove -y $old
+there="$(flatpak list --system --runtime --columns=application,origin)"
+for plugin in $(awk '$2 == "fedora" && /^com\.obsproject\.Studio\.Plugin\./ { print $1 }' <<< "$there"); do
+    flatpak uninstall --system --noninteractive "$plugin"
+done
+for plugin in OBSVkCapture PipeWireAudioCapture BackgroundRemoval MoveTransition WaylandHotkeys GStreamerVaapi Gstreamer DroidCam; do
+    flatpak install --system --noninteractive flathub "com.obsproject.Studio.Plugin.$plugin" || true
+done
+dnf install -y --setopt=install_weak_deps=False obs-studio-plugin-vkcapture-hook-libs.x86_64 obs-studio-plugin-vkcapture-hook-libs.i686 || true
+'''
+removes = [
+    "obs-studio", "obs-studio-devel", "obs-studio-libs", "obs-studio-plugin-browser",
+    "obs-studio-plugin-distroav", "obs-studio-plugin-droidcam", "obs-studio-plugin-pwvideo",
+    "obs-studio-plugin-vaapi", "obs-studio-plugin-vkcapture", "obs-studio-plugin-vlc-video",
+    "obs-studio-plugin-webkitgtk", "obs-studio-plugin-x264",
+]
+uninstall_summary = "Removes OBS Studio, what it needs to capture the image of a game, all its plugins, even those that you added yourself, and its virtual camera, even if another app also uses it, unless another package needs it."
+# D'où qu'il vienne : de Flathub, des paquets de Fedora ou de ses Flatpaks (uninstalled_as). Rien ne
+# part si l'un d'eux est illisible, ou si un autre paquet a besoin des siens (« rpm -e --test » ne
+# retire rien). 127 : Flatpak n'est pas installé.
+# OBS Studio en dernier : si la caméra ou la bibliothèque ne part pas, il est encore là, et la
+# désinstallation peut être relancée. Flatpak retire ses greffons avec lui. 3 : un autre paquet a
+# besoin de la caméra, qui reste.
+uninstall_commands = '''
+rpm -q rpm || exit 126
+flatpak=0
+for repository in flathub fedora; do
+    code=0
+    /usr/libexec/pixodrome/pixodrome-flatpak-from $repository com.obsproject.Studio || code=$?
+    case $code in
+        0) flatpak=1 ;;
+        1 | 127) ;;
+        *) exit 126 ;;
+    esac
+done
+old=
+if rpm -q obs-studio; then
+    old="$(rpm -qa --qf '%{name}\n' obs-studio obs-studio-{devel,libs} obs-studio-plugin-{browser,distroav,droidcam,pwvideo,vaapi,vkcapture,vlc-video,webkitgtk,x264})"
+    rpm -e --test $old
+fi
+/usr/libexec/pixodrome/pixodrome-camera remove || [ $? = 3 ]
+dnf remove -y obs-studio-plugin-vkcapture-hook-libs $old
+if [ $flatpak = 1 ]; then
+    flatpak uninstall --system --noninteractive --app com.obsproject.Studio
+fi
+'''
+uninstall_removes = [
+    "obs-studio", "obs-studio-devel", "obs-studio-libs", "obs-studio-plugin-browser",
+    "obs-studio-plugin-distroav", "obs-studio-plugin-droidcam", "obs-studio-plugin-pwvideo",
+    "obs-studio-plugin-vaapi", "obs-studio-plugin-vkcapture", "obs-studio-plugin-vlc-video",
+    "obs-studio-plugin-webkitgtk", "obs-studio-plugin-x264", "obs-studio-plugin-vkcapture-hook-libs",
+    "v4l2loopback*", "akmod-v4l2loopback", "kmod-v4l2loopback*", "akmods", "kernel-devel-matched",
+]
+check_open = '''
+pgrep -x obs
+'''
+user_data = [
+    { holds = "scenes and settings", path = "~/.var/app/com.obsproject.Studio" },
+    { holds = "scenes and settings", path = "~/.config/obs-studio" },
+]
+uninstall_notices = [
+    { says = "The virtual camera stays on this computer: another package needs it.", check = "/usr/libexec/pixodrome/pixodrome-camera needed" },
+    { says = "OBS Studio from the packages of Fedora keeps its scenes and settings in ~/.config/obs-studio. They stay, but the one of Flathub, that Pixodrome installs, does not read them.", check = "rpm -q obs-studio" },
+    { says = "OBS Studio from the Flatpaks of Fedora keeps its scenes and settings in ~/.var/app/com.obsproject.Studio. They stay, and the one of Flathub, that Pixodrome installs, uses them.", check = "/usr/libexec/pixodrome/pixodrome-flatpak-from fedora com.obsproject.Studio" },
+]
+
+[modification.afterwards]
+explanation = "OBS Studio can capture the image of a game directly. In Steam, open the Properties of the game and paste this line in its Launch Options. Then add a Game Capture source in OBS Studio. Never do this for a game with an anti-cheat: it could ban you. Once OBS Studio is uninstalled, the line does nothing."
+line = "env OBS_VKCAPTURE=1 %command%"
+
+# Avec le noyau de Fedora, le module v4l2loopback de Terra, compilé ici (docs/adr/0004,
+# documentations/recherche-logiciels.md) : la clé locale le signe si Secure Boot l'accepte déjà, et la
+# caméra ne la demande jamais. Un noyau CachyOS a déjà son module : seuls ses réglages manquent. Le
+# pilote « Protected Games » se passe d'akmods, et l'emporterait.
+[[modification]]
+id = "obs-virtual-camera"
+mode = "optional"
+default = false
+category = "software"
+selected_with = "obs-studio"
+needs_module = true
+requires = ["terra", "obs-studio"]
+conflicts = ["nvidia-signed", "nvidia-signed-580xx"]
+title = "Virtual Camera for OBS Studio"
+notice = "Not available yet with the NVIDIA driver \"Protected Games\". With Secure Boot, it needs a CachyOS kernel, or the key of this computer already confirmed on the MOK screen: it never asks for this key by itself. If you choose this driver or remove this key later, this camera stops working. The rest of OBS Studio does not need it."
+windows = "OBS Virtual Camera"
+summary = "Lets other apps, such as a video call, use the image of OBS Studio as a webcam. Loads v4l2loopback, an addition to the Linux kernel, at each startup. A CachyOS kernel already has it. For the kernel of Fedora, installs it and builds it on this computer."
+takes_effect = "restart"
+source = "https://github.com/v4l2loopback/v4l2loopback"
+check = '''
+test -e /etc/modules-load.d/pixodrome-camera.conf || rpm -q akmod-v4l2loopback
+'''
+check_parts = '''
+/usr/libexec/pixodrome/pixodrome-camera missing
+'''
+check_lost = '''
+/usr/libexec/pixodrome/pixodrome-camera lost
+'''
+commands = '''
+/usr/libexec/pixodrome/pixodrome-camera install
+'''
+uninstall_summary = "Removes this virtual camera, even if another app also uses it, and akmods, the tool that built it, unless something else needs it. OBS Studio stays."
+uninstall_commands = '''
+/usr/libexec/pixodrome/pixodrome-camera remove
+'''
+uninstall_removes = ["v4l2loopback*", "akmod-v4l2loopback", "kmod-v4l2loopback*", "akmods", "kernel-devel-matched"]
+uninstall_erases = ["/etc/modules-load.d/pixodrome-camera.conf", "/etc/modprobe.d/pixodrome-camera.conf"]
+
+# WirePlumber ne regarde la caméra qu'à l'ouverture de la session, avant qu'OBS Studio l'emploie.
+[modification.afterwards]
+explanation = "Firefox does not see the virtual camera by itself. After each login, start this camera in OBS Studio, then run this command in a terminal: Firefox sees it until you log out. The sound may stop for a moment. Chromium does not need this."
+line = "systemctl --user restart wireplumber"
+
+[[modification]]
 id = "openrgb"
 mode = "optional"
 default = false
-category = "tools"
+category = "software"
 title = "RGB Lighting Control (OpenRGB)"
 windows = "iCUE, Aura Sync"
 summary = "Installs OpenRGB, an app to control the lights of the computer and its devices."
@@ -1447,12 +1773,25 @@ rpm -q openrgb
 commands = '''
 dnf install -y openrgb
 '''
+uninstall_summary = "Removes OpenRGB and its entry in the menu of the apps."
+uninstall_commands = '''
+dnf remove -y openrgb
+'''
+uninstall_removes = ["openrgb"]
+# Pas son service, que le paquet arrête en partant : il n'a pas de fenêtre à fermer.
+check_open = '''
+ps -C openrgb -o unit= | grep -qvE '^ *openrgb\.service *$'
+'''
+user_data = [
+    { holds = "settings and lighting profiles", path = "~/.config/OpenRGB" },
+    { holds = "settings of its service, for all the users", path = "/etc/openrgb" },
+]
 
 [[modification]]
 id = "fastfetch"
 mode = "optional"
 default = false
-category = "tools"
+category = "software"
 title = "System Information in the Terminal (Fastfetch)"
 windows = "dxdiag, msinfo32"
 summary = "Installs Fastfetch, a command that shows a summary of the computer in the terminal."
@@ -1462,6 +1801,20 @@ rpm -q fastfetch
 commands = '''
 dnf install -y fastfetch
 '''
+uninstall_summary = "Removes the command fastfetch."
+uninstall_commands = '''
+dnf remove -y fastfetch
+'''
+uninstall_removes = ["fastfetch"]
+check_open = '''
+pgrep -x fastfetch
+'''
+# Le deuxième sert quand ~/.config n'existe pas encore.
+user_data = [
+    { holds = "settings", path = "~/.config/fastfetch" },
+    { holds = "settings", path = "~/fastfetch" },
+    { holds = "presets and logos", path = "~/.local/share/fastfetch" },
+]
 
 [[modification]]
 id = "xwayland-video-bridge"
@@ -1696,6 +2049,48 @@ check = '''
 /usr/libexec/pixodrome/pixodrome-personal-key
 '''
 
+# Les deux premiers : remplacés par OBS Studio de Flathub, seulement si l'utilisateur l'ajoute, et
+# désinstallés comme lui.
+[[leftover]]
+id = "obs-studio-package"
+title = "OBS Studio from the Packages of Fedora"
+explanation = "Another form of OBS Studio, that its developers do not make. If you ask for the one of Flathub, quit this one first: it leaves with its plugins. Its scenes and settings stay in ~/.config/obs-studio, but the one of Flathub does not read them."
+check = '''
+rpm -q rpm || exit 126
+rpm -q obs-studio
+'''
+replaced_on_request_by = ["obs-studio"]
+uninstalled_as = "obs-studio"
+
+# Il a le même identifiant que celui de Flathub, donc le même dossier de réglages. Sans Flatpak, il
+# ne peut pas être là.
+[[leftover]]
+id = "obs-studio-fedora-flatpak"
+title = "OBS Studio from the Flatpaks of Fedora"
+explanation = "Another form of OBS Studio, that its developers do not make. If you ask for the one of Flathub, quit this one first: it leaves with its plugins. Its scenes and settings stay in ~/.var/app/com.obsproject.Studio, and the one of Flathub uses them."
+check = '''
+command -v flatpak || exit 1
+/usr/libexec/pixodrome/pixodrome-flatpak-from fedora com.obsproject.Studio
+'''
+replaced_on_request_by = ["obs-studio"]
+uninstalled_as = "obs-studio"
+
+# Celui d'un seul utilisateur, d'où qu'il vienne : root ne le voit pas, et n'y touche pas. Regarder
+# d'abord le dossier, car Flatpak le crée en lisant. Seulement le dossier habituel : l'assistant root
+# relance cette vérification sans les variables de la session, et doit répondre comme l'interface.
+[[leftover]]
+id = "obs-studio-user"
+title = "OBS Studio Installed for Your Account Only"
+explanation = "OBS Studio is already installed as a Flatpak, but only for you. Pixodrome leaves it as it is: it adds no plugin to it, and does not install a second one for all the users. To have the one that Pixodrome installs, first remove this one, with \"flatpak uninstall --user com.obsproject.Studio\": its scenes and settings stay, and the other one uses them."
+check = '''
+command -v flatpak || exit 1
+unset FLATPAK_USER_DIR XDG_DATA_HOME
+[[ -e ~/.local/share/flatpak/app/com.obsproject.Studio ]] || exit 1
+flatpak info --user com.obsproject.Studio || exit 126
+'''
+counts_as = "obs-studio"
+removed_with = "flatpak uninstall --user com.obsproject.Studio"
+
 # Remplacés ou retirés par leurs propres commandes.
 
 # Fournit « kernel-headers », donc bloque celui de Fedora. Aucun dépôt actuel ne
@@ -1791,6 +2186,19 @@ others="$(awk -F'|' -v listed=",$filter," '$1 == "RPM Fusion" && $3 !~ /Key ID 6
 '''
 
 # Seulement signalés : laissés en place, sans commande.
+
+# Fait par un tiers, à partir du .deb d'Epic Games. Sans Flatpak, il ne peut pas être là.
+[[leftover]]
+id = "epic-games-flathub"
+conflicts = ["epic-games"]
+title = "Epic Games Launcher from Flathub"
+explanation = "The same launcher, but not packaged by Epic Games. It updates with your other Flathub apps. With the one that Pixodrome installs, there would be two launchers, each with its own settings and games."
+check = '''
+command -v flatpak || exit 1
+applications="$(flatpak list --app --columns=application)" || exit 126
+grep -qxF com.epicgames.launcher <<< "$applications"
+'''
+removed_with = "flatpak uninstall com.epicgames.launcher"
 
 # distro.d sert à Fedora, et gdm.d à l'écran de connexion : ils ne sont pas lus.
 [[leftover]]

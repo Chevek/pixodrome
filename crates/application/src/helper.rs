@@ -7,20 +7,22 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 
 use pixodrome_engine::{
-    DRIVER_MODULE_CHECK, INSTALLED_CATALOGUE, Machine, known_local_key, load_catalogue,
+    Catalogue, DRIVER_MODULE_CHECK, INSTALLED_CATALOGUE, Machine, Step, known_local_key,
+    load_catalogue,
 };
 
 use crate::control::{Control, LIMIT};
 use crate::update::scheduled::scheduled;
 use crate::{
-    Event, Executor, FORMAT, Hold, Log, RefusalReason, StopRequest, User, apply, read_list, update,
+    Event, Executor, FORMAT, Hold, Log, RefusalReason, StopRequest, User, apply, read_list,
+    uninstall, update,
 };
 
 /// Applies this list of identifiers and writes the events, one per line. The
 /// commands come from the installed catalogue, and the user from `pkexec`: the
 /// interface chooses neither. The input only serves to ask for the stop: its end
 /// does, as would anything written there. [`update::ARGUMENT`] alone asks for the
-/// preliminary update instead.
+/// preliminary update instead, and [`uninstall::ARGUMENT`] first, to uninstall this software.
 ///
 /// The application has its own thread. An interface that reads nothing for a
 /// while, or that is gone, holds back neither it nor its log.
@@ -39,7 +41,12 @@ pub fn run(
         executor,
         output,
         |channel| listen(input, Arc::clone(&stop), channel),
-        |channel| accept(ids, machine, executor, &stop, channel),
+        |channel| match ids {
+            [action, ids @ ..] if action == uninstall::ARGUMENT => {
+                uninstall::accept(ids, machine, executor, &stop, channel)
+            }
+            ids => accept(ids, machine, executor, &stop, channel),
+        },
     );
 }
 
@@ -100,10 +107,10 @@ impl Write for Lines {
     }
 }
 
-/// Even if the application panics.
-struct SaysTheEnd(Sender<Option<Vec<u8>>>);
+/// Sends `None` once it is dropped, even if the application panics.
+pub(crate) struct SaysTheEnd<T>(pub(crate) Sender<Option<T>>);
 
-impl Drop for SaysTheEnd {
+impl<T> Drop for SaysTheEnd<T> {
     fn drop(&mut self) {
         let _ = self.0.send(None);
     }
@@ -220,6 +227,13 @@ pub(crate) fn open_log(
     log.map_err(|_| vec![RefusalReason::LogNotWritable])
 }
 
+/// The only source of the commands.
+pub(crate) fn installed_catalogue(machine: &dyn Machine) -> Result<Catalogue, Vec<RefusalReason>> {
+    let source = machine.read_file(INSTALLED_CATALOGUE).ok();
+    let catalogue = source.and_then(|source| load_catalogue(&source).ok());
+    catalogue.ok_or(vec![RefusalReason::InvalidCatalogue])
+}
+
 /// Refuses before the first command, or applies the whole list.
 fn accept(
     ids: &[String],
@@ -229,11 +243,7 @@ fn accept(
     channel: &Mutex<Channel>,
 ) -> Result<(), Vec<RefusalReason>> {
     let (user, _alone) = authorise(machine, executor)?;
-    let catalogue = machine
-        .read_file(INSTALLED_CATALOGUE)
-        .ok()
-        .and_then(|source| load_catalogue(&source).ok())
-        .ok_or(vec![RefusalReason::InvalidCatalogue])?;
+    let catalogue = installed_catalogue(machine)?;
     // For the next plan, if this list is refused because akmods made another key, or because the
     // unknown key is not the one of akmods.
     let known = known_local_key(machine);
@@ -256,15 +266,28 @@ fn accept(
     if scheduled(machine).is_some() && !repairs() {
         return Err(vec![RefusalReason::OtherUpdateScheduled]);
     }
-    if !Control::new(&user, machine, executor).blocks() {
+    start(&steps, &catalogue, &user, machine, executor, stop, channel)
+}
+
+/// Runs these steps, which are accepted, if their transactions are controlled and can be logged.
+pub(crate) fn start(
+    steps: &[Step],
+    catalogue: &Catalogue,
+    user: &User,
+    machine: &dyn Machine,
+    executor: &dyn Executor,
+    stop: &StopRequest,
+    channel: &Mutex<Channel>,
+) -> Result<(), Vec<RefusalReason>> {
+    if !Control::new(user, machine, executor).blocks() {
         return Err(vec![RefusalReason::TransactionsNotControlled]);
     }
     // Last: a refused list has no log.
     open_log(executor, channel)?;
     apply(
-        &steps,
-        &catalogue,
-        &user,
+        steps,
+        catalogue,
+        user,
         machine,
         executor,
         stop,
@@ -273,8 +296,9 @@ fn accept(
             channel.send(event);
             if let Event::StepStarted { id, .. } = event
                 && let Some(step) = steps.iter().find(|step| step.id() == id)
+                && let Some(commands) = step.commands()
             {
-                channel.log_commands(step.commands());
+                channel.log_commands(commands);
             }
         },
     );

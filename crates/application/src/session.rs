@@ -7,13 +7,13 @@ use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use pixodrome_engine::Machine;
+use pixodrome_engine::{Machine, Step};
 use rustix::process::Signal;
 
 pub use crate::desktop_restart::{
     Asked, Interrupted, NotRestarted, Restart, Restarter, SessionRestarter,
 };
-use crate::in_session::{InSession, Told};
+use crate::in_session::{AfterRoot, InSession, Told};
 use crate::{Event, Log, LogFile, RefusalReason, Report, Stop};
 
 /// Where the package installs the helper. The polkit action names it too.
@@ -72,7 +72,7 @@ impl Pkexec {
             })
         });
         // Also asks a helper that can no longer be read to stop.
-        self.stop.request();
+        self.stop.close();
         let status = child.wait()?;
         // Ctrl+C at the password ends pkexec, and comes to this process too, perhaps later:
         // with nothing left to stop, it would end it before it says that nothing was changed.
@@ -132,9 +132,10 @@ pub enum Ending {
 }
 
 /// Applies these identifiers, from [`pixodrome_engine::Plan::ids_to_run`], and
-/// gives each event as it comes. Then finishes in the session of the user what the
-/// helper could not do there: only after a report, which a stopped application
-/// has too. The copy only stays if the application started.
+/// gives each event as it comes. The helper receives those where root has something to do, and
+/// is not even started without any. The rest comes then in the session of the user: only after
+/// the report of the helper, which a stopped application has too. The copy only stays if the
+/// application started.
 pub fn apply(
     helper: &dyn Helper,
     ids: &[&str],
@@ -142,38 +143,92 @@ pub fn apply(
     in_session: &InSession,
     on_event: &mut dyn FnMut(&Event),
 ) -> Ending {
+    run(helper, None, ids, copy, in_session, on_event)
+}
+
+/// The same with another action of the helper: `action` comes before the identifiers.
+pub(crate) fn run(
+    helper: &dyn Helper,
+    action: Option<&str>,
+    ids: &[&str],
+    copy: Option<LogCopy>,
+    in_session: &InSession,
+    on_event: &mut dyn FnMut(&Event),
+) -> Ending {
     let mut receiver = Receiver { copy, on_event };
-    let ids: Vec<_> = ids.iter().map(|id| id.to_string()).collect();
-    let (mut silent, mut ending) = (true, None);
-    let result = helper.run(&ids, &mut |line| {
+    let alone: Vec<_> = ids
+        .iter()
+        .filter_map(|id| in_session.without_root(id))
+        .collect();
+    let for_root = ids
+        .iter()
+        .filter(|id| in_session.without_root(id).is_none());
+    let for_root: Vec<_> = action.iter().chain(for_root).copied().collect();
+    let root = if alone.len() == ids.len() && !ids.is_empty() {
+        None
+    } else {
+        let (ending, stop_is_told) = ask_root(helper, &for_root, &alone, &mut receiver);
+        match ending {
+            Ending::Finished(report) => Some(AfterRoot {
+                report,
+                stop_is_told,
+            }),
+            other => {
+                receiver.close(matches!(other, Ending::Interrupted));
+                return other;
+            }
+        }
+    };
+    let mut report = in_session.run(&alone, root, &helper.stop(), &mut |told| match told {
+        Told::Event(event) => receiver.receive(event),
+        Told::Commands(script) => receiver.keep_commands(script),
+    });
+    // In the order of the plan, whoever ran them.
+    report
+        .steps
+        .sort_by_key(|step| ids.iter().position(|id| *id == step.id));
+    receiver.receive(&Event::Report(report.clone()));
+    receiver.close(true);
+    Ending::Finished(report)
+}
+
+/// Runs the helper with these arguments. `alone` are the steps that come after it: its events
+/// count them too. Also says whether it told [`Event::StopRequested`].
+fn ask_root(
+    helper: &dyn Helper,
+    arguments: &[&str],
+    alone: &[Step],
+    receiver: &mut Receiver,
+) -> (Ending, bool) {
+    let arguments: Vec<_> = arguments.iter().map(|id| id.to_string()).collect();
+    let (mut silent, mut ending, mut stop_is_told) = (true, None, false);
+    let result = helper.run(&arguments, &mut |line| {
         silent = false;
         // What cannot be read is lost, but only a report says that all is well.
-        let Ok(event) = serde_json::from_str(line) else {
+        let Ok(mut event) = serde_json::from_str(line) else {
             return;
         };
-        if let Event::Report(report) = event {
-            // Given at the very end: it can still change.
-            ending = Some(Ending::Finished(report));
-            return;
+        match &mut event {
+            Event::Started { steps, .. } => {
+                steps.extend(alone.iter().map(|step| step.id().to_owned()));
+            }
+            Event::StepStarted { total, .. } => *total += alone.len(),
+            Event::StopRequested => stop_is_told = true,
+            _ => {}
         }
-        receiver.receive(&event);
-        if let Event::Refused { reasons, .. } = event {
-            ending = Some(Ending::Refused(reasons));
+        match event {
+            // Given at the very end: it can still change.
+            Event::Report(report) => ending = Some(Ending::Finished(report)),
+            event => {
+                receiver.receive(&event);
+                if let Event::Refused { reasons, .. } = event {
+                    ending = Some(Ending::Refused(reasons));
+                }
+            }
         }
     });
-    let mut ending = match (ending, result) {
-        (Some(ending), _) => ending,
-        (None, result) => without_report(result, silent),
-    };
-    if let Ending::Finished(report) = &mut ending {
-        in_session.finish(report, &mut |told| match told {
-            Told::Event(event) => receiver.receive(event),
-            Told::Commands(script) => receiver.keep_commands(script),
-        });
-        receiver.receive(&Event::Report(report.clone()));
-    }
-    receiver.close(matches!(ending, Ending::Finished(_) | Ending::Interrupted));
-    ending
+    let ending = ending.unwrap_or_else(|| without_report(result, silent));
+    (ending, stop_is_told)
 }
 
 /// What the end of a helper that gave no answer says. `silent`: it wrote nothing at all.

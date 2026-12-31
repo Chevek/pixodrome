@@ -229,7 +229,7 @@ impl Report {
         self.confirms_every_step() && self.driver_build.is_none()
     }
 
-    /// Whether every step is confirmed, even if it waits for the restart. A driver
+    /// Whether every step is confirmed, uninstallations included, even if it waits for the restart. A driver
     /// that they left to build may still be missing.
     pub fn confirms_every_step(&self) -> bool {
         let mut steps = self.steps.iter();
@@ -237,6 +237,7 @@ impl Report {
             matches!(
                 step.outcome,
                 Outcome::Applied
+                    | Outcome::Uninstalled
                     | Outcome::ExtensionsOff
                     | Outcome::AlreadyDone
                     | Outcome::AwaitingRestart
@@ -260,6 +261,10 @@ pub enum Outcome {
     /// Applied, but this GNOME extension stays without effect: the user has turned
     /// off all the extensions, and Pixodrome does not change that choice.
     ExtensionsOff,
+    /// Applied, without these parts, which failed: applying it again tries them again.
+    PartsMissing { parts: Vec<String> },
+    /// The commands of its uninstallation succeeded, and its check no longer finds it.
+    Uninstalled,
     /// Only root could know it: its check says that it was done before, and its
     /// commands did not run.
     AlreadyDone,
@@ -279,8 +284,12 @@ pub enum Outcome {
         /// first. Raw, like [`Event::Output`], and empty if they said nothing.
         messages: Vec<String>,
     },
-    /// Not run, because it needs what these failures left undone.
+    /// Not run, because it needs what these left undone: they failed, or were
+    /// [`Self::FileNotGiven`].
     Skipped { failed: Vec<String> },
+    /// Not run: it needs a file that only the user can download, and that was not given. Comes from
+    /// the interface itself, as root never has such a file.
+    FileNotGiven,
     /// The application ended before it, after a request to stop or a failure.
     NotStarted,
     /// That of a newer helper.
@@ -291,7 +300,10 @@ pub enum Outcome {
 impl Outcome {
     /// Whether its commands were started, whatever became of them.
     pub(crate) fn was_run(&self) -> bool {
-        !matches!(self, Self::Skipped { .. } | Self::NotStarted)
+        !matches!(
+            self,
+            Self::Skipped { .. } | Self::FileNotGiven | Self::NotStarted
+        )
     }
 }
 
@@ -302,7 +314,8 @@ pub enum FailureReason {
     CommandFailed { exit_code: Option<i32> },
     /// The commands could not be started.
     CommandNotRun,
-    /// The commands succeeded, but the check says that it is still to do.
+    /// The commands succeeded, but the check says that it is still to do. For what had to leave,
+    /// that it is still there.
     StillToDo,
     /// DNF would have removed these packages, whose removal is not declared. The
     /// transaction was blocked; those before it may have been done.

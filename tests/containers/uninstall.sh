@@ -1,0 +1,416 @@
+#!/usr/bin/bash
+# Installs then uninstalls each software of the real catalogue, in rootless containers of Fedora
+# 44 and 45, and compares the packages and the data of the user before and after. Needs the network.
+#
+#   tests/containers/uninstall.sh [44|45]...     default: both
+#
+# The launcher of Epic Games is a false AppImage: tests/fake-appimage makes it.
+#
+# The local RPM, its helper started by the real pkexec, the real DNF and the real packages. As in
+# apply.sh, a polkit rule of the container answers for the administrator. The software is never
+# started: other programs take its name.
+# shellcheck disable=SC2016  # expanded in the container
+set -euo pipefail
+here="$(cd "$(dirname "$0")/../.." && pwd)"
+# shellcheck source=tests/containers/common.sh
+. "$here/tests/containers/common.sh"
+versions=("$@")
+[[ $# -gt 0 ]] || versions=(44 45)
+
+find_shortcuts
+work="$(mktemp -d)" container="pixodrome-uninstall-$$"
+clean() {
+    podman rm --force --ignore --time 0 "$container" > /dev/null
+    rm -rf "$work"
+}
+trap clean EXIT
+trap 'exit 130' INT TERM
+
+ok() { echo "ok   Fedora $version: $1"; }
+fail() {
+    echo "FAIL Fedora $version: $1" >&2
+    tail -n 60 "$work/log" >&2
+    explain_inotify >&2
+    exit 1
+}
+refute='refute() { if "$@"; then echo "succeeds: $*"; return 1; fi; }'
+inside() { podman exec "$container" bash -euo pipefail -c "$refute; $1" bash "${@:2}" >> "$work/log" 2>&1; }
+
+# Runs uninstall in the session of alice, who answers $answer, and expects this exit code.
+answer=""
+uninstall() {
+    local expected="$1" code=0
+    shift
+    podman exec --interactive --user alice "$container" \
+        pixodrome-cli uninstall "$@" > "$work/output" 2>&1 <<< "$answer" || code=$?
+    cat "$work/output" >> "$work/log"
+    [[ $code == "$expected" ]] || fail "uninstall $* ends with $code instead of $expected"
+}
+shown() { grep -qF -- "$1" "$work/output" || fail "not shown: $1"; }
+
+# What the helper answers by itself, without the interface. The end of its input would stop it.
+helper() {
+    podman exec --env PKEXEC_UID=1000 "$container" bash -c \
+        '/usr/libexec/pixodrome/pixodrome-helper "$@" < <(exec sleep 900 2> /dev/null)' bash "$@" \
+        > "$work/output" 2>> "$work/log" || true
+    cat "$work/output" >> "$work/log"
+}
+
+names() { podman exec "$container" rpm -qa --qf '%{name}.%{arch}\n' | sort -u; }
+whole() { podman exec "$container" rpm -qa --qf '%{nevra} %{installtime}\n' | sort; }
+
+# What the user made with the software, one folder of games being on another disk.
+create_data() {
+    inside 'install -d -o alice -g alice /srv/games' || fail "no other folder"
+    podman exec --user alice --workdir /home/alice "$container" bash -euo pipefail -c '
+        mkdir -p .local/share/Steam/steamapps .config/OpenRGB .config/fastfetch/closed /srv/games/steamapps \
+            .var/app/com.obsproject.Studio/config
+        head -c 4M /dev/urandom > .var/app/com.obsproject.Studio/config/scenes
+        head -c 5M /dev/urandom > .local/share/Steam/steamapps/game
+        head -c 3M /dev/urandom > /srv/games/steamapps/game
+        head -c 2M /dev/urandom > .config/OpenRGB/test.orp
+        printf "\t\t\"path\"\t\t\"%s\"\n" /home/alice/.local/share/Steam /srv/games \
+            > .local/share/Steam/steamapps/libraryfolders.vdf
+        chmod 000 .config/fastfetch/closed' >> "$work/log" 2>&1 || fail "no data"
+}
+data() {
+    podman exec "$container" bash -c 'find /home/alice/{.local/share/Steam,.config,.var} /srv/games \
+        -printf "%p %m %u %T@ " \( -type f -exec sha256sum {} \; -o -printf "\n" \)' | sort
+}
+
+# Uninstalls this software: only these packages leave, and nothing else changes.
+leaves() {
+    local id="$1" before after left files
+    shift
+    before="$(whole)" files="$(data)"
+    uninstall 0 "$id" --yes
+    after="$(whole)"
+    left="$(comm -23 <(echo "$before") <(echo "$after") | sed 's/-[0-9].*//' | sort -u | xargs)"
+    [[ $left == "$*" ]] || fail "$id: what left is \"$left\" instead of \"$*\""
+    [[ -z $(comm -13 <(echo "$before") <(echo "$after")) ]] || fail "$id: other packages changed"
+    shown "): uninstalled"
+    shown "Still on this computer: your own files and settings, and the other packages"
+    [[ $(data) == "$files" ]] || fail "$id: the data of the user changed"
+    if podman exec "$container" grep -rF /home/alice /var/log/pixodrome >> "$work/log"; then
+        fail "root notes the home directory"
+    fi
+    ok "$id is uninstalled, and only: $left. The data of the user stay"
+}
+# This is said twice: before it leaves, and in the report.
+twice() {
+    [[ $(grep -cxF -- "   - $1" "$work/output") == 2 ]] || fail "not said twice: $1"
+}
+said_twice() { [[ $(grep -cF -- "$1" "$work/output") == 2 ]] || fail "not said twice: $1"; }
+steam_leaves() {
+    leaves steam "$@"
+    twice "games, their saves and settings, 5.0 MiB: /home/alice/.local/share/Steam"
+    twice "games in another folder, 3.0 MiB: /srv/games/steamapps"
+    [[ $(grep -c '^   - .*: /' "$work/output") == 4 ]] || fail "other data are said"
+    ok "Steam: where the games stay, and their size"
+}
+
+flatpaks() { podman exec "$container" flatpak list --system --columns=ref,origin | sort; }
+# OBS Studio and its plugins come from Flathub, and the library that captures games from Fedora.
+obs_studio() {
+    local obs=com.obsproject.Studio library=obs-studio-plugin-vkcapture-hook-libs installed before
+    # Flatpak refuses to replace a plugin of another repository: one that really fails.
+    inside "dnf install -y flatpak
+        flatpak remote-add --system --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+        flatpak install --system --noninteractive --no-deps flathub org.gnome.Calculator
+        flatpak remote-add --system other https://dl.flathub.org/repo/flathub.flatpakrepo
+        flatpak install --system --noninteractive other $obs.Plugin.DroidCam" || fail "Flatpak is not ready"
+    before="$(flatpaks | grep -v "$obs")"
+    helper third-party-repositories obs-studio
+    grep -qF '"outcome":{"code":"parts-missing","parts":["plugin DroidCam"]}' "$work/output" ||
+        fail "the plugin that failed is not named"
+    ok "a plugin that fails is named, and OBS Studio is there"
+    inside "flatpak uninstall --system --noninteractive $obs.Plugin.DroidCam
+        flatpak remote-delete --system other" || fail "the other repository stays"
+    helper third-party-repositories obs-studio
+    grep -qF '"id":"obs-studio","outcome":{"code":"applied"}' "$work/output" || fail "it is not tried again"
+    inside "rpm -q $library.x86_64 $library.i686
+        refute rpm -q obs-studio; refute rpm -q obs-studio-plugin-vkcapture" || fail "wrong packages"
+    installed="$(flatpaks)"
+    [[ $(grep "$obs" <<< "$installed" | grep -c "flathub$") == 9 ]] || fail "not all from Flathub: $installed"
+    ok "the next application brings it: eight plugins from Flathub, without the OBS Studio of Fedora"
+
+    open_program obs
+    is_kept obs-studio "obs-studio is open" software-open
+    close_program
+    # Added by the user, who even asked Flatpak to keep it.
+    inside "flatpak install --system --noninteractive flathub $obs.Plugin.SceneSwitcher
+        flatpak pin --system runtime/$obs.Plugin.SceneSwitcher/x86_64/stable" || fail "no other plugin"
+    leaves obs-studio "$library"
+    twice "scenes and settings, 4.0 MiB: /home/alice/.var/app/$obs"
+    shown "all its plugins, even those that you added yourself"
+    # The other Flatpak, and all the runtimes.
+    [[ $(flatpaks) == "$(grep -v "$obs" <<< "$installed")" ]] || fail "wrong Flatpaks: $(flatpaks)"
+    [[ -z $(comm -23 <(echo "$before") <(flatpaks)) ]] || fail "another Flatpak left"
+    inside 'env OBS_VKCAPTURE=1 true' || fail "a game with the line cannot start"
+    ok "all the plugins leave, and no other Flatpak"
+
+    helper obs-studio
+    [[ $(flatpaks) == "$installed" ]] || fail "installed again, it is not the same: $(flatpaks)"
+    leaves obs-studio "$library"
+    twice "scenes and settings, 4.0 MiB: /home/alice/.var/app/$obs"
+    ok "installed again, it is the same"
+}
+
+# The user does not have to know where it comes from: the packages of Fedora, then its Flatpak.
+obs_studio_of_fedora() {
+    local obs=com.obsproject.Studio library=obs-studio-plugin-vkcapture-hook-libs before
+    local packages=(obs-studio obs-studio-libs obs-studio-plugin-vkcapture "$library" obs-studio-plugin-webkitgtk)
+    inside "dnf install -y --setopt=install_weak_deps=False ${packages[*]}
+        printf '%s\\n' 'Name: needs-obs' 'Version: 1' 'Release: 1' 'Summary: Test' 'License: MIT' \
+            'BuildArch: noarch' 'Requires: obs-studio-libs' '%description' 'Test' '%files' > /root/needs-obs.spec
+        rpmbuild -bb --define '_rpmdir /root/rpms' /root/needs-obs.spec
+        dnf install -y /root/rpms/noarch/needs-obs-*.rpm
+        runuser -u alice -- mkdir -p /home/alice/.config/obs-studio
+        runuser -u alice -- cp /home/alice/.var/app/$obs/config/scenes /home/alice/.config/obs-studio/" ||
+        fail "no OBS Studio of Fedora"
+    before="$(whole)"
+    uninstall 8 obs-studio --yes
+    shown "obs-studio-libs is needed by (installed) needs-obs"
+    [[ $(whole) == "$before" ]] || fail "the packages changed"
+    ok "nothing of the OBS Studio of Fedora leaves if another package needs it"
+    inside "dnf remove -y --setopt=clean_requirements_on_remove=0 needs-obs" || fail "it stays"
+    leaves obs-studio "${packages[@]}"
+    twice "scenes and settings, 4.0 MiB: /home/alice/.config/obs-studio"
+    said_twice "OBS Studio from the packages of Fedora keeps its scenes"
+    is_kept obs-studio "obs-studio is not installed" not-installed
+
+    # A session bus: Flatpak needs it for this repository.
+    inside "flatpak remote-add --system --if-not-exists fedora oci+https://registry.fedoraproject.org
+        dbus-run-session flatpak install --system --noninteractive --no-deps fedora $obs $obs.Plugin.DroidCam
+        mv /var/lib/flatpak/app/$obs/current/active/deploy /root/deploy" || fail "no Flatpak of Fedora"
+    is_kept obs-studio "whether obs-studio is installed is undetermined" installed-undetermined
+    inside "mv /root/deploy /var/lib/flatpak/app/$obs/current/active/deploy" || fail "it is not back"
+    leaves obs-studio
+    twice "scenes and settings, 4.0 MiB: /home/alice/.var/app/$obs"
+    said_twice "OBS Studio from the Flatpaks of Fedora keeps its scenes"
+    ! grep -i replaced "$work/output" || fail "it is said to be replaced"
+    ! flatpaks | grep "$obs" || fail "a Flatpak of it stays"
+    ok "the OBS Studio of Fedora leaves too, as packages or as a Flatpak"
+}
+
+# Tries to uninstall this software, by the interface then by root alone: nothing changes.
+is_kept() {
+    local id="$1" text="$2" code="$3" before
+    before="$(whole)"
+    uninstall 7 "$id" --yes
+    shown "Not uninstalled: $text"
+    helper --uninstall "$id"
+    grep -qF "{\"event\":\"refused\",\"format\":1,\"reasons\":[{\"code\":\"$code\"" "$work/output" ||
+        fail "$id: root does not answer $code"
+    [[ $(whole) == "$before" ]] || fail "$id: the packages changed"
+    ok "refused by both: $text"
+}
+
+start_computer() {
+    # systemd takes over once everything is installed.
+    wait_for_memory "Fedora $version" || fail "the memory is short"
+    # The commands of the catalogue upgrade the group core, that this image lacks.
+    prepare_image "$version" "dnf upgrade -y --refresh; dnf install -y --setopt=install_weak_deps=False @core
+        dnf install -y $(requirements) systemd dbus-daemon rpm-build" ||
+        fail "the image cannot be prepared"
+    podman run --detach --rm --systemd=always --name "$container" "$image" \
+        bash -c 'until [[ -e /ready ]]; do sleep 0.1; done; exec /sbin/init' >> "$work/log" 2>&1 ||
+        fail "the container cannot start"
+    podman cp "$rpm" "$container:/root/pixodrome.rpm"
+    inside "dnf upgrade -y --refresh; dnf install -y /root/pixodrome.rpm systemd dbus-daemon rpm-build
+        # It asks for more isolation than this container can give.
+        ln -s /dev/null /etc/systemd/system/polkit.service
+        useradd -G wheel alice
+        cat > /etc/polkit-1/rules.d/00-test.rules <<END
+polkit.addRule(function(action, subject) {
+    if (action.id == \"io.github.chevek.pixodrome.apply\" && subject.user == \"alice\") return \"yes\";
+});
+END" || fail "the container cannot be prepared"
+    wait_for_inotify || fail "systemd cannot start"
+    inside 'touch /ready
+        for _ in {1..100}; do busctl status org.freedesktop.login1 && break; sleep 0.2; done
+        systemd-run --unit=polkitd-test /usr/lib/polkit-1/polkitd --no-debug
+        for _ in {1..50}; do
+            pkaction --action-id io.github.chevek.pixodrome.apply && exit; sleep 0.2
+        done
+        exit 1' || fail "polkit does not know the action"
+    inotify_is_taken
+}
+
+# alice runs a program of this name.
+open_program() {
+    inside 'install -D /usr/bin/sleep "/home/alice/programs/$1"
+        systemd-run --unit=program --uid=alice "/home/alice/programs/$1" 1000; sleep 0.5; pgrep -x "$1"' "$1" ||
+        fail "$1 cannot be open"
+}
+close_program() { inside 'systemctl stop program' || fail "the program stays open"; }
+
+# What alice has, but not the list of the links that the system makes from the menu entries.
+home() { podman exec "$container" find /home/alice -not -name mimeinfo.cache -not -path '*/.local/state/*' -type f | sort; }
+as_alice() { inside 'runuser -u alice -- bash -euo pipefail -c "$1"' "$1"; }
+
+# Without root: its file, given by alice, then the links that it opens, then nothing of it is left.
+try_epic_games() {
+    local before after packages logs folder=/home/alice/.local/share/pixodrome/epic-games
+    podman cp "$here/tests/fake-appimage" "$container:/usr/local/bin/"
+    inside 'install -d /tmp/repository' || fail "no folder"
+    podman cp "$here/tests" "$container:/tmp/repository/"
+    podman cp "$here/system" "$container:/tmp/repository/"
+    as_alice '/tmp/repository/tests/epic-games.sh' || fail "tests/epic-games.sh fails with the tools of this Fedora"
+    ok "the script of the launcher, with the tools of this Fedora"
+
+    # Only this software: the rest of the plan is not the subject.
+    { echo 'format = 1'; echo; awk '/^\[\[(modification|leftover)\]\]/ { entry = $0; kept = 0; next }
+        entry != "" { kept = /^id = "epic-games/; if (kept) print entry; entry = "" } kept' "$here/modifications.toml"
+    } > "$work/catalogue.toml"
+    inside 'cp /usr/share/pixodrome/modifications.toml /root/catalogue.toml'
+    podman cp "$work/catalogue.toml" "$container:/usr/share/pixodrome/modifications.toml"
+    as_alice 'mkdir -p ~/Downloads ~/.local/share/com.epicgames.eglv2 ~/Games/One
+        echo settings > ~/.local/share/com.epicgames.eglv2/settings; echo game > ~/Games/One/game' || fail "no data"
+    before="$(home)" packages="$(whole)" logs="$(podman exec "$container" ls /var/log/pixodrome)"
+    as_alice 'fake-appimage ~/Downloads/EpicGamesLauncher-x86_64.AppImage
+        cp ~/Downloads/EpicGamesLauncher-x86_64.AppImage ~/Mine.AppImage' || fail "no AppImage"
+    podman exec --interactive --user alice "$container" pixodrome-cli apply --add epic-games \
+        > "$work/output" 2>&1 <<< $'y\ny' || { cat "$work/output" >> "$work/log"; fail "it is not applied"; }
+    cat "$work/output" >> "$work/log"
+    shown "Nothing proves where a file comes from"
+    shown "- Epic Games Launcher (epic-games): applied"
+    inside 'desktop-file-validate /home/alice/.local/share/applications/pixodrome-epic-games.desktop
+        [[ ! -e /home/alice/Downloads/EpicGamesLauncher-x86_64.AppImage ]]' || fail "the entry or the file is wrong"
+    # bash, which the false one is, first runs this.
+    inside 'echo "tr \"\\0\" \" \" < /proc/\$\$/cmdline > /tmp/opened" > /tmp/note
+        runuser -u alice -- env BASH_ENV=/tmp/note gio open com.epicgames.launcher://apps/one
+        for _ in {1..50}; do [[ -s /tmp/opened ]] && break; sleep 0.1; done
+        [[ $(cat /tmp/opened) == "$1/EpicGamesLauncher-x86_64.AppImage com.epicgames.launcher://apps/one " ]]
+        [[ $(runuser -u alice -- xdg-mime query default x-scheme-handler/com.epicgames.launcher) == pixodrome-epic-games.desktop ]]' \
+        "$folder" || fail "a link does not open the launcher"
+    ok "the launcher of Epic Games is in the menu, and opens its links"
+
+    inside 'mv /home/alice/.local/share/applications/pixodrome-epic-games.desktop /root/' || fail "no entry"
+    podman exec --user alice "$container" pixodrome-cli apply --add epic-games --yes > "$work/output" 2>&1 ||
+        fail "it is not repaired"
+    shown "- Epic Games Launcher (epic-games): applied"
+    inside 'cmp /root/pixodrome-epic-games.desktop /home/alice/.local/share/applications/pixodrome-epic-games.desktop' ||
+        fail "the entry is not the same"
+    ok "a missing entry is repaired without the file"
+
+    inside 'cp /root/catalogue.toml /usr/share/pixodrome/modifications.toml
+        systemd-run --unit=program --uid=alice "$1/EpicGamesLauncher-x86_64.AppImage" -c "sleep 1000; true"
+        sleep 0.5' "$folder" || fail "it cannot be open"
+    is_kept epic-games "epic-games is open" software-open
+    close_program
+    uninstall 7 epic-games
+    ! grep -F "Easy Anti-Cheat" "$work/output" || fail "a service that is not there is told"
+    inside 'printf "[Service]\nExecStart=/usr/bin/true\n" > /etc/systemd/system/easyanticheat_eos.service'
+    uninstall 0 epic-games --yes
+    for text in "The Easy Anti-Cheat service stays on this computer" "The shortcuts that the launcher made"; do
+        said_twice "$text"
+    done
+    twice "games, perhaps with those of other launchers, 4.0 KiB: /home/alice/Games"
+    after="$(home)"
+    [[ $after == "$(sort <<< "$before"$'\n'/home/alice/Mine.AppImage)" ]] || { diff <(echo "$before") <(echo "$after") >> "$work/log" || true; fail "something of it stays, or something else left"; }
+    inside '[[ ! -e /home/alice/.local/share/pixodrome ]]
+        [[ -z $(runuser -u alice -- xdg-mime query default x-scheme-handler/com.epicgames.launcher) ]]' ||
+        fail "a link still leads to it"
+    # Only the start of its file is left, and nothing recognises it any more.
+    as_alice 'cp ~/Mine.AppImage ~/Copy.AppImage
+        /usr/libexec/pixodrome/pixodrome-epic-games install ~/Copy.AppImage
+        truncate -s 1M "$HOME/.local/share/pixodrome/epic-games/EpicGamesLauncher-x86_64.AppImage"
+        ! /usr/libexec/pixodrome/pixodrome-epic-games kept' || fail "the launcher is not cut"
+    uninstall 0 epic-games --yes
+    [[ $(home) == "$after" ]] || fail "something stays of a launcher that was cut"
+    uninstall 7 epic-games --yes
+    shown "epic-games is not installed"
+    ok "a launcher that was cut leaves too"
+    [[ $(whole) == "$packages" ]] || fail "the packages changed"
+    [[ $(podman exec "$container" ls /var/log/pixodrome) == "$logs" ]] || fail "root did something"
+    ok "the launcher of Epic Games leaves without root. The games, the settings and another AppImage stay"
+}
+
+try_version() {
+    local id base installed libraries
+    version="$1"
+    : > "$work/log"
+    start_computer
+    # First: it needs neither Terra nor the network.
+    try_epic_games
+    is_kept steam "steam is not installed" not-installed
+    base="$(names)"
+
+    # By Pixodrome, one list.
+    helper terra steam openrgb fastfetch
+    [[ $(grep -o '"outcome":{"code":"applied"}}' "$work/output" | wc -l) -ge 4 ]] ||
+        fail "the software is not installed"
+    installed="$(names)"
+    create_data
+
+    answer=""
+    uninstall 7 steam
+    shown "Uninstall Steam? [y/N]"
+    shown "Nothing was changed."
+    answer="n"
+    uninstall 7 steam
+    [[ $(names) == "$installed" ]] || fail "it is uninstalled without a yes"
+    ok "nothing leaves without a yes"
+
+    for id in steam openrgb fastfetch; do
+        open_program "$id"
+        is_kept "$id" "$id is open" software-open
+        close_program
+    done
+    inside 'ln -s /var/lib/PackageKit/prepared-update /system-update' || fail "no update"
+    is_kept steam "an update is already scheduled" other-update-scheduled
+    inside 'rm /system-update' || fail "the update stays"
+
+    # Another package needs it: no name in the catalogue says so, DNF finds it.
+    inside 'printf "%s\n" "Name: needs-fastfetch" "Version: 1" "Release: 1" "Summary: Test" "License: MIT" \
+            "BuildArch: noarch" "Requires: fastfetch" "%description" "Test" "%files" > /root/needs.spec
+        rpmbuild -bb --define "_rpmdir /root/rpms" /root/needs.spec
+        dnf install -y /root/rpms/noarch/needs-fastfetch-*.rpm' || fail "no other package"
+    before="$(whole)"
+    uninstall 8 fastfetch --yes
+    shown "DNF was blocked, as other packages need it and would have left with it: needs-fastfetch"
+    [[ $(whole) == "$before" ]] || fail "the blocked transaction changed the packages"
+    inside 'dnf remove -y --setopt=clean_requirements_on_remove=0 needs-fastfetch' || fail "it stays"
+    ok "nothing leaves if another package needs it"
+
+    helper --uninstall terra bash
+    grep -qF '[{"code":"not-software","id":"terra"},{"code":"unknown","id":"bash"}]' "$work/output" ||
+        fail "root accepts what is not software"
+    ok "root refuses what is not software"
+
+    # Its service is not a window to close: the package stops it.
+    inside 'printf "[Service]\nExecStart=\nExecStart=/usr/local/bin/openrgb 1000\n" |
+            install -D -m 644 /dev/stdin /etc/systemd/system/openrgb.service.d/test.conf
+        install /usr/bin/sleep /usr/local/bin/openrgb
+        systemctl daemon-reload; systemctl start openrgb; sleep 0.5; pgrep -x openrgb' ||
+        fail "the service does not run"
+    steam_leaves steam
+    leaves openrgb openrgb
+    twice "settings and lighting profiles, 2.0 MiB: /home/alice/.config/OpenRGB"
+    inside 'refute pgrep -x openrgb' || fail "the service of OpenRGB still runs"
+    ok "the service of OpenRGB does not prevent it, and stops"
+    leaves fastfetch fastfetch
+    twice "settings, size unknown: /home/alice/.config/fastfetch"
+    ok "a size that cannot be read is unknown, and prevents nothing"
+
+    libraries="$(comm -13 <(echo "$base") <(names))"
+    [[ -n $libraries ]] || fail "nothing says that the libraries stay"
+    [[ $(comm -13 <(names) <(echo "$installed") | sed 's/\.[^.]*$//' | xargs) == "fastfetch openrgb steam" ]] ||
+        fail "more than the software left"
+    ok "$(wc -l <<< "$libraries") packages that came with them stay"
+    is_kept fastfetch "fastfetch is not installed" not-installed
+
+    # By the user, without Pixodrome, and with the package of the change of architecture.
+    inside 'dnf install -y fastfetch steam steam-arch-transition' || fail "DNF does not install them"
+    # What the first uninstallation left is there again.
+    steam_leaves steam steam-arch-transition
+    leaves fastfetch fastfetch
+    obs_studio
+    obs_studio_of_fedora
+    podman rm --force --time 0 "$container" > /dev/null
+}
+
+"$here/packaging/build-rpm.sh" "$work/rpm"
+rpm="$(echo "$work"/rpm/pixodrome-*.x86_64.rpm)"
+try_versions "${versions[@]}"

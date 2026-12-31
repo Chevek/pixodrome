@@ -1079,7 +1079,7 @@ fn in_setup_mode_the_factory_keys_only_come_back_after_a_normal_restart() {
             let mut modifications = catalogue.modifications.iter();
             let m = modifications.find(|m| m.id == id).unwrap();
             let check = m.check.as_ref().unwrap();
-            computer = computer.when_run(&m.commands, Execution::succeeds().changing(check, 0));
+            computer = computer.when_applied(m, Execution::succeeds().changing(check, 0));
         }
         let refused: &[&str] = if with_entry { &[] } else { &["--refuse", EAC] };
         // The CachyOS kernel, which nothing signs, is no longer the default one.
@@ -1170,7 +1170,7 @@ fn with_the_driver(mut machine: FakeMachine, driver: &str) -> (Catalogue, FakeCo
         if m.choice.is_some() && m.id != driver {
             done = done.changing(&present, 1);
         }
-        computer = computer.when_run(&m.commands, done);
+        computer = computer.when_applied(m, done);
     }
     (catalogue, computer)
 }
@@ -1187,7 +1187,8 @@ fn check_of(catalogue: &Catalogue, id: &str) -> String {
 fn executed(catalogue: &Catalogue, computer: &FakeComputer) -> Vec<String> {
     let id = |script: &String| {
         let mut modifications = catalogue.modifications.iter();
-        let found = modifications.find(|m| m.commands.trim() == script.trim());
+        let found =
+            modifications.find(|m| m.commands.as_deref().map(str::trim) == Some(script.trim()));
         found.unwrap().id.clone()
     };
     computer.executed().iter().map(id).collect()
@@ -1313,7 +1314,7 @@ fn a_first_pass_that_fails_leads_neither_to_a_restart_nor_to_the_firmware() {
     let mut modifications = catalogue.modifications.iter();
     let key = modifications.find(|m| m.id == UBLUE).unwrap();
     computer = computer
-        .when_run(&key.commands, Execution::fails(1))
+        .when_applied(key, Execution::fails(1))
         .listing_mok_requests("", "");
     let (exit, output) = apply(&computer, &["--add", PROTECTED], "y\ny\ny\n");
     assert_eq!(exit, Exit::Incomplete);
@@ -1395,7 +1396,7 @@ fn a_driver_with_another_key_only_holds_the_firmware_back_while_it_is_there() {
         let (catalogue, computer) = computer();
         let mut modifications = catalogue.modifications.iter();
         let failing = modifications.find(|m| m.id == failing).unwrap();
-        let computer = computer.when_run(&failing.commands, Execution::fails(1));
+        let computer = computer.when_applied(failing, Execution::fails(1));
         let (exit, output) = apply(&computer, &choice, "y\ny\nf\n");
         assert_eq!(exit, Exit::Incomplete, "{output}");
         assert_eq!(computer.restarts(), [], "{output}");
@@ -1477,7 +1478,7 @@ fn with_secure_boot_on_the_entry_is_only_announced_if_it_would_come() {
     let (catalogue, computer) = with_the_driver(on(), TERRA);
     let mut modifications = catalogue.modifications.iter();
     let driver = modifications.find(|m| m.id == PROTECTED).unwrap();
-    let computer = computer.when_run(&driver.commands, Execution::fails(1));
+    let computer = computer.when_applied(driver, Execution::fails(1));
     let (exit, output) = apply(&computer, &add, "\ny\ny\n");
     assert_eq!(exit, Exit::Incomplete);
     let (_, end) = output.split_once("\nReport:\n").unwrap();

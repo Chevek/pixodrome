@@ -7,11 +7,33 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
+use crate::downloaded_file::{is_file_name, is_official_page};
 use crate::role::check_roles;
-use crate::{Desktop, Detection, LeftoverRole, Role};
+use crate::{
+    DataPath, Desktop, Detection, DownloadedFile, GuidedStep, LeftoverRole, Role, UninstallNotice,
+    UserData,
+};
 
 /// The only version of the file format that is understood.
 const FORMAT: i64 = 1;
+
+/// The category of software, the only one with rules of its own.
+const SOFTWARE: &str = "software";
+
+/// The fields that only software has.
+const OF_UNINSTALLATION: [&str; 8] = [
+    "uninstall_summary",
+    "uninstall_commands",
+    "uninstall_user_commands",
+    "uninstall_removes",
+    "uninstall_erases",
+    "uninstall_notices",
+    "check_open",
+    "user_data",
+];
+
+/// The fields of `guided = "downloaded-file"`.
+const OF_DOWNLOADED_FILE: [&str; 3] = ["file_page", "file_names", "check_file"];
 
 /// They held the rules about the kernel, the driver and the key before `role` (docs/adr/0011):
 /// refused like any unknown field, but whoever still writes one learns where its meaning went.
@@ -56,6 +78,11 @@ pub struct Leftover {
     /// Succeeds if it is present; changes nothing.
     pub check: String,
     pub disposition: Disposition,
+    /// Only for another form of the software that it names: the command with which the user removes
+    /// it. Pixodrome never runs it.
+    pub removed_with: Option<String>,
+    /// The software whose uninstallation removes this other form of it too.
+    pub uninstalled_as: Option<String>,
 }
 
 /// What the catalogue provides for a leftover: one thing only.
@@ -66,9 +93,12 @@ pub enum Disposition {
     /// The commands of this modification replace it, if it is retained and to
     /// run.
     ReplacedBy(String),
-    /// The commands of each of these modifications of its group replace it, once
+    /// The commands of each of these modifications, of its group or software, replace it, once
     /// the user has added one of them and if it is to run.
     ReplacedOnRequestBy(Vec<String>),
+    /// This software counts as installed: nothing replaces this form of it, nor installs another
+    /// one next to it.
+    CountsAs(String),
     OwnAction(OwnAction),
     KeepsWhole {
         /// The repository that updates it, and that Pixodrome does not filter as
@@ -91,9 +121,28 @@ impl Leftover {
         match &self.disposition {
             Disposition::ReplacedBy(id) => std::slice::from_ref(id),
             Disposition::ReplacedOnRequestBy(ids) => ids,
-            Disposition::Reported | Disposition::OwnAction(_) | Disposition::KeepsWhole { .. } => {
-                &[]
-            }
+            Disposition::Reported
+            | Disposition::CountsAs(_)
+            | Disposition::OwnAction(_)
+            | Disposition::KeepsWhole { .. } => &[],
+        }
+    }
+
+    /// Whether it is this software, in another form than the one of the catalogue, that only the user
+    /// removes.
+    pub(crate) fn is_form_of(&self, software: &str) -> bool {
+        let is_named = |ids: &[String]| ids.iter().any(|id| id == software);
+        self.removed_with.is_some()
+            && (is_named(self.replacements())
+                || is_named(&self.conflicts)
+                || self.counts_as() == Some(software))
+    }
+
+    /// The software that is installed if this leftover is there.
+    pub fn counts_as(&self) -> Option<&str> {
+        match &self.disposition {
+            Disposition::CountsAs(id) => Some(id),
+            _ => None,
         }
     }
 
@@ -138,6 +187,8 @@ pub struct Modification {
     pub category: Option<String>,
     /// Whether an optional modification is selected at first.
     pub default: bool,
+    /// Software that brings this one with it, unless the user refuses it.
+    pub selected_with: Option<String>,
     /// The group of which only one modification can be retained.
     pub choice: Option<String>,
     /// Applied only if a retained modification requires it.
@@ -160,6 +211,9 @@ pub struct Modification {
     /// With an NVIDIA card that has a driver, or perhaps one, at least one of these must be
     /// applied before.
     pub requires_if_nvidia: Vec<String>,
+    /// Software that does nothing without a module of the kernel, which Secure Boot may refuse:
+    /// `software_module.rs`.
+    pub needs_module: bool,
     /// Modifications that cannot be applied with it.
     pub conflicts: Vec<String>,
     pub title: String,
@@ -169,8 +223,8 @@ pub struct Modification {
     pub notice: Option<String>,
     /// The page that documents it.
     pub source: Option<String>,
-    /// Whether a part of it needs an action from the user.
-    pub guided: bool,
+    /// The part of it that only the user can do.
+    pub guided: Option<GuidedStep>,
     /// Succeeds if the modification is already applied; changes nothing.
     pub check: Option<String>,
     /// The check reads what only root can read.
@@ -181,10 +235,16 @@ pub struct Modification {
     /// The check can also report an available update, or that it could not look
     /// for one. The modification is then applied.
     pub check_reports_updates: bool,
+    /// Prints the parts that are missing, one on each line, once `check` has found it: its commands
+    /// go on when one of them fails. Same rights as `check`.
+    pub check_parts: Option<String>,
+    /// Succeeds if something changed since its commands last ran, that may explain why these parts are
+    /// missing: they then run again without being asked for. Same rights as `check`.
+    pub check_lost: Option<String>,
     /// One plain sentence: what all its commands do.
     pub summary: String,
-    /// Run as root.
-    pub commands: String,
+    /// Run as root. `None` if root has nothing to do.
+    pub commands: Option<String>,
     /// The packages that its root commands may remove, or replace by one of
     /// another name. A final `*` stands for the end of a name. DNF may remove no
     /// other (docs/adr/0007).
@@ -193,6 +253,8 @@ pub struct Modification {
     pub user_commands: Option<String>,
     /// When its effect starts. Absent: at once.
     pub takes_effect: Option<TakesEffect>,
+    /// To say once it is there.
+    pub afterwards: Option<Afterwards>,
     /// Left undone or half done, it could leave the machine without a display or
     /// unable to start: no restart is proposed then.
     pub needed_to_start: bool,
@@ -216,9 +278,45 @@ pub struct Modification {
     /// is applied, but has no effect as long as that choice stays. Same rights as
     /// `check`.
     pub check_extensions_off: Option<String>,
+    /// How to uninstall it. Each software has it, and nothing else does (docs/adr/0013).
+    pub uninstall: Option<Uninstall>,
+}
+
+/// How software leaves the computer, with what came for it alone. Its commands never touch the
+/// data of the user.
+#[derive(Debug)]
+pub struct Uninstall {
+    /// One plain sentence: what its commands do.
+    pub summary: String,
+    /// Run as root. `None` if root has nothing to do.
+    pub commands: Option<String>,
+    /// The packages that leave. The same as [`Modification::removes`]: a package that needs one of
+    /// them, and that is not here, blocks the transaction.
+    pub removes: Vec<String>,
+    /// Run in the session of the user, without root, once those of root have succeeded.
+    pub user_commands: Option<String>,
+    /// What its commands erase by themselves, with all that is inside: it is not uninstalled if data
+    /// of the user are there. As long as some of it is there, it can be uninstalled, even if its check
+    /// no longer finds it. Not what only DNF or Flatpak removes.
+    pub erases: Vec<DataPath>,
+    /// What else the user must know. To say with [`uninstall_notices`](crate::uninstall_notices).
+    pub notices: Vec<UninstallNotice>,
+    /// Succeeds if it is open: it is not uninstalled then. Same rights as `check`.
+    pub check_open: Option<String>,
+    /// What the user may have put in it, and that stays. To look for with
+    /// [`user_data`](crate::user_data).
+    pub user_data: Vec<UserData>,
+    /// The checks of its other forms that its commands remove too: each succeeds if that form is
+    /// there. Not a field of the file: it follows from the leftovers.
+    pub other_forms: Vec<String>,
 }
 
 impl Modification {
+    /// Whether it installs an application that the user chooses: the interfaces show it apart.
+    pub fn is_software(&self) -> bool {
+        self.category.as_deref() == Some(SOFTWARE)
+    }
+
     /// Whether it installs a CachyOS kernel, that no key of the firmware has signed: Secure Boot
     /// only lets it start once the local key has.
     pub fn is_cachyos_kernel(&self) -> bool {
@@ -244,22 +342,40 @@ pub enum Step<'a> {
     Modification(&'a Modification),
     /// A leftover with its own commands.
     Leftover(&'a Leftover, &'a OwnAction),
+    /// Software that leaves: never in a plan, only asked for apart (docs/adr/0013).
+    Uninstall(&'a Modification, &'a Uninstall),
 }
 
 impl<'a> Step<'a> {
     pub fn id(&self) -> &'a str {
         match self {
-            Self::Modification(modification) => &modification.id,
+            Self::Modification(modification) | Self::Uninstall(modification, _) => &modification.id,
             Self::Leftover(leftover, _) => &leftover.id,
         }
     }
 
-    /// Run as root.
-    pub fn commands(&self) -> &'a str {
+    /// Run as root. `None` if root has nothing to do.
+    pub fn commands(&self) -> Option<&'a str> {
         match self {
-            Self::Modification(modification) => &modification.commands,
-            Self::Leftover(_, action) => &action.commands,
+            Self::Modification(modification) => modification.commands.as_deref(),
+            Self::Leftover(_, action) => Some(&action.commands),
+            Self::Uninstall(_, uninstall) => uninstall.commands.as_deref(),
         }
+    }
+
+    /// Run in the session of the user, without root, once those of root have succeeded.
+    pub fn user_commands(&self) -> Option<&'a str> {
+        match self {
+            Self::Modification(modification) => modification.user_commands.as_deref(),
+            Self::Uninstall(_, uninstall) => uninstall.user_commands.as_deref(),
+            Self::Leftover(..) => None,
+        }
+    }
+
+    /// Whether root runs a part of it. Without any such step, an application needs neither a
+    /// password nor the preliminary update.
+    pub fn needs_root(&self) -> bool {
+        self.commands().is_some()
     }
 
     /// The packages that its commands may remove.
@@ -267,6 +383,7 @@ impl<'a> Step<'a> {
         match self {
             Self::Modification(modification) => &modification.removes,
             Self::Leftover(_, action) => &action.removes,
+            Self::Uninstall(_, uninstall) => &uninstall.removes,
         }
     }
 }
@@ -294,6 +411,16 @@ pub enum TakesEffect {
     Restart,
     /// The user logs out, then in again. A restart does it too.
     NewSession,
+}
+
+/// What the user has to do to use it, which Pixodrome does not do.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Afterwards {
+    /// Whole sentences: where the line goes, and where it must not.
+    pub explanation: String,
+    /// To copy as it is.
+    pub line: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -379,6 +506,44 @@ pub enum Rule {
     MissingDefault,
     /// Only an optional modification can be selected at first.
     MisplacedDefault,
+    /// The user alone chooses software.
+    SoftwareNotOptional,
+    /// This field would retain software that nobody asked for: `default`, or `choice`, whose
+    /// first possible member is retained.
+    SoftwareSelectedAtFirst {
+        field: String,
+    },
+    /// Only software comes with other software, that its `requires` names.
+    SelectedWithoutNeed {
+        id: String,
+    },
+    /// The rules about the module are only for software: a driver has its role.
+    ModuleOutsideSoftware,
+    /// Pixodrome uninstalls each software that it installs.
+    SoftwareWithoutUninstallation,
+    /// Only software may be there in another form: this field says something of one.
+    OtherFormOutsideSoftware {
+        field: String,
+    },
+    /// Only software is uninstalled.
+    UninstallationOutsideSoftware {
+        field: String,
+    },
+    /// Root would read this field, but it has no commands for root.
+    RootFieldWithoutCommands {
+        field: String,
+    },
+    /// Its root commands would run before what they need, which only has commands for the session.
+    RootNeedsSession {
+        field: String,
+        id: String,
+    },
+    /// Only the commands of the session can have the file that the user downloads.
+    DownloadedFileForRoot,
+    /// This field describes the file of `guided = "downloaded-file"`.
+    FileFieldOutsideGuidedStep {
+        field: String,
+    },
     /// Only what takes effect at the restart can wait for it.
     CheckPendingWithoutRestart,
     /// Only what the next start uses can prevent it.
@@ -479,6 +644,53 @@ impl fmt::Display for Rule {
             Self::MisplacedDefault => {
                 write!(f, "`default` is only for optional modifications")
             }
+            Self::SoftwareNotOptional => write!(f, "software must be optional"),
+            Self::SoftwareSelectedAtFirst { field } => write!(
+                f,
+                "`{field}` would select it at first, but only the user adds software"
+            ),
+            Self::SelectedWithoutNeed { id } => write!(
+                f,
+                "`selected_with` names {id}, but only software comes with other software, that \
+                 its `requires` must name too"
+            ),
+            Self::ModuleOutsideSoftware => {
+                write!(
+                    f,
+                    "`needs_module` is only for software: a driver has its `role`"
+                )
+            }
+            Self::SoftwareWithoutUninstallation => write!(
+                f,
+                "missing `uninstall_commands` or `uninstall_user_commands`: software must say how \
+                 to uninstall it"
+            ),
+            Self::OtherFormOutsideSoftware { field } => write!(
+                f,
+                "`{field}` is only for another form of software, and this leftover names none"
+            ),
+            Self::UninstallationOutsideSoftware { field } => {
+                write!(
+                    f,
+                    "`{field}` is only for software: nothing else is uninstalled"
+                )
+            }
+            Self::RootFieldWithoutCommands { field } => write!(
+                f,
+                "`{field}` is only for what root runs, and it has no commands for root"
+            ),
+            Self::RootNeedsSession { field, id } => write!(
+                f,
+                "`{field}` names `{id}`, which only runs in the session, after the commands of root"
+            ),
+            Self::DownloadedFileForRoot => write!(
+                f,
+                "a downloaded file is only for `user_commands`: root never receives it, so there \
+                 can be no `commands`"
+            ),
+            Self::FileFieldOutsideGuidedStep { field } => {
+                write!(f, "`{field}` is only for `guided = \"downloaded-file\"`")
+            }
             Self::CheckPendingWithoutRestart => {
                 write!(
                     f,
@@ -543,6 +755,7 @@ pub fn load_catalogue(source: &str) -> Result<Catalogue, CatalogueError> {
     check_leftovers(&leftovers, &modifications, &mut violations);
     check_roles(&modifications, &leftovers, &mut violations);
     sign(&mut modifications);
+    find_other_forms(&mut modifications, &leftovers);
     if violations.is_empty() {
         Ok(Catalogue {
             modifications,
@@ -564,6 +777,18 @@ fn sign(modifications: &mut [Modification]) {
         let mut ids = ids.iter();
         let found = key.and_then(|key| ids.find(|(role, _)| *role == key));
         modification.signed_by = found.map(|(_, id)| id.clone());
+    }
+}
+
+/// Fills [`Uninstall::other_forms`].
+fn find_other_forms(modifications: &mut [Modification], leftovers: &[Leftover]) {
+    for modification in modifications {
+        let id = modification.id.as_str();
+        let forms = leftovers.iter();
+        let forms = forms.filter(|form| form.uninstalled_as.as_deref() == Some(id));
+        if let Some(uninstall) = &mut modification.uninstall {
+            uninstall.other_forms = forms.map(|form| form.check.clone()).collect();
+        }
     }
 }
 
@@ -611,12 +836,16 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
     {
         fields.refuse(Rule::CheckExtensionsOffWithoutUserCommands);
     }
+    let category: Option<String> = fields.optional("category");
+    let uninstall = read_uninstall(category.as_deref() == Some(SOFTWARE), &mut fields);
+    let guided = read_guided(&mut fields);
     let modification = Modification {
         id: name,
         role: fields.optional("role"),
         mode: mode.unwrap_or(Mode::Auto),
-        category: fields.optional("category"),
+        category,
         default: fields.optional("default").unwrap_or_default(),
+        selected_with: fields.optional("selected_with"),
         choice: fields.optional("choice"),
         on_demand: fields.optional("on_demand").unwrap_or_default(),
         desktops: fields.list("desktops"),
@@ -628,21 +857,25 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         // Once every role is known.
         signed_by: None,
         requires_if_nvidia: fields.list("requires_if_nvidia"),
+        needs_module: fields.optional("needs_module").unwrap_or_default(),
         conflicts: fields.list("conflicts"),
         title: fields.required("title").unwrap_or_default(),
         windows: fields.required("windows").unwrap_or_default(),
         notice: fields.optional("notice"),
         source: fields.optional("source"),
-        guided: fields.optional("guided").unwrap_or_default(),
+        guided,
         check: fields.optional("check"),
         check_needs_root: fields.optional("check_needs_root").unwrap_or_default(),
         check_without_root: fields.optional("check_without_root"),
         check_reports_updates: fields.optional("check_reports_updates").unwrap_or_default(),
+        check_parts: fields.optional("check_parts"),
+        check_lost: fields.optional("check_lost"),
         summary: fields.required("summary").unwrap_or_default(),
-        commands: fields.required("commands").unwrap_or_default(),
+        commands: fields.commands("commands", "user_commands"),
         removes: fields.package_names("removes"),
         user_commands: fields.optional("user_commands"),
         takes_effect,
+        afterwards: fields.optional("afterwards"),
         needed_to_start: fields.optional("needed_to_start").unwrap_or_default(),
         check_pending: fields.optional("check_pending"),
         check_signer: fields.optional("check_signer"),
@@ -650,9 +883,143 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         check_older_kernel: fields.optional("check_older_kernel"),
         mok_request: fields.optional("mok_request"),
         check_extensions_off: fields.optional("check_extensions_off"),
+        uninstall,
     };
+    if let Some(id) = &modification.selected_with
+        && !(modification.is_software() && modification.requires.contains(id))
+    {
+        let id = id.clone();
+        fields.refuse(Rule::SelectedWithoutNeed { id });
+    }
+    if modification.needs_module && !modification.is_software() {
+        fields.refuse(Rule::ModuleOutsideSoftware);
+    }
+    if modification.is_software() {
+        if mode.is_some_and(|mode| mode != Mode::Optional) {
+            fields.refuse(Rule::SoftwareNotOptional);
+        }
+        for (field, selects) in [
+            ("default", modification.default),
+            ("choice", modification.choice.is_some()),
+        ] {
+            if selects {
+                let field = field.into();
+                fields.refuse(Rule::SoftwareSelectedAtFirst { field });
+            }
+        }
+    }
+    if modification.commands.is_none() && modification.user_commands.is_some() {
+        for (field, is_there) in [
+            ("role", modification.role.is_some()),
+            ("check_needs_root", modification.check_needs_root),
+            ("mok_request", modification.mok_request.is_some()),
+            ("removes", !modification.removes.is_empty()),
+            // Root remembers that the restart is expected.
+            ("takes_effect", takes_effect == Some(TakesEffect::Restart)),
+        ] {
+            if is_there {
+                let field = field.into();
+                fields.refuse(Rule::RootFieldWithoutCommands { field });
+            }
+        }
+    }
     fields.finish();
     modification
+}
+
+/// The value of `guided`.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum Guided {
+    MokScreen,
+    DownloadedFile,
+}
+
+/// Reads all the fields of the file, even where they are refused, as [`read_uninstall`].
+fn read_guided(fields: &mut Fields) -> Option<GuidedStep> {
+    let guided = fields.optional("guided");
+    if guided != Some(Guided::DownloadedFile) {
+        for field in OF_DOWNLOADED_FILE {
+            if fields.table.remove(field).is_some() {
+                let field = field.into();
+                fields.refuse(Rule::FileFieldOutsideGuidedStep { field });
+            }
+        }
+        return guided.map(|_| GuidedStep::MokScreen);
+    }
+    if fields.table.contains_key("commands") {
+        fields.refuse(Rule::DownloadedFileForRoot);
+    }
+    let page: Option<String> = fields.required("file_page");
+    let names: Option<Vec<String>> = fields.required("file_names");
+    let check = fields.required("check_file");
+    let mut invalid = |field: &str, message: &str| {
+        fields.refuse(Rule::InvalidValue {
+            field: field.into(),
+            message: message.into(),
+        });
+    };
+    if page.as_deref().is_some_and(|page| !is_official_page(page)) {
+        invalid(
+            "file_page",
+            "it must be an address that starts with `https://`",
+        );
+    }
+    let find_nothing = |names: &Vec<String>| !names.iter().all(|n| is_file_name(n));
+    if names
+        .as_ref()
+        .is_some_and(|n| n.is_empty() || find_nothing(n))
+    {
+        invalid(
+            "file_names",
+            "it must be names of files, without their directory",
+        );
+    }
+    Some(GuidedStep::DownloadedFile(DownloadedFile {
+        page: page.unwrap_or_default(),
+        names: names.unwrap_or_default(),
+        check: check.unwrap_or_default(),
+    }))
+}
+
+/// Reads all the fields of the uninstallation, even where they are refused: they would be unknown
+/// ones otherwise.
+fn read_uninstall(is_software: bool, fields: &mut Fields) -> Option<Uninstall> {
+    if !is_software {
+        for field in OF_UNINSTALLATION {
+            if fields.table.remove(field).is_some() {
+                let field = field.into();
+                fields.refuse(Rule::UninstallationOutsideSoftware { field });
+            }
+        }
+        return None;
+    }
+    let has_commands = ["uninstall_commands", "uninstall_user_commands"]
+        .iter()
+        .any(|field| fields.table.contains_key(*field));
+    if !has_commands {
+        fields.refuse(Rule::SoftwareWithoutUninstallation);
+        for field in OF_UNINSTALLATION {
+            fields.table.remove(field);
+        }
+        return None;
+    }
+    let uninstall = Uninstall {
+        summary: fields.required("uninstall_summary").unwrap_or_default(),
+        commands: fields.commands("uninstall_commands", "uninstall_user_commands"),
+        removes: fields.package_names("uninstall_removes"),
+        user_commands: fields.optional("uninstall_user_commands"),
+        erases: fields.list("uninstall_erases"),
+        notices: fields.list("uninstall_notices"),
+        check_open: fields.optional("check_open"),
+        user_data: fields.list("user_data"),
+        other_forms: Vec::new(),
+    };
+    if uninstall.commands.is_none() && !uninstall.removes.is_empty() {
+        let field = "uninstall_removes".into();
+        fields.refuse(Rule::RootFieldWithoutCommands { field });
+    }
+    Some(uninstall)
 }
 
 /// Always returns a leftover, for the same reason as [`read_modification`].
@@ -670,7 +1037,15 @@ fn read_leftover(index: usize, table: Table, violations: &mut Vec<Violation>) ->
         conflicts: fields.list("conflicts"),
         check: fields.required("check").unwrap_or_default(),
         disposition,
+        removed_with: fields.optional("removed_with"),
+        uninstalled_as: fields.optional("uninstalled_as"),
     };
+    if leftover.removed_with.is_some() && leftover.uninstalled_as.is_some() {
+        let fields_there = ["removed_with", "uninstalled_as"];
+        fields.refuse(Rule::SeveralOutcomes {
+            fields: fields_there.map(str::to_owned).to_vec(),
+        });
+    }
     fields.finish();
     leftover
 }
@@ -707,6 +1082,13 @@ fn read_disposition(fields: &mut Fields) -> Disposition {
     if let Some(name) = first(fields, &["replaced_on_request_by"]) {
         let ids = fields.list(name);
         found.push((name, Disposition::ReplacedOnRequestBy(ids)));
+    }
+    if let Some(name) = first(fields, &["counts_as"]) {
+        let id = fields.required(name);
+        found.push((
+            name,
+            id.map_or(Disposition::Reported, Disposition::CountsAs),
+        ));
     }
     if let Some(name) = first(fields, &["keeps_whole", "filtered_by"]) {
         let names = (
@@ -761,6 +1143,7 @@ fn check_leftovers(
         let (field, named) = match &leftover.disposition {
             Disposition::ReplacedBy(id) => ("replaced_by", std::slice::from_ref(id)),
             Disposition::ReplacedOnRequestBy(ids) => ("replaced_on_request_by", &ids[..]),
+            Disposition::CountsAs(id) => ("counts_as", std::slice::from_ref(id)),
             Disposition::KeepsWhole { filtered_by, .. } => {
                 ("filtered_by", std::slice::from_ref(filtered_by))
             }
@@ -776,10 +1159,32 @@ fn check_leftovers(
         if used && !id.starts_with('#') {
             refuse(Rule::DuplicateId);
         }
+        let is_software = |id: &str| modifications.iter().any(|m| m.id == id && m.is_software());
+        match leftover.counts_as() {
+            Some(id) if is_modification(id) && !is_software(id) => {
+                let field = "counts_as".into();
+                refuse(Rule::OtherFormOutsideSoftware { field });
+            }
+            _ => {}
+        }
+        if let Some(id) = &leftover.uninstalled_as
+            && !is_software(id)
+        {
+            let field = "uninstalled_as".into();
+            refuse(Rule::OtherFormOutsideSoftware { field });
+        }
+        let mut software = modifications.iter().filter(|m| m.is_software());
+        if leftover.removed_with.is_some() && !software.any(|m| leftover.is_form_of(&m.id)) {
+            let field = "removed_with".into();
+            refuse(Rule::OtherFormOutsideSoftware { field });
+        }
         if let Disposition::ReplacedOnRequestBy(ids) = &leftover.disposition {
             for id in ids {
+                // Software never comes by itself: it needs no group to stay out.
                 let mut named = modifications.iter().filter(|m| m.id == *id);
-                if named.any(|m| m.choice.is_none() || m.choice != leftover.choice) {
+                if named.any(|m| {
+                    !m.is_software() && (m.choice.is_none() || m.choice != leftover.choice)
+                }) {
                     let (field, id) = ("replaced_on_request_by".into(), id.clone());
                     refuse(Rule::OutsideGroup { field, id });
                 }
@@ -815,6 +1220,16 @@ fn check_references(modifications: &[Modification], violations: &mut Vec<Violati
                 for id in ids.iter().filter(|id| refusable(id)) {
                     let (field, id) = (field.into(), id.clone());
                     refuse(Rule::EssentialNeedsRefusable { field, id });
+                }
+            }
+            if modification.commands.is_some() {
+                let only_in_session = |id: &String| {
+                    let mut named = modifications.iter().filter(|other| other.id == *id);
+                    named.any(|other| other.commands.is_none() && other.user_commands.is_some())
+                };
+                for id in ids.iter().filter(|id| only_in_session(id)) {
+                    let (field, id) = (field.into(), id.clone());
+                    refuse(Rule::RootNeedsSession { field, id });
                 }
             }
             for id in ids.iter().filter(|id| !exists_in(above, id)) {
@@ -891,6 +1306,15 @@ impl<'a> Fields<'a> {
             });
         }
         self.optional(field)
+    }
+
+    /// Those of root, which only `of_session` can do without. To take before the latter.
+    fn commands(&mut self, of_root: &str, of_session: &str) -> Option<String> {
+        if self.table.contains_key(of_session) {
+            self.optional(of_root)
+        } else {
+            self.required(of_root)
+        }
     }
 
     /// Empty if absent. Each wrong element is recorded.

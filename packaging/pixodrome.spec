@@ -42,8 +42,16 @@ Requires:       /usr/bin/ionice
 Requires:       /usr/bin/gdbus
 # Reads the versions of the driver signed by Universal Blue, before its installation.
 Requires:       /usr/bin/skopeo
-# Waits for the drivers that are being built.
+# Waits for the drivers that are being built, and tells whether software is open. "ps" comes with it.
 Requires:       /usr/bin/pgrep
+# Reads what an AppImage says of itself, without running it.
+Requires:       /usr/bin/unsquashfs
+# Lists the links that a menu entry opens, in the home directory. GNOME needs it.
+Requires:       /usr/bin/update-desktop-database
+# Opens the page of a file that only the user can download, then finds it in their downloads folder.
+# Without them, the address is shown, and the folder is ~/Downloads.
+Recommends:     xdg-utils
+Recommends:     xdg-user-dirs
 
 %description
 Pixodrome analyses the computer, then shows the modifications that prepare Fedora

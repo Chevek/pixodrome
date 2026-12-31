@@ -8,6 +8,15 @@ use crate::Modification;
 /// What asks to enrol the local key. Where this has nothing to do, Secure Boot accepts this key.
 pub const LOCAL_KEY_REQUEST: &str = "secure-boot-mok";
 
+/// Whether this key signs something of what waits for it. Software that waits for it says nothing of a
+/// driver that comes with it.
+pub fn signs_what_waits<'a>(
+    key: &str,
+    mut waiting: impl Iterator<Item = &'a Modification>,
+) -> bool {
+    waiting.any(|m| m.signed_by.as_deref() == Some(key))
+}
+
 /// What a plan leaves for the pass that comes after the MOK screen.
 pub(crate) struct NextPass<'a> {
     pub(crate) key: &'a Modification,
@@ -20,6 +29,11 @@ pub(crate) struct NextPass<'a> {
 impl<'a> NextPass<'a> {
     pub(crate) fn has(&self, modification: &Modification) -> bool {
         self.waiting.iter().any(|m| m.id == modification.id)
+    }
+
+    /// Whether nothing of this pass needs this key yet.
+    pub(crate) fn is_only_for_later(&self, key: &str) -> bool {
+        self.key.id == key && signs_what_waits(key, self.waiting.iter().copied())
     }
 
     pub(crate) fn keeps(&self, id: &str) -> bool {

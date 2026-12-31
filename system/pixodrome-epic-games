@@ -1,0 +1,179 @@
+#!/usr/bin/bash
+# The launcher of Epic Games, an AppImage that the user has downloaded: recognises it without ever
+# running it, puts it away in the home directory with its menu entry, and removes it. Always with
+# the rights of the user, never those of root.
+#
+#   pixodrome-epic-games judge FILE     whether it is this launcher, and whole. If not, says why. A
+#                                       false one can say the same: nothing proves where it comes from
+#   pixodrome-epic-games installed      succeeds if nothing is missing
+#   pixodrome-epic-games kept           succeeds if the AppImage is there, whatever else is missing
+#   pixodrome-epic-games install FILE   moves this file there, then writes the menu entry. If FILE is
+#                                       empty, repairs what is around the AppImage that is there
+#   pixodrome-epic-games open           succeeds if the launcher put away there is open
+#   pixodrome-epic-games remove         removes all this, and nothing that the user made with it
+#
+# No answer depends on the version of the launcher, which updates itself by writing its own file
+# again. What this prints never holds the path of the file of the user: it goes to a log.
+set -euo pipefail
+
+[[ ${HOME:-} == /* ]] || { echo "there is no home directory" >&2; exit 126; }
+# Always there, whatever XDG_DATA_HOME says: the catalogue names it.
+store="${HOME%/}/.local/share/pixodrome"
+folder="$store/epic-games"
+# The name that Epic Games gives it, which holds no version.
+launcher="$folder/EpicGamesLauncher-x86_64.AppImage"
+icon="$folder/icon.png"
+# A copy that is not finished.
+new="$folder/new"
+data="${XDG_DATA_HOME:-}"
+[[ $data == /* ]] || data="${HOME%/}/.local/share"
+menu="$data/applications"
+entry="$menu/pixodrome-epic-games.desktop"
+
+refuse() { echo "$1"; exit 1; }
+
+# $3 bytes of the file $1 from the byte $2, in hexadecimal.
+bytes() { od -An -v -tx1 -j "$2" -N "$3" -- "$1" | tr -d ' \n'; }
+number() { od -An -v -t "u$3" --endian=little -j "$2" -N "$3" -- "$1" | tr -d ' \n'; }
+
+is_appimage() { [[ $(bytes "$1" 0 4) == 7f454c46 && $(bytes "$1" 8 3) == 414902 ]]; }
+
+# Where the image of the files starts: just after the program, whose header says where it ends.
+# Fails if a part of the file is missing. The end may lack a few bytes that hold nothing.
+image_start() {
+    local size start length
+    size="$(stat -L -c %s -- "$1")" && ((size >= 64)) || return 1
+    start=$(($(number "$1" 40 8) + $(number "$1" 58 2) * $(number "$1" 60 2)))
+    ((start > 0 && start <= size - 96)) && [[ $(bytes "$1" "$start" 4) == 68737173 ]] || return 1
+    length="$(number "$1" $((start + 40)) 8)"
+    ((length > 0 && length <= size - start)) || return 1
+    echo "$start"
+}
+
+is_whole() { [[ -f $1 && -r $1 ]] && is_appimage "$1" && image_start "$1" > /dev/null; }
+
+# The start of a file of the image: a false AppImage could hold an endless one.
+inside() { unsquashfs -o "$(image_start "$1")" -cat "$1" "$2" 2> /dev/null | head -c 1M || true; }
+
+judge() {
+    local described
+    command -v unsquashfs > /dev/null || exit 127
+    is_appimage "$1" || refuse "it is not an AppImage"
+    image_start "$1" > /dev/null || refuse "it is not complete: download it again"
+    described="$(inside "$1" '*.desktop' | tr -d '\0')"
+    if ! grep -qxF 'StartupWMClass=EpicGamesLauncher' <<< "$described" ||
+        ! grep -qE '^MimeType=(.*;)?x-scheme-handler/com\.epicgames\.launcher(;|$)' <<< "$described"; then
+        refuse "it is an AppImage, but not the one of the Epic Games Launcher"
+    fi
+}
+
+# The user may have changed the rest of the entry.
+is_installed() {
+    [[ -r $entry && -x $launcher && -w $launcher ]] && is_whole "$launcher" &&
+        grep -qxF "TryExec=$launcher" "$entry" &&
+        { ! grep -qxF "Icon=$icon" "$entry" || [[ -s $icon ]]; }
+}
+
+# Two applications at the same time would mix their files. To call before any change.
+take_turns() {
+    local lock
+    mkdir -p "$store"
+    exec {lock}< "$store"
+    flock "$lock"
+}
+
+# Moves this file there. Stopped at any time, one of the two is whole.
+put_away() {
+    local source
+    # Neither bash nor cp tells its path if they fail.
+    { exec {source}< "$1"; } 2> /dev/null || refuse "the downloaded file is no longer there"
+    mkdir -p "$folder"
+    trap 'rm -f "$new"' EXIT
+    cp --reflink=auto "/dev/fd/$source" "$new"
+    # The one that was judged before the application may have changed.
+    judge "$new"
+    chmod 755 "$new"
+    mv -fT "$new" "$launcher"
+}
+
+write_entry() {
+    local shown="$icon"
+    inside "$launcher" usr/share/icons/hicolor/256x256/apps/EpicGamesLauncher.png > "$icon.new"
+    if [[ $(bytes "$icon.new" 0 8) == 89504e470d0a1a0a ]]; then
+        mv -fT "$icon.new" "$icon"
+    else
+        # That of any game, from the theme of the desktop.
+        rm -f "$icon.new" "$icon"
+        shown=applications-games
+    fi
+    mkdir -p "$menu"
+    # What the image says of itself is not copied: it could name another program.
+    cat > "$entry.new" <<END
+[Desktop Entry]
+Type=Application
+Name=Epic Games Launcher
+Comment=Install and play games from the Epic Games Store
+Exec="$launcher" %u
+TryExec=$launcher
+Icon=$shown
+Terminal=false
+Categories=Game;
+MimeType=x-scheme-handler/com.epicgames.launcher;
+StartupWMClass=EpicGamesLauncher
+END
+    mv -fT "$entry.new" "$entry"
+    list_links
+}
+
+# GNOME finds what opens a link in this list. KDE makes its own.
+list_links() {
+    [[ ! -d $menu ]] || update-desktop-database -q "$menu" || true
+}
+
+install() {
+    local moved=""
+    # They mean something else in a menu entry.
+    [[ $launcher != *[\"\`\$\\%]* && $launcher != *$'\n'* ]] ||
+        refuse "the name of the home directory has a character that a menu entry cannot hold"
+    take_turns
+    if [[ -n $1 && ! $1 -ef $launcher ]]; then
+        put_away "$1"
+        moved="$1"
+    fi
+    is_whole "$launcher" || refuse "the launcher is no longer there: apply this again, and give its file"
+    chmod u+rwx "$launcher"
+    write_entry
+    # Last: until then, the user can give it again.
+    [[ -z $moved ]] || rm -f -- "$moved" 2> /dev/null ||
+        echo "the downloaded file could not be deleted: it is now useless"
+}
+
+# The program that shows the files of an AppImage while it is open is the AppImage itself.
+is_open() {
+    local real programs
+    # Its file may be gone since it was opened.
+    real="$(realpath -m -- "$launcher")"
+    # Those of the other users cannot be read.
+    programs="$(readlink /proc/[0-9]*/exe 2> /dev/null || true)"
+    # It has replaced its own file since it was opened.
+    grep -qxF -e "$real" -e "$real (deleted)" <<< "$programs"
+}
+
+remove() {
+    take_turns
+    # First: only what is in the folder tells that an entry in another menu is still there.
+    rm -f "$entry" "$entry.new"
+    list_links
+    rm -rf "$folder"
+    rmdir --ignore-fail-on-non-empty "$store"
+}
+
+case "$1" in
+    judge) judge "$2" ;;
+    installed) is_installed ;;
+    kept) is_whole "$launcher" ;;
+    install) install "$2" ;;
+    open) is_open ;;
+    remove) remove ;;
+    *) exit 2 ;;
+esac

@@ -42,6 +42,34 @@ refute='refute() { if "$@"; then echo "succeeds: $*"; return 1; fi; }'
 inside() { podman exec "$container" bash -euo pipefail -c "$refute; $1" >> "$work/log" 2>&1; }
 expect() { if inside "$2"; then ok "$1"; else fail "not true: $1"; fi; }
 
+# A file that alice downloads, in a folder with a name of her language.
+try_downloaded_file() {
+    inside '
+        printf "#!/usr/bin/bash\necho \"\$1 [\${LC_ALL-}]\" >> /tmp/pages; exec sleep 60\n" > /usr/bin/xdg-open
+        chmod +x /usr/bin/xdg-open
+        runuser -u alice -- bash -c "
+            mkdir -p ~/.config ~/Téléchargements
+            echo '"'"'XDG_DOWNLOAD_DIR=\"\$HOME/Téléchargements\"'"'"' > ~/.config/user-dirs.dirs"' ||
+        fail "no downloads folder"
+    answer=$'\ny'
+    apply 8 --add launcher
+    shown "The page opens in your browser."
+    shown "- Launcher (launcher): skipped: only you can download the file that it needs"
+    expect "the page opens with the language of alice, and stays open" '
+        [[ $(cat /tmp/pages) == "https://launcher.example/ []" ]]; pkill -x sleep'
+    inside 'runuser -u alice -- bash -c "
+        cd ~/Téléchargements; echo launcher > \"Launcher (1).AppImage\"; echo other > other.bin"'
+    answer=$'~/Téléchargements/other.bin\ny\ny'
+    apply 0 --add launcher
+    shown "This file cannot be used: it is another program. Nothing was changed."
+    shown "Found in your downloads folder: /home/alice/Téléchargements/Launcher (1).AppImage"
+    shown "- Launcher (launcher): applied"
+    expect "the downloaded file goes to the session alone, and no log has its path" '
+        [[ $(stat -c %U /home/alice/launcher) == alice && $(wc -l < /tmp/pages) == 1 ]]
+        refute grep -rF "Launcher (1)" /var/log/pixodrome /home/alice/.local/state/pixodrome'
+    answer=""
+}
+
 # Runs apply in the session of alice, who answers $answer, and expects this exit code.
 answer=""
 apply() {
@@ -208,6 +236,21 @@ title = "Crash"
 windows = "None"
 summary = "Kills the administrator program."
 commands = "echo just before; sleep 1; kill -9 $PPID; sleep 1"
+
+# Only needs the user, who downloads its file.
+[[modification]]
+id = "launcher"
+mode = "optional"
+default = false
+title = "Launcher"
+windows = "None"
+summary = "Keeps the downloaded file."
+guided = "downloaded-file"
+file_page = "https://launcher.example/"
+file_names = ["Launcher*.AppImage"]
+check_file = 'grep -qx launcher "$DOWNLOADED_FILE" || { echo "it is another program"; exit 1; }'
+check = "test -s ~/launcher"
+user_commands = 'mv "$DOWNLOADED_FILE" ~/launcher'
 
 [[leftover]]
 id = "old-file"
@@ -601,7 +644,7 @@ END
     shown "   | before the problem"
     shown "- Broken (broken): failed: one of its commands ended with the error 127"
     shown "bash: line 2: no-such-command: command not found"
-    shown "- Dependent (dependent): skipped, because this failed: Broken"
+    shown "- Dependent (dependent): skipped, because this is not done: Broken"
     shown "- Last (last): applied"
     expect "a failure only stops what depends on it, and the report says it" \
         "refute test -e /after-the-problem; refute test -e /dependent; test -e /last"
@@ -611,6 +654,7 @@ END
     ! grep -E "^- .*\((group|package|last|old-file)\)" "$work/output" ||
         fail "what is already done runs again"
     ok "the next application only does what remains"
+    try_downloaded_file
 
     code=0
     podman exec --env XDG_CURRENT_DESKTOP=GNOME "$container" pixodrome-cli apply --yes \

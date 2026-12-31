@@ -289,8 +289,9 @@ def computer(words):
         before, rest = rest[: rest.index("--")], rest[rest.index("--") + 1 :]
         programs = [p for w in before if (p := w.split("=")[-1]) in {"pixodrome-cli", "pixodrome-helper"}]
         name = programs[-1] if programs else name
+    actions = {"apply", "uninstall"}
     changes = name in {"pixodrome-helper", "pixodrome-gnome-extension"} or (
-        name == "pixodrome-cli" and "apply" in rest and "script" not in rest
+        name == "pixodrome-cli" and actions & set(rest) and "script" not in rest
     )
     if changes and not asks_help:
         refuse(

@@ -137,6 +137,7 @@ cachyos = "utiliser CachyOS"
 performance = "pilote « Performance »"
 "performance+mok" = "« Performance » avec la clé locale"
 "cachyos+performance" = "CachyOS et « Performance »"
+obs = "OBS Studio"
 
 # Un seul nom pour plusieurs valeurs, quand toutes mènent au même endroit : les plus grands
 # groupes d'abord.
@@ -199,12 +200,15 @@ kernel-cachyos-lts = "CachyOS LTS"
 entry = "entrée EAC"
 entry-later = "entrée EAC au passage suivant"
 no-entry = "pas d'entrée EAC"
+camera = "OBS Studio et sa caméra virtuelle"
+camera-later = "OBS Studio, et sa caméra virtuelle au passage suivant"
+no-camera = "OBS Studio seul"
 
 # Les couleurs de la page, vert sinon : en rouge, l'image reste mais quelque chose est perdu ;
 # en orange, l'utilisateur doit choisir, ou agir.
 [color]
 bad = ["too-old", "unknown-card", "unknown-firmware", "repair", "repair-on-request"]
-ask = ["nouveau", "driver-left", "kernel-left", "performance-later", "protected-later", "cachyos-later"]
+ask = ["nouveau", "driver-left", "kernel-left", "performance-later", "protected-later", "cachyos-later", "camera-later"]
 
 # ────────────────────────────── Dessins ─────────────────────────────
 
@@ -235,6 +239,13 @@ title = "L'entrée EAC vient-elle ?"
 question = "entry"
 where = { driver = "none", kernel = "fedora", wish = "nothing" }
 order = ["card", "firmware", "mok", "protections", "processor"]
+
+[[drawing]]
+name = "camera"
+title = "OBS Studio est demandé : sa caméra virtuelle vient-elle ?"
+question = "camera"
+where = { wish = "obs" }
+order = ["firmware", "driver", "kernel", "card", "mok", "processor", "protections"]
 
 [[drawing]]
 name = "driver-in-place"
@@ -465,6 +476,14 @@ blocked = "sans le noyau Fedora par défaut ni, avec NVIDIA, le pilote signé, e
 text = "la clé locale : créée par akmods, enrôlée par l'écran MOK"
 comes = "Secure Boot actif ou à réactiver, et « Performance » ou CachyOS demandé ; gardée si elle est déjà là"
 blocked = "« Protected Games », entrée EAC, suppression de cette clé"
+[modification.obs-studio]
+text = "OBS Studio, pour filmer ou diffuser l'écran"
+comes = "seulement sur demande"
+blocked = "rien"
+[modification.obs-virtual-camera]
+text = "caméra virtuelle d'OBS Studio : un module du noyau, que CachyOS a déjà ; pour Fedora, compilé sur l'ordinateur et signé par la clé locale si elle est là"
+comes = "avec OBS Studio, sauf refus"
+blocked = "« Protected Games » en place ou demandé ; avec le noyau de Fedora, Secure Boot actif, en Setup Mode ou inconnu, sans la clé locale. OBS Studio vient quand même"
 [modification.cuda]
 text = "calcul sur carte NVIDIA (OpenCL, outils CUDA)"
 comes = "avec « Performance »"
@@ -565,10 +584,18 @@ role = "l'étape de la décision que cette entrée réalise : installer ce pilot
 conflicts = "modifications incompatibles"
 choice = "groupe dont une seule peut être retenue : les pilotes NVIDIA"
 on_demand = "ne vient que si une autre en a besoin"
+needs_module = "logiciel qui ne sert à rien sans un module du noyau, que Secure Boot peut refuser"
+selected_with = "vient d'office avec ce logiciel, sauf refus"
 needed_to_start = "si elle échoue, aucun redémarrage n'est proposé"
 takes_effect = "effet au redémarrage, ou à la prochaine session"
-guided = "demande une action de l'utilisateur"
+guided = "ce que seul l'utilisateur peut faire : confirmer une clé à l'écran MOK, ou télécharger un fichier"
+file_page = "page officielle du fichier que seul l'utilisateur peut télécharger"
+file_names = "noms que ce fichier peut avoir"
+check_file = "réussit si le fichier donné est le bon, sans le lancer"
 commands = "commandes exécutées en root"
+check_lost = "réussit si ces parties manquent parce que le noyau ou la clé a changé : elle revient alors sans être demandée"
+check_parts = "nomme les parties qui manquent, comme un greffon, à ce qui est installé"
+afterwards = "une ligne à coller ailleurs, montrée après le bilan, et ce qu'elle fait"
 user_commands = "commandes exécutées dans la session"
 removes = "paquets que ses commandes peuvent retirer ; tout autre retrait bloque"
 mok_request = "dit si elle fera une demande à l'écran MOK"
@@ -578,13 +605,24 @@ check_without_root = "ce qui répond à sa place pour le plan, avec ce que root 
 check_reports_updates = "elle sait aussi dire si une mise à jour existe"
 check_pending = "réussit si la demande n'attend plus que le redémarrage"
 check_signer = "échoue si le firmware refuse la clé qui l'a signée"
-check_in_place = "réussit si elle est là, mais incomplète : un pilote sans son module"
+check_in_place = "réussit si elle est là, mais incomplète : un pilote sans son module, un logiciel sans son entrée de menu"
 check_older_kernel = "dit si elle apporte un noyau plus ancien que ceux de l'ordinateur"
 check_extensions_off = "réussit si l'utilisateur a désactivé les extensions de GNOME"
+uninstall_summary = "logiciel : ce que fait sa désinstallation"
+uninstall_commands = "logiciel : commandes de sa désinstallation, exécutées en root"
+uninstall_user_commands = "logiciel : commandes de sa désinstallation, exécutées dans la session"
+uninstall_removes = "logiciel : paquets qui partent avec lui ; tout autre retrait bloque"
+uninstall_erases = "logiciel : ce que ces commandes effacent elles-mêmes ; refusées si une donnée de l'utilisateur s'y trouve"
+uninstall_notices = "logiciel : ce que l'utilisateur doit savoir de plus, dit avant la question et au bilan"
+check_open = "logiciel : réussit s'il est ouvert, et il n'est alors pas désinstallé"
+user_data = "logiciel : où sont les données de l'utilisateur, qui restent"
 explanation = "reste : ce que c'est"
 action = "reste : ce que font ses commandes, remplacer ou retirer"
 replaced_by = "reste : la modification qui le remplace d'office"
 replaced_on_request_by = "reste : celles qui le remplacent, mais seulement sur demande"
+counts_as = "reste : le logiciel qu'il est déjà, sous une forme que rien ne remplace ; ce logiciel compte comme installé"
+uninstalled_as = "reste : le logiciel dont la désinstallation retire aussi cette autre forme"
+removed_with = "reste : la commande que l'utilisateur lance lui-même pour retirer cette autre forme d'un logiciel"
 keeps_whole = "reste : le dépôt qui le met à jour, et que Pixodrome ne limite donc pas"
 filtered_by = "reste : la modification qui limiterait ce dépôt"
 
@@ -594,6 +632,7 @@ filtered_by = "reste : la modification qui limiterait ce dépôt"
 to-do = "à faire"
 done = "déjà faite"
 update-available = "faite, une version plus récente existe"
+parts-missing = "faite, mais des parties manquent, comme un greffon"
 undetermined = "sans réponse : ni oui ni non"
 
 # ─────────────────────────────── Raisons ────────────────────────────
@@ -610,6 +649,7 @@ first-of-group = "elle est la première possible de son groupe"
 chosen = "l'utilisateur l'a demandée"
 required-by = "une demande de l'utilisateur en a besoin"
 needed-by = "une modification retenue en a besoin"
+selected-with = "un logiciel retenu l'apporte, tant que l'utilisateur ne la refuse pas"
 refused-kernels = "Secure Boot refuse le noyau CachyOS installé"
 
 [excluded]
@@ -672,7 +712,9 @@ nvidia-free-driver = "la carte NVIDIA reste sur nouveau, le pilote libre"
 nvidia-key-missing = "Secure Boot refuse le pilote en place ; voici les solutions"
 applied-incompatible = "une modification déjà là est incompatible avec le plan, et reste. Jamais pour un noyau, un pilote ou une clé"
 applied-kept = "une modification déjà là ne convient plus, et reste. Même exception"
+software-lost = "un logiciel installé part avec un pilote demandé, ou ne sert plus avec Secure Boot, ou sans la clé locale"
 applied-refused = "l'utilisateur refuse une modification déjà là : elle reste"
+installed-software-refused = "l'utilisateur refuse un logiciel déjà là : il reste, et se désinstalle à part"
 leftover-incompatible = "une demande est incompatible avec quelque chose de déjà installé"
 unsupported-replacement = "ce remplacement n'est pas encore pris en charge"
 applied-incompatible-leftover = "une modification déjà là est incompatible avec quelque chose d'installé"
@@ -694,6 +736,9 @@ caller = "le catalogue"
 [script."pixodrome-default-kernel"]
 text = "met par défaut un noyau qui a son module et que Secure Boot accepte"
 caller = "DNF, l'installation de chaque noyau, le catalogue, `pixodrome-driver-kernel`, `pixodrome-nvidia-signed`"
+[script."pixodrome-camera"]
+text = "installe la caméra virtuelle d'OBS Studio, compile son module et le fait signer, ou règle celui de CachyOS, dit ce qui lui manque, et la retire"
+caller = "le catalogue, `pixodrome-nvidia-signed`"
 [script."pixodrome-nouveau"]
 text = "au démarrage, lance nouveau si le module NVIDIA n'est pas chargé"
 caller = "le démarrage de l'ordinateur"
@@ -754,6 +799,19 @@ caller = "l'assistant root, le catalogue"
 [script."pixodrome-local-key-removal"]
 text = "demande la suppression de la clé locale, une fois que rien n'a plus besoin d'elle"
 caller = "le catalogue"
+[script."pixodrome-downloaded-file"]
+text = "cherche dans le dossier Téléchargements le fichier que seul l'utilisateur peut télécharger, sans jamais le lancer"
+caller = "le parcours, juste avant « Appliquer »"
+[script."pixodrome-epic-games"]
+text = "reconnaît le lanceur d'Epic Games sans le lancer, le range dans le dossier personnel, avec son entrée de menu, et le retire ; jamais en root"
+caller = "le catalogue"
+[script."pixodrome-flatpak-from"]
+text = "dit si un Flatpak est installé pour tous les utilisateurs, et vient de ce dépôt"
+caller = "les vérifications et les commandes d'OBS Studio et de ses greffons"
+
+[script."pixodrome-user-data"]
+text = "dit où sont les données de l'utilisateur pour un logiciel, et leur taille"
+caller = "le moteur, avant une désinstallation"
 
 # ──────────────────────────── Cycles de vie ─────────────────────────
 #

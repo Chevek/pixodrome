@@ -26,6 +26,19 @@ impl SessionExecutor for NoHelper {
     fn execute_in_session(&self, _: &str, _: &mut dyn FnMut(&str)) -> std::io::Result<Option<i32>> {
         panic!("nothing must change in the session");
     }
+
+    fn execute_step(
+        &self,
+        script: &str,
+        _: Option<&str>,
+        on_line: &mut dyn FnMut(&str),
+    ) -> std::io::Result<Option<i32>> {
+        self.execute_in_session(script, on_line)
+    }
+
+    fn open_page(&self, _: &str) -> std::io::Result<()> {
+        panic!("no page must open");
+    }
 }
 
 impl Restarter for NoHelper {

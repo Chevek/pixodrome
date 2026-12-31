@@ -113,7 +113,7 @@ fn case(card: (&str, &str), there: &[&str], mok_list: &[u8]) -> Case {
                 done = done.changing(&check(undone), 1);
             }
         }
-        computer = computer.when_run(&m.commands, done);
+        computer = computer.when_applied(m, done);
     }
     Case {
         catalogue,
@@ -132,7 +132,8 @@ impl Case {
         let scripts = self.computer.executed().into_iter();
         let id = |script: String| {
             let mut modifications = self.catalogue.modifications.iter();
-            let found = modifications.find(|m| m.commands.trim() == script);
+            let found =
+                modifications.find(|m| m.commands.as_deref().map(str::trim) == Some(&*script));
             found.unwrap().id.clone()
         };
         scripts.map(id).collect()
@@ -378,8 +379,10 @@ fn from_performance_and_a_cachyos_kernel_the_protected_games_come_back_too() {
 #[test]
 fn the_key_is_not_removed_if_what_comes_first_fails() {
     let fails = |case: Case, id: &str| {
-        let commands = &find(&case.catalogue, id).commands;
-        let computer = case.computer.when_run(commands, Execution::fails(1));
+        let modification = find(&case.catalogue, id);
+        let computer = case
+            .computer
+            .when_applied(modification, Execution::fails(1));
         let catalogue = case.catalogue;
         Case {
             catalogue,

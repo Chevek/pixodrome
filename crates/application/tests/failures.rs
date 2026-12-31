@@ -93,14 +93,17 @@ fn summary(report: &Report) -> Vec<String> {
         let id = &step.id;
         match &step.outcome {
             Outcome::Applied => format!("{id}: applied"),
+            Outcome::PartsMissing { .. } => format!("{id}: parts-missing"),
             Outcome::ExtensionsOff => format!("{id}: extensions-off"),
             Outcome::Unconfirmed { .. } => format!("{id}: unconfirmed"),
             Outcome::SessionPending => format!("{id}: session-pending"),
             Outcome::Failed { .. } => format!("{id}: failed"),
             Outcome::Skipped { failed } => format!("{id}: skipped, {}", failed.join(" ")),
+            Outcome::FileNotGiven => format!("{id}: file-not-given"),
             Outcome::NotStarted => format!("{id}: not-started"),
             Outcome::AlreadyDone => format!("{id}: already-done"),
             Outcome::AwaitingRestart => format!("{id}: awaiting-restart"),
+            Outcome::Uninstalled => format!("{id}: uninstalled"),
             Outcome::Other(unknown) => format!("{id}: {}", unknown.code),
         }
     });

@@ -1,0 +1,238 @@
+#!/usr/bin/bash
+# The virtual camera of OBS Studio: v4l2loopback, a module of the kernel, with the settings that OBS
+# Studio expects. A kernel of Fedora does not have it: Terra gives it, akmods builds it on this
+# computer, and signs it if this computer has a key. A kernel of CachyOS comes with it, signed by a
+# key that it trusts: only the settings are missing, and nothing is built.
+#
+#   pixodrome-camera install   as root: brings it to the kernel that starts by default. Built before
+#                              the key of this computer, it is built again, to be signed. A build that
+#                              fails is not a failure: "missing" then names it
+#   pixodrome-camera missing   without root: what is missing once it is installed, one line each.
+#                              126: nothing tells whether Secure Boot accepts it
+#   pixodrome-camera lost      without root: whether a kernel or the key of this computer changed since
+#                              "install" looked at them. If not, trying again would change nothing by
+#                              itself: the user asks for it. 1 too if "install" never ran
+#   pixodrome-camera needed    without root: whether another package needs it, so "remove" would leave it
+#   pixodrome-camera remove    as root: removes it, then akmods if it came with it and serves nothing
+#                              else. 3: another package needs this camera, and nothing is changed
+#
+# A kernel is never locked for it: the next one only does without this camera until akmods builds it.
+# Without its module, the computer starts as usual. If another kind of kernel then starts by default,
+# "missing" says what it lacks, and "install" brings it. One that Pixodrome did not install, from RPM
+# Fusion for example, stays as it is, and only gets what it lacks.
+set -euo pipefail
+
+root="${PIXODROME_ROOT:-}" here="${0%/*}"
+driver_module="$here/pixodrome-driver-module" signatures="$here/pixodrome-signatures"
+of_fedora='^[0-9]+(\.[0-9]+)+-[0-9]+\.fc[0-9]+\.x86_64$'
+module=v4l2loopback
+# For a kernel of CachyOS. In /etc, under a name that the packages of Terra do not have: they bring
+# the same settings.
+loading="$root/etc/modules-load.d/pixodrome-camera.conf" options="$root/etc/modprobe.d/pixodrome-camera.conf"
+# What "install" looked at: the kernel that started by default, that only root can read, then what
+# expected_kernel and enrolled_key answered.
+looked_at="$root/var/lib/pixodrome/camera"
+
+die() { echo "pixodrome-camera: $*" >&2; exit 1; }
+
+# Its package starts a build in the background. Only that of root: anyone can give this name to a
+# program.
+wait_for_akmods() {
+    timeout 600 bash -c 'while pgrep -U 0 -x akmods > /dev/null; do sleep 5; done' ||
+        die "akmods is still building a module"
+}
+
+is_cachyos() { [[ $1 == *cachy* ]]; }
+has_module() { modinfo -k "$1" "$module" > /dev/null 2>&1; }
+# Whatever package or user asks for it. As systemd-modules-load: the first file of a name hides the
+# others.
+is_loaded_at_startup() {
+    local directory file seen=" "
+    for directory in etc run usr/local/lib usr/lib; do
+        for file in "$root/$directory"/modules-load.d/*.conf; do
+            [[ $seen != *" ${file##*/} "* ]] || continue
+            [[ ! -e $file && ! -L $file ]] || seen+="${file##*/} "
+            ! grep -qsxE "[[:space:]]*${module}[[:space:]]*" "$file" || return 0
+        done
+    done
+    return 1
+}
+
+# The key of this computer, if Secure Boot has it.
+enrolled_key() {
+    local key="$root/var/lib/pixodrome/local-key.der" sum=none
+    [[ ! -e $key ]] || ! "$signatures" enrolled "$key" 2> /dev/null || read -r sum _ < <(sha256sum < "$key")
+    echo "$sum"
+}
+
+# Whether this kernel loads it, once Secure Boot is on too if the key of this computer is enrolled:
+# akmods never signs again by itself what it built before. 126: unknown.
+accepts() {
+    local status=0 key="$root/var/lib/pixodrome/local-key.der"
+    "$signatures" module "$1" "$module" 2> /dev/null || status=$?
+    case $status in
+        # Its key is asked for: the next start may accept it.
+        0 | 10) ;;
+        1) return 1 ;;
+        *) return 126 ;;
+    esac
+    if is_own "$1" || [[ ! -e $key ]] || ! "$signatures" enrolled "$key" 2> /dev/null; then return 0; fi
+    "$signatures" signed-module "$1" "$module" "$key" 2> /dev/null
+}
+is_own() { [[ "$(modinfo -k "$1" -n "$module" 2> /dev/null)" == */kernel/* ]]; }
+
+# Without root, the startup menu cannot be read. An older kernel may wait for the NVIDIA driver
+# (pixodrome-default-kernel). Else the newest of the kind that Pixodrome made the default one, or,
+# without such a choice, of the kind that is in use.
+expected_kernel() {
+    local kept="" kernels of_cachyos
+    read -r _ kept 2> /dev/null < "$root/var/lib/pixodrome/waiting-kernel" || true
+    if [[ ( $kept =~ $of_fedora || $kept == *cachy* ) && -e $root/boot/vmlinuz-$kept ]]; then echo "$kept"; return; fi
+    kernels="$(for file in "$root"/boot/vmlinuz-*; do echo "${file##*/vmlinuz-}"; done)"
+    if [[ ! -e $root/etc/kernel/install.d/98-pixodrome-fedora-default.install ]] &&
+        { [[ -e $root/etc/dnf/libdnf5-plugins/actions.d/cachy-default.actions ]] || is_cachyos "$(uname -r)"; } &&
+        of_cachyos="$(grep cachy <<< "$kernels" | grep -v cachyos-eac)"; then
+        "$driver_module" order <<< "$of_cachyos" | sed -n 1p
+        return
+    fi
+    { grep -E "$of_fedora" <<< "$kernels" || true; } | sort -V | tail -n 1
+}
+
+# The one that "install" and "missing" both look at. The user may have made an older one the default:
+# as long as no other kernel comes, "install" knew it.
+default_kernel() {
+    local kernel seen expected
+    expected="$(expected_kernel)"
+    if read -r kernel seen _ 2> /dev/null < "$looked_at" && [[ $seen == "$expected" && -e $root/boot/vmlinuz-$kernel ]]; then
+        echo "$kernel"
+    else
+        echo "$expected"
+    fi
+}
+note() {
+    mkdir -p "${looked_at%/*}"
+    echo "$1 $(expected_kernel) $(enrolled_key)" > "$looked_at"
+}
+lost() {
+    local seen key
+    read -r _ seen key 2> /dev/null < "$looked_at" || return 1
+    [[ $seen != "$(expected_kernel)" || $key != "$(enrolled_key)" ]]
+}
+
+install() {
+    local kernel
+    kernel="$(grubby --default-kernel 2> /dev/null)" || kernel=""
+    kernel="${kernel##*/vmlinuz-}"
+    [[ -n $kernel ]] || kernel="$(expected_kernel)"
+    if is_cachyos "$kernel"; then
+        is_loaded_at_startup || write_settings
+    elif [[ $kernel =~ $of_fedora ]]; then
+        install_module "$kernel"
+    else
+        note "$kernel"
+        die "the kernel that starts by default, ${kernel:-unknown}, is neither of Fedora nor of CachyOS"
+    fi
+    sign_again "$kernel"
+    note "$kernel"
+    has_module "$kernel" ||
+        echo "pixodrome-camera: the virtual camera could not be built for the kernel $kernel. If akmods tried, the reason is in /var/cache/akmods/$module" >&2
+}
+
+write_settings() {
+    mkdir -p "${loading%/*}" "${options%/*}"
+    echo "options $module exclusive_caps=1 card_label=\"OBS Virtual Camera\"" > "$options"
+    echo "$module" > "$loading"
+}
+
+install_module() {
+    local kernel="$1" headers=() matched=""
+    [[ $("$driver_module" origin) != signed ]] ||
+        die "the NVIDIA driver \"Protected Games\" does without akmods, which this camera needs"
+    # The headers of this kernel: without their version, those of a newer one would come, with that
+    # kernel. The build also needs help2man, that no package asks for.
+    for name in help2man "kernel-devel-$kernel"; do rpm -q "$name" > /dev/null || headers+=("$name"); done
+    rpm -q kernel-devel-matched > /dev/null || { headers+=("kernel-devel-matched-$kernel"); matched=1; }
+    [[ ${#headers[@]} -eq 0 ]] || dnf install -y "${headers[@]}" ||
+        die "what builds this camera for the kernel $kernel could not be installed"
+    # Another one than that of Terra may be there, and work.
+    if ! rpm -q "akmod-$module" > /dev/null || ! is_loaded_at_startup; then
+        dnf install -y --from-repo=terra akmod-v4l2loopback v4l2loopback-akmod-modules
+        rm -f "$loading" "$options"
+    fi
+    # It only came for akmods: "remove" then knows that the user did not ask for it.
+    [[ -z $matched ]] || dnf mark dependency -y kernel-devel-matched || true
+    wait_for_akmods
+    # DNF and akmods succeed even if they built nothing: only the module counts. With the name of the
+    # kernel, akmods tries again what failed.
+    has_module "$kernel" || akmods --kernels "$kernel" >&2 || true
+}
+
+# Of no use without a key that this kernel accepts.
+sign_again() {
+    local status=0
+    has_module "$1" || return 0
+    accepts "$1" || status=$?
+    [[ $status == 1 ]] && "$signatures" built "$1" 2> /dev/null || return 0
+    akmods --force --rebuild --kernels "$1" --akmod "$module" >&2 || true
+}
+
+missing() {
+    local kernel status=0 failed=""
+    is_loaded_at_startup || echo "loading at each startup"
+    kernel="$(default_kernel)"
+    [[ -n $kernel ]] || return 0
+    has_module "$kernel" || {
+        is_cachyos "$kernel" || lost || [[ ! -e $looked_at ]] || failed=", that could not be built"
+        echo "module for the kernel $kernel$failed"
+        return
+    }
+    accepts "$kernel" || status=$?
+    case $status in
+        0) ;;
+        1) echo "signature of its module for the kernel $kernel" ;;
+        *) exit 126 ;;
+    esac
+}
+
+camera_packages() { rpm -qa "$module*" "akmod-$module" "kmod-$module*"; }
+needed() {
+    local packages
+    mapfile -t packages < <(camera_packages)
+    [[ ${#packages[@]} -gt 0 ]] && ! rpm -e --test "${packages[@]}"
+}
+# What it needed stays, except what would keep the next version of Fedora out: see
+# pixodrome-nvidia-signed. In one transaction: interrupted, all of it is there, or nothing.
+remove() {
+    local packages unneeded
+    wait_for_akmods
+    ! needed || {
+        echo "pixodrome-camera: another package needs this camera, which stays" >&2
+        exit 3
+    }
+    mapfile -t packages < <(camera_packages)
+    [[ ${#packages[@]} -gt 0 || -e $loading || -e $options ]] || return 0
+    rm -f "$loading" "$options" "$looked_at"
+    if [[ ${#packages[@]} -gt 0 ]]; then
+        mapfile -t unneeded < <(came_for "${packages[@]}")
+        dnf remove -y --setopt=clean_requirements_on_remove=False "${packages[@]}" "${unneeded[@]}"
+    fi
+    # Not modprobe, which no longer finds the module of a package that has left. If an app still uses
+    # it, it only leaves the memory at the next start.
+    rmmod "$module" 2> /dev/null || true
+}
+# Of akmods and what it needs, those that nobody asked for, and that nothing else than these packages
+# needs.
+came_for() {
+    local name reasons leaving=()
+    reasons="$(dnf repoquery --installed --qf '%{name} %{reason}\n' akmods kernel-devel-matched < /dev/null)" || return 0
+    for name in akmods kernel-devel-matched; do
+        grep -qx "$name Dependency" <<< "$reasons" || continue
+        ! rpm -e --test "$@" "${leaving[@]}" "$name" 2> /dev/null || leaving+=("$name")
+    done
+    [[ ${#leaving[@]} -eq 0 ]] || printf '%s\n' "${leaving[@]}"
+}
+
+case "${1:-}" in
+    install | missing | lost | needed | remove) "$1" ;;
+    *) die "usage: install, missing, lost, needed, remove" ;;
+esac

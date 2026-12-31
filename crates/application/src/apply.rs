@@ -1,5 +1,5 @@
-//! Runs a list of steps in order: the commands, the check after them, and what a failure
-//! stops.
+//! Runs a list of steps as root: the commands, the check after them, and what they leave for the
+//! next start.
 
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -7,13 +7,13 @@ use std::time::Duration;
 use pixodrome_engine::{Catalogue, Machine, Modification, RunCheck, State, Step, kept_kernel};
 
 use crate::control::{Control, Problem};
+use crate::in_order::{Performer, is_there, run_in_order};
 use crate::mok::MokCode;
 use crate::restart::RestartRecord;
-use crate::rules::outcome_without_running;
 use crate::transaction::Removals;
 use crate::{
-    Commands, Event, Executor, FORMAT, FailureReason, Outcome, Output, Report, Secret, StepReport,
-    StopRequest, User, background,
+    Commands, Event, Executor, FORMAT, FailureReason, Outcome, Output, Report, Secret, StopRequest,
+    User, background,
 };
 
 /// Enough for an error of DNF with its explanations.
@@ -48,70 +48,36 @@ pub fn apply(
         format: FORMAT,
         steps: steps.iter().map(|step| step.id().to_owned()).collect(),
     });
-    let mut control = Control::new(user, machine, executor);
+    let control = Control::new(user, machine, executor);
     // Until the report is sent.
     let _awake = executor.keep_awake().inspect_err(|error| {
         let detail = error.to_string();
         listener(&Event::SleepNotBlocked { detail });
     });
-    let checks = Checks {
-        user,
-        machine,
-        executor,
+    let mut root = Root {
+        checks: Checks {
+            user,
+            machine,
+            executor,
+        },
+        catalogue,
+        control,
+        mok_code: MokCode::default(),
+        restart: RestartRecord::new(steps, machine, executor),
+        restart_is_forgotten: false,
     };
-    // For the modifications of the catalogue that are not in the list.
-    let is_applied = |id: &str| {
-        let mut modifications = catalogue.modifications.iter();
-        let modification = modifications.find(|modification| modification.id == id);
-        let state = modification.and_then(|m| checks.state(m));
-        state.is_some_and(|state| state.is_applied())
-    };
-    let mut reports: Vec<StepReport> = Vec::new();
-    let mut mok_code = MokCode::default();
-    let mut restart = RestartRecord::new(steps, machine, executor);
-    let mut remembered = true;
-    for (index, step) in steps.iter().enumerate() {
-        let id = step.id().to_owned();
-        let known = if stop.is_received() {
-            Some(Outcome::NotStarted)
-        } else {
-            outcome_without_running(steps, &reports, &is_applied)
-        };
-        let outcome = known.unwrap_or_else(|| {
-            let starts = stop.start_unless_received(|| {
-                listener(&Event::StepStarted {
-                    id: id.clone(),
-                    position: index + 1,
-                    total: steps.len(),
-                });
-            });
-            if !starts {
-                return Outcome::NotStarted;
-            }
-            let (control, mok_code) = (&mut control, &mut mok_code);
-            let outcome = run(step, &checks, control, mok_code, listener);
-            listener(&Event::StepFinished {
-                id: id.clone(),
-                outcome: outcome.clone(),
-            });
-            let asks = matches!(step, Step::Modification(m) if m.mok_request.is_some());
-            let screen = asks.then(|| mok_code.screen(machine)).flatten();
-            let recorded = restart.step_finished(step, &outcome, screen);
-            if !recorded && remembered {
-                remembered = false;
-                listener(&Event::RestartNotRemembered);
-            }
-            outcome
-        });
-        reports.push(StepReport { id, outcome });
-    }
-    // Even after a failure: the interface may propose to restart.
-    let driver_build = background::wait(machine, &mut || listener(&Event::WaitingForBuild));
+    let reports = run_in_order(steps, Vec::new(), stop, &mut root, listener);
+    // Even after a failure: the interface may propose to restart. Never after an uninstallation,
+    // which builds nothing.
+    let is_applying = steps.iter().any(|s| !matches!(s, Step::Uninstall(..)));
+    let driver_build = is_applying
+        .then(|| background::wait(machine, &mut || listener(&Event::WaitingForBuild)))
+        .flatten();
     let mut report = Report {
         kept_kernel: None,
         steps: reports,
         driver_build,
-        mok_screen: mok_code.screen(machine),
+        mok_screen: root.mok_code.screen(machine),
     };
     let brings_kernel = steps.iter().any(|step| {
         matches!(step, Step::Modification(m) if m.may_bring_older_kernel())
@@ -124,6 +90,47 @@ pub fn apply(
     report
 }
 
+/// What root needs to run each step.
+struct Root<'a> {
+    checks: Checks<'a>,
+    /// For the modifications that are not in the list.
+    catalogue: &'a Catalogue,
+    control: Control<'a>,
+    mok_code: MokCode,
+    restart: RestartRecord<'a>,
+    /// Whether [`Event::RestartNotRemembered`] was told.
+    restart_is_forgotten: bool,
+}
+
+impl Performer for Root<'_> {
+    fn has(&self, id: &str) -> bool {
+        is_there(id, &self.catalogue.modifications, |m| self.checks.state(m))
+    }
+
+    fn run(&mut self, step: &Step, listener: &mut dyn FnMut(&Event)) -> Outcome {
+        let (control, mok_code) = (&mut self.control, &mut self.mok_code);
+        run(step, &self.checks, control, mok_code, listener)
+    }
+
+    fn finished(&mut self, step: &Step, outcome: &Outcome, listener: &mut dyn FnMut(&Event)) {
+        let asks = matches!(step, Step::Modification(m) if m.mok_request.is_some());
+        let machine = self.checks.machine;
+        let screen = asks.then(|| self.mok_code.screen(machine)).flatten();
+        let recorded = self.restart.step_finished(step, outcome, screen);
+        if !recorded && !self.restart_is_forgotten {
+            self.restart_is_forgotten = true;
+            listener(&Event::RestartNotRemembered);
+        }
+    }
+}
+
+pub(crate) fn not_run() -> Outcome {
+    Outcome::Failed {
+        reason: FailureReason::CommandNotRun,
+        messages: Vec::new(),
+    }
+}
+
 fn run(
     step: &Step,
     checks: &Checks,
@@ -134,20 +141,20 @@ fn run(
     if checks.is_already_done(step) {
         return Outcome::AlreadyDone;
     }
+    let Some(script) = step.commands() else {
+        return not_run();
+    };
     let needs_code = matches!(step, Step::Modification(modification)
         if modification.needs_mok_code(&|script, limit| checks.machine.run(script, limit)));
     if needs_code {
         let send = |code: &Secret| listener(&Event::MokCode { code: code.clone() });
         if mok_code.require(send).is_err() {
-            return Outcome::Failed {
-                reason: FailureReason::CommandNotRun,
-                messages: Vec::new(),
-            };
+            return not_run();
         }
     }
     let code = mok_code.get().filter(|_| needs_code);
     let commands = Commands {
-        script: step.commands(),
+        script,
         user: checks.user,
         removes: Removals::Declared(step.removes()),
         mok_code: code,
@@ -266,9 +273,7 @@ impl Checks<'_> {
     /// update counts as to do: the commands had to bring it.
     fn verify(&self, step: &Step) -> Result<Outcome, FailureReason> {
         match step {
-            Step::Modification(modification) if modification.user_commands.is_some() => {
-                Ok(Outcome::SessionPending)
-            }
+            step if step.user_commands().is_some() => Ok(Outcome::SessionPending),
             Step::Modification(modification) => {
                 // Always as root: to anyone else, mokutil says that nothing waits.
                 let pending =
@@ -281,6 +286,9 @@ impl Checks<'_> {
                     None | Some(State::ToDo) if pending.is_some() => pending,
                     state => state,
                 })
+            }
+            Step::Uninstall(software, _) => {
+                uninstalled(self.with_its_rights(software, |run| software.verify_presence(run)))
             }
             // Its check succeeds as long as it is there.
             Step::Leftover(leftover, _) => {
@@ -321,7 +329,17 @@ impl Checks<'_> {
 pub(crate) fn outcome_of(state: Option<State>) -> Result<Outcome, FailureReason> {
     match state {
         None | Some(State::Done) => Ok(Outcome::Applied),
+        Some(State::PartsMissing { parts }) => Ok(Outcome::PartsMissing { parts }),
         Some(State::Undetermined { reason }) => Ok(Outcome::Unconfirmed { reason }),
         Some(State::ToDo | State::UpdateAvailable) => Err(FailureReason::StillToDo),
+    }
+}
+
+/// The same for those of its uninstallation.
+pub(crate) fn uninstalled(state: Option<State>) -> Result<Outcome, FailureReason> {
+    match state {
+        Some(state) if state.is_applied() => Err(FailureReason::StillToDo),
+        Some(State::Undetermined { reason }) => Ok(Outcome::Unconfirmed { reason }),
+        _ => Ok(Outcome::Uninstalled),
     }
 }

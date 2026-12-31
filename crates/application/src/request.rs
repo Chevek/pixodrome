@@ -1,7 +1,8 @@
 //! What the helper accepts to apply.
 
 use pixodrome_engine::{
-    Analysis, Catalogue, Machine, Refusal, SUPPORTED_FEDORA, Step, analyse_as_root, objections,
+    Analysis, Catalogue, Machine, Objection, Refusal, SUPPORTED_FEDORA, Step, analyse_as_root,
+    objections,
 };
 
 use crate::{Executor, RefusalReason, User};
@@ -25,11 +26,25 @@ pub fn read_list<'a>(
     let as_user = |script: &str, limit| executor.run_as_user(user, script, limit);
     let as_root = |script: &str, limit| machine.run(script, limit);
     let objections = objections(&ids, catalogue, &analysis, &as_user, &as_root);
-    if !objections.is_empty() {
-        return Err(objections.into_iter().map(RefusalReason::List).collect());
+    accepted(ids.iter().map(|id| catalogue.step(id)), objections)
+}
+
+/// The steps of the list, unless something is wrong with it. Root never takes one where it has
+/// nothing to do: the interface runs it itself.
+pub(crate) fn accepted<'a>(
+    steps: impl Iterator<Item = Option<Step<'a>>>,
+    mut objections: Vec<Objection>,
+) -> Result<Vec<Step<'a>>, Vec<RefusalReason>> {
+    let steps: Vec<_> = steps.flatten().collect();
+    let for_the_user = steps.iter().filter(|step| !step.needs_root());
+    objections.extend(for_the_user.map(|step| Objection::NothingForRoot {
+        id: step.id().to_owned(),
+    }));
+    if objections.is_empty() {
+        Ok(steps)
+    } else {
+        Err(objections.into_iter().map(RefusalReason::List).collect())
     }
-    let steps = ids.iter().filter_map(|id| catalogue.step(id));
-    Ok(steps.collect())
 }
 
 /// The machine and its installed desktops, whatever the interface believes.

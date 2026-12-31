@@ -2,7 +2,7 @@
 
 Ce qui reste à faire, et ce que le mainteneur a déjà décidé pour chaque étape. À lire avant toute spec et toute nouvelle étape. Ce qui existe est décrit ailleurs : [carte du code](architecture.md), [ADR](adr/), `documentations/`.
 
-**Prochaine étape à spécifier : la 5, l'infrastructure des logiciels.** Les étapes 1 à 4, la tranche 1 du [parcours commun](#parcours-commun-aux-interfaces) et le lot 1 de la montée de version de Fedora sont faits.
+**Étape en cours : la 5, l'infrastructure des logiciels**, spécifiée dans le [ticket nº 214](https://github.com/Chevek/pixodrome/issues/214). **Prochaine étape à spécifier : la 6.** Les étapes 1 à 4, la tranche 1 du [parcours commun](#parcours-commun-aux-interfaces) et le lot 1 de la montée de version de Fedora sont faits.
 
 ## Tenir ce document à jour
 
@@ -20,7 +20,7 @@ Décidé par le mainteneur le 27/12/2026.
 | 2. Essai EAC v2 sur la machine AMD | Réussi le 27/12/2026, un essai reste (voir plus bas) |
 | 3. Mise à jour préalable et relance | Fait, [ticket nº 89](https://github.com/Chevek/pixodrome/issues/89), sauf l'ouverture automatique, reportée à l'étape 7 |
 | 4. Moteur ouvert aux autres bureaux, à la console et à SSH | Fait, [ticket nº 200](https://github.com/Chevek/pixodrome/issues/200) ; décisions dans les ADR [0001](adr/0001-moteur-commun-deux-interfaces-natives.md) et [0002](adr/0002-assistant-root-par-identifiants.md) |
-| 5. Infrastructure des logiciels | À spécifier |
+| 5. Infrastructure des logiciels | Fait, [ticket nº 214](https://github.com/Chevek/pixodrome/issues/214) ; reste DaVinci Resolve, avec son propre ticket (voir plus bas) |
 | 6. Noyau OGC, et mises à jour hors dépôts | À spécifier |
 | 7. Interfaces : TUI, puis GNOME, puis KDE | À spécifier, après les étapes 4 à 6 dans cet ordre |
 | 8. Première liste de logiciels, traductions, distribution | À spécifier |
@@ -69,16 +69,19 @@ Décisions du mainteneur, 31/12/2026, valables aussi pour la tranche 2 :
 
 ## 5. Infrastructure des logiciels
 
-- Un logiciel est une modification optionnelle de `modifications.toml`, jamais cochée au départ, avec ses catégories (magasins de jeux, création…) et sa page « Logiciels » dans chaque interface. Steam y passe.
+Spec : [ticket nº 214](https://github.com/Chevek/pixodrome/issues/214), avec les décisions du mainteneur du 31/12/2026. Raisons : [ADR 0013](adr/0013-seuls-les-logiciels-se-desinstallent.md). Faits et sources : [recherche](../documentations/recherche-logiciels.md). Ici, seulement ce que la spec ne reprend pas.
+
 - **Outil ou logiciel ?** (décision du mainteneur, 28/12/2026) Un outil nécessaire au projet et généralement méconnu vient d'office ou coché : ProtonPlus, Warehouse, Sitra, Embellish, Flatseal. Un logiciel connu, ou l'alternative à un logiciel connu, dépend des usages : il est laissé au choix, décoché.
-- Installer seulement : ni mise à jour ni désinstallation. Une sélection courte, pas un magasin.
-- Deux formes nouvelles : l'étape guidée (Pixodrome ouvre la page officielle, l'utilisateur indique le fichier téléchargé) et l'AppImage installée sans root dans le dossier personnel, avec son raccourci.
-
-Aujourd'hui, le catalogue n'a pas encore cette catégorie. `steam` y est déjà décoché : c'est le modèle.
-
-À étudier dans la spec : [une étape sans root à part entière](../documentations/recherche-architecture.md#5-une-étape-sans-root-à-part-entière), pour l'AppImage et l'étape guidée.
+- **DaVinci Resolve** (décisions du mainteneur, 31/12/2026) : son propre ticket, après l'infrastructure. Il entre dans la v1 si un essai réel réussit sur Fedora 45.
+  - Le système lance son installeur en root, avec un mot de passe à part. L'assistant root ne reçoit jamais ce fichier ; il fait les paquets avant, la réparation après. À confirmer par l'essai.
+  - Avec lui viennent les mises à jour que personne d'autre ne fait : Pixodrome annonce la version à son ouverture, ouvre la page de l'éditeur, installe le fichier que l'utilisateur a téléchargé, puis refait la réparation. Si l'utilisateur a mis à jour sans Pixodrome, il répare aussi.
+- **OBS Studio de Fedora** (décision du mainteneur, 31/12/2026) : `uninstall obs-studio` le désinstalle aussi, en paquet ou en Flatpak, car l'utilisateur n'a pas à savoir d'où vient son logiciel. Celui de Flathub installé pour un seul utilisateur (`--user`) est seulement expliqué.
+- **GStreamerVaapi** (décision du mainteneur, 31/12/2026) : ce greffon d'OBS reste dans la liste. Il ne fait planter OBS que sans le dossier `/dev/dri/by-path`, donc dans nos conteneurs. Pas de ticket chez son auteur.
+- **Lanceur d'Epic Games** : l'AppImage officielle, pas le paquet non vérifié de Flathub. À revoir si Epic publie un RPM ou un Flatpak vérifié.
 
 ## 6. Noyau OGC, et mises à jour hors dépôts
+
+**La caméra virtuelle d'OBS** (décisions du mainteneur, 31/12/2026) vient aussi ici, avec le module d'Universal Blue : avec « Protected Games », avec le noyau OGC, et avec le noyau Fedora quand Secure Boot est actif sans clé locale. Sa clé est alors à confirmer une fois à l'écran MOK. Le noyau n'est pas verrouillé pour elle : après une mise à jour du noyau, elle peut manquer jusqu'à ce que Pixodrome installe le nouveau module. La notification quotidienne l'annonce, comme les mises à jour des logiciels.
 
 La première spec qui touche aux mises à jour commence par la tranche 2 du [parcours commun](#parcours-commun-aux-interfaces).
 
@@ -137,7 +140,7 @@ La TUI vient d'abord : la plus simple à tester, elle éprouve le moteur avant l
 
 **Première liste de logiciels**
 
-- Seulement des logiciels entièrement automatisables, choisis à ce moment-là.
+- Steam, OpenRGB, Fastfetch, le lanceur d'Epic Games et OBS Studio viennent dès l'étape 5. Les suivants sont choisis à ce moment-là, et la sélection reste courte.
 - Epic Games Store : le lanceur officiel, une AppImage en préversion pour Fedora 43 et plus, en étape guidée (décision du mainteneur, 27/12/2026). Pixodrome ouvre la page officielle, l'utilisateur télécharge et accepte les conditions lui-même, puis Pixodrome peut ajouter l'icône au menu. Epic ne publie aucune somme de contrôle.
   - Conditions d'utilisation pour l'UE, version du 10/09/2026, lues le 27/12/2026 : aucune clause n'interdit nommément ce téléchargement. La licence est personnelle, limitée et sans droit de redistribution : l'AppImage n'entre donc jamais dans notre paquet ni sur nos serveurs. L'utilisateur accepte lui-même les conditions, avec un parent s'il est mineur.
   - Elles couvrent « les lanceurs », mais renvoient l'Epic Games Store à son propre contrat, illisible sans connexion et non lu. L'étape guidée n'en dépend pas.
@@ -159,6 +162,6 @@ La TUI vient d'abord : la plus simple à tester, elle éprouve le moteur avant l
 
 ## Après la v1
 
-- DaVinci Resolve, en étape guidée.
+- DaVinci Resolve, si son essai sur Fedora 45 n'a pas réussi avant ([étape 5](#5-infrastructure-des-logiciels)).
 - `linux-cachyos-eac`, aux conditions de l'ADR 0009.
 - Annuler une modification : défaire un pilote ou un remplacement de paquets est risqué.

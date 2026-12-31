@@ -276,7 +276,7 @@ fn goes_on_after_a_failure_and_names_it_in_the_report() {
    | Error: no such package
    | INFO: [1/2] é done
    | Still [31
-- Driver Tool (driver-tool): skipped, because this failed: Graphics Driver
+- Driver Tool (driver-tool): skipped, because this is not done: Graphics Driver
 - Fonts (fonts): applied
 - Old Tool (old-tool): applied
 
@@ -397,7 +397,7 @@ fn a_second_application_is_refused_with_its_reason() {
     let (exit, _, errors) = apply(&computer, &["--yes"], "");
     assert_eq!(exit, Exit::NothingApplied);
     assert!(
-        errors.contains("already applying modifications"),
+        errors.contains("already changing this computer"),
         "{errors}"
     );
 }
@@ -1479,7 +1479,7 @@ fn tells_the_progress_and_the_results_apart_at_a_glance() {
             "   \u{1b}[31m- remove\u{1b}[0m game.x86_64 1-1 \u{1b}[31m(NOT EXPECTED)\u{1b}[0m\n",
             "   \u{1b}[31m! blocked, nothing of it is done\u{1b}[0m: game\n",
             "\n\u{1b}[1;4mReport:\u{1b}[0m\n",
-            "- \u{1b}[1mDriver Tool\u{1b}[0m (driver-tool): \u{1b}[33mskipped, because this failed\u{1b}[0m: Graphics",
+            "- \u{1b}[1mDriver Tool\u{1b}[0m (driver-tool): \u{1b}[33mskipped, because this is not done\u{1b}[0m: Graphics",
             "\n\u{1b}[33mNot everything is applied.\u{1b}[0m Run",
         ],
     );

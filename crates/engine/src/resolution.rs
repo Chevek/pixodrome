@@ -6,6 +6,8 @@ use crate::former_key::is_signed_by_former_key;
 use crate::local_key_first::{LOCAL_KEY_REQUEST, NextPass};
 use crate::role::LeftoverRole;
 use crate::secure_boot::may_have_nvidia_card;
+use crate::software_conflicts;
+use crate::software_module::ModuleObstacle;
 use crate::states::Presence;
 use crate::suitability::{
     exclude_each_other, lift_of, may_have_its_hardware, same_group, suits, unsuited_reasons,
@@ -69,6 +71,12 @@ impl<'a> Selection<'a> {
 
     pub(crate) fn modifications(&self) -> impl Iterator<Item = &'a Modification> {
         self.0.iter().map(|selected| selected.modification)
+    }
+
+    /// The software of this selection that brings this modification with it.
+    pub(crate) fn software_behind<'m>(&self, modification: &'m Modification) -> Option<&'m str> {
+        let software = modification.selected_with.as_deref();
+        software.filter(|id| self.contains(id))
     }
 
     pub(crate) fn has_rival_of(&self, modification: &Modification) -> bool {
@@ -223,7 +231,14 @@ impl<'a, 'i> Resolution<'a, 'i> {
     ) -> Result<Selection<'a>, ChoiceError> {
         for id in &self.choices.added {
             let possible = self.possible(id).filter(|m| !m.on_demand);
-            if let Some(modification) = possible.filter(|m| !self.is_settled(m)) {
+            // Software gives way without an error, and its reasons say to what.
+            let is_free = |m: &&Modification| {
+                !m.is_software()
+                    || !selection.has_rival_of(m)
+                        && self.in_the_way(m, &selection).is_empty()
+                        && self.obstacle(m, &selection).is_none()
+            };
+            if let Some(modification) = possible.filter(|m| !self.is_settled(m)).filter(is_free) {
                 self.select_for_choice(&mut selection, modification, &modification.id)?;
             }
         }
@@ -383,7 +398,9 @@ impl<'a, 'i> Resolution<'a, 'i> {
         }
         for modification in on_their_own() {
             if modification.choice.is_none()
-                && self.is_preselected(modification)
+                && (self.is_preselected(modification)
+                    || selection.software_behind(modification).is_some()
+                    || self.comes_back(modification))
                 && let Some(extended) =
                     self.select_by_itself(&selection, modification, &self.choices.refused)
             {
@@ -400,6 +417,36 @@ impl<'a, 'i> Resolution<'a, 'i> {
             || cachyos::is_installed(modification, self.analysis)
     }
 
+    /// Whether this installed software lost its module, or the signature of it: another kernel starts
+    /// by default, or the local key came since. It is given back without being asked for. Not what is
+    /// missing for another reason, such as a build that fails: it would come at each plan, in vain.
+    pub(crate) fn comes_back(&self, modification: &Modification) -> bool {
+        self.analysis.has_lost_parts(modification)
+    }
+
+    /// What prevents its module, unless it only waits for the local key: it is then selected, and
+    /// `decided.rs` leaves it for the next pass.
+    fn obstacle(
+        &self,
+        modification: &Modification,
+        selection: &Selection<'a>,
+    ) -> Option<ExcludedReason> {
+        let comes = |m: &Modification| selection.contains(&m.id);
+        ModuleObstacle::of(modification, self.catalogue, self.analysis, comes)?.reason()
+    }
+
+    /// Whether it only completes software that neither comes nor is there: the plan does not name it.
+    fn completes_nothing(&self, modification: &Modification, selection: &Selection<'a>) -> bool {
+        let Some(software) = &modification.selected_with else {
+            return false;
+        };
+        let mut modifications = self.catalogue.modifications.iter();
+        let is_applied = |m: &Modification| self.analysis.is_applied(m);
+        !selection.contains(software)
+            && !is_applied(modification)
+            && !modifications.any(|m| m.id == *software && is_applied(m))
+    }
+
     /// The selection with this modification, that nobody asked for, and what it
     /// needs. Nothing if that takes something refused, incompatible, or that
     /// only the user can add.
@@ -413,6 +460,8 @@ impl<'a, 'i> Resolution<'a, 'i> {
             || !suits(modification, self.analysis)
             || refused.contains(&modification.id)
             || !self.undone_before_restart(modification).is_empty()
+            || !self.in_the_way(modification, selection).is_empty()
+            || self.obstacle(modification, selection).is_some()
             || self
                 .leftovers_against(modification, selection)
                 .next()
@@ -426,6 +475,10 @@ impl<'a, 'i> Resolution<'a, 'i> {
             }
             let mut modifications = self.catalogue.modifications.iter();
             let prerequisite = modifications.find(|m| m.id == *id)?;
+            // The software that it completes stays as it is.
+            if self.comes_back(modification) && self.analysis.is_applied(prerequisite) {
+                return Some(selection.clone());
+            }
             let automatic = self.is_preselected(prerequisite) && prerequisite.choice.is_none();
             automatic
                 .then(|| self.select_by_itself(selection, prerequisite, refused))
@@ -470,6 +523,18 @@ impl<'a, 'i> Resolution<'a, 'i> {
         })
     }
 
+    /// The leftover that this software replaces if the user adds it. As above, one whose presence is
+    /// undetermined counts.
+    fn leftover_replaced_by(&self, software: &Modification) -> Option<&'a Leftover> {
+        let mut leftovers = self.catalogue.leftovers.iter();
+        leftovers.find(|leftover| {
+            let is_on_request = matches!(leftover.disposition, Disposition::ReplacedOnRequestBy(_));
+            is_on_request
+                && leftover.replacements().contains(&software.id)
+                && !matches!(self.analysis.presence(leftover), Presence::Absent)
+        })
+    }
+
     /// The leftovers that cannot be with this modification. As above, one whose
     /// presence is undetermined counts. One that the selection replaces does not.
     fn leftovers_against(
@@ -483,6 +548,17 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 && !matches!(self.analysis.presence(leftover), Presence::Absent)
                 && !self.is_replaced_on_request(leftover, selection)
         })
+    }
+
+    /// What is there, that the plan does not retain, and that this software cannot be with.
+    fn in_the_way(
+        &self,
+        modification: &Modification,
+        selection: &Selection<'a>,
+    ) -> Vec<&'a Modification> {
+        let comes = |m: &Modification| selection.contains(&m.id);
+        let is_there = |m: &Modification| self.analysis.is_applied(m);
+        software_conflicts::in_the_way(modification, self.catalogue, comes, is_there)
     }
 
     /// Whether the commands of a selected modification of its group replace this
@@ -553,6 +629,11 @@ impl<'a, 'i> Resolution<'a, 'i> {
         ];
         explained.splice(place..place, first.into_iter().flatten());
         explained.extend(self.what_stays(selection, next_pass, |m| m.role.is_some()));
+        explained.extend(software_conflicts::warnings(
+            self.catalogue,
+            self.analysis,
+            selection,
+        ));
         explained
     }
 
@@ -569,7 +650,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             })
         };
         // The driver in place does not need this key: failing to ask for it changes nothing.
-        let is_for_later = |id: &String| next_pass.is_some_and(|next| next.key.id == *id);
+        let is_for_later = |id: &String| next_pass.is_some_and(|next| next.is_only_for_later(id));
         let is_left = |id: &String| !settled(id) && !is_for_later(id);
         expected.unfinished.retain(is_left);
         Some(Warning::RestartExpected(expected))
@@ -602,9 +683,11 @@ impl<'a, 'i> Resolution<'a, 'i> {
             }
         }
         let modifications = self.catalogue.modifications.iter();
-        for left_out in
-            modifications.filter(|m| !selection.contains(&m.id) && self.analysis.is_applied(m))
-        {
+        for left_out in modifications.filter(|m| {
+            !selection.contains(&m.id)
+                && self.analysis.is_applied(m)
+                && software_conflicts::removed_by(m, selection, self.analysis).is_none()
+        }) {
             let id = &left_out.id;
             let is_told = is_explained(left_out);
             let refused = self.choices.refused.contains(id);
@@ -629,12 +712,17 @@ impl<'a, 'i> Resolution<'a, 'i> {
             let leftovers =
                 leftovers.filter(|l| self.is_found(l) && !(is_told && l.role.is_some()));
             let leftovers: Vec<_> = leftovers.map(|leftover| leftover.id.clone()).collect();
-            if !leftovers.is_empty() {
+            // The user alone asked for software, and was told then: both stay as long as they want.
+            if !leftovers.is_empty() && !left_out.is_software() {
                 let applied = id.clone();
                 warnings.push(Warning::AppliedIncompatibleLeftover { applied, leftovers });
             }
             if refused {
-                warnings.push(Warning::AppliedRefused { id: id.clone() });
+                let id = id.clone();
+                warnings.push(match left_out.is_software() {
+                    true => Warning::InstalledSoftwareRefused { id },
+                    false => Warning::AppliedRefused { id },
+                });
             }
         }
         warnings
@@ -672,10 +760,12 @@ impl<'a, 'i> Resolution<'a, 'i> {
     ) -> Vec<ExcludedReason> {
         let added = self.choices.added.contains(&modification.id);
         let refused = self.choices.refused.contains(&modification.id);
-        if modification.on_demand && !added && !refused {
+        let is_silent = modification.on_demand || self.completes_nothing(modification, selection);
+        if is_silent && !added && !refused {
             return Vec::new();
         }
         let mut reasons = unsuited_reasons(modification, self.analysis);
+        reasons.extend(self.obstacle(modification, selection));
         let lift = self
             .possible(&modification.id)
             .and_then(|m| self.lift_of(m));
@@ -690,7 +780,10 @@ impl<'a, 'i> Resolution<'a, 'i> {
             reasons.push(ExcludedReason::Refused);
         }
         let undone = self.undone_before_restart(modification);
-        let comes_by_itself = self.is_preselected(modification) || modification.choice.is_some();
+        let comes_by_itself = self.is_preselected(modification)
+            || modification.choice.is_some()
+            || selection.software_behind(modification).is_some()
+            || self.comes_back(modification);
         if comes_by_itself && !added && !undone.is_empty() {
             reasons.push(ExcludedReason::UndoesBeforeRestart { undone });
         }
@@ -705,12 +798,17 @@ impl<'a, 'i> Resolution<'a, 'i> {
             reasons.extend(self.vacancy_reason(modification, selection, given_up));
         }
         let on_request = added || !comes_by_itself;
-        if !comes_by_itself && !added && !refused {
+        // Which already says that only the user can add it.
+        let is_in_its_place =
+            |r: &ExcludedReason| matches!(r, ExcludedReason::LeftoverInPlace { .. });
+        if !comes_by_itself && !added && !refused && !reasons.iter().any(is_in_its_place) {
             reasons.push(ExcludedReason::NotSelected);
         }
-        if !incompatible.is_empty() {
+        let in_the_way = self.in_the_way(modification, selection);
+        if !incompatible.is_empty() || !in_the_way.is_empty() {
+            let with = incompatible.into_iter().chain(in_the_way);
             reasons.push(ExcludedReason::Incompatible {
-                with: incompatible.iter().map(|m| m.id.clone()).collect(),
+                with: with.map(|m| m.id.clone()).collect(),
             });
         }
         // An addition is not kept out by a leftover.
@@ -724,7 +822,12 @@ impl<'a, 'i> Resolution<'a, 'i> {
             let missing = vec![lift.id.clone()];
             reasons.push(ExcludedReason::MissingPrerequisites { missing });
         }
-        let available = |id: &str| self.is_available(id, selection, on_request);
+        let stays = |id: &str| {
+            let mut modifications = self.catalogue.modifications.iter();
+            self.comes_back(modification)
+                && modifications.any(|m| m.id == id && self.analysis.is_applied(m))
+        };
+        let available = |id: &str| self.is_available(id, selection, on_request) || stays(id);
         let unmet = self.unmet_prerequisites(modification, &available);
         reasons.extend(unmet.into_iter().map(|reason| match on_request {
             true => reason,
@@ -759,7 +862,8 @@ impl<'a, 'i> Resolution<'a, 'i> {
         reasons
     }
 
-    /// Why a group stays empty although this member of it suits the machine.
+    /// Why a group stays empty although this member of it suits the machine, or what this software
+    /// would replace.
     fn vacancy_reason(
         &self,
         modification: &Modification,
@@ -787,7 +891,10 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 applied: applied.id.clone(),
             });
         }
-        let leftover = self.leftover_in(modification.choice.as_ref()?)?;
+        let leftover = match &modification.choice {
+            Some(group) => self.leftover_in(group)?,
+            None => self.leftover_replaced_by(modification)?,
+        };
         let supported = leftover.replacements().contains(&modification.id);
         let leftover = leftover.id.clone();
         Some(if supported {

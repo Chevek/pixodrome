@@ -110,14 +110,14 @@ fn case_with(card: (&str, &str), there: Option<&str>, mok_list: Option<&[u8]>) -
         .changing(LOCAL_KEY_CHECK, 1);
     let mut computer = FakeComputer::new(machine)
         .listing_mok_requests("[key 1]", "")
-        .when_run(&key.commands, asked);
+        .when_applied(key, asked);
     for m in catalogue.modifications.iter().filter(|m| m.id != KEY) {
         let Some(check) = &m.check else { continue };
         let mut done = Execution::succeeds().changing(check, 0);
         if let Some(there) = there.filter(|_| m.choice.as_deref() == Some("nvidia")) {
             done = done.changing(&check_of(&catalogue, there), 1);
         }
-        computer = computer.when_run(&m.commands, done);
+        computer = computer.when_applied(m, done);
     }
     Case {
         catalogue,
@@ -136,7 +136,8 @@ impl Case {
         let scripts = self.computer.executed().into_iter();
         let id = |script: String| {
             let mut modifications = self.catalogue.modifications.iter();
-            let found = modifications.find(|m| m.commands.trim() == script);
+            let found =
+                modifications.find(|m| m.commands.as_deref().map(str::trim) == Some(&*script));
             found.unwrap().id.clone()
         };
         scripts.map(id).collect()
@@ -177,7 +178,7 @@ fn a_kernel_that_the_former_key_signs_goes_on_starting() {
     const CACHYOS: &str = "the computer starts with the CachyOS kernel that is installed and that \
                            Secure Boot already accepts";
     const FEDORA: &str = "the computer starts with the kernel of Fedora";
-    const REFUSED: &str = "Secure Boot would refuse a CachyOS kernel that only this key signs";
+    const REFUSED: &str = "Secure Boot would refuse what only this key signs";
     for (default, plan_says, report_says) in [
         (0, CACHYOS.into(), CACHYOS),
         (1, format!("{REFUSED}, so it waits"), "nothing else changes"),
@@ -341,12 +342,12 @@ fn performance_is_completed_without_asking_for_its_key_again() {
 #[test]
 fn a_request_that_fails_leaves_the_driver_and_does_not_forbid_to_restart() {
     let mut case = case(RTX_5090, "nvidia-signed", None);
-    let commands = find(&case.catalogue, KEY).commands.clone();
+    let key = find(&case.catalogue, KEY);
     let computer = std::mem::replace(
         &mut case.computer,
         FakeComputer::new(FakeMachine::fedora("45", "GNOME")),
     );
-    case.computer = computer.when_run(&commands, Execution::fails(1));
+    case.computer = computer.when_applied(key, Execution::fails(1));
     let (exit, output) = case.apply(&["--add", "nvidia-driver", "--add", KEY], "\ny\n");
     assert_eq!(exit, Exit::Incomplete);
     assert_eq!(case.executed(), [KEY]);
@@ -448,8 +449,7 @@ fn the_cachyos_kernel_only_comes_once_the_local_key_is_confirmed() {
         let told = format!(
             "\nInformation: {LTO}, {DEFAULT} are to come later, once Secure Boot accepts the key \
              made on this computer. {KEY} asks for this key, which you confirm on a blue screen at \
-             the next start. Until then, Secure Boot would refuse a CachyOS kernel that only this \
-             key signs, so the computer starts with the kernel of Fedora, even if you miss that \
+             the next start. Until then, Secure Boot would refuse what only this key signs, so the computer starts with the kernel of Fedora, even if you miss that \
              screen. After that start, run pixodrome-cli apply again with the same options. If \
              Secure Boot already accepts this key, no blue screen comes: run it again at once.\n"
         );
@@ -698,8 +698,8 @@ fn the_kernel_of_fedora_that_the_user_chose_stays_by_default() {
         for (id, other) in [(FEDORA, cachyos), (DEFAULT, fedora)] {
             let check = check_of(&case.catalogue, id);
             let chosen = Execution::succeeds().changing(&check, 0).changing(other, 1);
-            let commands = &find(&case.catalogue, id).commands;
-            case.computer = case.computer.when_run(commands, chosen);
+            let modification = find(&case.catalogue, id);
+            case.computer = case.computer.when_applied(modification, chosen);
         }
         let planned = |case: &Case, options: &[&str]| {
             let arguments = [&["plan", "--json"], options].concat();
@@ -742,4 +742,73 @@ fn the_kernel_of_fedora_that_the_user_chose_stays_by_default() {
             assert!(planned(&case, &[]));
         }
     }
+}
+
+const OBS: &str = "obs-studio";
+const CAMERA: &str = "obs-virtual-camera";
+
+/// The first driver of this card, which has nothing to lose, with OBS Studio.
+fn case_with_obs_studio() -> Case {
+    let case = case_with(("0x10de", RTX_5090), None, None);
+    for id in [OBS, CAMERA] {
+        let check = check_of(&case.catalogue, id);
+        case.computer.machine.change_command(&check, 1, "");
+        if let Some(parts) = &find(&case.catalogue, id).check_parts {
+            case.computer.machine.change_command(parts, 0, "");
+        }
+    }
+    case
+}
+
+/// Its module would be built before Secure Boot accepts the key that signs it.
+#[test]
+fn the_virtual_camera_only_comes_once_the_local_key_is_confirmed() {
+    let case = case_with_obs_studio();
+    let options = ["--add", "nvidia-driver", "--add", OBS];
+    let (exit, output) = case.apply(&options, "\ny\ny\ny\n");
+    assert_eq!(exit, Exit::Success, "{output}");
+    let first = case.executed();
+    assert!(first.contains(&KEY.into()) && first.contains(&"nvidia-driver".into()));
+    assert!(first.contains(&OBS.into()) && !first.contains(&CAMERA.into()));
+    let told = format!(
+        "\nInformation: {CAMERA} is to come later, once Secure Boot accepts the key made on this \
+         computer. {KEY} asks for this key, which you confirm on a blue screen at the next start. \
+         Until then, Secure Boot would refuse what only this key signs, so the computer starts with \
+         the kernel of Fedora, even if you miss that screen."
+    );
+    assert!(output.contains(&told), "{output}");
+    let next = format!("only then does Pixodrome apply {CAMERA}.");
+    assert!(output.contains(&next), "{output}");
+
+    case.confirm_on_the_mok_screen();
+    let (exit, output) = case.apply(&["--resume"], "\ny\ny\ny\n");
+    assert_eq!(exit, Exit::Success, "{output}");
+    assert_eq!(case.executed()[first.len()..], [CAMERA], "{output}");
+}
+
+/// The camera that waits says nothing of the driver, which needs this key at the next start.
+#[test]
+fn a_driver_without_its_key_is_unfinished_whatever_waits() {
+    let Case {
+        catalogue,
+        computer,
+    } = case_with_obs_studio();
+    let computer = computer.when_applied(find(&catalogue, KEY), Execution::fails(1));
+    let case = Case {
+        catalogue,
+        computer,
+    };
+    // An earlier application waits for the restart, which is not safe yet.
+    let expected = br#"{ "modifications": ["kernel-fedora-default"] }"#;
+    let machine = &case.computer.machine;
+    machine.change_file(pixodrome_engine::EXPECTED_RESTART, Ok(expected));
+    let options = ["--add", "nvidia-driver", "--add", OBS];
+    let (exit, output) = case.apply(&options, "y\ny\ny\n");
+    assert_eq!(exit, Exit::Incomplete, "{output}");
+    assert_eq!(case.computer.restarts(), [], "{output}");
+    let (_, end) = output.split_once("\nReport:").unwrap();
+    assert!(
+        end.contains("Better not restart yet: secure-boot-mok, nvidia-driver are"),
+        "{end}"
+    );
 }

@@ -28,8 +28,9 @@ pub(crate) fn outcome_without_running(
             let failed = failures_behind(modification, reports, is_applied);
             (!failed.is_empty()).then_some(Outcome::Skipped { failed })
         }
-        // The catalogue cannot make a leftover depend on a modification.
-        Step::Leftover(..) => None,
+        // The catalogue cannot make a leftover depend on a modification, and software that leaves
+        // depends on nothing.
+        Step::Leftover(..) | Step::Uninstall(..) => None,
     }
 }
 
@@ -39,7 +40,7 @@ fn is_essential(step: &Step) -> bool {
 
 /// The failures that deprive this modification of what it needs, each one once.
 ///
-/// Only a failure counts: what is not confirmed, or waits for the commands of
+/// Only a failure counts, or a file that the user did not give: what is not confirmed, or waits for the commands of
 /// the session, has run its root commands to the end. A prerequisite that is not
 /// in the list was already applied when the list was accepted.
 fn failures_behind(
@@ -82,7 +83,7 @@ fn failures_behind(
 fn failures_of(id: &str, reports: &[StepReport]) -> Option<Vec<String>> {
     let report = reports.iter().find(|report| report.id == id)?;
     Some(match &report.outcome {
-        Outcome::Failed { .. } => vec![id.to_owned()],
+        Outcome::Failed { .. } | Outcome::FileNotGiven => vec![id.to_owned()],
         Outcome::Skipped { failed } => failed.clone(),
         _ => Vec::new(),
     })

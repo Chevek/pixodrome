@@ -8,7 +8,7 @@ Ce qui touche au noyau, au pilote et aux clés est jugé une seconde fois, par d
 
 Une modification propre à GNOME ou à KDE est acceptée si ce bureau est **installé** : `gnome.desktop` ou `plasma.desktop` existe dans `/usr/share/wayland-sessions`. Aucun autre fichier ne compte, et seul root peut changer ceux-là : l'interface ne peut donc pas falsifier ce fait. L'assistant ne cherche plus le bureau de la session, qui n'existe pas toujours et qu'un fichier de l'utilisateur pouvait changer. Conséquence acceptée, car sans danger : depuis KDE, il accepterait une modification GNOME si GNOME est aussi installé (décision du mainteneur, 31/12/2026).
 
-`pkexec` le lance pour une seule application, donc avec un seul mot de passe. Il envoie sa progression en JSON, une ligne par événement.
+`pkexec` le lance pour une seule application, donc avec un seul mot de passe. Il n'est pas lancé si elle n'a rien à faire en root, et refuse une étape qui n'a que des commandes de session. Il envoie sa progression en JSON, une ligne par événement.
 
 Il tire lui-même le code MOK et l'envoie à l'interface, qui l'affiche : il ne reçoit ainsi toujours que des identifiants. Ce code n'est jamais écrit dans le journal.
 

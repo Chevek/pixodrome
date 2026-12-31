@@ -1,5 +1,6 @@
 //! Puts the plan into JSON, for other programs and for bug reports. The format
-//! is described in `docs/plan-json.md`. The EAC check has its own, in `docs/eac-json.md`.
+//! is described in `docs/plan-json.md`. The EAC check has its own, in `docs/eac-json.md`, and
+//! an uninstallation too, in `docs/evenements-json.md`.
 //!
 //! The matches and the patterns name everything on purpose: a new variant or
 //! field of the engine does not compile until its place here is decided.
@@ -8,15 +9,19 @@ use std::io::{self, ErrorKind, Write};
 
 use crate::Failure;
 
+use pixodrome_application::RefusalReason;
+use pixodrome_application::flow::{Kept, Uninstallation};
+use pixodrome_application::session::Ending;
 use pixodrome_engine::{
-    ActionKind, Analysis, Answer, CatalogueError, ChoiceError, ContraryOption, Detection, EacCheck,
-    EacCondition, EacState, EacSubject, EndOfLife, Excluded, ExcludedReason, ExpectedRestart,
-    FOLLOW_DEFAULT_KERNEL, FaultyModule, FormerFedoraKernel, KeptKernel, KernelReplacement,
-    LIST_ENROLLED_KEYS, LeftInPlaceReason, Leftover, LeftoverOutcome, Modification,
-    ModuleSignature, NotReadyReason, OLDER_KERNEL_ROOM, OlderKernelPossible, OutOfSpace, Place,
-    Plan, PlannedLeftover, REBUILD_OTHER_MODULES, REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL,
-    Refusal, RefusedKernels, Retained, RetainedReason, Rule, SHOW_DEFAULT_ENTRY, SUPPORTED_FEDORA,
-    SecureBoot, State, UndeterminedReason, UnfinishedDriver, Violation, Warning,
+    ActionKind, Analysis, Answer, CatalogueError, ChoiceError, ContraryOption, DataFound,
+    Detection, DownloadedFile, EacCheck, EacCondition, EacState, EacSubject, EndOfLife, Excluded,
+    ExcludedReason, ExpectedRestart, FOLLOW_DEFAULT_KERNEL, FaultyModule, FormerFedoraKernel,
+    GuidedStep, KeptKernel, KernelReplacement, LIST_ENROLLED_KEYS, LeftInPlaceReason, Leftover,
+    LeftoverOutcome, Modification, ModuleSignature, NotReadyReason, OLDER_KERNEL_ROOM,
+    OlderKernelPossible, OutOfSpace, Place, Plan, PlannedLeftover, REBUILD_OTHER_MODULES,
+    REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL, Refusal, RefusedKernels, Retained,
+    RetainedReason, Rule, SHOW_DEFAULT_ENTRY, SUPPORTED_FEDORA, SecureBoot, State,
+    UndeterminedReason, UnfinishedDriver, Violation, Warning,
 };
 use serde_json::{Map, Value, json};
 
@@ -24,6 +29,8 @@ use serde_json::{Map, Value, json};
 pub const PLAN_FORMAT: u32 = 1;
 /// The same, for the EAC check.
 pub const EAC_FORMAT: u32 = 1;
+/// The same, for an uninstallation.
+pub const UNINSTALL_FORMAT: u32 = 1;
 
 /// The desktops that `XDG_CURRENT_DESKTOP` may name in the JSON. Anyone can
 /// write anything in this variable: other names are left out, for privacy.
@@ -187,6 +194,79 @@ fn startup_option(contrary: &ContraryOption) -> Value {
     json!({ "option": option, "from_tuned": from_tuned, "times": times })
 }
 
+/// What became of an uninstallation.
+pub enum UninstallResult<'a> {
+    /// Nothing was uninstalled: the user has to agree first.
+    ToConfirm,
+    /// Before the password.
+    Refused(&'a [RefusalReason]),
+    Ended(&'a Ending),
+}
+
+/// `uninstallation` is absent if there is none to propose.
+pub fn write_uninstallation(
+    output: &mut dyn Write,
+    uninstallation: Option<&Uninstallation>,
+    result: &UninstallResult,
+) -> io::Result<()> {
+    let software = uninstallation.map(|uninstallation| {
+        let Uninstallation {
+            software,
+            uninstall,
+            kept,
+            data,
+            notices,
+            ..
+        } = uninstallation;
+        let data = data.iter().map(|DataFound { holds, path, bytes }| {
+            json!({ "holds": holds, "path": path, "bytes": bytes })
+        });
+        let kept: Vec<_> = kept
+            .iter()
+            .map(|kept| match kept {
+                Kept::Data => "data",
+                Kept::Libraries => "libraries",
+            })
+            .collect();
+        json!({
+            "id": software.id,
+            "title": software.title,
+            "summary": uninstall.summary,
+            "commands": uninstall.commands,
+            "removes": uninstall.removes,
+            "user_commands": uninstall.user_commands,
+            "kept": kept,
+            "data": data.collect::<Vec<_>>(),
+            "notices": notices,
+        })
+    });
+    let refused = |reasons| ("refused", Some(("reasons", json!(reasons))));
+    let (result, detail) = match result {
+        UninstallResult::ToConfirm => ("to-confirm", None),
+        UninstallResult::Refused(reasons) => refused(*reasons),
+        UninstallResult::Ended(ending) => match ending {
+            Ending::Finished(report) => ("finished", Some(("report", json!(report)))),
+            Ending::Refused(reasons) => refused(reasons.as_slice()),
+            Ending::Dismissed => ("dismissed", None),
+            Ending::NotAuthorised => ("not-authorised", None),
+            Ending::NotLaunched(error) => {
+                let detail = error.to_string();
+                ("not-launched", Some(("detail", json!(detail))))
+            }
+            Ending::Interrupted => ("interrupted", None),
+        },
+    };
+    let mut document = json!({
+        "format": UNINSTALL_FORMAT,
+        "result": result,
+        "software": software,
+    });
+    if let Some((name, detail)) = detail {
+        document[name] = detail;
+    }
+    write(output, &document)
+}
+
 /// `format` is the one of the document that could not be made.
 pub fn write_failure(output: &mut dyn Write, format: u32, failure: &Failure) -> io::Result<()> {
     let (result, errors) = match failure {
@@ -298,6 +378,30 @@ fn violation(violation: &Violation) -> Value {
         Rule::OneSidedConflict { id } => json!({ "code": "one-sided-conflict", "id": id }),
         Rule::MissingDefault => json!({ "code": "missing-default" }),
         Rule::MisplacedDefault => json!({ "code": "misplaced-default" }),
+        Rule::SoftwareNotOptional => json!({ "code": "software-not-optional" }),
+        Rule::SoftwareSelectedAtFirst { field } => {
+            json!({ "code": "software-selected-at-first", "field": field })
+        }
+        Rule::SelectedWithoutNeed { id } => {
+            json!({ "code": "selected-without-need", "id": id })
+        }
+        Rule::ModuleOutsideSoftware => json!({ "code": "module-outside-software" }),
+        Rule::SoftwareWithoutUninstallation => {
+            json!({ "code": "software-without-uninstallation" })
+        }
+        Rule::UninstallationOutsideSoftware { field } => {
+            json!({ "code": "uninstallation-outside-software", "field": field })
+        }
+        Rule::RootFieldWithoutCommands { field } => {
+            json!({ "code": "root-field-without-commands", "field": field })
+        }
+        Rule::RootNeedsSession { field, id } => {
+            json!({ "code": "root-needs-session", "field": field, "id": id })
+        }
+        Rule::DownloadedFileForRoot => json!({ "code": "downloaded-file-for-root" }),
+        Rule::FileFieldOutsideGuidedStep { field } => {
+            json!({ "code": "file-field-outside-guided-step", "field": field })
+        }
         Rule::CheckPendingWithoutRestart => {
             json!({ "code": "check-pending-without-restart" })
         }
@@ -312,6 +416,9 @@ fn violation(violation: &Violation) -> Value {
         }
         Rule::InvalidPackageName { name } => {
             json!({ "code": "invalid-package-name", "name": name })
+        }
+        Rule::OtherFormOutsideSoftware { field } => {
+            json!({ "code": "other-form-outside-software", "field": field })
         }
         Rule::OutsideGroup { field, id } => {
             json!({ "code": "outside-group", "field": field, "id": id })
@@ -361,10 +468,13 @@ fn retained(retained: &Retained) -> Value {
         modification,
         reason,
         state,
+        is_incomplete,
     } = retained;
     let state = self::state(state, modification.check.as_deref());
     let reason = retained_reason(reason);
-    self::modification(modification, reason, state, retained.to_run())
+    let mut document = self::modification(modification, reason, state, retained.to_run());
+    document["incomplete"] = json!(is_incomplete);
+    document
 }
 
 fn excluded(excluded: &Excluded) -> Value {
@@ -373,12 +483,14 @@ fn excluded(excluded: &Excluded) -> Value {
         reason,
         other_reasons,
         state,
+        is_incomplete,
     } = excluded;
     let state = state
         .as_ref()
         .map(|s| self::state(s, modification.check.as_deref()));
     let reason = excluded_reason(reason);
     let mut document = self::modification(modification, reason, state.into(), false);
+    document["incomplete"] = json!(is_incomplete);
     document["other_reasons"] = other_reasons.iter().map(excluded_reason).collect();
     document
 }
@@ -392,6 +504,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         on_demand,
         requires,
         requires_any,
+        selected_with,
         signed_by,
         requires_if_nvidia,
         conflicts,
@@ -405,24 +518,30 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         removes,
         user_commands,
         takes_effect,
+        afterwards,
         // What the engine alone needs: the reason and the state tell the result.
         default: _,
         desktops: _,
         when: _,
         when_any: _,
         when_none: _,
+        needs_module: _,
         role: _,
         needed_to_start: _,
         check: _,
         check_needs_root: _,
         check_without_root: _,
         check_reports_updates: _,
+        check_parts: _,
+        check_lost: _,
         check_pending: _,
         check_signer: _,
         check_in_place: _,
         check_older_kernel: _,
         mok_request: _,
         check_extensions_off: _,
+        // Apart from the plan.
+        uninstall: _,
     } = modification;
     json!({
         "id": id,
@@ -434,9 +553,11 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         "windows": windows,
         "notice": notice,
         "source": source,
-        "guided": guided,
+        "guided": guided.is_some(),
+        "guided_step": guided.as_ref().map(guided_step),
         "requires": requires,
         "requires_any": requires_any,
+        "selected_with": selected_with,
         "requires_if_secure_boot": signed_by.as_slice(),
         "requires_if_nvidia": requires_if_nvidia,
         "conflicts": conflicts,
@@ -445,10 +566,23 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         "removes": removes,
         "user_commands": user_commands,
         "takes_effect": takes_effect,
+        "afterwards": afterwards,
         "reason": reason,
         "state": state,
         "to_run": to_run,
     })
+}
+
+fn guided_step(step: &GuidedStep) -> Value {
+    match step {
+        GuidedStep::MokScreen => json!({ "code": "mok-screen" }),
+        // Its check only serves the flow.
+        GuidedStep::DownloadedFile(DownloadedFile {
+            page,
+            names,
+            check: _,
+        }) => json!({ "code": "downloaded-file", "page": page, "names": names }),
+    }
 }
 
 pub fn leftover(planned: &PlannedLeftover) -> Value {
@@ -464,6 +598,9 @@ pub fn leftover(planned: &PlannedLeftover) -> Value {
         // The reasons and the warnings name the modifications concerned.
         choice: _,
         conflicts: _,
+        // The refusal of an uninstallation gives it.
+        removed_with: _,
+        uninstalled_as: _,
     } = leftover;
     let (outcome, reason) = match outcome {
         LeftoverOutcome::Replaced { by } => (
@@ -825,6 +962,12 @@ pub fn warning(warning: &Warning) -> Value {
             "leftovers": leftovers,
         }),
         Warning::AppliedRefused { id } => json!({ "code": "applied-refused", "id": id }),
+        Warning::InstalledSoftwareRefused { id } => {
+            json!({ "code": "installed-software-refused", "id": id })
+        }
+        Warning::SoftwareLost { id, cause } => {
+            json!({ "code": "software-lost", "id": id, "cause": cause })
+        }
     }
 }
 
@@ -857,6 +1000,9 @@ pub fn retained_reason(reason: &RetainedReason) -> Value {
         }
         RetainedReason::NeededBy { modifications } => {
             json!({ "code": "needed-by", "modifications": modifications })
+        }
+        RetainedReason::SelectedWith { software } => {
+            json!({ "code": "selected-with", "software": software })
         }
         RetainedReason::MadeForDesktop(desktop) => {
             json!({ "code": "made-for-desktop", "desktop": desktop })
@@ -938,6 +1084,7 @@ pub fn state(state: &State, check: Option<&str>) -> Value {
         State::ToDo => json!({ "code": "to-do" }),
         State::Done => json!({ "code": "done" }),
         State::UpdateAvailable => json!({ "code": "update-available" }),
+        State::PartsMissing { parts } => json!({ "code": "parts-missing", "parts": parts }),
         State::Undetermined { reason } => {
             json!({ "code": "undetermined", "reason": undetermined_reason(reason, check) })
         }

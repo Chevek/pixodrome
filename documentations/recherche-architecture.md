@@ -2,7 +2,7 @@
 
 **Question :** quelles parties du code gêneront les étapes 5 à 8 de la [feuille de route](../docs/feuille-de-route.md), et quand les réorganiser ? À lire avant la spec d'une de ces étapes, et avant toute nouvelle revue d'architecture.
 
-Revue du 30/12/2026, par lecture seule du code, sans essai. **Ce sont des propositions : le mainteneur n'a décidé que la première.** Une fois choisie, chacune se discute, puis reçoit sa spec. Le code bouge : revérifier les preuves avant d'agir. Elles nomment des fichiers et des fonctions, pas des lignes.
+Revue du 30/12/2026, par lecture seule du code, sans essai. **Ce sont des propositions : le mainteneur n'a décidé que la première et la cinquième.** Une fois choisie, chacune se discute, puis reçoit sa spec. Le code bouge : revérifier les preuves avant d'agir. Elles nomment des fichiers et des fonctions, pas des lignes.
 
 | Proposition | Conseil | Quand |
 |---|---|---|
@@ -10,7 +10,7 @@ Revue du 30/12/2026, par lecture seule du code, sans essai. **Ce sont des propos
 | [2. Toute la décision derrière `decide`](#2-toute-la-décision-derrière-decide) | fort | avant l'étape 6, possible dès maintenant |
 | [3. Un seul endroit qui reconnaît un noyau](#3-un-seul-endroit-qui-reconnaît-un-noyau) | fort | début de l'étape 6 |
 | [4. L'image d'Universal Blue à part du pilote](#4-limage-duniversal-blue-à-part-du-pilote) | à étudier | premier ticket du noyau OGC, étape 6 |
-| [5. Une étape sans root à part entière](#5-une-étape-sans-root-à-part-entière) | à étudier | étape 5 |
+| [5. Une étape sans root à part entière](#5-une-étape-sans-root-à-part-entière) | faite, sauf l'étape guidée | [ticket nº 218](https://github.com/Chevek/pixodrome/issues/218) |
 | [6. Des phrases pour les quatre interfaces](#6-des-phrases-pour-les-quatre-interfaces) | à étudier | avant la TUI, étape 7 |
 | [7. Connaître l'ordinateur sans calculer un plan](#7-connaître-lordinateur-sans-calculer-un-plan) | à étudier | notifications de l'étape 6 |
 | [8. Des réponses d'exemple vérifiées](#8-des-réponses-dexemple-vérifiées) | incertain | si l'étape 6 ajoute plusieurs scripts à interroger |
@@ -70,13 +70,9 @@ Revue du 30/12/2026, par lecture seule du code, sans essai. **Ce sont des propos
 
 **Idée.** Chaque étape dit qui l'exécute et ce qu'elle attend de l'utilisateur. L'ordre, les sauts et la vérification sont les mêmes des deux côtés.
 
-**Preuves**
+**Fait** (31/12/2026). Chaque `Step` dit s'il a des commandes de root, de session, ou les deux. L'ordre et les sauts sont dans `crates/application/src/in_order.rs`, commun aux deux côtés. Sans étape de root, il n'y a ni mot de passe ni mise à jour préalable ([format](../docs/evenements-json.md#étapes-sans-root)).
 
-- `commands`, exécuté par root, est obligatoire dans le catalogue (`crates/engine/src/catalogue.rs`).
-- Seul l'assistant root produit « reste à faire en session » (`SessionPending`, `crates/application/src/apply.rs`).
-- `guided` existe déjà, dans cinq entrées, mais veut dire « écran MOK » et non « choisir un fichier ».
-
-**Gain.** Pas de mot de passe pour rien, et une place pour l'étape guidée.
+`guided` dit ce que l'étape attend de l'utilisateur : l'écran MOK, ou un fichier à télécharger ([question](interface-parcours.md#le-fichier-à-télécharger)).
 
 **À garder.** Le chemin du fichier choisi ne va jamais à root.
 

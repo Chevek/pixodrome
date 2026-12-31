@@ -4,11 +4,11 @@
 
 use std::io::{self, BufRead, Write};
 
-use pixodrome_application::background;
 use pixodrome_application::flow::{RestartReason, is_remote_session};
+use pixodrome_application::{GivenFiles, background};
 use pixodrome_engine::{
     Analysis, Answer, Catalogue, Choices, Detection, KernelRefusal, Obstacle, Precautions,
-    SecureBootState, Warning, precautions, refused_kernels,
+    SecureBootState, Warning, lost_with_secure_boot, precautions, refused_kernels,
 };
 
 use crate::apply::{
@@ -98,6 +98,7 @@ pub fn prepare(
         return Ok(Exit::NothingApplied);
     }
     write_refused_kernels(situation, inputs, output)?;
+    write_stopped_software(situation, inputs, output)?;
     let before = precautions(
         inputs.catalogue,
         inputs.analysis,
@@ -170,6 +171,8 @@ pub fn prepare(
     let mut told = false;
     let exit = run_application(
         situation,
+        // It only has what Secure Boot needs: a driver, a kernel and their key.
+        GivenFiles::default(),
         &unchanged,
         session,
         output,
@@ -284,6 +287,29 @@ fn write_refused_kernels(
     };
     let warning = situation.styles.paint_label(Style::Warning, &warning);
     writeln!(output, "\n{warning}")
+}
+
+/// The plan before Secure Boot says nothing of what comes after.
+fn write_stopped_software(
+    situation: &Situation,
+    inputs: &Inputs,
+    output: &mut dyn Write,
+) -> io::Result<()> {
+    for stopped in lost_with_secure_boot(inputs.catalogue, inputs.analysis) {
+        let id = &stopped.software.id;
+        let warning = if stopped.is_certain {
+            format!("would stop this: {id}. It refuses its module, an addition to the Linux kernel")
+        } else {
+            format!(
+                "may stop this: {id}. Pixodrome could not tell whether it accepts the key that signed \
+                 its module, an addition to the Linux kernel"
+            )
+        };
+        let warning = format!("Warning: Secure Boot {warning}. The rest works as before.");
+        let warning = situation.styles.paint_label(Style::Warning, &warning);
+        writeln!(output, "\n{warning}")?;
+    }
+    Ok(())
 }
 
 fn write_not_on(situation: &Situation, output: &mut dyn Write, why: &str) -> io::Result<()> {

@@ -1,6 +1,9 @@
 //! What `plan --json` prints and returns, on simulated machines. The format is
 //! described in `docs/plan-json.md`: a change here is a change of the format.
 
+// The whole plan, in one expected document.
+#![recursion_limit = "256"]
+
 #[path = "../../engine/tests/fake_machine/mod.rs"]
 mod fake_machine;
 
@@ -30,6 +33,19 @@ impl Helper for NoHelper {
 impl SessionExecutor for NoHelper {
     fn execute_in_session(&self, _: &str, _: &mut dyn FnMut(&str)) -> std::io::Result<Option<i32>> {
         panic!("nothing must change in the session");
+    }
+
+    fn execute_step(
+        &self,
+        script: &str,
+        _: Option<&str>,
+        on_line: &mut dyn FnMut(&str),
+    ) -> std::io::Result<Option<i32>> {
+        self.execute_in_session(script, on_line)
+    }
+
+    fn open_page(&self, _: &str) -> std::io::Result<()> {
+        panic!("no page must open");
     }
 }
 
@@ -80,7 +96,7 @@ format = 1
 [[modification]]
 id = "key"
 mode = "essential"
-guided = true
+guided = "mok-screen"
 title = "Local Key"
 notice = "Have your recovery keys at hand."
 windows = "Driver signature enforcement"
@@ -103,6 +119,7 @@ summary = ""
 commands = "dnf install -y gsconnect"
 user_commands = "gnome-extensions enable gsconnect"
 takes_effect = "new-session"
+afterwards = { explanation = "Paste it on the phone.", line = "pair me" }
 
 [[modification]]
 id = "snapshots"
@@ -185,8 +202,10 @@ fn gives_the_whole_plan() {
                     "notice": "Have your recovery keys at hand.",
                     "source": null,
                     "guided": true,
+                    "guided_step": { "code": "mok-screen" },
                     "requires": [],
                     "requires_any": [],
+                    "selected_with": null,
                     "requires_if_secure_boot": [],
                     "requires_if_nvidia": [],
                     "conflicts": [],
@@ -195,7 +214,9 @@ fn gives_the_whole_plan() {
                     "removes": [],
                     "user_commands": null,
                     "takes_effect": null,
+                    "afterwards": null,
                     "reason": { "code": "essential" },
+                    "incomplete": false,
                     "state": { "code": "done" },
                     "to_run": false,
                 },
@@ -210,8 +231,10 @@ fn gives_the_whole_plan() {
                     "notice": null,
                     "source": "https://example.org/phone",
                     "guided": false,
+                    "guided_step": null,
                     "requires": ["key"],
                     "requires_any": [],
+                    "selected_with": null,
                     "requires_if_secure_boot": [],
                     "requires_if_nvidia": [],
                     "conflicts": ["snapshots"],
@@ -220,7 +243,9 @@ fn gives_the_whole_plan() {
                     "removes": [],
                     "user_commands": "gnome-extensions enable gsconnect",
                     "takes_effect": "new-session",
+                    "afterwards": { "explanation": "Paste it on the phone.", "line": "pair me" },
                     "reason": { "code": "made-for-desktop", "desktop": "gnome" },
+                    "incomplete": false,
                     "state": { "code": "to-do" },
                     "to_run": true,
                 },
@@ -237,8 +262,10 @@ fn gives_the_whole_plan() {
                     "notice": null,
                     "source": null,
                     "guided": false,
+                    "guided_step": null,
                     "requires": [],
                     "requires_any": [],
+                    "selected_with": null,
                     "requires_if_secure_boot": [],
                     "requires_if_nvidia": [],
                     "conflicts": ["phone"],
@@ -247,11 +274,13 @@ fn gives_the_whole_plan() {
                     "removes": ["snapper-old"],
                     "user_commands": null,
                     "takes_effect": null,
+                    "afterwards": null,
                     "reason": {
                         "code": "undetermined",
                         "detections": ["btrfs", "cpu-x86-64-v3"],
                     },
                     "other_reasons": [{ "code": "incompatible", "with": ["phone"] }],
+                    "incomplete": false,
                     "state": { "code": "to-do" },
                     "to_run": false,
                 },
@@ -259,6 +288,38 @@ fn gives_the_whole_plan() {
             "leftovers": [],
         })
     );
+}
+
+#[test]
+fn gives_software_its_own_category() {
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, include_str!("../../../modifications.toml"))
+        .other_commands(1)
+        .command("rpm -q steam", 0, "");
+    let software = |arguments: &[&str], list: &str| {
+        let (exit, plan) = plan_json(arguments, &machine);
+        assert_eq!((exit, &plan["format"]), (Exit::Success, &json!(1)));
+        let entries = plan[list].as_array().unwrap().iter();
+        let software = entries.filter(|entry| entry["category"] == "software");
+        let shown = software.map(|entry| json!([entry["id"], entry["state"]["code"]]));
+        Value::from_iter(shown)
+    };
+    let all = json!([
+        ["steam", "done"],
+        ["epic-games", "to-do"],
+        ["obs-studio", "to-do"],
+        ["openrgb", "to-do"],
+        ["fastfetch", "to-do"]
+    ]);
+    let added =
+        ["steam", "epic-games", "obs-studio", "openrgb", "fastfetch"].map(|id| ["--add", id]);
+
+    assert_eq!(software(&[], "excluded"), all);
+    assert_eq!(software(&[], "retained"), json!([]));
+    assert_eq!(software(added.as_flattened(), "retained"), all);
+    // It would come with OBS Studio, but nothing tells whether Secure Boot is on.
+    let camera = json!([["obs-virtual-camera", "to-do"]]);
+    assert_eq!(software(added.as_flattened(), "excluded"), camera);
 }
 
 #[test]
@@ -394,7 +455,15 @@ modification = [
     { id = "high", mode = "optional", title = "", windows = "", summary = "", commands = "", requires = ["none"], typo = 1, check_pending = "", needed_to_start = true, check_extensions_off = "" },
     { id = "high", mode = "wrong", windows = "", summary = "", commands = "", default = true },
     { id = "last", mode = "auto", title = "", windows = "", summary = "", commands = "", default = true },
+    { id = "game", mode = "optional", category = "software", title = "", windows = "", summary = "", commands = "", default = true, uninstall_summary = "", uninstall_commands = "" },
+    { id = "store", mode = "auto", category = "software", title = "", windows = "", summary = "", commands = "" },
+    { id = "tool", mode = "auto", title = "", windows = "", summary = "", commands = "", uninstall_commands = "" },
     { id = "base", mode = "essential", title = "", windows = "", summary = "", commands = "", requires = ["last"] },
+    { id = "menu", mode = "auto", title = "", windows = "", summary = "", user_commands = "", removes = ["menu"] },
+    { id = "theme", mode = "auto", title = "", windows = "", summary = "", commands = "", requires = ["menu"] },
+    { id = "disc", mode = "auto", title = "", windows = "", summary = "", commands = "", guided = "downloaded-file", file_page = "https://a.example/", file_names = ["a"], check_file = "" },
+    { id = "book", mode = "auto", title = "", windows = "", summary = "", commands = "", check_file = "" },
+    { id = "wall", mode = "auto", title = "", windows = "", summary = "", commands = "", selected_with = "game" },
 ]
 leftover = [
     { id = "low", title = "", explanation = "", check = "", windows = "" },
@@ -433,7 +502,16 @@ leftover = [
                 { "modification": "high", "code": "invalid-value", "field": "mode" },
                 { "modification": "high", "code": "missing-field", "field": "title" },
                 { "modification": "last", "code": "misplaced-default" },
+                { "modification": "game", "code": "software-selected-at-first", "field": "default" },
+                { "modification": "store", "code": "software-not-optional" },
+                { "modification": "store", "code": "software-without-uninstallation" },
+                { "modification": "tool", "code": "uninstallation-outside-software", "field": "uninstall_commands" },
                 { "modification": "base", "code": "essential-needs-refusable", "field": "requires", "id": "last" },
+                { "modification": "menu", "code": "root-field-without-commands", "field": "removes" },
+                { "modification": "theme", "code": "root-needs-session", "field": "requires", "id": "menu" },
+                { "modification": "disc", "code": "downloaded-file-for-root" },
+                { "modification": "book", "code": "file-field-outside-guided-step", "field": "check_file" },
+                { "modification": "wall", "code": "selected-without-need", "id": "game" },
                 { "modification": "low", "code": "prerequisite-below", "field": "requires", "id": "high" },
                 { "modification": "low", "code": "one-sided-conflict", "id": "high" },
                 { "modification": "high", "code": "unknown-reference", "field": "requires", "id": "none" },
@@ -1114,7 +1192,10 @@ fn text_and_json_show_the_same_plan() {
 
     let mut position = 0;
     for list in ["retained", "excluded"] {
-        for modification in plan[list].as_array().unwrap() {
+        // The text shows the software that is left out before the rest.
+        let mut modifications = plan[list].as_array().unwrap().clone();
+        modifications.sort_by_key(|m| list == "excluded" && m["category"] != "software");
+        for modification in modifications {
             let id = modification["id"].as_str().unwrap();
             let line = format!("\n   {id}, ");
             let found = text[position..].find(&line);

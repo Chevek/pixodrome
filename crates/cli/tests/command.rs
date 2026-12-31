@@ -24,6 +24,19 @@ impl SessionExecutor for NoHelper {
     fn execute_in_session(&self, _: &str, _: &mut dyn FnMut(&str)) -> std::io::Result<Option<i32>> {
         panic!("nothing must change in the session");
     }
+
+    fn execute_step(
+        &self,
+        script: &str,
+        _: Option<&str>,
+        on_line: &mut dyn FnMut(&str),
+    ) -> std::io::Result<Option<i32>> {
+        self.execute_in_session(script, on_line)
+    }
+
+    fn open_page(&self, _: &str) -> std::io::Result<()> {
+        panic!("no page must open");
+    }
 }
 
 impl Restarter for NoHelper {
@@ -82,7 +95,7 @@ format = 1
 [[modification]]
 id = "key"
 mode = "essential"
-guided = true
+guided = "mok-screen"
 title = "Personal Key"
 notice = "Have your recovery keys at hand."
 windows = "Driver signature enforcement"
@@ -393,7 +406,11 @@ fn tells_titles_states_and_warnings_apart_at_a_glance() {
     let catalogue = [
         "format = 1\n".to_owned(),
         modification("overlay", "auto", ""),
-        modification("fonts", "auto", "guided = true\nnotice = \"Takes: time.\""),
+        modification(
+            "fonts",
+            "auto",
+            "guided = \"mok-screen\"\nnotice = \"Takes: time.\"",
+        ),
         modification("codecs", "auto", "check_reports_updates = true"),
         modification("entry", "auto", "check_needs_root = true"),
     ]
@@ -641,6 +658,92 @@ Would not be applied (1):
    State: already done
 "
     );
+}
+
+/// The identifiers under each heading of a plan, in order.
+fn groups(plan: &str) -> Vec<(&str, Vec<&str>)> {
+    let mut groups: Vec<(&str, Vec<&str>)> = Vec::new();
+    let mut lines = plan.lines();
+    while let Some(line) = lines.next() {
+        if line.starts_with("- ") || line.starts_with(|c: char| c.is_ascii_digit()) {
+            let id = lines
+                .next()
+                .unwrap()
+                .trim_start()
+                .split(',')
+                .next()
+                .unwrap();
+            groups.last_mut().unwrap().1.push(id);
+        } else if line.ends_with("):") {
+            groups.push((line, Vec::new()));
+        }
+    }
+    groups
+}
+
+#[test]
+fn shows_software_in_its_own_group_until_it_is_added() {
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, REAL_CATALOGUE)
+        .other_commands(1)
+        .command("rpm -q steam", 0, "")
+        .command("rpm -q openrgb", 1, "");
+    let software = |plan: &str| {
+        let groups = groups(plan);
+        let named = |start: &str| {
+            let mut groups = groups.iter();
+            let found = groups.find(|(heading, _)| heading.starts_with(start));
+            found.map(|(heading, ids)| (heading.to_string(), ids.join(" ")))
+        };
+        let rest = named("Would not be applied").unwrap().1;
+        for id in ["steam", "epic-games", "obs-studio", "openrgb", "fastfetch"] {
+            assert!(!rest.split(' ').any(|other| other == id), "{rest}");
+        }
+        for id in ["refine", "caffeine", "xwayland-video-bridge"] {
+            assert!(rest.split(' ').any(|other| other == id), "{rest}");
+        }
+        named("Software")
+    };
+
+    let (exit, plan, _) = command(&["plan"], &machine);
+    assert_eq!(exit, Exit::Success);
+    assert_eq!(
+        software(&plan),
+        Some((
+            "Software, only applied if you add it (5):".into(),
+            "steam epic-games obs-studio openrgb fastfetch".into()
+        ))
+    );
+    // Installed by the user, without Pixodrome.
+    assert!(
+        plan.contains(
+            "   steam, optional\n   On Windows: Steam\n   \
+             Why not: optional, not selected at first\n   State: already done\n"
+        ),
+        "{plan}"
+    );
+
+    let (_, plan, _) = command(&["plan", "--add", "steam", "--add", "openrgb"], &machine);
+    assert_eq!(
+        software(&plan),
+        Some((
+            "Software, only applied if you add it (3):".into(),
+            "epic-games obs-studio fastfetch".into()
+        ))
+    );
+    let in_group = |start: &str, id: &str| {
+        let groups = groups(&plan);
+        let group = groups
+            .iter()
+            .find(|(heading, _)| heading.starts_with(start));
+        assert!(group.unwrap().1.contains(&id), "{id}: {plan}");
+    };
+    in_group("Already done", "steam");
+    in_group("Would be applied", "openrgb");
+
+    let all = ["steam", "epic-games", "obs-studio", "openrgb", "fastfetch"].map(|id| ["--add", id]);
+    let (_, plan, _) = command(&[&["plan"], all.as_flattened()].concat(), &machine);
+    assert_eq!(software(&plan), None);
 }
 
 #[test]

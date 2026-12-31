@@ -14,7 +14,8 @@
 //!
 //! [`flow`] is what every interface shows and asks around that, and what it saves: the only
 //! way to what remains, to the saved choices and to a restart. The plan comes from there too.
-//! [`update`] is the other action of the helper, before an application.
+//! [`update`] is another action of the helper, before an application, and [`uninstall`] the last
+//! one.
 //!
 //! The events are described in `docs/evenements-json.md`.
 
@@ -28,6 +29,7 @@ mod executor;
 mod firmware;
 pub mod flow;
 pub mod helper;
+mod in_order;
 mod in_session;
 mod inherited;
 mod kernel_choice;
@@ -45,6 +47,7 @@ pub mod session;
 mod start;
 mod stop;
 pub mod transaction;
+pub mod uninstall;
 pub mod update;
 mod updates;
 mod user;
@@ -55,7 +58,7 @@ pub use control::{HISTORY, PROOF};
 pub use event::{Event, FORMAT, FailureReason, Outcome, RefusalReason, Report, StepReport};
 pub use executor::{Commands, Executor, Hold, LOGS, Output, RootSystem};
 pub use firmware::{FIRMWARE_UPDATES, FirmwareUpdate, firmware_updates};
-pub use in_session::{InSession, SessionExecutor, UserSession};
+pub use in_session::{GivenFiles, InSession, SessionExecutor, UserSession};
 pub use inherited::forget_inherited;
 pub use log::Log;
 pub use log_file::LogFile;

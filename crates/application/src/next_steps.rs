@@ -3,7 +3,7 @@
 
 use pixodrome_engine::{
     ExpectedRestart, Machine, MokScreen, OlderKernelPossible, Plan, StartingKernel, State,
-    TakesEffect, UndeterminedReason, Warning,
+    TakesEffect, UndeterminedReason, Warning, signs_what_waits,
 };
 
 use crate::session::Restart;
@@ -124,8 +124,16 @@ impl<'a> NextSteps<'a> {
         let mut unfinished = earlier(|expected| &expected.unfinished);
         let mut new_session = Vec::new();
         let next_pass = NextPass::new(plan, report);
-        // What is there does not need this key.
-        let is_for_later = |id: &str| next_pass.as_ref().is_some_and(|next| next.key == id);
+        // What is there does not need this key, if what it signs waits.
+        let is_only_for_later = |next: &NextPass, id: &str| {
+            let excluded = plan.excluded.iter().map(|excluded| excluded.modification);
+            let waiting = excluded.filter(|m| next.waiting.contains(&m.id));
+            next.key == id && signs_what_waits(id, waiting)
+        };
+        let is_for_later = |id: &str| {
+            let next = next_pass.as_ref();
+            next.is_some_and(|next| is_only_for_later(next, id))
+        };
         for retained in &plan.retained {
             let id = retained.modification.id.as_str();
             let Some(step) = report.steps.iter().find(|step| step.id == id) else {
@@ -242,11 +250,10 @@ impl<'a> NextSteps<'a> {
     }
 }
 
-/// The report to give to [`NextSteps::new`] when a plan has nothing to run: a restart
-/// may still be proposed, for an earlier application or for the firmware, but not
-/// while a driver is being built. Needs no root.
-pub(crate) fn without_application(plan: &Plan, machine: &dyn Machine) -> Report {
-    let mut report = Report::default();
+/// The report to give to [`NextSteps::new`] when a plan has nothing to run for root, which says
+/// it otherwise: a restart may still be proposed, for an earlier application or for the firmware,
+/// but not while a driver is being built. `report` is that of the session, empty if nothing ran.
+pub(crate) fn without_root(plan: &Plan, machine: &dyn Machine, mut report: Report) -> Report {
     if NextSteps::new(plan, &report).restart.is_some() {
         report.driver_build = background::now(machine);
     }
@@ -257,17 +264,18 @@ pub(crate) fn without_application(plan: &Plan, machine: &dyn Machine) -> Report 
 /// succeed, `Some(false)` if there is nothing to wait for.
 pub(crate) fn waits(outcome: &Outcome) -> Option<bool> {
     match outcome {
-        Outcome::Applied | Outcome::AwaitingRestart => Some(true),
+        Outcome::Applied | Outcome::PartsMissing { .. } | Outcome::AwaitingRestart => Some(true),
         // Applied: only the search for an update had no answer.
         Outcome::Unconfirmed {
             reason: UndeterminedReason::NetworkUnavailable | UndeterminedReason::UpdateUnknown,
         } => Some(true),
         // The next session changes nothing for it.
-        Outcome::AlreadyDone | Outcome::ExtensionsOff => Some(false),
+        Outcome::AlreadyDone | Outcome::ExtensionsOff | Outcome::Uninstalled => Some(false),
         Outcome::Unconfirmed { .. }
         | Outcome::SessionPending
         | Outcome::Failed { .. }
         | Outcome::Skipped { .. }
+        | Outcome::FileNotGiven
         | Outcome::NotStarted
         // Nothing says that it succeeded.
         | Outcome::Other(_) => None,

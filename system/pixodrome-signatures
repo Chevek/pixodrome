@@ -3,8 +3,9 @@
 # kernel needs. Without root, and without any tool that Fedora does not have.
 #
 #   pixodrome-signatures kernel [KERNEL]    whether this computer starts it, by default the one in use
-#   pixodrome-signatures module [KERNEL]    whether this kernel, by default the one in use, loads
-#                                           its NVIDIA module. Yes if it has none
+#   pixodrome-signatures module [KERNEL [MODULE]]   whether this kernel, by default the one in use,
+#                                           loads its NVIDIA module, or this other one. Yes if it has
+#                                           none, and for one that comes with the kernel itself
 #   pixodrome-signatures built KERNEL       whether this kernel would load a module built now, which
 #                                           akmods signs with the key of this computer
 #   pixodrome-signatures driver             whether at least one installed kernel starts and loads
@@ -18,6 +19,7 @@
 #                                                   Not if only the firmware has it
 #   pixodrome-signatures signed FILE CERTIFICATE    whether its key is one of those that signed this
 #                                                   kernel, whose file is whole
+#   pixodrome-signatures signed-module KERNEL MODULE CERTIFICATE   whether its key signed this module
 #   pixodrome-signatures cachyos                    whether the keys of the firmware alone, without
 #                                                   those of shim, accept every kernel of CachyOS,
 #                                                   except the one for Easy Anti-Cheat. Not if there
@@ -183,21 +185,35 @@ check_key() {
     refused "$name, signed by a key that it does not know"
 }
 
-# The number of the key that signed a module is all that it says of it.
-check_module() {
-    local name="the NVIDIA driver of the kernel $1" key
+# The number of the key that signed a module is all that it says of it: in $key, or nothing.
+read_module_key() {
     command -v modinfo > /dev/null || unknown "modinfo is missing"
-    key="$(modinfo -k "$1" -F sig_key nvidia 2> /dev/null)" || exit 0
+    key="$(modinfo -k "$1" -F sig_key "$2" 2> /dev/null)" || return 1
     key="$(tr -d ': \t\n' <<< "${key,,}")"
     if [[ -z $key ]]; then
-        [[ -z "$(modinfo -k "$1" -F sig_id nvidia 2> /dev/null)" ]] || unknown "the signature of $name cannot be read"
-        refused "$name, which has no signature"
+        [[ -z "$(modinfo -k "$1" -F sig_id "$2" 2> /dev/null)" ]] || unknown "the signature of $3 cannot be read"
+        return
     fi
     # As a certificate writes it: a number never starts with a bit of one, nor with a useless zero.
     key="${key#00}"
     [[ $key != [89a-f]* ]] || key="00$key"
     key="$(printf 'a00302010202%02x%s' $((${#key} / 2)) "$key")"
+}
+check_module() {
+    local module="${2:-nvidia}" name="the NVIDIA driver of the kernel $1" key=""
+    if [[ $module != nvidia ]]; then
+        name="the module $module of the kernel $1"
+        # A kernel trusts the key of its own modules, that no list has.
+        [[ "$(modinfo -k "$1" -n "$module" 2> /dev/null)" != */kernel/* ]] || exit 0
+    fi
+    read_module_key "$1" "$module" "$name" || exit 0
+    [[ -n $key ]] || refused "$name, which has no signature"
     check_key "$1" "$name" "$key"
+}
+check_signed_module() {
+    local name="the module $2 of the kernel $1" key=""
+    read_module_key "$1" "$2" "$name" || answer 1 "the kernel $1 does not have the module $2"
+    [[ -n $key && $wanted == *"$key"* ]] || answer 1 "this key did not sign $name"
 }
 
 # Only root reads the certificate of akmods: everyone reads its copy (pixodrome-local-key).
@@ -264,7 +280,7 @@ case "${1:-}" in
         ;;
     others) is_on || exit 0; read_keys; check_others ;;
     fedora) is_on || exit 0; read_keys; check_fedora ;;
-    module) is_on || exit 0; read_keys; check_module "${2:-$(uname -r)}" ;;
+    module) is_on || exit 0; read_keys; check_module "${2:-$(uname -r)}" "${3:-}" ;;
     built) is_on || exit 0; read_keys; check_built "${2:?a kernel}" ;;
     driver) is_on || exit 0; read_keys; check_driver ;;
     enrolled) read_certificate "${2:?a certificate}"; check_enrolled ;;
@@ -273,6 +289,7 @@ case "${1:-}" in
         refused() { answer 1 "this key did not sign $1"; }
         check_kernel "${2:?a file}" "$2"
         ;;
+    signed-module) read_certificate "${4:?a certificate}"; check_signed_module "${2:?a kernel}" "${3:?a module}" ;;
     # Even if Secure Boot is off: only to know whether it is in Setup Mode.
     cachyos)
         is_on || :
@@ -281,5 +298,5 @@ case "${1:-}" in
             *) read_firmware_keys; check_cachyos "the keys of the firmware" ;;
         esac
         ;;
-    *) echo "usage: pixodrome-signatures kernel [KERNEL], module [KERNEL], built KERNEL, driver, fedora, others, enrolled CERTIFICATE, signed FILE CERTIFICATE, cachyos [mok]" >&2; exit 2 ;;
+    *) echo "usage: pixodrome-signatures kernel [KERNEL], module [KERNEL [MODULE]], built KERNEL, driver, fedora, others, enrolled CERTIFICATE, signed FILE CERTIFICATE, signed-module KERNEL MODULE CERTIFICATE, cachyos [mok]" >&2; exit 2 ;;
 esac

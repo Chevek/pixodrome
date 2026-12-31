@@ -22,10 +22,10 @@ Ce document a la même autorité que `interface-gnome.md` et `interface-kde.md`,
 
 - **Styles nommés par leur sens**, dans `crates/cli/src/style.rs` : `Failed`, `Warning`, `Action`… Aucun texte ne choisit une couleur. Rien hors d'un terminal, ni avec `NO_COLOR` non vide.
 - **Couleurs** : celles du thème, sans le bleu, illisible sur fond noir dans plusieurs thèmes, ni couleurs en gras. Seule exception à la règle « jamais de couleur en dur » : les options et les citations d'un script, en bleu et orange fixes, choisis pour leur contraste.
-- **Retour à la ligne** aux mots, à la largeur du terminal (`wrap.rs`). Une commande à recopier n'est jamais coupée.
+- **Retour à la ligne** aux mots, à la largeur du terminal (`wrap.rs`). Une commande à recopier, ou une ligne à coller ailleurs, n'est jamais coupée.
 - **Sorties des commandes** sans caractère de contrôle, avec le dernier état d'une barre de progression (`printable`, dans `apply.rs`).
 - **Transactions DNF** : un mot et un symbole par paquet, `- remove`, `+ install`, `^ update`, `! blocked`.
-- **Ctrl+C et fermeture du terminal** demandent l'arrêt pendant l'application, et l'écho du terminal est rétabli après `pkexec` (`main.rs`).
+- **Ctrl+C et fermeture du terminal** demandent l'arrêt pendant l'application ou la désinstallation, et l'écho du terminal est rétabli après `pkexec` (`main.rs`).
 
 ## Règles
 
@@ -43,7 +43,7 @@ Statut : **N** norme ou texte d'un organisme, **C** convention établie, **P** c
 | Toute lettre raccourci a un équivalent par Tab et Entrée, et n'agit pas pendant une saisie | P, inspiré de WCAG 2.1.4, qui demande plus : pouvoir désactiver ou changer la touche, ou la limiter au focus |
 | Les touches utiles de l'écran sont écrites en bas, avec leur action | P, usage de CUA |
 | Ctrl+C quitte avant l'application ; pendant, il demande l'arrêt après la modification en cours et le dit | C, [clig.dev](https://github.com/cli-guidelines/cli-guidelines/blob/main/content/_index.md) ; comportement de `docs/evenements-json.md` |
-| Ne jamais promettre d'annuler une modification appliquée : « Arrêter », pas « Annuler » | P |
+| Ne jamais promettre d'annuler une modification appliquée : « Arrêter », pas « Annuler ». Décocher un logiciel installé ne le désinstalle pas : c'est une [action à part](interface-parcours.md#désinstaller-un-logiciel), avec sa confirmation, jamais l'effet d'Espace dans la liste | P |
 
 En mode brut, Ctrl+C et Ctrl+Z n'envoient plus de signal ([termios](https://man7.org/linux/man-pages/man3/termios.3.html)) : le programme doit les traiter lui-même.
 
@@ -66,7 +66,7 @@ En mode brut, Ctrl+C et Ctrl+Z n'envoient plus de signal ([termios](https://man7
 | Règle | Statut et source |
 |---|---|
 | Même contenu que les autres interfaces | P, [parcours commun](interface-parcours.md) |
-| Résumé puis confirmation avant d'appliquer ; le focus initial n'est pas sur « Appliquer » | N pour la confirmation, WCAG 3.3.4 par analogie ; P pour le focus |
+| Résumé puis confirmation avant d'appliquer ou de désinstaller ; le focus initial n'est ni sur « Appliquer », ni sur « Désinstaller » | N pour la confirmation, WCAG 3.3.4 par analogie ; P pour le focus |
 | Mode **lignes simples**, sans plein écran ni réécriture, au même contenu : option et variable d'environnement, annoncés dans l'aide | C naissante, `huh` et simpleline |
 | Sans terminal en entrée et en sortie, ou avec `TERM=dumb` : ne pas ouvrir le plein écran, indiquer `pixodrome-cli` | P |
 | Rétablir le terminal à la sortie, après un panic et après SIGTERM | C ; [Ratatui](https://github.com/ratatui/ratatui/blob/main/ratatui/src/init.rs) ne le fait que pour la sortie normale et le panic |
@@ -81,7 +81,7 @@ Lu dans [`pkexec.c`](https://github.com/polkit-org/polkit/blob/127/src/programs/
 - Cet agent écrit directement sur le terminal de contrôle, coupe l'écho, puis lit jusqu'à `\n`. Dans une TUI, il abîmerait l'écran. Surtout, en mode brut, Entrée envoie `\r` : **la question ne finirait jamais**. Essayé ici avec un pseudo-terminal et les mêmes réglages, sans `pkexec`.
 - Sans terminal de contrôle, il échoue.
 
-**Règle (P)** : avant `pkexec`, quitter l'écran secondaire et le mode brut, cesser de lire le clavier, écrire une phrase qui annonce la demande. Reprendre le plein écran au premier événement de l'assistant : `started` pour une application, `update-started` pour la mise à jour préalable. Pour celle-ci, `update::session::update` met d'abord à jour les Flatpak de l'utilisateur, puis lance `pkexec` sans prévenir : suspendre l'écran dans `Helper::run`, en enveloppant `Pkexec`. Si `pkexec` finit avant (126, 127 ou `refused`), rétablir l'écho et expliquer. Faire de même avec un agent graphique, car la TUI ne sait pas lequel répondra. Ratatui documente cette [suspension](https://ratatui.rs/recipes/apps/spawn-vim/). Ne jamais demander ni transmettre le mot de passe soi-même.
+**Règle (P)** : si une étape a besoin de root (`Plan::needs_root`, `Uninstallation::needs_root`), avant `pkexec`, quitter l'écran secondaire et le mode brut, cesser de lire le clavier, écrire une phrase qui annonce la demande. Reprendre le plein écran au premier événement de l'assistant : `started` pour une application ou une désinstallation, `update-started` pour la mise à jour préalable. Pour celle-ci, `update::session::update` met d'abord à jour les Flatpak de l'utilisateur, puis lance `pkexec` sans prévenir : suspendre l'écran dans `Helper::run`, en enveloppant `Pkexec`. Si `pkexec` finit avant (126, 127 ou `refused`), rétablir l'écho et expliquer. Faire de même avec un agent graphique, car la TUI ne sait pas lequel répondra. Ratatui documente cette [suspension](https://ratatui.rs/recipes/apps/spawn-vim/). Ne jamais demander ni transmettre le mot de passe soi-même.
 
 ### Console, SSH, tmux
 

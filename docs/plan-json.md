@@ -67,24 +67,28 @@ Les mêmes champs dans `retained` et dans `excluded`.
 |---|---|---|
 | `id` | texte | son identifiant, celui des choix et de l'assistant |
 | `mode` | code | `essential` : indispensable, ne peut pas être refusée. `auto` : retenue d'office, peut être refusée. `optional` : au choix |
-| `category` | texte ou `null` | pour regrouper : `base`, `desktop`, `fonts`, `gaming`, `graphics`, `kernel`, `multimedia`, `privacy`, `security`, `tools` |
+| `category` | texte ou `null` | pour regrouper : `base`, `desktop`, `fonts`, `gaming`, `graphics`, `kernel`, `multimedia`, `privacy`, `security`, `software`, `tools`. `software` : un **logiciel** (`GLOSSARY.md`), à montrer dans son propre groupe, décoché. Déjà installé, même sans Pixodrome, son état est `done` |
 | `choice` | texte ou `null` | son groupe : une seule modification du groupe peut être retenue |
 | `on_demand` | booléen | ne vient que si une autre en a besoin |
 | `title`, `windows` | textes | le terme Linux, et son équivalent Windows |
 | `summary` | texte | une phrase qui dit ce que font toutes ses commandes |
 | `notice` | texte ou `null` | avertissement à montrer avant le choix |
 | `source` | texte ou `null` | page de documentation |
-| `guided` | booléen | demandera une action de l'utilisateur |
+| `guided` | booléen | demandera une action de l'utilisateur : `guided_step` dit laquelle |
+| `guided_step` | objet ou `null` | l'[étape guidée](../GLOSSARY.md). `mok-screen` : confirmer une clé à l'écran MOK, au démarrage suivant. `downloaded-file` : donner un fichier que seul l'utilisateur peut télécharger, demandé juste avant l'application ([règles](evenements-json.md#fichier-à-télécharger)) ; `page`, son adresse officielle, à montrer ; `names`, les motifs de son nom |
 | `requires` | liste | à appliquer avant, toutes |
 | `requires_any` | liste | à appliquer avant, au moins une |
+| `selected_with` | texte ou `null` | le logiciel avec lequel elle vient d'office, sauf refus. Sans lui, elle n'est nulle part, sauf si elle est là, ajoutée ou refusée |
 | `requires_if_secure_boot` | liste | la clé qui signe ce qu'elle apporte, vide ou d'un seul élément, déduite du `role` : à appliquer avant si Secure Boot est actif, ou à réactiver (Setup Mode). Pas pour ce qui est déjà là et qu'une ancienne clé personnelle a signé |
 | `requires_if_nvidia` | liste | au moins une si une carte NVIDIA a un pilote du catalogue, ou peut-être |
 | `conflicts` | liste | incompatibles avec elle |
-| `commands` | texte | en root. Toujours là, même si elle est déjà faite |
+| `commands` | texte ou `null` | en root. Toujours là, même si elle est déjà faite. `null` si root n'a rien à faire : `user_commands` est alors toujours là. Si aucune de celles à exécuter n'en a, reste compris, il n'y a ni mot de passe ni mise à jour préalable |
 | `user_commands` | texte ou `null` | ensuite, dans la session, sans root |
 | `removes` | liste | paquets que `commands` peut retirer. Une `*` finale remplace la fin du nom |
 | `takes_effect` | code ou `null` | `restart` : l'effet attend le redémarrage. `new-session` : la prochaine session. `null` : tout de suite, ou à la prochaine ouverture de l'application concernée |
+| `afterwards` | objet ou `null` | une ligne que l'utilisateur colle lui-même ailleurs (`line`, à montrer telle quelle, jamais coupée), et ce qu'elle fait (`explanation`). À montrer [après le bilan](evenements-json.md#après-le-bilan) |
 | `state` | objet ou `null` | [son état](#état-dune-modification) |
+| `incomplete` | booléen | à faire, mais là quand même : il en manque une partie, que ses commandes remettent. Son fichier à télécharger est alors déjà à sa place, et n'est pas redemandé, quoi que dise `guided` |
 | `to_run` | booléen | ses commandes seraient exécutées. Toujours `false` dans `excluded` |
 | `reason` | objet | pourquoi elle est retenue ou écartée ; la raison principale si elle est écartée |
 | `other_reasons` | liste | **dans `excluded` seulement** : toutes les autres raisons, avec les mêmes codes. À montrer aussi, car corriger la première ne suffirait pas |
@@ -107,7 +111,7 @@ Extrait, sans tous les champs :
 
 ### Champs du catalogue absents du JSON
 
-Ils servent au moteur ou à l'assistant, qui les appliquent eux-mêmes : `default`, `desktops`, `when`, `when_any`, `when_none`, `role`, `needed_to_start`, `mok_request`, `check` et tous les `check_…`. Leur sens est en tête de `modifications.toml`.
+Ils servent au moteur ou à l'assistant, qui les appliquent eux-mêmes : `default`, `desktops`, `when`, `when_any`, `when_none`, `needs_module`, `role`, `needed_to_start`, `mok_request`, `check` et tous les `check_…`. Leur sens est en tête de `modifications.toml`.
 
 Conséquence : le JSON seul ne dit pas quels redémarrages sont sans danger, car il faut `needed_to_start`. C'est le parcours, en Rust, qui le décide : voir [Après le bilan](evenements-json.md#après-le-bilan).
 
@@ -118,6 +122,7 @@ Conséquence : le JSON seul ne dit pas quels redémarrages sont sans danger, car
 | `to-do` | à faire | `true` |
 | `done` | déjà faite | `false` |
 | `update-available` | appliquée, et une mise à jour existe | `true` |
+| `parts-missing` (`parts`) | appliquée, mais il manque ces parties, comme un greffon : une liste de textes anglais du catalogue, jamais vide. Elle compte comme installée ; ses commandes réessaient ces parties | `true` |
 | `undetermined` (`reason`) | la vérification n'a pas répondu. Jamais à montrer comme un non | `true` |
 
 `state` vaut `null`, dans `excluded` seulement, quand la modification ne convient pas à la machine et n'exclut aucune de celles qui conviennent : elle n'est alors pas vérifiée.
@@ -143,11 +148,12 @@ Conséquence : le JSON seul ne dit pas quels redémarrages sont sans danger, car
 | `made-for-desktop` (`desktop`) | faite pour ce bureau |
 | `detected` (`detections`) | utile à cause de ce qui a été trouvé |
 | `selected-by-default` | optionnelle, cochée au départ |
-| `already-applied` | déjà appliquée : elle reste celle de son groupe, ou c'est un noyau CachyOS installé |
+| `already-applied` | déjà appliquée : elle reste celle de son groupe, ou c'est un noyau CachyOS installé, ou un logiciel installé dont le module, ou sa signature, est à refaire |
 | `preferred-with` (`detections`) | la première de son groupe, à cause de ce qui a été trouvé |
 | `first-of-group` | la première possible de son groupe, sans autre raison |
 | `chosen` | l'utilisateur l'a ajoutée |
 | `required-by` (`choice`) | nécessaire à `choice`, que l'utilisateur a ajoutée |
+| `selected-with` (`software`) | vient avec `software`, un logiciel retenu, tant que l'utilisateur ne la refuse pas |
 | `needed-by` (`modifications`) | nécessaire à ces modifications retenues. Elle ne vient pas d'elle-même |
 | `refused-kernels` (`kernels`, `cause`) | retour au noyau Fedora par défaut, retenu d'office car ces noyaux ne conviennent pas avec Secure Boot. `cause` : voir [Noyau refusé](#noyau-refusé). L'utilisateur peut le refuser |
 
@@ -171,7 +177,7 @@ Mêmes codes dans `reason`, dans `other_reasons`, et dans la raison `replacement
 
 | Code | Sens |
 |---|---|
-| `awaiting-local-key` (`key`) | c'est un noyau CachyOS, ou elle remplacerait un pilote en place, avant que la clé `key`, demandée par ce plan, soit confirmée : la clé locale (`secure-boot-mok`) ou celle d'Universal Blue (`universal-blue-key`). Ou elle dépend d'une telle modification. Voir l'avertissement `local-key-first`. La montrer à part. Toujours seule raison |
+| `awaiting-local-key` (`key`) | c'est un noyau CachyOS, ou elle remplacerait un pilote en place, avant que la clé `key`, demandée par ce plan, soit confirmée : la clé locale (`secure-boot-mok`) ou celle d'Universal Blue (`universal-blue-key`). Ou c'est un logiciel dont cette clé signera le module, comme la caméra virtuelle d'OBS Studio. Ou elle dépend d'une telle modification. Voir l'avertissement `local-key-first`. La montrer à part. Toujours seule raison |
 | `awaiting-key-removal` (`removal`) | l'entrée EAC, qui vient d'elle-même après `removal` et un redémarrage. Dire de relancer Pixodrome alors |
 | `key-on-request` (`key`) | elle a besoin de cette clé, la clé locale, qui n'est pas enrôlée, et Secure Boot est actif ou à réactiver. L'utilisateur la confirme à l'écran MOK, en deux passages. Rien ne la retient d'office ([ADR 0008](adr/0008-cachyos-sur-demande-avec-secure-boot.md)) : la proposer comme un choix, sans la conseiller |
 | `driver-module-missing` | elle serait retenue, ou l'utilisateur la demande, mais le pilote NVIDIA doit d'abord être réparé. Toujours seule raison |
@@ -194,10 +200,10 @@ Une modification qui attend la clé locale peut en écarter une autre, qui a alo
 
 | Code | Sens |
 |---|---|
-| `incompatible` (`with`) | incompatible avec ces modifications retenues, ou avec ce pilote en place : voir `kernel-needs-driver` |
+| `incompatible` (`with`) | incompatible avec ces modifications retenues, ou avec ce pilote en place : pour un noyau CachyOS, voir `kernel-needs-driver` ; la caméra virtuelle d'OBS Studio, elle, ne va pas avec « Protected Games », retenu ou en place |
 | `missing-prerequisites` (`missing`) | il lui faut ces modifications, qui ne sont pas retenues |
 | `no-alternative-prerequisite` (`candidates`) | il lui faut l'une de ces modifications, et aucune n'est retenue |
-| `leftover-in-place` (`leftover`) | ce reste tient la place du groupe, ou peut-être si sa présence est indéterminée. Seul l'utilisateur peut le remplacer, en l'ajoutant |
+| `leftover-in-place` (`leftover`) | ce reste tient la place du groupe, ou celle du logiciel, comme un OBS Studio de Fedora ; ou peut-être, si sa présence est indéterminée. Seul l'utilisateur peut le remplacer, en l'ajoutant. L'`explanation` du reste dit alors ce qui part, et où restent les réglages |
 | `unsupported-replacement` (`leftover`) | de même, mais elle ne sait pas encore le remplacer : **ne pas la proposer** |
 | `leftover-incompatible` (`leftovers`) | incompatible avec ces restes, trouvés ou indéterminés, sauf si l'utilisateur l'ajoute |
 
@@ -315,11 +321,11 @@ Puis, à part :
 |---|---|---|
 | `former-personal-key` | `leftover`, `signed`, `next`, `rebuild_modules_command` | *Information.* Le firmware a une ancienne clé personnelle, montrée comme le reste `leftover`. Jamais en Setup Mode, où `turn-secure-boot-back-on` la nomme. Voir le détail ci-dessous |
 
-`local-key-first`, quand un noyau CachyOS, ou un pilote qui en remplacerait un autre, attend la clé qui le signe ([pourquoi](../documentations/secure-boot.md#la-clé-locale-dabord)) :
+`local-key-first`, quand un noyau CachyOS, un pilote qui en remplacerait un autre, ou le module d'un logiciel, attend la clé qui le signe ([pourquoi](../documentations/secure-boot.md#la-clé-locale-dabord)) :
 
 - `key` : la modification qui demande d'enrôler la clé. `universal-blue-key` vers « Protected Games », `secure-boot-mok` sinon : nommer la bonne clé. Elle est dans ce plan, avec tout ce qui n'attend pas.
 - `waiting` : ce qui attend, dans l'ordre d'application, avec ce qui en dépend. Dans `excluded`, chacune a `awaiting-local-key`.
-- `kept` : les modifications et les restes que rien ne remplace d'ici là. Un état indéterminé y compte : ne pas affirmer que le pilote est là, ni qu'il marche. Un pilote qui est aussi dans `waiting` attend sa propre mise à jour. Vide si seul un noyau CachyOS attend : dire alors `starts_on`.
+- `kept` : les modifications et les restes que rien ne remplace d'ici là. Un état indéterminé y compte : ne pas affirmer que le pilote est là, ni qu'il marche. Un pilote qui est aussi dans `waiting` attend sa propre mise à jour. Vide si aucun pilote n'attend, mais un noyau CachyOS ou un logiciel : dire alors `starts_on`.
 - `refused_driver` : le pilote en place, si Secure Boot le refuse et que cette clé, ou le pilote qui attend, y met fin. Sinon `null`. Dire que la carte ne peut pas s'en servir d'ici là. `nvidia-key-missing` ne vient alors pas.
 - `starts_on` : le noyau qui démarrera par défaut après ce passage, que l'écran MOK soit confirmé ou non. `fedora` ; `cachyos`, déjà installé et que Secure Boot accepte, par exemple signé par une ancienne clé personnelle ; ou `null`, si rien ne permet de le savoir (aucune règle de noyau par défaut, menu de démarrage qui n'en tient pas compte, clé inconnue qui peut être celle d'un noyau d'un autre programme) : ne nommer alors aucun noyau.
 - Dire de redémarrer, de confirmer la clé à l'écran MOK, puis de relancer Pixodrome avec les mêmes choix. Dire aussi qu'un écran manqué ne change rien : le pilote en place reste, et `starts_on` démarre.
@@ -430,7 +436,7 @@ Un seul des deux, au plus. Juste avant ceux de la carte NVIDIA. Pendant une rép
 
 ### Ce qui est déjà là, et reste
 
-`applied-…` suit l'ordre du catalogue, modification par modification. Pour le noyau, le pilote et la clé, `applied-incompatible` et `applied-kept` ne viennent pas : la raison dans `excluded` et l'état `done` le disent. Pixodrome ne sait pas encore annuler une modification : le dire.
+`applied-…` suit l'ordre du catalogue, modification par modification. Pour le noyau, le pilote et la clé, `applied-incompatible` et `applied-kept` ne viennent pas : la raison dans `excluded` et l'état `done` le disent. Pixodrome ne sait pas encore annuler une modification, sauf un logiciel : le dire.
 
 | Code | Champs | Sens et conduite |
 |---|---|---|
@@ -439,7 +445,9 @@ Un seul des deux, au plus. Juste avant ceux de la carte NVIDIA. Pendant une rép
 | `applied-incompatible` | `applied`, `with` | `applied` est incompatible avec ces modifications retenues, et reste en place |
 | `applied-kept` | `id` | Appliquée, dans un groupe exclusif, mais impossible à retenir. Elle reste, et rien ne la remplace sauf si l'utilisateur en ajoute une autre du groupe |
 | `applied-incompatible-leftover` | `applied`, `leftovers` | `applied` est écartée, car incompatible avec ces restes. Tout reste en place |
+| `software-lost` | `id`, `cause` | Ce logiciel installé ne servira plus. `cause` : `{ "code": "removed-by", "by": … }`, les commandes de `by`, un pilote retenu, le retirent ; `{ "code": "secure-boot" }`, Secure Boot refuse son module, et il reste installé ; `{ "code": "key-removed" }`, ce plan, ou le prochain démarrage, retire la clé locale sans laquelle Secure Boot refuse son module, et il reste installé |
 | `applied-refused` | `id` | L'utilisateur l'a refusée, mais elle est déjà appliquée : elle reste |
+| `installed-software-refused` | `id` | La même chose pour un [logiciel](evenements-json.md#désinstallation) : il reste aussi, mais il se désinstalle, par une action à part. Le dire |
 | `unsupported-replacement` | `leftover`, `by` | Ce reste est là, ou peut-être, et les commandes de `by`, retenue, ne sont pas faites pour le remplacer. Elles peuvent échouer, ou laisser les deux |
 
 ## Module NVIDIA manquant
@@ -568,7 +576,7 @@ Absent du JSON : une interface en Rust pose elle-même la question « garder ou 
 - **Quand poser la question** : `state` vaut `on` ou `off`, et aucun redémarrage n'est attendu (`restart-expected` absent, ou `modifications` vide). Une exception : Secure Boot inactif et `unfinished` de `restart-expected` non vide, car la question sert alors à reprendre la préparation. Pas avec `driver-module-missing`.
 - **D'abord, dans les deux sens** : si `background::now` (`crates/application/src/background.rs`) dit qu'un pilote se compile encore, ou que sa compilation a échoué, ne rien proposer.
 - **Désactiver** : rien à préparer, montrer les étapes.
-- **Activer** : `precautions` rend `Precautions` ou `Obstacle`.
+- **Activer** : nommer d'abord les noyaux que Secure Boot refuserait (`refused_kernels`) et les logiciels installés qu'il arrêterait (`lost_with_secure_boot`), que `precautions` ne donne pas. Puis `precautions` rend `Precautions` ou `Obstacle`.
 
 | Réponse | Conduite |
 |---|---|
@@ -625,16 +633,27 @@ Les suivants ont aussi `modification` : son `id`, `#N` si elle n'en a pas, ou `n
 | `unknown-reference` | `field`, `id` | `field` nomme une modification qui n'existe pas |
 | `prerequisite-below` | `field`, `id` | ce prérequis vient après elle dans le fichier |
 | `essential-needs-refusable` | `field`, `id` | une indispensable dépend d'une modification qui peut être refusée |
-| `outside-group` | `field`, `id` | un reste nomme, dans `replaced_on_request_by`, une modification d'un autre groupe `choice` |
+| `outside-group` | `field`, `id` | un reste nomme, dans `replaced_on_request_by`, une modification d'un autre groupe `choice`, qui n'est pas un logiciel |
+| `other-form-outside-software` | `field` | un reste a `counts_as`, `uninstalled_as` ou `removed_with`, réservés à une autre forme d'un logiciel, sans en nommer un |
 | `missing-role` | `role` | des entrées ont un `role`, mais aucune n'a celui-ci |
 | `duplicate-role` | `role` | une entrée plus haut dans le fichier a déjà ce `role` |
 | `one-sided-conflict` | `id` | le conflit n'est déclaré que d'un côté |
 | `missing-default`, `misplaced-default` | | `default` manque à une optionnelle, ou n'a pas sa place |
+| `software-not-optional` | | un logiciel (`category = "software"`) n'est pas optionnel |
+| `software-selected-at-first` | `field` | un logiciel serait retenu sans être demandé, à cause de `default` ou de `choice` |
+| `module-outside-software` | | `needs_module` n'est que pour un logiciel : un pilote a son `role` |
+| `selected-without-need` | `id` | `selected_with` nomme `id`, mais elle n'est pas un logiciel, ou ne le cite pas dans `requires` |
+| `software-without-uninstallation` | | un logiciel n'a ni `uninstall_commands` ni `uninstall_user_commands` : Pixodrome désinstalle tout logiciel qu'il installe |
+| `uninstallation-outside-software` | `field` | `field`, réservé aux logiciels, est sur une autre modification |
+| `root-field-without-commands` | `field` | seul root lit ce champ, mais elle n'a aucune commande root |
+| `downloaded-file-for-root` | | elle a un fichier à télécharger et des commandes root : root ne le reçoit jamais |
+| `file-field-outside-guided-step` | `field` | `field` décrit un fichier à télécharger, sans `guided = "downloaded-file"` |
+| `root-needs-session` | `field`, `id` | ses commandes root passeraient avant `id`, dont elle a besoin et qui n'a que des commandes de session |
 | `check-pending-without-restart` | | `check_pending` sans `takes_effect = "restart"` |
 | `needed-to-start-without-restart` | | `needed_to_start` sans `takes_effect = "restart"` |
 | `check-extensions-off-without-user-commands` | | `check_extensions_off` sans `user_commands` |
 | `several-outcomes` | `fields` | un reste a plusieurs champs qui décident de son issue, un seul est permis |
-| `invalid-package-name` | `name` | `removes` contient autre chose qu'un nom de paquet, ou que ses premières lettres, trois au moins, suivies de `*` |
+| `invalid-package-name` | `name` | `removes` ou `uninstall_removes` contient autre chose qu'un nom de paquet, ou que ses premières lettres, trois au moins, suivies de `*` |
 
 ## Détections
 

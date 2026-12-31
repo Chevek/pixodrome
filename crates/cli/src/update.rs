@@ -17,6 +17,7 @@ use crate::apply::{
 };
 use crate::code_before_updates::{check, code_before_updates};
 use crate::flatpaks::{self, Flatpaks};
+use crate::follow::write_why;
 use crate::held_back::write_held_back;
 use crate::remote;
 use crate::requirement::{self, Requirement};
@@ -39,7 +40,7 @@ pub enum Before {
 }
 
 /// Proposes to install the system updates that must come first, and says whether the
-/// application may follow. With `--yes`, only says why not: that accepts nothing more than
+/// application may follow. A plan that changes nothing in the system waits for none. With `--yes`, only says why not: that accepts nothing more than
 /// the application.
 pub fn come_first(
     situation: &Situation,
@@ -48,6 +49,9 @@ pub fn come_first(
     output: &mut dyn Write,
     errors: &mut dyn Write,
 ) -> io::Result<Before> {
+    if !situation.plan.needs_root() {
+        return Ok(Before::GoesOn(Flatpaks::default()));
+    }
     firmware_updates::announce(situation, output)?;
     match requirement::check(situation, confirmed, session, output)? {
         Requirement::Met => return Ok(Before::GoesOn(Flatpaks::default())),
@@ -118,7 +122,7 @@ fn install(
     errors: &mut dyn Write,
 ) -> io::Result<Before> {
     let styles = situation.styles;
-    let copy = create_copy(situation, errors)?;
+    let copy = create_copy(situation.machine, situation.error_styles, true, errors)?;
     let copy_path = copy.as_ref().map(|copy: &LogCopy| copy.path().to_owned());
     writeln!(output)?;
     output.flush()?;
@@ -147,29 +151,23 @@ fn install(
     let report = match &ending {
         UpdateEnding::Finished(report) => report,
         UpdateEnding::WithoutReport(ending) => {
-            let style = match ending {
-                Ending::Dismissed => Style::Warning,
-                _ => Style::Failed,
-            };
-            let why = situation
-                .error_styles
-                .paint_label(style, &no_report(ending, &flatpaks));
-            writeln!(errors, "{why}")?;
+            let why = no_report(ending, &flatpaks);
+            write_why(ending, &why, situation.error_styles, errors)?;
             if matches!(ending, Ending::Interrupted) {
-                write_logs(output, copy_path.as_deref(), OF_UPDATE)?;
+                write_logs(output, copy_path.as_deref(), true, OF_UPDATE)?;
             }
             return Ok(Before::Ends(Exit::NothingApplied));
         }
     };
     if report.outcome == UpdateOutcome::Armed {
         // The user has agreed, even if nobody reads the output any more.
-        let _ = written.and_then(|()| write_logs(output, copy_path.as_deref(), OF_UPDATE));
+        let _ = written.and_then(|()| write_logs(output, copy_path.as_deref(), true, OF_UPDATE));
         restart(situation, session, output)?;
         return Ok(Before::Ends(Exit::NothingApplied));
     }
     written?;
     write_report(output, styles, report, phase.as_ref(), &flatpaks)?;
-    write_logs(output, copy_path.as_deref(), OF_UPDATE)?;
+    write_logs(output, copy_path.as_deref(), true, OF_UPDATE)?;
     // An update can be announced that DNF cannot install: it must not be in the way.
     Ok(match report.outcome {
         UpdateOutcome::NothingToDo => Before::GoesOn(flatpaks),
@@ -306,7 +304,7 @@ impl Progress<'_, '_> {
                     "\n{stopping}: {what}, then the updates are cancelled."
                 )
             }
-            event => write_progress(output, styles, self.situation.plan, event, None),
+            event => write_progress(output, styles, self.situation.catalogue, event, None),
         }
     }
 

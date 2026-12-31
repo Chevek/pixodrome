@@ -16,6 +16,8 @@ use crate::plan::Settled;
 use crate::resolution::{Resolution, Selection};
 use crate::role::{LeftoverRole, Role};
 use crate::secure_boot::{RefusedKernels, installed_kernels};
+use crate::software_conflicts::in_the_way;
+use crate::software_module::ModuleObstacle;
 use crate::states::Presence;
 use crate::suitability::{
     exclude_each_other, lift_of, may_have_its_hardware, suits, unsuited_reasons,
@@ -390,8 +392,10 @@ impl<'a, 'i> Follower<'a, 'i> {
             .with_entries(&entries(&all_steps(&nothing_asked)));
         let (without_additions, _) = resolution.preselect(alone);
 
-        let next_pass = (!next.is_empty() && !is_repair)
-            .then(|| self.next_pass(&followed, &entries(&next), &selection));
+        let mut first = entries(&next);
+        first.extend(self.software_for_later(&selection, &first));
+        let next_pass = (!first.is_empty() && !is_repair)
+            .then(|| self.next_pass(&followed, &first, &selection));
         let wanted = match &next_pass {
             Some(next) => selection.keeping(|m| !next.has(m)),
             None => selection.clone(),
@@ -521,6 +525,27 @@ impl<'a, 'i> Follower<'a, 'i> {
             || decision.now.contains(&Step::RemoveLocalKey);
         let is_next = |step: &&Step| **step != Step::AddEacEntry || !leaves;
         decision.later.iter().filter(is_next).copied().collect()
+    }
+
+    /// The software that also waits for this key: it is to sign its module, or the driver that keeps it
+    /// out only leaves then. `next`: what does not come in this pass either, perhaps the kernel that
+    /// would have this module.
+    fn software_for_later(
+        &self,
+        selection: &Selection<'a>,
+        next: &[&'a Modification],
+    ) -> Vec<&'a Modification> {
+        let comes = |m: &Modification| {
+            selection.contains(&m.id) && !next.iter().any(|later| later.id == m.id)
+        };
+        let awaits = |m: &&Modification| {
+            let obstacle = ModuleObstacle::of(m, self.catalogue, self.analysis, comes);
+            let is_there = |m: &Modification| self.analysis.is_applied(m);
+            let is_kept_out = !in_the_way(m, self.catalogue, comes, is_there).is_empty();
+            (obstacle == Some(ModuleObstacle::AwaitsKey) || !next.is_empty() && is_kept_out)
+                && self.analysis.state(m).to_run()
+        };
+        selection.modifications().filter(awaits).collect()
     }
 
     fn next_pass(

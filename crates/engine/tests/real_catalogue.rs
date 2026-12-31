@@ -15,10 +15,11 @@ use pixodrome_engine::{
     DRIVER_MODULE_KERNELS, DRIVER_SIGNATURE_CHECK, Detection, EXPECTED_RESTART, ExcludedReason,
     FORMER_KEY_KERNELS_CHECK, FORMER_LOCAL_KEY, FORMER_PERSONAL_KEY, FedoraDefault,
     KERNEL_IN_USE_CHECK, KernelRefusal, LOCAL_KEY, LeftInPlaceReason, LeftoverOutcome,
-    LeftoverRole, Machine, Objection, Obstacle, OlderKernelPossible, Plan, REBUILD_DRIVER,
-    RefusedKernels, RetainedReason, Role, SecureBootEffect, SecureBootState, StartingKernel, State,
-    TakesEffect, UndeterminedReason, Warning, WayOut, analyse, compute_plan, load_catalogue,
-    objections, precautions,
+    LeftoverRole, Machine, Modification, Objection, Obstacle, OlderKernelPossible, Plan,
+    REBUILD_DRIVER, RefusedKernels, RetainedReason, Role, SecureBootEffect, SecureBootState,
+    SoftwareLoss, StartingKernel, State, TakesEffect, UndeterminedReason, Warning, WayOut, analyse,
+    compute_plan, load_catalogue, objections, precautions, uninstall_notices, uninstall_objections,
+    user_data,
 };
 
 const V2_FLAGS: &str = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3";
@@ -88,6 +89,160 @@ fn the_catalogue_carries_out_every_step_of_the_decision() {
             (LeftoverRole::OtherDriver, "nvidia-rpmfusion"),
         ]
     );
+}
+
+/// Those of Fedora and of RPM Fusion that need it, whatever the version of Fedora.
+const OBS_OF_FEDORA: [&str; 12] = [
+    "obs-studio",
+    "obs-studio-devel",
+    "obs-studio-libs",
+    "obs-studio-plugin-browser",
+    "obs-studio-plugin-distroav",
+    "obs-studio-plugin-droidcam",
+    "obs-studio-plugin-pwvideo",
+    "obs-studio-plugin-vaapi",
+    "obs-studio-plugin-vkcapture",
+    "obs-studio-plugin-vlc-video",
+    "obs-studio-plugin-webkitgtk",
+    "obs-studio-plugin-x264",
+];
+
+/// What the virtual camera brings to be built on this computer, and that leaves with it.
+const CAMERA_REMOVES: [&str; 5] = [
+    "v4l2loopback*",
+    "akmod-v4l2loopback",
+    "kmod-v4l2loopback*",
+    "akmods",
+    "kernel-devel-matched",
+];
+
+/// Whoever installed it: its package or its Flatpak alone tells it, and the user can see whether it is open.
+#[test]
+fn each_software_is_uninstalled_only_once_installed_and_closed() {
+    let catalogue = catalogue();
+    let software = catalogue.modifications.iter().filter(|m| m.is_software());
+    let software: Vec<_> = software.map(|m| m.id.as_str()).collect();
+    // epic_games.rs tests the second, virtual_camera.rs the fourth.
+    assert_eq!(
+        software,
+        [
+            "steam",
+            "epic-games",
+            "obs-studio",
+            "obs-virtual-camera",
+            "openrgb",
+            "fastfetch"
+        ]
+    );
+    for (id, is_installed, is_open, removes) in [
+        (
+            "steam",
+            "rpm -q steam",
+            "pgrep -x steam",
+            &["steam", "steam-arch-transition"][..],
+        ),
+        (
+            "obs-studio",
+            "command -v flatpak > /dev/null || exit 1\n\
+             /usr/libexec/pixodrome/pixodrome-flatpak-from flathub com.obsproject.Studio",
+            "pgrep -x obs",
+            &[
+                &OBS_OF_FEDORA[..],
+                &["obs-studio-plugin-vkcapture-hook-libs"],
+                &CAMERA_REMOVES[..],
+            ]
+            .concat(),
+        ),
+        (
+            "openrgb",
+            "rpm -q openrgb",
+            r"ps -C openrgb -o unit= | grep -qvE '^ *openrgb\.service *$'",
+            &["openrgb"],
+        ),
+        (
+            "fastfetch",
+            "rpm -q fastfetch",
+            "pgrep -x fastfetch",
+            &["fastfetch"],
+        ),
+    ] {
+        let found = |installed, open| {
+            // No other form of it either.
+            let machine = FakeMachine::fedora("45", "GNOME")
+                .other_commands(1)
+                .command(is_installed, installed, "")
+                .command(is_open, open, "");
+            let run = |script: &str, limit| machine.run(script, limit);
+            uninstall_objections(&[id], &catalogue, &run)
+        };
+        let id = id.to_owned();
+        assert_eq!(found(0, 1), []);
+        assert_eq!(found(0, 0), [Objection::SoftwareOpen { id: id.clone() }]);
+        assert_eq!(found(1, 0), [Objection::NotInstalled { id: id.clone() }]);
+        let step = catalogue.uninstall_step(&id).unwrap();
+        assert_eq!(step.removes(), removes);
+        if id != "obs-studio" {
+            assert_eq!(
+                step.commands().map(str::trim),
+                Some(&*format!("dnf remove -y {id}"))
+            );
+        }
+    }
+    // Nothing says whether an app uses the virtual camera. That it leaves before OBS Studio:
+    // `tests/obs-studio.sh`.
+    let camera = catalogue.uninstall_step("obs-virtual-camera").unwrap();
+    let command = "/usr/libexec/pixodrome/pixodrome-camera remove";
+    assert_eq!(camera.commands().map(str::trim), Some(command));
+    assert_eq!(camera.removes(), CAMERA_REMOVES);
+    // What replaces the OBS Studio of Fedora removes the same packages.
+    let mut software = catalogue.modifications.iter();
+    let obs = software.find(|m| m.id == "obs-studio").unwrap();
+    assert_eq!(obs.removes, OBS_OF_FEDORA);
+    for other in catalogue.modifications.iter().filter(|m| !m.is_software()) {
+        assert!(catalogue.uninstall_step(&other.id).is_none());
+    }
+}
+
+/// `tests/user-data.sh` tries what finds the folders of Steam.
+#[test]
+fn each_software_says_where_the_data_of_the_user_are() {
+    let catalogue = catalogue();
+    let software = catalogue.modifications.iter().filter(|m| m.is_software());
+    let software = software.map(|m| (m.id.as_str(), m.uninstall.as_ref().unwrap()));
+    for (id, uninstall) in software {
+        let places: &[&str] = match id {
+            "steam" => &["~/.local/share/Steam", "~/.steam"],
+            "epic-games" => &["~/Games", "~/.local/share/com.epicgames.eglv2"],
+            "obs-studio" => &["~/.var/app/com.obsproject.Studio", "~/.config/obs-studio"],
+            "openrgb" => &["~/.config/OpenRGB", "/etc/openrgb"],
+            "fastfetch" => &[
+                "~/.config/fastfetch",
+                "~/fastfetch",
+                "~/.local/share/fastfetch",
+            ],
+            "obs-virtual-camera" => &[],
+            _ => panic!("{id}: where are its data?"),
+        };
+        // All of them are there, in the home directory of alice.
+        let machine = places.iter().fold(
+            FakeMachine::fedora("45", "GNOME").other_commands(0),
+            |machine, place| {
+                let script = "/usr/libexec/pixodrome/pixodrome-user-data";
+                let real = place.replace('~', "/home/alice");
+                machine
+                    .printing_command(
+                        &format!("{script} places '{place}'"),
+                        &format!("{real}\0{real}\0"),
+                    )
+                    .printing_command(&format!("{script} size '{real}'"), "1\n")
+            },
+        );
+        let data = user_data(uninstall, &machine);
+        let found: Vec<_> = data.iter().map(|d| d.path.clone().unwrap()).collect();
+        let expected = places.iter().map(|place| place.replace('~', "/home/alice"));
+        assert_eq!(found, Vec::from_iter(expected), "{id}");
+        assert!(data.iter().all(|data| data.bytes == Some(1)), "{id}");
+    }
 }
 
 fn analysis(machine: &FakeMachine, catalogue: &Catalogue) -> Analysis {
@@ -1522,13 +1677,18 @@ const NVIDIA: [&str; 4] = [
     "nvidia-signed-580xx",
 ];
 
+/// Empty if root has nothing to do.
+fn root_commands(modification: &Modification) -> &str {
+    modification.commands.as_deref().unwrap_or_default()
+}
+
 /// The net is there even when the driver does not come after all.
 #[test]
 fn every_nvidia_driver_first_installs_what_replaces_a_missing_module() {
     let catalogue = catalogue();
     for id in NVIDIA {
         let mut all = catalogue.modifications.iter();
-        let commands = &all.find(|m| m.id == id).unwrap().commands;
+        let commands = root_commands(all.find(|m| m.id == id).unwrap());
         let position = |start| commands.lines().position(|line| line.starts_with(start));
         let driver = position("/usr/libexec/pixodrome/pixodrome-nvidia-signed").unwrap();
         let nouveau = position("/usr/libexec/pixodrome/pixodrome-nouveau install");
@@ -1549,7 +1709,7 @@ fn what_chooses_the_default_kernel_keeps_the_plugin_of_dnf() {
     let catalogue = catalogue();
     for id in NVIDIA.into_iter().chain([FEDORA, "kernel-cachyos-default"]) {
         let mut all = catalogue.modifications.iter();
-        let commands = &all.find(|m| m.id == id).unwrap().commands;
+        let commands = root_commands(all.find(|m| m.id == id).unwrap());
         let keeps = |line: &str| {
             line.starts_with("dnf mark user -y ") && line.ends_with("libdnf5-plugin-actions")
         };
@@ -2640,16 +2800,13 @@ fn every_request_for_the_mok_screen_uses_the_code_that_pixodrome_gives() {
     let catalogue = catalogue();
     let mut ids = Vec::new();
     for m in &catalogue.modifications {
+        let commands = root_commands(m);
         // Only this script knows how to give the code, and what to cancel before.
         for option in ["--import", "--delete", "--revoke", "--timeout"] {
-            assert!(
-                !m.commands.contains(&format!("mokutil {option}")),
-                "{}",
-                m.id
-            );
+            assert!(!commands.contains(&format!("mokutil {option}")), "{}", m.id);
         }
         assert_eq!(
-            m.commands.contains(&ask(&m.id)),
+            commands.contains(&ask(&m.id)),
             m.mok_request.is_some(),
             "{}",
             m.id
@@ -2659,14 +2816,14 @@ fn every_request_for_the_mok_screen_uses_the_code_that_pixodrome_gives() {
         }
         // Before a program that could read the input too, and nowhere else than there.
         assert!(
-            m.commands.trim().starts_with("read -r code || true #"),
+            commands.trim().starts_with("read -r code || true #"),
             "{}",
             m.id
         );
         let given = format!("printf '%s\\n' \"$code\" | {}", ask(&m.id));
-        assert_eq!(m.commands.matches(&given).count(), 1, "{}", m.id);
-        assert_eq!(m.commands.matches("$code").count(), 1, "{}", m.id);
-        assert!(!m.commands.contains("export") && !m.commands.contains("set -x"));
+        assert_eq!(commands.matches(&given).count(), 1, "{}", m.id);
+        assert_eq!(commands.matches("$code").count(), 1, "{}", m.id);
+        assert!(!commands.contains("export") && !commands.contains("set -x"));
         let notice = m.notice.as_deref().unwrap();
         for advice in [
             "Pixodrome creates it",
@@ -2753,7 +2910,7 @@ fn a_machine_where_everything_is_done_has_nothing_to_run() {
 /// Every identifier with its root commands and the removals that it declares.
 fn removals(catalogue: &Catalogue) -> Vec<(&str, &str, &[String])> {
     let modifications = catalogue.modifications.iter();
-    let modifications = modifications.map(|m| (&*m.id, &*m.commands, &m.removes[..]));
+    let modifications = modifications.map(|m| (&*m.id, root_commands(m), &m.removes[..]));
     let leftovers = catalogue.leftovers.iter().filter_map(|leftover| {
         let action = leftover.own_action()?;
         Some((&*leftover.id, &*action.commands, &action.removes[..]))
@@ -2806,7 +2963,7 @@ fn a_copied_script_is_compared_with_the_one_of_this_version() {
     let mut copies = 0;
     for m in &catalogue.modifications {
         let compared = compared_scripts(m.check.as_deref().unwrap_or_default());
-        for line in m.commands.lines() {
+        for line in root_commands(m).lines() {
             let line = line.trim();
             if !line.starts_with("install ") && !line.starts_with("cp ") {
                 continue;
@@ -2842,6 +2999,7 @@ fn no_command_escapes_the_control_of_the_transactions() {
         include_str!("../../../system/pixodrome-driver-module"),
         include_str!("../../../system/pixodrome-nouveau"),
         include_str!("../../../system/pixodrome-default-kernel"),
+        include_str!("../../../system/pixodrome-camera"),
         include_str!("../../../system/pixodrome-signatures"),
         include_str!("../../../system/98-pixodrome-driver-default.install"),
         include_str!("../../../system/98-pixodrome-fedora-default.install"),
@@ -3310,6 +3468,15 @@ impl Entry {
         self.keys().contains(&id) || fields.iter().any(|field| self.list(field).contains(&id))
     }
 
+    fn is_software(&self) -> bool {
+        self.text("category") == Some("software")
+    }
+
+    /// Software that does nothing without a module of the kernel.
+    fn needs_module(&self) -> bool {
+        self.flag("needs_module")
+    }
+
     /// Optional, and not to retain unless the user asks for it.
     fn only_on_request(&self) -> bool {
         self.text("mode") == Some("optional")
@@ -3350,6 +3517,8 @@ struct Simulated {
     known_to_root: BTreeSet<String>,
     /// The incomplete ones: still to do, so nothing can count on them.
     incomplete: BTreeSet<String>,
+    /// Those whose missing parts were lost since their commands ran.
+    lost: BTreeSet<String>,
     /// Those whose check gives no answer.
     unknown: BTreeSet<String>,
     /// Whether the firmware has the key that signed "Performance".
@@ -3443,10 +3612,51 @@ impl Simulated {
         !self.drivers_besides(one, catalogue).is_empty() && self.driver_accepted != Some(false)
     }
 
+    /// Whether this module is accepted next to what comes, with the keys that the plan or root knows.
+    fn module(&self, comes: impl Fn(&str) -> bool, by_root: bool) -> Module {
+        let secure_boot = self.facts["secure-boot"];
+        let cachyos = comes(CACHYOS_DEFAULT) || self.applied.contains(CACHYOS_DEFAULT);
+        // Where nothing tells the state of Secure Boot, root does not look for the key either.
+        let is_known_to_root = secure_boot.is_some() && self.known_to_root.contains(MOK);
+        let has_key = self.done.contains(MOK) || by_root && is_known_to_root;
+        if cachyos && !comes(FEDORA) || secure_boot == Some(false) {
+            Module::Accepted
+        } else if comes(REMOVAL) {
+            Module::Refused
+        } else if has_key {
+            Module::Accepted
+        } else if comes(MOK) {
+            Module::AwaitsKey
+        } else if secure_boot.is_none() {
+            Module::Unknown
+        } else {
+            Module::Refused
+        }
+    }
+
+    /// Whether it is there without its module.
+    fn lacks_its_module(&self, one: &Entry) -> bool {
+        one.needs_module() && self.applied.contains(&one.id) && !self.done.contains(&one.id)
+    }
+
+    /// Whether a kernel or the key changed since: it then comes back by itself.
+    fn lost_its_module(&self, one: &Entry) -> bool {
+        self.lacks_its_module(one) && self.lost.contains(&one.id)
+    }
+
     fn is_certain(&self, leftover: &str) -> bool {
         let mut leftovers = self.leftovers.iter();
         leftovers.any(|(id, undetermined)| id == leftover && undetermined.is_none())
     }
+}
+
+/// Of software, for the kernel that starts by default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Module {
+    Accepted,
+    AwaitsKey,
+    Refused,
+    Unknown,
 }
 
 const CARDS: [&str; 7] = [
@@ -3593,6 +3803,7 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
     let mut outdated = BTreeSet::new();
     let mut unknown = BTreeSet::new();
     let mut perhaps_incomplete = Vec::new();
+    let mut lost = BTreeSet::new();
     let mostly_done = random.one_in(4);
     let (signer, signature_accepted) = *random.pick(&[
         (0, Some(true)),
@@ -3609,9 +3820,15 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
     let answer = *apart.pick(&[0, 0, 0, 1, 126]);
     machine = machine.command(KERNEL_IN_USE_CHECK, answer, "");
     let kernel_in_use_accepted = answer == 0;
+    let mut with_software = Random(random.0.rotate_left(16));
     for entry in catalogue {
         let Some(check) = entry.text("check") else {
             continue;
+        };
+        // What comes with other software too: the other draws stay the same.
+        let (random, apart) = match entry.text("selected_with") {
+            Some(_) => (&mut with_software, None),
+            None => (&mut *random, Some(&mut apart)),
         };
         let succeeds = random.one_in(if mostly_done { 2 } else { 8 });
         // Shim says that it has no key.
@@ -3665,6 +3882,20 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
             4 => machine.command(check.trim(), 12, ""),
             _ => machine.command(check.trim(), 1, ""),
         };
+        if let Some(parts) = entry.text("check_parts") {
+            let missing = apart.unwrap_or(random).one_in(2);
+            machine = machine.printing_command(parts, if missing { "a plugin\n" } else { "" });
+            if missing && done.remove(&entry.id) {
+                outdated.insert(entry.id.clone());
+            }
+        }
+        if let Some(script) = entry.text("check_lost") {
+            let is_lost = with_software.one_in(2);
+            machine = machine.command(script, i32::from(!is_lost), "");
+            if is_lost {
+                lost.insert(entry.id.clone());
+            }
+        }
         if let Some(in_place) = entry.text("check_in_place") {
             machine = machine.command(in_place.trim(), 1, "");
             if !succeeds && code == 5 {
@@ -3685,6 +3916,16 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
             incomplete.insert(entry.id.clone());
         }
     }
+    let mut of_software = Random(random.0.rotate_left(32));
+    let is_software = |id: &str| {
+        let mut entries = catalogue.iter();
+        entries.any(|e| e.id == id && e.text("category") == Some("software"))
+    };
+    let is_form_of_software = leftovers.iter().filter(|leftover| {
+        let mut by = leftover.list("replaced_on_request_by").into_iter();
+        by.any(is_software) || leftover.text("counts_as").is_some()
+    });
+    let software: BTreeSet<_> = is_form_of_software.map(|leftover| &leftover.id).collect();
     let mut shown_leftovers = Vec::new();
     let mut leftover_conflicts = Vec::new();
     let mut replaced_on_request_by = BTreeMap::new();
@@ -3697,6 +3938,8 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
                 Some(false) => 2,
                 None => 1,
             },
+            // Apart: the other draws stay the same.
+            false if software.contains(&leftover.id) => of_software.below(6),
             false => random.below(6),
         };
         let reason = match drawn {
@@ -3720,6 +3963,19 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
                 .map(str::to_owned)
                 .collect()
         };
+        // Software to do is already there in this form, or perhaps.
+        if let Some(software) = leftover.text("counts_as")
+            && ![&done, &outdated, &unknown]
+                .map(|ids| ids.contains(software))
+                .contains(&true)
+        {
+            let known = if reason.is_none() {
+                &mut done
+            } else {
+                &mut unknown
+            };
+            known.insert(software.into());
+        }
         leftover_conflicts.push((leftover.id.clone(), owned("conflicts")));
         let replacements = owned("replaced_on_request_by");
         replaced_on_request_by.insert(leftover.id.clone(), replacements);
@@ -3764,6 +4020,7 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
         applied,
         known_to_root,
         incomplete,
+        lost,
         unknown,
         signature_accepted,
         driver_accepted,
@@ -4026,7 +4283,25 @@ fn is_acceptable(
             None if simulated.known_to_root.contains(*id) => true,
             None => simulated.applied.contains(*id) && !simulated.incomplete.contains(*id),
         };
-        lift.map_or(suits(one, simulated), lift_comes)
+        // Software does not come next to what is there and that this list does not replace.
+        let is_replaced = |other: &Entry| {
+            let mut listed = list.iter().filter_map(modification);
+            let choice = other.text("choice");
+            listed.any(|l| choice.is_some() && l.text("choice") == choice)
+        };
+        let is_free = !one.is_software()
+            || !catalogue.iter().any(|other| {
+                in_conflict(one, other)
+                    && listed(&other.id).is_none()
+                    && simulated.applied.contains(&other.id)
+                    && is_checked(other, catalogue, simulated)
+                    && !is_replaced(other)
+            });
+        let comes = |id: &str| listed(id).is_some();
+        let is_accepted = simulated.module(comes, true) == Module::Accepted;
+        is_free
+            && (!one.needs_module() || is_accepted)
+            && lift.map_or(suits(one, simulated), lift_comes)
             && needed.iter().all(|candidates| candidates.iter().any(ready))
             && !earlier.contains(id)
             && (listed(MOK).is_none()
@@ -4145,6 +4420,18 @@ fn is_asked(one: &Entry, retained: &[&Entry], choices: &Choices) -> bool {
             .any(|other| other.needs(&one.id) && is_asked(other, retained, choices))
 }
 
+/// Whether the plan knows its state: it can come, or excludes what can, or is a kernel that Secure
+/// Boot would refuse, or software to uninstall. What software alone excludes does not count.
+fn is_checked(one: &Entry, catalogue: &[Entry], simulated: &Simulated) -> bool {
+    let can_come =
+        |one: &Entry| suits(one, simulated) || !lifted(one, catalogue, simulated).is_empty();
+    let mut others = catalogue.iter().filter(|other| !other.is_software());
+    can_come(one)
+        || one.is_cachyos()
+        || one.is_software()
+        || others.any(|other| other.id != one.id && in_conflict(one, other) && can_come(other))
+}
+
 /// What is wrong with a plan. An empty list is the only good answer.
 fn violations(
     plan: &Plan,
@@ -4201,7 +4488,9 @@ fn violations(
         check(is_key && comes, key, "does not come first");
         // The interfaces then speak of the kernel of Fedora, which starts until then.
         let is_kernel = |id: &String| id.starts_with("kernel-cachyos");
-        let is_said = !kept.is_empty() || waiting.iter().any(is_kernel);
+        // Or software waits, next to what comes at once.
+        let is_software = |id: &String| entry(id).needs_module();
+        let is_said = !kept.is_empty() || waiting.iter().any(|id| is_kernel(id) || is_software(id));
         check(is_said, key, "nothing says what stays until then");
     }
     for one in &planned {
@@ -4240,7 +4529,8 @@ fn violations(
         .filter(|one| {
             let is_signature = one.id == LOCAL_SIGNING && first_key == Some(MOK);
             let keys = one.keys();
-            is_signature || first_key.is_some_and(|key| keys.contains(&key))
+            let has_module = one.needs_module() && first_key == Some(MOK);
+            is_signature || has_module || first_key.is_some_and(|key| keys.contains(&key))
         })
         .collect();
     // The rest of what waits needs it, or can only follow the driver.
@@ -4392,7 +4682,11 @@ fn violations(
         for candidates in prerequisites(one, simulated, false) {
             let waits = |id: &&str| after_key.iter().any(|one| one.id == **id);
             let is_there = !plan.retained[index].to_run();
-            let satisfied = is_there || candidates.iter().any(|id| before(id) || waits(id));
+            // Software whose module comes back stays with the one that it completes.
+            let stays =
+                |id: &&str| simulated.lost_its_module(one) && simulated.applied.contains(*id);
+            let mut candidates = candidates.iter();
+            let satisfied = is_there || candidates.any(|id| before(id) || waits(id) || stays(id));
             check(satisfied, id, "no prerequisite before it");
         }
         // What rules it out is only lifted on request, and by what comes with it.
@@ -4421,7 +4715,9 @@ fn violations(
                 && simulated.facts["personal-key"] != Some(true)
                 && after_key.iter().any(|one| is_completed(one));
             let kept = id == MOK && (simulated.done.contains(MOK) || completes)
-                || id == FEDORA && !refused_kernels.is_empty();
+                || id == FEDORA && !refused_kernels.is_empty()
+                || simulated.lost_its_module(one)
+                || one.text("selected_with").is_some_and(is_retained);
             let asked =
                 kept || added(id) || !choices.added.is_empty() && planned.iter().any(|o| needs(o));
             check(asked, id, "retained although nobody asked for it");
@@ -4430,6 +4726,12 @@ fn violations(
             check(planned.iter().any(|o| needs(o)), id, "useless on demand");
         }
         let to_run = plan.retained[index].to_run();
+        let is_accepted = simulated.module(is_retained, false) == Module::Accepted;
+        check(
+            !one.needs_module() || !to_run || is_accepted,
+            id,
+            "its module is refused",
+        );
         check(to_run != simulated.done.contains(id), id, "wrong state");
     }
 
@@ -4440,7 +4742,14 @@ fn violations(
         }
         let shown = plan.excluded.iter().filter(|e| e.modification.id == id);
         let shown = shown.count() + usize::from(is_retained(id));
-        let silent = one.flag("on_demand") && !added(id) && !refused(id)
+        // What completes other software goes unsaid without it.
+        let completes_nothing = one.text("selected_with").is_some_and(|software| {
+            !is_retained(software)
+                && !simulated.applied.contains(software)
+                && !simulated.applied.contains(id)
+        });
+        let is_silent = one.flag("on_demand") || completes_nothing;
+        let silent = is_silent && !added(id) && !refused(id)
             || one.is_cachyos() && !simulated.applied.contains(id) && variant(simulated) != id;
         check(shown == 1 || silent && shown == 0, id, "not shown once");
     }
@@ -4450,7 +4759,22 @@ fn violations(
     for excluded in &plan.excluded {
         let one = entry(&excluded.modification.id);
         let id = one.id.as_str();
-        let rival = |other: &String| is_planned(other) && in_conflict(one, entry(other));
+        // Software also gives way to what is there and that nothing of the plan replaces.
+        let is_replaced = |other: &Entry| {
+            let same = |r: &&Entry| r.text("choice") == other.text("choice") && r.id != other.id;
+            other.text("choice").is_some() && planned.iter().copied().any(|r| same(&r))
+        };
+        let gives_way_to = |other: &Entry| {
+            one.is_software()
+                && in_conflict(one, other)
+                && simulated.applied.contains(&other.id)
+                && is_checked(other, catalogue, simulated)
+                && !is_replaced(other)
+        };
+        let rival = |other: &String| {
+            let other = entry(other);
+            is_planned(&other.id) && in_conflict(one, other) || gives_way_to(other)
+        };
         // These detections, named by one of these fields, all have this answer.
         let answered = |detections: &[Detection], fields: &[&str], answer| {
             let listed: Vec<_> = fields.iter().flat_map(|field| one.list(field)).collect();
@@ -4460,6 +4784,15 @@ fn violations(
                     listed.contains(&name.as_str()) && simulated.facts[name.as_str()] == answer
                 })
         };
+        // Its rival only leaves once the driver that waits takes its place. It may be the driver of a card
+        // that left, which `kept` does not name.
+        let is_driver = |one: &&Entry| one.text("choice") == Some("nvidia");
+        let has_new_driver = retained.iter().any(is_driver);
+        let is_kept_out = !has_new_driver
+            && after_key.iter().any(is_driver)
+            && catalogue
+                .iter()
+                .any(|other| in_conflict(one, other) && simulated.applied.contains(&other.id));
         let reasons = || std::iter::once(&excluded.reason).chain(&excluded.other_reasons);
         let is_there_or_perhaps =
             |id: &str| simulated.applied.contains(id) || simulated.unknown.contains(id);
@@ -4487,20 +4820,29 @@ fn violations(
                 let lift = one
                     .lift()
                     .filter(|lift| !refused(lift) && !lifted(one, catalogue, simulated).is_empty());
-                answered(detections, &["when_none"], Some(true)) && lifted_by.as_deref() == lift
+                let is_module = one.needs_module()
+                    && *detections == [Detection::SecureBoot]
+                    && simulated.module(is_planned, false) == Module::Refused;
+                (is_module || answered(detections, &["when_none"], Some(true)))
+                    && lifted_by.as_deref() == lift
             }
             ExcludedReason::Undetermined { detections } => {
                 let on_secure_boot = !one.keys().is_empty() || id == EAC;
-                detections.iter().all(|detection| {
-                    let cards = [Detection::GpuNvidiaCurrent, Detection::GpuNvidia580xx];
-                    answered(&[*detection], &["when", "when_any", "when_none"], None)
-                        || (one.is_cachyos() || id == REMOVAL)
-                            && cards.contains(detection)
-                            && simulated.facts[name_of(*detection).as_str()].is_none()
-                        || on_secure_boot
-                            && [Detection::SecureBoot, Detection::PersonalKey].contains(detection)
-                            && simulated.facts[name_of(*detection).as_str()].is_none()
-                })
+                let is_module = one.needs_module()
+                    && *detections == [Detection::SecureBoot]
+                    && simulated.module(is_planned, false) == Module::Unknown;
+                is_module
+                    || detections.iter().all(|detection| {
+                        let cards = [Detection::GpuNvidiaCurrent, Detection::GpuNvidia580xx];
+                        answered(&[*detection], &["when", "when_any", "when_none"], None)
+                            || (one.is_cachyos() || id == REMOVAL)
+                                && cards.contains(detection)
+                                && simulated.facts[name_of(*detection).as_str()].is_none()
+                            || on_secure_boot
+                                && [Detection::SecureBoot, Detection::PersonalKey]
+                                    .contains(detection)
+                                && simulated.facts[name_of(*detection).as_str()].is_none()
+                    })
             }
             // Which ones wait is checked above. There is no kernel to sign yet.
             ExcludedReason::AwaitingLocalKey { key } => {
@@ -4509,6 +4851,9 @@ fn violations(
                         || suits(one, simulated)
                         || !lifted(one, catalogue, simulated).is_empty())
                     && !refused(id)
+                    && (!one.needs_module()
+                        || simulated.module(is_retained, false) == Module::AwaitsKey
+                        || is_kept_out)
                     && excluded.other_reasons.is_empty()
             }
             ExcludedReason::KeyOnRequest { key } => {
@@ -4562,6 +4907,7 @@ fn violations(
                     || leaves_its_place)
                     && !added(id)
                     && !refused(id)
+                    && !simulated.lost_its_module(one)
             }
             ExcludedReason::OtherApplied { applied } => {
                 let other = entry(applied);
@@ -4573,9 +4919,10 @@ fn violations(
             ExcludedReason::LeftoverInPlace { leftover }
             | ExcludedReason::UnsupportedReplacement { leftover } => {
                 let supported = matches!(reason, ExcludedReason::LeftoverInPlace { .. });
-                leftover == RPM_FUSION
-                    && simulated.shows(leftover)
-                    && one.text("choice") == Some("nvidia")
+                let in_group = leftover == RPM_FUSION && one.text("choice") == Some("nvidia");
+                let is_software = one.text("category") == Some("software");
+                simulated.shows(leftover)
+                    && (in_group || is_software && supported && !simulated.applied.contains(id))
                     && simulated.replaced_on_request_by[leftover].contains(&one.id) == supported
             }
             ExcludedReason::LeftoverIncompatible { leftovers } => {
@@ -4698,12 +5045,7 @@ fn violations(
         // What excludes a modification that suits the machine is checked too.
         let can_come =
             |one: &Entry| suits(one, simulated) || !lifted(one, catalogue, simulated).is_empty();
-        // So is a kernel that Secure Boot would refuse.
-        let relevant = can_come(one)
-            || one.is_cachyos()
-            || catalogue
-                .iter()
-                .any(|other| other.id != one.id && in_conflict(one, other) && can_come(other));
+        let relevant = is_checked(one, catalogue, simulated);
         check(
             excluded.state.is_some() == relevant,
             id,
@@ -4760,8 +5102,14 @@ fn violations(
                     == ExcludedReason::Incompatible {
                         with: vec![REMOVAL.into()],
                     };
+            // What is there stays, and the reasons above name it.
+            let gives_way = one.is_software() && catalogue.iter().any(|other| rival(&other.id));
+            let has_no_module =
+                one.needs_module() && simulated.module(is_planned, false) != Module::Accepted;
             let excused = excused
                 || key_is_refused
+                || has_no_module
+                || gives_way
                 || key_leaves
                 || [EAC, REMOVAL, MOK].contains(&id) && is_about_driver(&excluded.reason);
             check(excused, id, "added by the user, but left out");
@@ -4799,6 +5147,46 @@ fn violations(
         if rivals.iter().any(|r| r.undoes().contains(&id)) {
             rivals.clear();
         }
+        // Software leaves with what the commands of this driver remove, or does nothing with Secure
+        // Boot: the plan says it apart.
+        let leaves_with = rivals.iter().find(|rival| {
+            one.is_software()
+                && rival.is_for_protected_games()
+                && plan.ids_to_run().contains(&rival.id.as_str())
+        });
+        // Another key that is enrolled perhaps signed it, and the one that comes will.
+        let has_module = one.needs_module() && simulated.applied.contains(id);
+        let without_key = simulated.facts["unknown-mok"] == Some(false) && !is_retained(MOK);
+        let is_stopped = simulated.facts["secure-boot"] == Some(true)
+            && simulated.module(is_retained, false) == Module::Refused
+            && without_key
+            && (simulated.lacks_its_module(one) || simulated.facts["setup-mode"] == Some(true));
+        let starts_cachyos = !is_retained(FEDORA)
+            && (is_retained(CACHYOS_DEFAULT) || simulated.applied.contains(CACHYOS_DEFAULT));
+        let loses_key = is_retained(REMOVAL) && !starts_cachyos;
+        let expected = match leaves_with {
+            Some(driver) => Some(SoftwareLoss::RemovedBy {
+                by: driver.id.clone(),
+            }),
+            None if has_module && loses_key => Some(SoftwareLoss::KeyRemoved),
+            None => (has_module && is_stopped).then_some(SoftwareLoss::SecureBoot),
+        };
+        let told = plan.warnings.iter().filter_map(|warning| match warning {
+            Warning::SoftwareLost { id: lost, cause } if lost == id => Some(cause.clone()),
+            _ => None,
+        });
+        check(
+            Vec::from_iter(told) == Vec::from_iter(expected),
+            id,
+            "wrongly said to be lost, or not",
+        );
+        if leaves_with.is_some() {
+            rivals.clear();
+        }
+        // The plan does not look for a driver that is not for this computer.
+        if !is_checked(one, catalogue, simulated) {
+            rivals.retain(|rival| !rival.is_software());
+        }
         // Of the kernel, the driver and the key, one explanation is enough: see below.
         rivals.retain(|rival| !one.has_role() || !rival.has_role());
         if !after_key.is_empty() && kept.iter().any(|kept| kept == id) {
@@ -4807,6 +5195,23 @@ fn violations(
         let as_expected =
             reported.len() == rivals.len() && rivals.iter().all(|r| reported.contains(&&r.id));
         check(as_expected, id, "conflict of what is applied not reported");
+        // Nor is the one with a leftover, except for software: the user asked for both.
+        let is_silent = one.text("category") == Some("software") || is_retained(id);
+        let expected = simulated.leftovers_against(plan, id).into_iter();
+        let expected = expected.filter(|leftover| simulated.is_certain(leftover) && !is_silent);
+        let reported = plan.warnings.iter().filter_map(|warning| match warning {
+            Warning::AppliedIncompatibleLeftover { applied, leftovers } if applied == id => {
+                Some(leftovers.clone())
+            }
+            _ => None,
+        });
+        let is_right = Vec::from_iter(reported.flatten()) == Vec::from_iter(expected);
+        // The decision explains its own apart.
+        check(
+            is_right || one.has_role(),
+            id,
+            "conflict of what is applied with a leftover wrongly told",
+        );
     }
     // A kernel of CachyOS has no driver for the card next to the driver "Protected Games". Only what
     // keeps this kernel from starting is said in place of this.
@@ -5277,7 +5682,8 @@ fn processors() -> usize {
     std::thread::available_parallelism().map_or(1, |n| n.get())
 }
 
-const MACHINES: usize = 1_500;
+/// With 1,500, one draw in five misses a kernel compiled with GCC that comes after a key.
+const MACHINES: usize = 2_000;
 const CHOICES: usize = 12;
 
 /// What the machines showed, to know that they are varied enough.
@@ -5376,7 +5782,10 @@ fn respects_every_rule(seed: Option<u64>, threads: usize) {
     ];
     let kernels = CACHYOS.iter().chain(&kernels);
     let others = &[FEDORA, REMOVAL, EAC];
-    let expected = drivers.chain(kernels).chain(others);
+    let expected = drivers
+        .chain(kernels)
+        .chain(others)
+        .chain(&["obs-virtual-camera"]);
     let expected = expected.map(|id| id.to_string());
     assert_eq!(after_key, expected.collect(), "never after a key");
     // The removal with each signed driver, and the refusals that forbid both.
@@ -5658,6 +6067,10 @@ fn try_machines<'c>(
                 let drivers = raw.iter().filter(|e| e.text("choice") == Some("nvidia"));
                 lists.extend(drivers.map(|e| [&list[..], std::slice::from_ref(&e.id)].concat()));
             }
+            // So is what conflicts with a modification that is there.
+            let there = |id: &&str| simulated.applied.contains(*id);
+            let conflicting = raw.iter().filter(|e| e.list("conflicts").iter().any(there));
+            lists.extend(conflicting.map(|e| [&list[..], std::slice::from_ref(&e.id)].concat()));
             tamper(&mut tampering, &mut list, &others);
             lists.push(list);
             for list in lists {
@@ -5789,9 +6202,13 @@ fn try_machines<'c>(
                                 && !simulated.done.contains(by)
                         }
                         LeftInPlaceReason::OnlyOnRequest { candidates } => {
-                            id == RPM_FUSION
-                                && !candidates.is_empty()
-                                && *candidates == suited
+                            // Software suits every computer.
+                            let expected = match id == RPM_FUSION {
+                                true => suited.iter().map(String::as_str).collect(),
+                                false => entry.list("replaced_on_request_by"),
+                            };
+                            !candidates.is_empty()
+                                && *candidates == expected
                                 && on_request.is_none()
                         }
                     },
@@ -5838,6 +6255,8 @@ fn reports_the_leftovers_and_nothing_on_a_new_machine() {
         LeftoverOutcome::OwnAction { kind, absent }
     };
     let without_intel = own(ActionKind::Remove, &[Detection::GpuIntel]);
+    let candidates = vec!["obs-studio".into()];
+    let on_request = LeftoverOutcome::LeftInPlace(LeftInPlaceReason::OnlyOnRequest { candidates });
     assert_eq!(
         found,
         [
@@ -5845,11 +6264,15 @@ fn reports_the_leftovers_and_nothing_on_a_new_machine() {
             ("mesa-freeworld", &replaced("amd-codecs")),
             (OTHER_CACHYOS, &reported),
             (FORMER_PERSONAL_KEY, &reported),
+            ("obs-studio-package", &on_request),
+            ("obs-studio-fedora-flatpak", &on_request),
+            ("obs-studio-user", &reported),
             ("kernel-cachyos-headers", &own(ActionKind::Replace, &[])),
             ("intel-media-driver", &without_intel),
             ("libva-intel-driver", &without_intel),
             (RPM_FUSION, &reported),
             ("rpmfusion-free-packages", &whole),
+            ("epic-games-flathub", &reported),
             ("system-wide-extensions", &reported),
             ("font-downloader", &reported),
             ("davinci-helper", &reported),
@@ -5858,7 +6281,8 @@ fn reports_the_leftovers_and_nothing_on_a_new_machine() {
             ("extra-firmware", &reported),
         ]
     );
-    // The leftovers change nothing else, except the driver of RPM Fusion.
+    // The leftovers change nothing else, except the driver of RPM Fusion, and the OBS Studio that
+    // counts as installed: its virtual camera is then proposed.
     let without_driver = with_rpm_fusion_answer(&catalogue, prepared, 1);
     let plan = plan_with(&catalogue, &without_driver, &[], &[]);
     assert_eq!(plan.leftovers.len(), found.len() - 1);
@@ -5867,7 +6291,9 @@ fn reports_the_leftovers_and_nothing_on_a_new_machine() {
         let excluded = plan.excluded.iter().map(|e| e.modification.id.clone());
         retained.chain(excluded).collect()
     };
-    let new = machine(RADEON_RX_7900, V3_FLAGS, false);
+    let mut leftovers = catalogue.leftovers.iter();
+    let own = leftovers.find(|l| l.id == "obs-studio-user").unwrap();
+    let new = machine(RADEON_RX_7900, V3_FLAGS, false).command(own.check.trim(), 0, "");
     assert_eq!(ids(&plan), ids(&plan_with(&catalogue, &new, &[], &[])));
 }
 
@@ -5912,6 +6338,174 @@ fn replaces_lact_and_mesa_unless_their_replacement_is_left_out() {
     );
     let replaced = LeftoverOutcome::Replaced { by: "lact".into() };
     assert_eq!(*outcome(&plan, "lact-libadwaita"), replaced);
+}
+
+/// Root does not see it: Pixodrome neither replaces it nor puts a second one next to it.
+#[test]
+fn the_obs_studio_of_the_user_alone_counts_as_installed() {
+    let catalogue = catalogue();
+    let mut leftovers = catalogue.leftovers.iter();
+    let own = leftovers.find(|l| l.id == "obs-studio-user").unwrap();
+    let there = machine(RADEON_RX_7900, V3_FLAGS, false).command(&own.check, 0, "");
+    let plan = plan_with(&catalogue, &there, &["obs-studio"], &[]);
+    assert!(!plan.ids_to_run().contains(&"obs-studio"));
+    let reported = LeftoverOutcome::LeftInPlace(LeftInPlaceReason::OnlyReported);
+    assert_eq!(*outcome(&plan, "obs-studio-user"), reported);
+}
+
+/// The user does not have to know where it comes from. `tests/obs-studio.sh` tries the commands.
+#[test]
+fn each_obs_studio_of_fedora_is_uninstalled_like_that_of_flathub() {
+    let catalogue = catalogue();
+    let mut software = catalogue.modifications.iter();
+    let obs = software.find(|m| m.id == "obs-studio").unwrap();
+    let uninstall = obs.uninstall.as_ref().unwrap();
+    for (form, settings) in [
+        (
+            "obs-studio-package",
+            "~/.config/obs-studio. They stay, but the one of Flathub, that Pixodrome installs, does \
+             not read them.",
+        ),
+        (
+            "obs-studio-fedora-flatpak",
+            "~/.var/app/com.obsproject.Studio. They stay, and the one of Flathub, that Pixodrome \
+             installs, uses them.",
+        ),
+    ] {
+        let mut leftovers = catalogue.leftovers.iter();
+        let form = leftovers.find(|leftover| leftover.id == form).unwrap();
+        let there = |code| {
+            let machine = FakeMachine::fedora("45", "GNOME").other_commands(1);
+            let last = form.check.trim().lines().last().unwrap().to_owned();
+            machine.command(&form.check, code, "").command(&last, 0, "")
+        };
+        let objections = |machine: &FakeMachine| {
+            let run = |script: &str, limit| machine.run(script, limit);
+            uninstall_objections(&["obs-studio"], &catalogue, &run)
+        };
+        assert_eq!(objections(&there(0)), [], "{}", form.id);
+        let notices = uninstall_notices(uninstall, &there(0));
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        assert!(notices[0].ends_with(settings), "{notices:?}");
+        // Nothing tells where it comes from.
+        assert!(matches!(
+            objections(&there(126))[..],
+            [Objection::InstalledUndetermined { .. }]
+        ));
+        let open = there(0).command("pgrep -x obs", 0, "");
+        let id = "obs-studio".to_owned();
+        assert_eq!(objections(&open), [Objection::SoftwareOpen { id }]);
+    }
+}
+
+/// The report never says that it left: `pixodrome-camera remove` leaves it for another package.
+#[test]
+fn the_uninstallation_of_obs_studio_says_when_its_virtual_camera_stays() {
+    let catalogue = catalogue();
+    let mut software = catalogue.modifications.iter();
+    let obs = software.find(|m| m.id == "obs-studio").unwrap();
+    let needed = "/usr/libexec/pixodrome/pixodrome-camera needed";
+    for (code, says) in [
+        (
+            0,
+            &["The virtual camera stays on this computer: another package needs it."][..],
+        ),
+        (1, &[]),
+    ] {
+        let machine = FakeMachine::fedora("45", "GNOME").other_commands(1);
+        let machine = machine.command(needed, code, "");
+        let notices = uninstall_notices(obs.uninstall.as_ref().unwrap(), &machine);
+        assert_eq!(notices, says);
+    }
+}
+
+/// The user sees it in the menu: it is never said to be not installed.
+#[test]
+fn an_uninstallation_says_how_the_obs_studio_of_the_user_alone_leaves() {
+    let catalogue = catalogue();
+    let mut leftovers = catalogue.leftovers.iter();
+    let form = leftovers.find(|l| l.id == "obs-studio-user").unwrap();
+    let there = FakeMachine::fedora("45", "GNOME")
+        .other_commands(1)
+        .command(&form.check, 0, "");
+    let run = |script: &str, limit| there.run(script, limit);
+    let another = Objection::AnotherForm {
+        id: "obs-studio".into(),
+        leftover: form.id.clone(),
+        title: form.title.clone(),
+        removed_with: "flatpak uninstall --user com.obsproject.Studio".into(),
+    };
+    let objections = uninstall_objections(&["obs-studio"], &catalogue, &run);
+    assert_eq!(objections, [another]);
+}
+
+/// The one of Flathub does not read the settings of the packages, and uses those of the other Flatpak.
+#[test]
+fn replaces_the_obs_studio_of_fedora_only_on_request() {
+    let catalogue = catalogue();
+    let from = |repository: &str| {
+        format!("/usr/libexec/pixodrome/pixodrome-flatpak-from {repository} com.obsproject.Studio")
+    };
+    let package = "rpm -q rpm || exit 126\nrpm -q obs-studio";
+    let flatpak = format!("command -v flatpak || exit 1\n{}", from("fedora"));
+    for (id, check, settings) in [
+        (
+            "obs-studio-package",
+            package,
+            "~/.config/obs-studio, but the one of Flathub does not read them",
+        ),
+        (
+            "obs-studio-fedora-flatpak",
+            &*flatpak,
+            "~/.var/app/com.obsproject.Studio, and the one of Flathub uses them",
+        ),
+    ] {
+        let there = machine(RADEON_RX_7900, V3_FLAGS, false).command(check, 0, "");
+        let plan = plan_with(&catalogue, &there, &[], &[]);
+        assert!(!plan.ids_to_run().contains(&"obs-studio"));
+        let excluded = plan
+            .excluded
+            .iter()
+            .find(|e| e.modification.id == "obs-studio");
+        let leftover = id.to_owned();
+        assert_eq!(
+            excluded.unwrap().reason,
+            ExcludedReason::LeftoverInPlace { leftover }
+        );
+        let candidates = vec!["obs-studio".into()];
+        let reason = LeftInPlaceReason::OnlyOnRequest { candidates };
+        assert_eq!(*outcome(&plan, id), LeftoverOutcome::LeftInPlace(reason));
+
+        let plan = plan_with(&catalogue, &there, &["obs-studio"], &[]);
+        let by = "obs-studio".into();
+        assert_eq!(*outcome(&plan, id), LeftoverOutcome::Replaced { by });
+        assert_eq!(plan.leftovers.len(), 1);
+        let explanation = &plan.leftovers[0].leftover.explanation;
+        assert!(explanation.contains("quit this one first: it leaves with its plugins"));
+        assert!(explanation.contains(settings), "{explanation}");
+    }
+    // Flatpak cannot tell where it comes from.
+    let flathub = format!(
+        "command -v flatpak > /dev/null || exit 1\n{}",
+        from("flathub")
+    );
+    let unknown = machine(RADEON_RX_7900, V3_FLAGS, false)
+        .command(&flatpak, 126, "")
+        .command(&flathub, 126, "");
+    let plan = plan_with(&catalogue, &unknown, &[], &[]);
+    let reason = UndeterminedReason::CheckNotRun;
+    assert_eq!(
+        *outcome(&plan, "obs-studio-fedora-flatpak"),
+        LeftoverOutcome::LeftInPlace(LeftInPlaceReason::Undetermined(reason.clone()))
+    );
+    let excluded = plan
+        .excluded
+        .iter()
+        .find(|e| e.modification.id == "obs-studio");
+    assert_eq!(
+        excluded.unwrap().state,
+        Some(State::Undetermined { reason })
+    );
 }
 
 #[test]

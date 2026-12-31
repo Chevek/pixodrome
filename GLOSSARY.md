@@ -39,9 +39,14 @@ _En anglais_: on demand (`on_demand`)
 _Avoid_: automatique, cachée
 
 **Logiciel**:
-Modification optionnelle qui installe une application choisie par l'utilisateur, comme un magasin de jeux ou un outil de création. Elle dépend des usages, donc n'est jamais cochée au départ. Un outil méconnu dont le projet a besoin, comme ProtonPlus ou Flatseal, n'en est pas un : il vient d'office ou coché. Pixodrome l'installe, sans la mettre à jour ni la désinstaller. Catégorie prévue, pas encore dans le catalogue ([feuille de route](docs/feuille-de-route.md)).
-_En anglais_: software
+Modification optionnelle qui installe une application choisie par l'utilisateur, comme un magasin de jeux ou un outil de création. Elle dépend des usages, donc n'est jamais cochée au départ. Un outil méconnu dont le projet a besoin, comme ProtonPlus ou Flatseal, n'en est pas un : il vient d'office ou coché. Une seule exception : un logiciel qui en complète un autre, comme la caméra virtuelle d'OBS Studio, est coché avec lui (`selected_with`). Le plan la montre dans un groupe à part. Pixodrome l'installe et la désinstalle. La mettre à jour si rien d'autre ne le fait n'est pas encore dans le code ([feuille de route](docs/feuille-de-route.md)).
+_En anglais_: software (`category = "software"`)
 _Avoid_: application, app, programme, paquet
+
+**Désinstallation**:
+Retrait d'un **logiciel**, demandé par l'utilisateur en dehors du plan, avec tout ce que Pixodrome avait ajouté pour lui seul. Elle ne touche jamais aux données de l'utilisateur. Ce qui est venu avec lui sans être pour lui seul, comme des bibliothèques, reste. Aucune autre modification ne se désinstalle. Dans le code : `uninstall`, `Step::Uninstall`.
+_En anglais_: uninstall
+_Avoid_: retrait, suppression, annulation
 
 **Groupe de choix exclusifs**:
 Modifications dont une seule peut être retenue, comme les pilotes NVIDIA. Le champ `choice` du catalogue nomme le groupe.
@@ -49,9 +54,14 @@ _En anglais_: choice, group of exclusive choices
 _Avoid_: alternative, variante
 
 **Étape guidée**:
-Partie d'une modification que seul l'utilisateur peut accomplir, comme l'enrôlement de la clé Secure Boot.
-_En anglais_: guided step
+Partie d'une modification que seul l'utilisateur peut accomplir. Elle a deux formes : confirmer une clé à l'**écran MOK**, au démarrage suivant, ou donner un **fichier à télécharger**, juste avant « Appliquer ».
+_En anglais_: guided step (`guided = "mok-screen"` ou `"downloaded-file"`)
 _Avoid_: étape manuelle
+
+**Fichier à télécharger**:
+Fichier que seul l'utilisateur peut prendre sur la page officielle d'un logiciel, comme l'AppImage d'un lanceur de jeux. Pixodrome le vérifie sans le lancer, mais rien ne prouve son origine. Il ne va jamais à l'**assistant root**. Sans lui, la modification est sautée.
+_En anglais_: downloaded file
+_Avoid_: installeur, pièce jointe
 
 **Équivalent Windows**:
 Nom connu d'un utilisateur de Windows pour ce que fait une modification.
@@ -246,8 +256,8 @@ _En anglais_: driver signed by Universal Blue, « Protected Games » à l'écran
 _Avoid_: pilote officiel, pilote EAC
 
 **Module**:
-Partie du pilote NVIDIA que le noyau charge. Il ne vaut que pour une version du noyau : sans lui, l'affichage passe par nouveau, le pilote libre.
-_En anglais_: module
+Ajout que le noyau charge, et qui ne vaut que pour une version du noyau. Seul, le mot désigne celui du pilote NVIDIA : sans lui, l'affichage passe par nouveau, le pilote libre. La caméra virtuelle d'OBS Studio a aussi le sien, `v4l2loopback` : le nommer « module de la caméra ».
+_En anglais_: module, « an addition to the Linux kernel » à l'écran
 _Avoid_: pilote
 
 **Module inachevé**:

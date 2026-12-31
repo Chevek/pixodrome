@@ -289,7 +289,7 @@ fn the_real_catalogue_declares_what_its_checks_need() {
     );
     assert_eq!(
         having(|m| m.check_in_place.is_some()),
-        ["nvidia-driver", "nvidia-driver-580xx"]
+        ["nvidia-driver", "nvidia-driver-580xx", "epic-games"]
     );
     assert_eq!(
         having(|m| m.check_older_kernel.is_some()),
@@ -297,7 +297,9 @@ fn the_real_catalogue_declares_what_its_checks_need() {
     );
     // Only the session of the user can turn them on, and check that they are.
     let extensions = ["gsconnect", "appindicator", "caffeine"];
-    assert_eq!(having(|m| m.user_commands.is_some()), extensions);
+    // The first is in the home directory.
+    let in_session = having(|m| m.user_commands.is_some());
+    assert_eq!(in_session, [&["epic-games"][..], &extensions].concat());
     assert_eq!(having(|m| m.check_extensions_off.is_some()), extensions);
     // Their commands ask for what only the next start does.
     assert_eq!(
@@ -326,12 +328,18 @@ fn the_real_catalogue_declares_what_its_checks_need() {
             "cachyos-settings",
             "ksm",
             "eac-boot-entry",
+            "obs-virtual-camera",
         ]
     );
     // The machine starts and shows something without these ones.
     assert_eq!(
         having(|m| m.takes_effect == Some(TakesEffect::Restart) && !m.needed_to_start),
-        ["cachyos-settings", "ksm", "eac-boot-entry"]
+        [
+            "cachyos-settings",
+            "ksm",
+            "eac-boot-entry",
+            "obs-virtual-camera"
+        ]
     );
     assert_eq!(
         having(|m| m.takes_effect == Some(TakesEffect::NewSession)),
