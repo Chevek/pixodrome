@@ -743,3 +743,72 @@ fn the_kernel_of_fedora_that_the_user_chose_stays_by_default() {
         }
     }
 }
+
+const OBS: &str = "obs-studio";
+const CAMERA: &str = "obs-virtual-camera";
+
+/// The first driver of this card, which has nothing to lose, with OBS Studio.
+fn case_with_obs_studio() -> Case {
+    let case = case_with(("0x10de", RTX_5090), None, None);
+    for id in [OBS, CAMERA] {
+        let check = check_of(&case.catalogue, id);
+        case.computer.machine.change_command(&check, 1, "");
+        if let Some(parts) = &find(&case.catalogue, id).check_parts {
+            case.computer.machine.change_command(parts, 0, "");
+        }
+    }
+    case
+}
+
+/// Its module would be built before Secure Boot accepts the key that signs it.
+#[test]
+fn the_virtual_camera_only_comes_once_the_local_key_is_confirmed() {
+    let case = case_with_obs_studio();
+    let options = ["--add", "nvidia-driver", "--add", OBS];
+    let (exit, output) = case.apply(&options, "\ny\ny\ny\n");
+    assert_eq!(exit, Exit::Success, "{output}");
+    let first = case.executed();
+    assert!(first.contains(&KEY.into()) && first.contains(&"nvidia-driver".into()));
+    assert!(first.contains(&OBS.into()) && !first.contains(&CAMERA.into()));
+    let told = format!(
+        "\nInformation: {CAMERA} is to come later, once Secure Boot accepts the key made on this \
+         computer. {KEY} asks for this key, which you confirm on a blue screen at the next start. \
+         Until then, Secure Boot would refuse what only this key signs, so the computer starts with \
+         the kernel of Fedora, even if you miss that screen."
+    );
+    assert!(output.contains(&told), "{output}");
+    let next = format!("only then does Pixodrome apply {CAMERA}.");
+    assert!(output.contains(&next), "{output}");
+
+    case.confirm_on_the_mok_screen();
+    let (exit, output) = case.apply(&["--resume"], "\ny\ny\ny\n");
+    assert_eq!(exit, Exit::Success, "{output}");
+    assert_eq!(case.executed()[first.len()..], [CAMERA], "{output}");
+}
+
+/// The camera that waits says nothing of the driver, which needs this key at the next start.
+#[test]
+fn a_driver_without_its_key_is_unfinished_whatever_waits() {
+    let Case {
+        catalogue,
+        computer,
+    } = case_with_obs_studio();
+    let computer = computer.when_applied(find(&catalogue, KEY), Execution::fails(1));
+    let case = Case {
+        catalogue,
+        computer,
+    };
+    // An earlier application waits for the restart, which is not safe yet.
+    let expected = br#"{ "modifications": ["kernel-fedora-default"] }"#;
+    let machine = &case.computer.machine;
+    machine.change_file(pixodrome_engine::EXPECTED_RESTART, Ok(expected));
+    let options = ["--add", "nvidia-driver", "--add", OBS];
+    let (exit, output) = case.apply(&options, "y\ny\ny\n");
+    assert_eq!(exit, Exit::Incomplete, "{output}");
+    assert_eq!(case.computer.restarts(), [], "{output}");
+    let (_, end) = output.split_once("\nReport:").unwrap();
+    assert!(
+        end.contains("Better not restart yet: secure-boot-mok, nvidia-driver are"),
+        "{end}"
+    );
+}
