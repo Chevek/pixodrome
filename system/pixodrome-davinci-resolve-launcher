@@ -1,0 +1,67 @@
+#!/usr/bin/bash
+# Opens DaVinci Resolve on the most powerful graphics card, to draw and to compute: it may not open
+# if the two differ. With one card, or if nothing certain can be said, it changes nothing.
+#
+# pixodrome-davinci-resolve copies it beside Resolve, where it needs nothing of Pixodrome. A failure
+# here never prevents Resolve from opening.
+here="$(dirname "$(realpath "$0")")"
+root="${PIXODROME_ROOT:-}" # a false computer, for the tests
+
+# The AMD card with the most computing units x frequency, among those ROCm can use, or the one that
+# DRI_PRIME asks for. ROCm reads the same files: the rank counted here is the one that it counts.
+best_amd() {
+    local node name value rank=-1 best=0 score address
+    for node in $(printf '%s\n' "$root"/sys/class/kfd/kfd/topology/nodes/* | sort -V); do
+        local -A card=()
+        while read -r name value; do card[$name]="$value"; done 2> /dev/null < "$node/properties"
+        ((${card[simd_count]:-0} > 0)) && [[ -r $root/dev/dri/renderD${card[drm_render_minor]} ]] || continue
+        rank=$((rank + 1))
+        # ROCm counts these older ones, but cannot use them.
+        ((${card[gfx_target_version]:-0} >= 80001)) || continue
+        printf -v address 'pci-%04x_%02x_%02x_%x' "${card[domain]}" $((card[location_id] >> 8)) \
+            $((card[location_id] >> 3 & 31)) $((card[location_id] & 7))
+        [[ ${DRI_PRIME:-$address} == "$address" ]] || continue
+        score=$((card[simd_count] * card[max_engine_clk_fcompute] / (card[simd_per_cu] > 0 ? card[simd_per_cu] : 1)))
+        ((score > best)) || continue
+        best=$score amd_address="$address" amd_id="$rank" amd_dedicated=""
+        # Only a card with memory of its own says who made it.
+        [[ ! -e $root/sys/class/drm/renderD${card[drm_render_minor]}/device/mem_info_vram_vendor ]] || amd_dedicated=yes
+        # Many cards have no identifier: the rank, counted at each opening, then names them.
+        [[ ${card[unique_id]:-0} == 0 ]] || printf -v amd_id 'GPU-%016x' "${card[unique_id]}"
+    done
+}
+
+# Has the only card of NVIDIA draw and compute, unless the user wants another one to draw.
+use_nvidia() {
+    [[ -e $root/usr/lib64/libcuda.so.1 && -z ${DRI_PRIME:-}${CUDA_VISIBLE_DEVICES+x} ]] || return 0
+    # The desktop gives these three when it is asked for this card.
+    [[ ${__NV_PRIME_RENDER_OFFLOAD:-1} == 1 && ${__GLX_VENDOR_LIBRARY_NAME:-nvidia} == nvidia &&
+        ${__VK_LAYER_NV_optimus:-NVIDIA_only} == NVIDIA_only ]] || return 0
+    export __NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia __VK_LAYER_NV_optimus=NVIDIA_only
+    # No chip of AMD computes. CUDA only sees the card of NVIDIA.
+    export ROCR_VISIBLE_DEVICES=""
+}
+
+choose() {
+    local cards=("$root"/sys/class/drm/renderD*) nvidia=("$root"/proc/driver/nvidia/gpus/*)
+    local amd_address="" amd_id="" amd_dedicated="" amd_opencl
+    [[ -e ${cards[1]:-} ]] || return 0
+    # The user has already said which card computes.
+    [[ -z ${ROCR_VISIBLE_DEVICES+x}${GPU_DEVICE_ORDINAL+x} ]] || return 0
+    best_amd
+    if [[ -e ${nvidia[0]} ]]; then
+        # Two cards of NVIDIA, or a dedicated one of AMD: nothing here tells the best.
+        [[ -n ${nvidia[1]:-}$amd_dedicated ]] || use_nvidia
+        return
+    fi
+    [[ -n $amd_id ]] || return 0
+    export DRI_PRIME="$amd_address" ROCR_VISIBLE_DEVICES="$amd_id"
+    # An Intel chip that computes too is hidden: only the OpenCL of AMD is left, with ocl-icd as with
+    # OpenCL-ICD-Loader.
+    [[ -e $root/etc/OpenCL/vendors/intel.icd && -z ${OCL_ICD_VENDORS+x}${OCL_ICD_FILENAMES+x} ]] || return 0
+    read -r amd_opencl 2> /dev/null < "$root/etc/OpenCL/vendors/amdocl64.icd" || return 0
+    export OCL_ICD_FILENAMES="$amd_opencl" OCL_ICD_VENDORS="$here/none"
+}
+
+choose
+exec "$here/resolve/bin/resolve" "$@"
