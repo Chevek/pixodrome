@@ -380,7 +380,14 @@ killed_before() {
     [[ $code != 0 ]] || return 1
     [[ $code == 137 ]] || { echo "FAIL it ends by itself with $code: $(cat "$work/last")"; exit 1; }
 }
+# The menu entry, as long as it is there. It never waits for the next time that Pixodrome comes.
+entry_opens() {
+    [[ -e $entry ]] || return 0
+    [[ $("$(sed -n 's/^TryExec=//p' "$entry")" -c 'echo open' 2> /dev/null) == open && -s $(sed -n 's/^Icon=//p' "$entry") ]] ||
+        { echo "FAIL $1: the menu entry opens nothing, or has no icon"; exit 1; }
+}
 whole_or_absent() {
+    entry_opens "$1"
     if "$script" kept; then
         [[ $(tree "$folder/resolve") == "$reference" ]] || { echo "FAIL $1: a part of it is missing"; exit 1; }
     else
@@ -418,8 +425,7 @@ while
 do
     left="$(tree "$folder/resolve")"
     [[ $left == "$reference" || $left == "$recent" ]] || { echo "FAIL killed after $count commands: a part is missing"; exit 1; }
-    grep -qxF "TryExec=$program" "$entry" && [[ -x $program && -s $folder/icon.png ]] ||
-        { echo "FAIL killed after $count commands: its entry does not open it"; exit 1; }
+    entry_opens "an update killed after $count commands"
     [[ $(cat "$copy"/*/*/Project.db) == @(before|now) ]] || { echo "FAIL killed after $count commands: no copy"; exit 1; }
     [[ $left == "$reference" || $(cat "$copy"/*/*/Project.db) == now ]] || { echo "FAIL updated before the copy"; exit 1; }
     count=$((count + 1))

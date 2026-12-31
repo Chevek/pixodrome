@@ -284,7 +284,8 @@ fn the_real_catalogue_declares_what_its_checks_need() {
         [
             "nvidia-signed",
             "nvidia-signed-580xx",
-            "kernel-cachyos-local-signing"
+            "kernel-cachyos-local-signing",
+            "davinci-resolve"
         ]
     );
     assert_eq!(
