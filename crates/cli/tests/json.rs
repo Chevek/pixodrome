@@ -290,14 +290,6 @@ fn gives_the_refusal_of_an_unsupported_machine() {
             json!({ "code": "unsupported-version", "found": null, "supported": [44, 45] }),
         ),
         (
-            FakeMachine::fedora("45", "Budgie:GNOME"),
-            json!({ "code": "unsupported-desktop", "found": ["Budgie", "GNOME"] }),
-        ),
-        (
-            fedora().env("XDG_CURRENT_DESKTOP", None),
-            json!({ "code": "no-desktop" }),
-        ),
-        (
             fedora().unreadable("/etc/os-release", ErrorKind::PermissionDenied),
             json!({ "code": "unreadable", "path": "/etc/os-release" }),
         ),
@@ -1065,7 +1057,7 @@ fn never_gives_what_identifies_a_person_or_a_machine() {
         (
             machine().env("XDG_CURRENT_DESKTOP", Some("alice:SN-12345:XFCE")),
             &[],
-            Exit::UnsupportedMachine,
+            Exit::Success,
         ),
         (
             machine().unreadable(PATH, ErrorKind::PermissionDenied),

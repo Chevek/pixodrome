@@ -122,8 +122,10 @@ impl Restarter for FakeComputer {
             let error = "Error connecting: Could not connect: No such file or directory\n";
             return ended(1, "", error);
         }
-        let absent = |desktop_of_command: &str| {
-            fake.desktop == DesktopAnswer::Absent || desktop.as_deref() != Some(desktop_of_command)
+        let absent = |asked: &str| {
+            // The request could start the service of a desktop that is not open.
+            assert_eq!(desktop.as_deref(), Some(asked), "asks a closed desktop");
+            fake.desktop == DesktopAnswer::Absent
         };
         const ABSENT: &str = "Error: GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown: The \
                               name is not activatable\n";

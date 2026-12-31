@@ -11,8 +11,8 @@ use pixodrome_application::flow::{
 use pixodrome_application::session::{self, Ending, NotRestarted, Restart};
 use pixodrome_application::{DriverBuild, Outcome, Report, StepReport};
 use pixodrome_engine::{
-    Choices, Desktop, ExpectedRestart, INSTALLED_CATALOGUE, KeptKernel, Machine, Plan,
-    StartingKernel, Warning, analyse, load_catalogue,
+    Choices, ExpectedRestart, INSTALLED_CATALOGUE, KeptKernel, Machine, Plan, StartingKernel,
+    Warning, analyse, load_catalogue,
 };
 use rustix::process::geteuid;
 
@@ -162,7 +162,6 @@ fn end_of(
         report: report.as_ref(),
         choices: &planned.choices,
         catalogue: &catalogue,
-        desktop: analysis.desktop.unwrap(),
         is_resumed: given.is_none(),
         before_secure_boot,
     };
@@ -195,7 +194,7 @@ fn keeps_the_choices_then_proposes_the_restart() {
         let unanswered = end.restart_request(Answers::default());
         assert_eq!(unanswered.unwrap_err(), RestartRefusal::NotAgreed);
         let restart = end.restart_request(YES).unwrap();
-        assert_eq!(restart.desktop, desktop);
+        assert_eq!(restart.desktop, Some(desktop));
         restart.send(&computer).unwrap();
         assert_eq!(computer.restarts(), [Restart::Normal]);
     }
@@ -399,7 +398,6 @@ fn choices_that_cannot_be_forgotten_are_told_too() {
     end(&computer, &choices(&["key"], &["fonts"]));
     RestartRequest::new(
         &computer.machine,
-        Desktop::Gnome,
         RestartReason::ChangedPackages,
         &choices(&["key"], &["fonts"]),
         ids(&["key"]),
@@ -575,7 +573,6 @@ fn what_remains_is_always_in_the_same_order() {
         report: Some(&report),
         choices: &Choices::default(),
         catalogue: &load_catalogue(&catalogue).unwrap(),
-        desktop: Desktop::Gnome,
         is_resumed: false,
         before_secure_boot: false,
     };

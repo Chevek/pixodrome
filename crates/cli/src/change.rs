@@ -115,7 +115,10 @@ pub fn prepare(
     if let Some(default_kernel) =
         warnings.find(|w| matches!(w, Warning::DefaultKernelIgnored { .. }))
     {
-        let warning = format!("Warning: {}.", self::warning(default_kernel));
+        let warning = format!(
+            "Warning: {}.",
+            self::warning(default_kernel, situation.desktop)
+        );
         let warning = situation.styles.paint_label(Style::Warning, &warning);
         writeln!(output, "\n{warning}")?;
     }

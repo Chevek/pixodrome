@@ -171,12 +171,17 @@ fn an_interrupted_restart_into_the_firmware_may_still_take_place() {
             "the next restart may still open the firmware settings",
         ),
     ] {
-        let mut errors = Vec::new();
-        interrupted_restart(&mut errors, Some(Terminal { columns: 40 }), is_undone).unwrap();
-        let told = String::from_utf8(errors).unwrap();
-        assert!(told.lines().all(|line| line.len() <= 40), "{told}");
-        let told = told.replace('\n', " ");
-        assert!(told.contains(firmware), "{told}");
-        assert!(told.contains("may still restart this computer"), "{told}");
+        for (desktop, asked) in [("GNOME", true), ("XFCE", false)] {
+            let machine = FakeMachine::fedora("45", desktop);
+            let terminal = Some(Terminal { columns: 40 });
+            let mut errors = Vec::new();
+            interrupted_restart(&mut errors, terminal, &machine, is_undone).unwrap();
+            let told = String::from_utf8(errors).unwrap();
+            assert!(told.lines().all(|line| line.len() <= 40), "{told}");
+            let told = told.replace('\n', " ");
+            assert!(told.contains(firmware), "{told}");
+            assert!(told.contains("may still restart this computer"), "{told}");
+            assert_eq!(told.contains("cancel it there"), asked, "{told}");
+        }
     }
 }

@@ -133,10 +133,11 @@ pub fn comes_first(
         Waiting::OfOther(Scheduled::Updates) => ", unless other packages changed since",
         _ => "",
     };
+    let closing = restart::closing(situation.machine);
     writeln!(
         output,
         "It is installed while the computer restarts{unless}. This can take several minutes. Save \
-         your work before. Then run this command again: Pixodrome looks at what remains."
+         your work before{closing}. Then run this command again: Pixodrome looks at what remains."
     )?;
     warn_if_on_battery(situation.machine, styles, output)?;
     if code_before_updates::check(situation, session, output)? != UpdatesNext::Updates {

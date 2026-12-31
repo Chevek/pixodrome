@@ -3,11 +3,12 @@
 
 use std::io::{self, Write};
 
-use pixodrome_engine::{OlderKernelPossible, Plan, UnfinishedDriver, Warning};
+use pixodrome_engine::{Desktop, OlderKernelPossible, Plan, UnfinishedDriver, Warning};
 
 use crate::apply::Situation;
 use crate::kept_kernel;
 use crate::style::Style;
+use crate::text::UPDATE_WITH_DNF;
 use crate::unfinished_driver;
 
 /// Fedora hides its startup menu. This shows it once, for a minute: read in
@@ -20,7 +21,12 @@ pub fn explanation(
     drivers: &[String],
     older_kernel: Option<&OlderKernelPossible>,
     unfinished: Option<&UnfinishedDriver>,
+    desktop: Option<Desktop>,
 ) -> String {
+    let updater = match desktop {
+        Some(_) => "the app store of your desktop",
+        None => UPDATE_WITH_DNF,
+    };
     let mut text = String::from(
         "the NVIDIA driver is installed, but the Linux kernel in use does not have its module, \
          the part that drives the graphics card. Until it does, the display depends on nouveau, \
@@ -54,10 +60,10 @@ pub fn explanation(
                 text.push_str(&unfinished_driver::solution(unfinished));
             }
             if !has_another {
-                text.push_str(
-                    ". If that fails, install the system updates with the app store of your \
-                     desktop, restart, then try again: they may bring a driver made for this kernel",
-                );
+                text.push_str(&format!(
+                    ". If that fails, install the system updates with {updater}, restart, then try \
+                     again: they may bring a driver made for this kernel"
+                ));
             }
             if let Some(possible) = older_kernel {
                 text.push_str(&format!(". For this, {}", kept_kernel::possible(possible)));
@@ -68,11 +74,11 @@ pub fn explanation(
              --add {}",
             drivers.join(" or --add ")
         )),
-        None if !has_another => text.push_str(
+        None if !has_another => text.push_str(&format!(
             ". This plan has no repair, and Pixodrome has no other driver to propose. Install the \
-             system updates with the app store of your desktop, then restart: they may bring a \
-             driver made for this kernel",
-        ),
+             system updates with {updater}, then restart: they may bring a driver made for this \
+             kernel"
+        )),
         None => {}
     }
     text

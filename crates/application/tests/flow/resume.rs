@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use pixodrome_application::flow::{
     Changes, LeftOut, RestartReason, RestartRequest, Resumed, SavedChoices,
 };
-use pixodrome_engine::{Analysis, Catalogue, ChoiceError, Desktop, analyse, load_catalogue};
+use pixodrome_engine::{Analysis, Catalogue, ChoiceError, analyse, load_catalogue};
 use serde_json::{Value, json};
 
 use crate::fake_computer::FakeComputer;
@@ -163,7 +163,7 @@ fn resumes_after_the_restart_what_was_saved_before_it() {
     let reason = RestartReason::PreparedUpdates;
     let remaining = ids(&["tool"]);
     let machine = &computer.machine;
-    let request = RestartRequest::new(machine, Desktop::Gnome, reason, &given, remaining);
+    let request = RestartRequest::new(machine, reason, &given, remaining);
     // The session is only opened again, or the user goes on without restarting.
     let found = saved(&computer).unwrap();
     assert_eq!(found.has_restarted, Some(false));
@@ -190,7 +190,7 @@ fn says_that_choices_are_saved_when_the_user_gives_others() {
     let given = choices(&["tool"], &["fonts"]);
     let reason = RestartReason::PreparedUpdates;
     let machine = &computer.machine;
-    RestartRequest::new(machine, Desktop::Gnome, reason, &given, ids(&["tool"]));
+    RestartRequest::new(machine, reason, &given, ids(&["tool"]));
     let unused = SavedChoices::left_unused(machine).unwrap();
     assert_eq!(unused.choices, given);
     // They can still be resumed instead.

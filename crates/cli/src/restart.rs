@@ -1,11 +1,11 @@
 //! The sentences of a restart: every command that restarts the computer goes through here,
-//! and the flow saves the choices and asks the desktop.
+//! and the flow saves the choices and asks the desktop, or systemd.
 
 use std::io::{self, Write};
 
-use pixodrome_application::flow::{During, RestartReason, RestartRequest};
+use pixodrome_application::flow::{During, RestartReason, RestartRequest, restarting_desktop};
 use pixodrome_application::session::{NotRestarted, Restarter};
-use pixodrome_engine::Desktop;
+use pixodrome_engine::{Desktop, Machine};
 
 use crate::Terminal;
 use crate::apply::Situation;
@@ -49,6 +49,15 @@ impl Notes {
     }
 }
 
+/// To write after "Save your work before", ahead of every question about a restart: what becomes
+/// of the applications, unless the desktop lets the user save them.
+pub fn closing(machine: &dyn Machine) -> &'static str {
+    match restarting_desktop(machine) {
+        Some(_) => "",
+        None => ": all your applications will be closed at once, without asking you anything",
+    }
+}
+
 /// Saves the choices and says so, before a restart that the user agreed to or is about to be
 /// asked for. `remaining` is what is still to do: see [`RestartRequest::new`].
 pub fn prepare(
@@ -58,12 +67,12 @@ pub fn prepare(
     output: &mut dyn Write,
 ) -> io::Result<RestartRequest> {
     let (machine, choices) = (situation.machine, situation.choices);
-    let request = RestartRequest::new(machine, situation.desktop, reason, choices, remaining);
+    let request = RestartRequest::new(machine, reason, choices, remaining);
     write_outcome(&request.choices, situation.styles, output)?;
     Ok(request)
 }
 
-/// Asks the desktop to restart, and says so if it does not.
+/// Asks the desktop or systemd to restart, and says so if it does not.
 pub fn restart(
     situation: &Situation,
     restarter: &dyn Restarter,
@@ -72,26 +81,27 @@ pub fn restart(
 ) -> io::Result<()> {
     let notes = Notes::new(request);
     // The desktop may close this terminal: the user must know before what it asks.
-    let desktop_asks = match request.desktop {
-        Desktop::Gnome => {
+    let what_comes = match request.desktop {
+        None => "All your applications are closed.",
+        Some(Desktop::Gnome) => {
             "GNOME may name the applications that have unsaved work, and ask you to confirm. \
              Without an answer, it restarts after a minute."
         }
-        Desktop::Kde => {
+        Some(Desktop::Kde) => {
             "KDE Plasma may close your applications first, and they may ask you to save your work. \
              Without an answer, it restarts after two minutes: only its notification can cancel \
              that. If the terminal warns that pixodrome-cli is still running, close it anyway."
         }
     };
-    let told = sentences(&["Restarting.", notes.during, desktop_asks]);
+    let told = sentences(&["Restarting.", notes.during, what_comes]);
     writeln!(output, "\n{told}")?;
     output.flush()?;
     match request.send(restarter) {
         Ok(()) => Ok(()),
         Err(NotRestarted::Cancelled) => {
+            let place = request.desktop.map_or("this session", desktop);
             let cancelled = format!(
-                "Not restarted: it was cancelled in {}, or an application prevented it.",
-                desktop(request.desktop)
+                "Not restarted: it was cancelled in {place}, or an application prevented it."
             );
             let later = "Do it when you are ready.";
             let told = sentences(&[&cancelled, notes.waiting, later, notes.undo]);
@@ -101,8 +111,13 @@ pub fn restart(
             let styles = situation.styles;
             let failed = styles.paint(Style::Failed, "The computer did not restart");
             let failed = format!("{failed} ({reason}).");
-            let how = "Close your applications, then restart it from the menu of your desktop, or \
-                       with systemctl reboot.";
+            let how = match request.desktop {
+                Some(_) => {
+                    "Close your applications, then restart it from the menu of your desktop, or \
+                     with systemctl reboot."
+                }
+                None => "Close your applications, then restart it with systemctl reboot.",
+            };
             let told = sentences(&[&failed, notes.waiting, how, notes.undo]);
             writeln!(output, "{told}")
         }
@@ -115,19 +130,25 @@ fn sentences(all: &[&str]) -> String {
 }
 
 /// Says, after Ctrl+C, what remains of the restart into the settings of the firmware that
-/// the desktop was asked for. `is_undone`: the next restart no longer opens them.
+/// the desktop or systemd was asked for. `is_undone`: the next restart no longer opens them.
 pub fn interrupted(
     errors: &mut dyn Write,
     terminal: Option<Terminal>,
+    machine: &dyn Machine,
     is_undone: bool,
 ) -> io::Result<()> {
-    let told = if is_undone {
-        "Interrupted: the next restart does not open the firmware settings. Your desktop may still \
-         restart this computer: to prevent that, cancel it there."
+    let settings = if is_undone {
+        "Interrupted: the next restart does not open the firmware settings."
     } else {
-        "Interrupted, but the next restart may still open the firmware settings, and your desktop \
-         may still restart this computer: to prevent that, cancel it there."
+        "Interrupted, but the next restart may still open the firmware settings."
     };
+    let restart = match restarting_desktop(machine) {
+        Some(_) => {
+            "Your desktop may still restart this computer: to prevent that, cancel it there."
+        }
+        None => "The request may still restart this computer now.",
+    };
+    let told = sentences(&[settings, restart]);
     let columns = terminal.map_or(usize::MAX, |terminal| terminal.columns);
     writeln!(Wrapped::new(errors, columns), "\n{told}")
 }

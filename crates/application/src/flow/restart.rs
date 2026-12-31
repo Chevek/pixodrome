@@ -1,10 +1,19 @@
 //! The restart, in two steps, as the desktop may close the interface at once: the choices
-//! are saved and what comes is told, then the desktop is asked.
+//! are saved and what comes is told, then the desktop is asked, or systemd without one.
 
-use pixodrome_engine::{Choices, Desktop, Machine};
+use pixodrome_engine::{Choices, Desktop, Machine, session_desktop};
 
 use crate::desktop_restart::{NotRestarted, Restart, Restarter, restart};
 use crate::saved_choices::{Awaited, SavedChoices};
+
+/// The desktop that restarts this computer: it lets the user save the documents, or cancel, and
+/// without an answer, it restarts after a while. `None` if systemd does it: **the applications are
+/// then closed at once, without asking anything**, and the interface says so before its question.
+///
+/// Never a desktop that is only installed: asking it could start its service.
+pub fn restarting_desktop(machine: &dyn Machine) -> Option<Desktop> {
+    session_desktop(machine)
+}
 
 /// Why an interface makes the computer restart, apart from the end of an application: only
 /// [`super::End`] gives that restart, once the user has the code of the MOK screen.
@@ -122,9 +131,8 @@ pub struct RestartRequest {
     /// `None` if [`super::End`] gave it.
     pub reason: Option<RestartReason>,
     restart: Restart,
-    /// Who is asked: it lets the user save the documents, or cancel. Without an answer, it
-    /// restarts after a while.
-    pub desktop: Desktop,
+    /// Who is asked: [`restarting_desktop`]. `None` for systemd.
+    pub desktop: Option<Desktop>,
     pub during: During,
     pub choices: ChoicesOutcome,
 }
@@ -142,7 +150,6 @@ impl RestartRequest {
     /// `remaining` is what the plan still has to do: [`pixodrome_engine::Plan::ids_to_run`].
     pub fn new(
         machine: &dyn Machine,
-        desktop: Desktop,
         reason: RestartReason,
         choices: &Choices,
         remaining: Vec<String>,
@@ -151,7 +158,7 @@ impl RestartRequest {
         Self {
             reason: Some(reason),
             restart: reason.restart(),
-            desktop,
+            desktop: restarting_desktop(machine),
             during,
             choices: ChoicesOutcome::new(machine, during, choices, Some(remaining)),
         }
@@ -161,7 +168,6 @@ impl RestartRequest {
     /// `None` if nothing is worth resuming.
     pub(super) fn after_application(
         machine: &dyn Machine,
-        desktop: Desktop,
         restart: Restart,
         choices: &Choices,
         remaining: Option<Vec<String>>,
@@ -170,7 +176,7 @@ impl RestartRequest {
         Self {
             reason: None,
             restart,
-            desktop,
+            desktop: restarting_desktop(machine),
             during,
             choices: ChoicesOutcome::new(machine, during, choices, remaining),
         }

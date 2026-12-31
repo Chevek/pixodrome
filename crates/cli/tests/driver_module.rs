@@ -200,6 +200,19 @@ fn says_that_no_kernel_has_the_module_or_that_it_is_unknown() {
 }
 
 #[test]
+fn names_a_tool_that_is_there_for_the_system_updates() {
+    for (session, tool) in [
+        ("GNOME", "with the app store of your desktop"),
+        ("XFCE", "with sudo dnf upgrade"),
+    ] {
+        let machine = machine("").env("XDG_CURRENT_DESKTOP", Some(session));
+        let (_, output, _) = run_command(None, &computer(machine), &["plan"], "");
+        let advice = format!("install the system updates {tool}, restart, then try again");
+        assert!(output.contains(&advice), "{output}");
+    }
+}
+
+#[test]
 fn without_a_repair_nothing_is_applied() {
     // The driver is right for the kernel that starts next.
     let done = || machine(OLD).command("check performance", 0, "");

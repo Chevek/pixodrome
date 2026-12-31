@@ -48,7 +48,6 @@ pub(crate) fn analyse_machine(machine: &dyn Machine) -> Result<Analysis, Vec<Ref
             | Refusal::VersionTooOld { .. }
             | Refusal::UnknownVersion { .. }
             // Only for a session.
-            | Refusal::UnsupportedDesktop { .. }
             | Refusal::Unreadable { .. } => RefusalReason::UnsupportedMachine,
         }]
     })
