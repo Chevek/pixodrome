@@ -223,6 +223,34 @@ fn software_is_optional_and_never_selected_at_first() {
     }
 }
 
+#[test]
+fn only_software_comes_with_what_it_needs() {
+    let with = |category: &str, requires: &str| {
+        let studio = format!("category = \"software\"\ndefault = false\n{UNINSTALL}");
+        let uninstall = if category == "software" {
+            UNINSTALL
+        } else {
+            ""
+        };
+        let camera = format!(
+            "category = \"{category}\"\ndefault = false\nselected_with = \"studio\"\n\
+             {requires}\n{uninstall}"
+        );
+        violations(&catalogue(&[
+            ("studio", "optional", &studio),
+            ("camera", "optional", &camera),
+        ]))
+    };
+    let refused = || {
+        let id = "studio".into();
+        [of("camera", Rule::SelectedWithoutNeed { id })]
+    };
+    let needs = "requires = [\"studio\"]";
+    assert_eq!(with("software", needs), []);
+    assert_eq!(with("software", ""), refused());
+    assert_eq!(with("tools", needs), refused());
+}
+
 /// The least that software says of its uninstallation.
 const UNINSTALL: &str = "uninstall_summary = \"\"\nuninstall_commands = \"\"";
 

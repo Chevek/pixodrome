@@ -22,7 +22,8 @@ use pixodrome_engine::{
     LOCAL_KEY_REQUEST, LeftInPlaceReason, LeftoverOutcome, Mode, Modification, NotReady,
     NotReadyReason, Plan, PlannedLeftover, REBUILD_DRIVER, REBUILD_OTHER_MODULES,
     REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL, Refusal, RefusedKernels, Retained,
-    RetainedReason, SUPPORTED_FEDORA, StartingKernel, State, UndeterminedReason, Warning, WayOut,
+    RetainedReason, SUPPORTED_FEDORA, SoftwareLoss, StartingKernel, State, UndeterminedReason,
+    Warning, WayOut,
 };
 
 /// What the user reads the plan for.
@@ -127,9 +128,15 @@ pub fn write_plan(
         entry.write(output, styles)?;
     }
 
-    let (software, excluded): (Vec<_>, Vec<_>) = excluded
-        .into_iter()
-        .partition(|excluded| excluded.modification.is_software());
+    // Adding what something else keeps out would not be enough.
+    let comes_if_added = |excluded: &&Excluded| {
+        excluded.modification.is_software()
+            && matches!(
+                excluded.reason,
+                ExcludedReason::NotSelected | ExcludedReason::Refused
+            )
+    };
+    let (software, excluded): (Vec<_>, Vec<_>) = excluded.into_iter().partition(comes_if_added);
     if !software.is_empty() {
         let count = software.len();
         let title = format!("Software, only applied if you add it ({count}):");
@@ -1043,6 +1050,16 @@ pub fn warning(warning: &Warning, desktop: Option<Desktop>) -> String {
         Warning::AppliedRefused { id } => {
             format!("you refused {id}, which is already applied. {NO_UNDO}")
         }
+        Warning::SoftwareLost { id, cause } => match cause {
+            SoftwareLoss::RemovedBy { by } => format!(
+                "{id} leaves with {by}, retained below, which removes the tool that builds its \
+                 module on this computer. The rest works as before"
+            ),
+            SoftwareLoss::SecureBoot => format!(
+                "{id} does not work with Secure Boot, which refuses its module. The rest works as \
+                 before. To remove it: pixodrome-cli uninstall {id}"
+            ),
+        },
     }
 }
 
@@ -1250,6 +1267,9 @@ fn retained_reason(reason: &RetainedReason) -> String {
             format!("needed by {}", modifications.join(", "))
         }
         RetainedReason::RequiredBy { choice } => format!("needed by {choice}, which you added"),
+        RetainedReason::SelectedWith { software } => {
+            format!("comes with {software}, unless you refuse it")
+        }
     }
 }
 

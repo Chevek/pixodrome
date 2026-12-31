@@ -30,16 +30,18 @@ pub(crate) fn lift_of<'a>(
 /// Whether the state of the modification matters: it suits the machine, at least
 /// on request, or it excludes one that does. In that case, what an older plan or
 /// another tool has applied must be seen even if it no longer suits the machine. So
-/// does a kernel that Secure Boot would refuse.
+/// does a kernel that Secure Boot would refuse, and software, that the user can uninstall.
 pub(crate) fn is_relevant(
     modification: &Modification,
     catalogue: &Catalogue,
     analysis: &Analysis,
 ) -> bool {
     let can_come = |m| suits(m, analysis) || lift_of(m, catalogue, analysis).is_some();
-    let mut others = catalogue.modifications.iter();
+    // What software cannot be with only matters where it can come itself.
+    let mut others = catalogue.modifications.iter().filter(|m| !m.is_software());
     can_come(modification)
         || modification.is_cachyos_kernel()
+        || modification.is_software()
         || others.any(|other| exclude_each_other(modification, other) && can_come(other))
 }
 

@@ -1,6 +1,9 @@
 //! What `plan --json` prints and returns, on simulated machines. The format is
 //! described in `docs/plan-json.md`: a change here is a change of the format.
 
+// The whole plan, in one expected document.
+#![recursion_limit = "256"]
+
 #[path = "../../engine/tests/fake_machine/mod.rs"]
 mod fake_machine;
 
@@ -202,6 +205,7 @@ fn gives_the_whole_plan() {
                     "guided_step": { "code": "mok-screen" },
                     "requires": [],
                     "requires_any": [],
+                    "selected_with": null,
                     "requires_if_secure_boot": [],
                     "requires_if_nvidia": [],
                     "conflicts": [],
@@ -229,6 +233,7 @@ fn gives_the_whole_plan() {
                     "guided_step": null,
                     "requires": ["key"],
                     "requires_any": [],
+                    "selected_with": null,
                     "requires_if_secure_boot": [],
                     "requires_if_nvidia": [],
                     "conflicts": ["snapshots"],
@@ -258,6 +263,7 @@ fn gives_the_whole_plan() {
                     "guided_step": null,
                     "requires": [],
                     "requires_any": [],
+                    "selected_with": null,
                     "requires_if_secure_boot": [],
                     "requires_if_nvidia": [],
                     "conflicts": ["phone"],
@@ -306,7 +312,9 @@ fn gives_software_its_own_category() {
     assert_eq!(software(&[], "excluded"), all);
     assert_eq!(software(&[], "retained"), json!([]));
     assert_eq!(software(added.as_flattened(), "retained"), all);
-    assert_eq!(software(added.as_flattened(), "excluded"), json!([]));
+    // It would come with OBS Studio, but nothing tells whether Secure Boot is on.
+    let camera = json!([["obs-virtual-camera", "to-do"]]);
+    assert_eq!(software(added.as_flattened(), "excluded"), camera);
 }
 
 #[test]
@@ -450,6 +458,7 @@ modification = [
     { id = "theme", mode = "auto", title = "", windows = "", summary = "", commands = "", requires = ["menu"] },
     { id = "disc", mode = "auto", title = "", windows = "", summary = "", commands = "", guided = "downloaded-file", file_page = "https://a.example/", file_names = ["a"], check_file = "" },
     { id = "book", mode = "auto", title = "", windows = "", summary = "", commands = "", check_file = "" },
+    { id = "wall", mode = "auto", title = "", windows = "", summary = "", commands = "", selected_with = "game" },
 ]
 leftover = [
     { id = "low", title = "", explanation = "", check = "", windows = "" },
@@ -497,6 +506,7 @@ leftover = [
                 { "modification": "theme", "code": "root-needs-session", "field": "requires", "id": "menu" },
                 { "modification": "disc", "code": "downloaded-file-for-root" },
                 { "modification": "book", "code": "file-field-outside-guided-step", "field": "check_file" },
+                { "modification": "wall", "code": "selected-without-need", "id": "game" },
                 { "modification": "low", "code": "prerequisite-below", "field": "requires", "id": "high" },
                 { "modification": "low", "code": "one-sided-conflict", "id": "high" },
                 { "modification": "high", "code": "unknown-reference", "field": "requires", "id": "none" },
