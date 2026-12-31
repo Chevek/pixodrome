@@ -17,6 +17,17 @@
 #   machine.sh login MACHINE                waits for it, then opens the session of the user
 #   machine.sh terminal MACHINE COMMAND     in a terminal of the open session: shows here what
 #                                           it writes, and ends with its code
+#   machine.sh ssh-open MACHINE             opens a real terminal by SSH, as the user, kept here
+#   machine.sh ssh-type MACHINE TEXT        types it there; $'\n' is Enter
+#   machine.sh ssh-read MACHINE [TEXT [SECONDS]]
+#                                           shows it, once this extended regexp is on its
+#                                           screen, 60 s at most. One that a restart has
+#                                           closed can still be read
+#   machine.sh boot MACHINE [ID [SECONDS]]  the ID of its present start; with an ID, waits for
+#                                           another one, 120 s at most
+#   machine.sh mok MACHINE CODE             waits for the blue MOK screen, 120 s at most, then
+#                                           chooses "Enroll MOK" and restarts
+#   machine.sh selinux MACHINE              what SELinux refused since the start
 #   machine.sh reset MACHINE                forgets all that was done in it
 #   machine.sh list
 #   machine.sh delete                       deletes all the machines
@@ -514,6 +525,105 @@ exit "$(< ~/.trial/code)"
 END
 }
 
+# These terminals, one for each machine, are apart from the tmux of the user.
+in_tmux() {
+    command -v tmux > /dev/null || die "tmux is needed"
+    env -u TMUX tmux -S "$directory/terminals" -f /dev/null "$@"
+}
+
+ssh_open() {
+    parse "${1:-}"
+    in_tmux kill-session -t "=$machine" 2> /dev/null || true
+    # What it shows stays after the end of the connection.
+    in_tmux start-server \; set-option -g remain-on-exit on \; set-option -g history-limit 20000 \; \
+        new-session -d -s "$machine" -x 110 -y 45 "$(printf '%q ' "$here/tests/vm/machine.sh" ssh "$machine")"
+    ssh_read "$machine" '[$#] *$' 30 > /dev/null || die "no answer by SSH: is $machine started?"
+}
+
+ssh_type() {
+    parse "${1:-}"
+    [[ ${2:-} && $# -eq 2 ]] || usage
+    # A terminal gets a carriage return from the Enter key.
+    in_tmux send-keys -t "=$machine:" -l -- "${2//$'\n'/$'\r'}" || die "first: machine.sh ssh-open $machine"
+}
+
+ssh_read() {
+    parse "${1:-}"
+    local text="${2:-}" end=$((SECONDS + ${3:-60})) found=yes
+    in_tmux has-session -t "=$machine" 2> /dev/null || die "first: machine.sh ssh-open $machine"
+    # -J: a line that the terminal cuts is still one.
+    until [[ -z $text ]] || in_tmux capture-pane -t "=$machine:" -p -J | grep -qE -e "$text"; do
+        if ((SECONDS >= end)) || [[ $(in_tmux display-message -t "=$machine:" -p '#{pane_dead}') == 1 ]]; then
+            found=no
+            break
+        fi
+        sleep 0.5
+    done
+    in_tmux capture-pane -t "=$machine:" -p -S -60 | sed 's/[[:space:]]*$//' | cat -s
+    [[ $found == yes ]] || die "this is not on its screen: $text"
+}
+
+boot() {
+    parse "${1:-}"
+    local before="${2:-}" end=$((SECONDS + ${3:-120})) now
+    while true; do
+        now="$(timeout 10 "$0" ssh "root@$machine" cat /proc/sys/kernel/random/boot_id < /dev/null 2> /dev/null)" || now=""
+        [[ -z $now || $now == "$before" ]] || break
+        [[ $before || $now ]] || die "no answer by SSH: is $machine started?"
+        ((SECONDS < end)) || die "$machine has not restarted"
+        sleep 2
+    done
+    echo "$now"
+}
+
+# Whether most of the screen is of the blue of MokManager. Keys pressed before it would be lost,
+# and the system would start without the key.
+is_blue() {
+    monitor "screendump $files/screen.ppm" > /dev/null
+    python3 -I - "$files/screen.ppm" <<'END'
+import sys
+with open(sys.argv[1], "rb") as screen:
+    for _ in range(3):  # its header: the format, the size, the number of colours
+        screen.readline()
+    pixels = screen.read()
+some = [pixels[at : at + 3] for at in range(0, len(pixels) - 2, 3 * 997)]
+found = sum(red < 40 and green < 40 and 100 < blue < 220 for red, green, blue in some)
+sys.exit(not some or found < len(some) * 0.8)
+END
+}
+
+# The code only has what every keyboard has at the same place: this screen knows no other one.
+mok() {
+    parse "${1:-}"
+    [[ ${2:-} =~ ^[a-z0-9]+$ ]] || usage
+    is_running || die "$machine is not running"
+    local letters=() i end=$((SECONDS + 120))
+    until is_blue; do
+        ((SECONDS < end)) || die "the MOK screen does not come: look at a screenshot"
+        sleep 1
+    done
+    rm -f "$files/screen.ppm"
+    sleep 1
+    for ((i = 0; i < ${#2}; i++)); do letters+=("${2:i:1}"); done
+    # Any key opens the menu, within 10 seconds. If it is already open, this one does nothing.
+    key "$machine" up
+    sleep 1.5
+    # "Enroll MOK", "Continue", "Yes", the code, "Reboot": each on its own screen.
+    for _ in 1 2 3; do
+        key "$machine" down ret
+        sleep 1.5
+    done
+    key "$machine" "${letters[@]}" ret
+    sleep 1.5
+    key "$machine" ret
+}
+
+selinux() {
+    parse "${1:-}"
+    # Without an input, it would read the one of SSH and wait for ever.
+    connect "root@$machine" 'ausearch --input-logs -m avc -ts boot 2>&1 < /dev/null'
+}
+
 # The machine has the keyboard of this computer, see kickstart.
 type_text() {
     parse "${1:-}"
@@ -572,6 +682,7 @@ END
 reset() {
     parse "${1:-}"
     ! is_running || die "first turn $machine off"
+    [[ ! -S $directory/terminals ]] || in_tmux kill-session -t "=$machine" 2> /dev/null || true
     rm -rf "$files"
     echo "$machine is forgotten: start creates it again"
 }
@@ -597,7 +708,8 @@ delete() {
         parse "$(basename "$path")"
         ! is_running || die "first turn $machine off"
     done
-    rm -rf "${directory:?}"/{base,machines,images,key,key.pub} "$directory"/install-*
+    [[ ! -S $directory/terminals ]] || in_tmux kill-server 2> /dev/null || true
+    rm -rf "${directory:?}"/{base,machines,images,key,key.pub,terminals} "$directory"/install-*
     rmdir "$directory" 2> /dev/null || true
 }
 
@@ -608,6 +720,7 @@ case $action in
     ssh) connect "$@" ;;
     type) type_text "$@" ;;
     wait) wait_login "$@" ;;
-    update | start | pixodrome | card | screenshot | key | click | login | terminal | reset | list | delete) "$action" "$@" ;;
+    ssh-open | ssh-type | ssh-read) "${action/-/_}" "$@" ;;
+    update | start | pixodrome | card | screenshot | boot | mok | selinux | key | click | login | terminal | reset | list | delete) "$action" "$@" ;;
     *) usage ;;
 esac

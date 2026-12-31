@@ -14,7 +14,7 @@ stop() {
         rm -f "$pid"
     done
 }
-trap 'stop; rm -rf "$work"' EXIT
+trap 'stop; tmux -S "$PIXODROME_VM_DIRECTORY/terminals" kill-server 2> /dev/null || true; rm -rf "$work"' EXIT
 memory() { echo "MemAvailable: $(($1 * 1048576)) kB" > "$PIXODROME_MEMINFO"; }
 export PIXODROME_MEMINFO="$work/meminfo"
 memory 30
@@ -52,9 +52,12 @@ server = listen("-monitor")
 while True:
     client = server.accept()[0]
     client.sendall(b"(qemu) ")
-    if asked := client.recv(4096).decode().split():
+    while asked := client.recv(4096).decode().split():
+        if asked[0] == "sendkey":
+            open(f"{calls}/keys", "a").write(asked[1] + "\n")
         if asked[0] == "screendump":
-            open(asked[1], "wb").write(b"P6\n1280 800\n255\n")
+            blue = os.path.exists(f"{calls}/blue")
+            open(asked[1], "wb").write(b"P6\n1280 800\n255\n" + (b"\0\0\x99" if blue else b"\0\0\0") * 1024000)
         client.sendall(b"VM status: running\r\n(qemu) ")
 END
 # It keeps its state as the real one does, and stays until it is stopped.
@@ -141,6 +144,47 @@ for card in "amd 0x1002 0x73bf" "nvidia 0x10de 0x2684" "nvidia-580 0x10de 0x1b81
     expect "card ${card%% *}" "$(grep -oE '0x[0-9a-f]{4} 0x[0-9a-f]{4}$' "$CALLS/ssh")" "${card#* }"
     rm -f "$CALLS/ssh"
 done
+
+# The terminal by SSH, a real one: only the machine at the other end is false.
+cat > "$work/bin/ssh" <<'END'
+#!/usr/bin/bash
+case "$*" in
+    *boot_id) cat "$CALLS/boot" ;;
+    *ausearch*) echo "${@: -1}" > "$CALLS/ssh" ;;
+    *) PS1='$ ' exec bash --norc --noprofile -i ;;
+esac
+END
+machine ssh-open $name
+machine ssh-type $name $'read -p "Your code? " code\n'
+machine ssh-read $name 'code\? *$' 10 > /dev/null
+machine ssh-type $name $'four words, one answer\n'
+machine ssh-type $name $'echo "<$code>"\n'
+expect "the terminal by SSH asks, and gets its answer" "$(machine ssh-read $name '^<four' 10 | grep -c '^<four words, one answer>$')" 1
+expect "a text that does not come is told, with the screen" \
+    "$(machine ssh-read $name absent 1 | grep -cE '^<four|not on its screen: absent')" 2
+machine ssh-type $name $'echo last; exit\n'
+SECONDS=0
+machine ssh-read $name absent 30 > /dev/null && exit 1
+expect "a closed terminal is not waited for, and can be read" "$((SECONDS < 15)) $(machine ssh-read $name | grep -c '^last$')" "1 1"
+expect "a terminal that is not open is told" "$(machine ssh-type 45-kde-off x | grep -c 'ssh-open 45-kde-off')" 1
+
+echo first > "$CALLS/boot"
+expect "the present start" "$(machine boot $name)" first
+expect "a machine that has not restarted is told" "$(machine boot $name first 0)" "machine.sh: $name has not restarted"
+(sleep 1; echo second > "$CALLS/boot") &
+expect "a restart is seen" "$(machine boot $name first 20)" second
+machine selinux $name
+expect "ausearch does not wait for an input" "$(grep -c '< /dev/null$' "$CALLS/ssh")" 1
+
+machine start $name --hidden > /dev/null
+(sleep 1; [[ ! -e $CALLS/keys ]] || touch "$CALLS/early"; touch "$CALLS/blue") &
+machine mok $name ab1
+expect "no key is pressed before the MOK screen" "$([[ -e $CALLS/early ]] && echo early)" ""
+expect "a key is enrolled" "$(paste -sd ' ' "$CALLS/keys")" "up down ret down ret down ret a b 1 ret ret"
+expect "a code that no such screen gives is refused" "$(machine mok $name 'A b' | grep -c 'machine.sh mok') $(wc -l < "$CALLS/keys")" "1 12"
+stop
+machine reset $name > /dev/null
+expect "reset closes the terminal" "$(machine ssh-read $name | grep -c 'first: ')" 1
 
 touch "$CALLS/QEMU_FAILS"
 expect "a machine that does not start says why" "$(machine start $name --hidden | grep -c 'no KVM here')" 1

@@ -6,7 +6,7 @@ Comment créer, ouvrir et piloter une vraie session de Fedora 44 ou 45, GNOME ou
 
 ## Lancer une machine
 
-Il faut KVM, QEMU, `edk2-ovmf`, `swtpm` et `xorriso`.
+Il faut KVM, QEMU, `edk2-ovmf`, `swtpm` et `xorriso`, et `tmux` pour le terminal par SSH.
 
 ```bash
 packaging/build-rpm.sh                                # le RPM du code actuel, changements non validés compris
@@ -57,9 +57,21 @@ Pixodrome y fonctionne aussi. Essai complet : [AE](../../documentations/essai-ma
 | Redémarrage | par le bureau | par le bureau si `test` l'a ouvert sur la machine, sur l'écran de celle-ci ; sinon `systemctl reboot`, avec un second mot de passe par SSH |
 | Écran MOK, réglages du firmware | rien de plus | par SSH : avertissement et question, et jamais de redémarrage vers le firmware |
 
-- **SSH** : `machine.sh ssh MACHINE`, sans commande, dans un vrai terminal : `pkexec` y demande le mot de passe. Un agent peut l'ouvrir dans `tmux`, avec `send-keys` et `capture-pane`. Un redémarrage ferme la connexion.
+- **SSH** : `machine.sh ssh MACHINE`, sans commande, dans un vrai terminal : `pkexec` y demande le mot de passe. Un agent se sert de `ssh-open`, qui garde ce terminal ouvert d'une commande à l'autre :
+
+  ```bash
+  m=45-gnome-secure-boot
+  tests/vm/machine.sh ssh-open $m
+  tests/vm/machine.sh ssh-type $m $'clear; pixodrome-cli apply\n'
+  tests/vm/machine.sh ssh-read $m '\[y/N\]:? *$' 90           # attend cette question, puis montre l'écran
+  start=$(tests/vm/machine.sh boot $m)                        # avant d'accepter le redémarrage
+  tests/vm/machine.sh ssh-type $m $'y\n'
+  tests/vm/machine.sh boot $m $start                          # attend que la machine ait redémarré
+  ```
+
+  Commencer par `clear` : sinon `ssh-read` peut trouver le texte attendu dans une réponse précédente. Un redémarrage ferme la connexion ; `ssh-read` montre encore ce qui était écrit, et `ssh-open` en ouvre une autre.
 - **Console** : `key MACHINE ctrl-alt-f3`, puis `type` pour le nom et le mot de passe. GNOME ou KDE est sur `tty2`, ou sur la suivante si la session a déjà été fermée : `cat /sys/class/tty/tty0/active` le dit quand il est affiché. Fedora 44 : `/dev/vcs3` donne le texte à root. Fedora 45 utilise `kmscon` : seulement une capture.
-- **Par `ssh`, en root**, lire SELinux avec `ausearch --input-logs -m avc -ts boot < /dev/null` : sans cela, il peut attendre son entrée sans fin.
+- **Refus de SELinux** : `machine.sh selinux MACHINE`. `<no matches>` : aucun depuis le démarrage.
 
 ## Le firmware virtuel
 
@@ -83,7 +95,7 @@ Pixodrome y fonctionne aussi. Essai complet : [AE](../../documentations/essai-ma
 
 **Ne jamais choisir « Reset Secure Boot Keys »** : ce firmware n'a pas de clés d'usine en réserve. La commande efface PK, KEK, db et dbx sans rien remettre.
 
-**À l'écran MOK** (fond bleu, au démarrage) : « Enroll MOK », « Continue », « Yes », le code, « Reboot ». Rien ne s'affiche pendant la frappe.
+**À l'écran MOK** (fond bleu, au démarrage) : une touche dans les 10 secondes, puis « Enroll MOK », « Continue », « Yes », le code, « Reboot ». Rien ne s'affiche pendant la frappe. `machine.sh mok MACHINE CODE` attend cet écran, puis fait ces gestes : la lancer juste après le redémarrage. Contrôler le résultat avec `mokutil --list-enrolled`.
 
 ## Préparer une situation
 
@@ -108,7 +120,7 @@ Garder les preuves sur l'ordinateur **avant** `reset` :
 ```bash
 M=45-gnome-secure-boot
 tests/vm/machine.sh ssh root@$M 'cat "$(ls -t /var/log/pixodrome/*.log | head -1)"' > echec.log
-tests/vm/machine.sh ssh root@$M 'ausearch --input-logs -m avc -ts boot < /dev/null' > echec-selinux.log
+tests/vm/machine.sh selinux $M > echec-selinux.log
 tests/vm/machine.sh screenshot $M echec.png
 ```
 
