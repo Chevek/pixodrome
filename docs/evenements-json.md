@@ -412,14 +412,36 @@ Le plan le lit et donne l'avertissement [`restart-expected`](plan-json.md#avant-
 
 ## Choix retenus
 
-Les choix de l'utilisateur, gardés avant un redémarrage pour les reprendre après. `SavedChoices` (`crates/application/src/saved_choices.rs`) les écrit dans `resume.json`, à côté des [copies du journal](#journal). Exemple : `crates/cli/src/resume.rs`.
+Les choix de l'utilisateur, gardés avant un redémarrage pour les reprendre après. Le parcours (`crates/application/src/flow/`) les écrit dans `resume.json`, à côté des [copies du journal](#journal), et en tire le plan de la reprise. Exemple : `show_and_apply` dans `crates/cli/src/lib.rs`, et ses phrases dans `crates/cli/src/resume.rs`.
 
 | Fonction | Usage |
 |---|---|
 | `saved_choices::remaining` | d'après `NextSteps` et le bilan, ce qui reste à faire ou à confirmer, à donner à `RestartRequest::new`. `None` : ne rien retenir. Avant une application, donner `Plan::ids_to_run` |
 | `flow::RestartRequest::new` | retient les choix, à la place des précédents : aucune interface ne les écrit elle-même. L'appeler aussi avant la question sur le code MOK, sans demander l'accord. Voir [Demander le redémarrage](#demander-le-redémarrage) |
-| `SavedChoices::read` | rend aussi `date`, le jour en UTC, et `has_restarted`, `None` si c'est inconnu. Rend `None` si le fichier manque, a plus de 30 jours, ou n'est pas exactement ce que Pixodrome écrit. Refaire l'analyse : ce fichier ne prouve rien |
-| `SavedChoices::forget` | à l'abandon, ou quand la reprise n'a plus rien à faire. Les garder si l'utilisateur refuse le plan, si l'application échoue, ou après la seule réparation du pilote NVIDIA |
+| `flow::plan` | la seule façon d'obtenir un plan, à partir de choix donnés. Y ajoute le noyau Fedora par défaut, s'il a été choisi avant. La rappeler à chaque choix changé, avec la même analyse. Donner ensuite au parcours les `choices` qu'elle rend |
+| `flow::SavedChoices::read` | les choix retenus : les proposer à la reprise, ou dire qu'ils existent si l'utilisateur en donne d'autres. Rend aussi `date`, le jour en UTC, et `has_restarted`, `None` si c'est inconnu. Rend `None` si le fichier manque, a plus de 30 jours, ou n'est pas exactement ce que Pixodrome écrit |
+| `SavedChoices::reminder_is_due` | s'il faut rappeler ces choix à qui ne les demande pas : seulement si l'ordinateur a redémarré, pas si c'est inconnu |
+| `SavedChoices::resume` | le plan de la reprise, avec une nouvelle analyse, car ce fichier ne prouve rien. Ne change rien : les choix restent retenus. Voir [La reprise](#la-reprise) |
+| `SavedChoices::forget` | dit s'il y en avait, même inutilisables. À l'abandon, ou quand la reprise n'a plus rien à faire. Les garder si l'utilisateur refuse le plan, si l'application échoue, ou après la seule réparation du pilote NVIDIA |
+
+### La reprise
+
+| Champ de `Resumed` | Contenu |
+|---|---|
+| `planned` | comme `flow::plan` : le plan, et les choix qu'il suit |
+| `changes` | ce qu'est devenu, depuis, ce qui restait. Chaque identifiant n'est que dans une liste |
+| `left_out` | les choix devenus impossibles (`choices`) avec leur raison (`reason`), les mêmes que les [erreurs du plan](plan-json.md#erreurs). Les autres sont repris |
+
+| Liste de `changes` | Ce qu'il faut en dire |
+|---|---|
+| `done` | c'est fait |
+| `to_do` | reste à faire, et le plan le fait |
+| `unknown` | dans le plan, mais peut-être déjà fait : ne pas dire que cela reste à faire |
+| `awaiting_key` | viendra plus tard, une fois une clé acceptée par Secure Boot ([`local-key-first`](plan-json.md#avertissements)) |
+| `new` | dans ce plan, sans être dans ce qui restait |
+| `gone` | n'est plus dans ce plan, ni peut-être dans le catalogue |
+
+### Les fichiers
 
 | Champ de `resume.json` | Contenu |
 |---|---|
@@ -434,7 +456,7 @@ Ni commande ni code MOK. L'utilisateur, ou un programme à lui, peut modifier ce
 
 **Le noyau Fedora par défaut** est un autre choix retenu, dans un fichier vide du même dossier, `fedora-kernel` (`crates/application/src/kernel_choice.rs`). Le système ne le distingue pas de ce que Pixodrome fait de lui-même quand Secure Boot refuserait un noyau, et là, CachyOS reprend sa place une fois signé.
 
-- `kernel_choice::with_kept` : à appeler avant tout calcul d'un plan. Ajoute `kernel-fedora-default` aux choix, sauf si l'utilisateur demande CachyOS ou refuse Fedora, ou si CachyOS a été remis par défaut depuis.
+- `flow::plan` et `SavedChoices::resume` ajoutent `kernel-fedora-default` aux choix : l'interface n'a rien à faire ni à dire. Sauf si l'utilisateur demande CachyOS ou refuse Fedora, ou si CachyOS a été remis par défaut depuis. Un utilisateur qui décoche ce noyau le refuse : l'enlever seulement des choix ajoutés le ferait revenir.
 - `kernel_choice::keep` : à appeler une fois le plan accepté, même s'il n'y a rien à appliquer. Retient ce choix, ou l'oublie. Il n'a pas de durée. Un échec est à dire.
 - Il est propre à chaque utilisateur, et l'assistant root ne le lit pas.
 

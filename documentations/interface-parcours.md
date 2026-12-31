@@ -37,10 +37,10 @@ La plupart des étapes n'apparaissent que si elles sont utiles. Sans rien de par
 | Étape | Quand | Ce qui est montré ou demandé | Code |
 |---|---|---|---|
 | 1. Refus | pas Fedora, version ou bureau non accepté, ou version finie depuis plus de 30 jours | la raison, puis fin. Version trop ancienne : mettre Fedora à jour. Trop récente : mettre Pixodrome à jour, et peut-être attendre. Illisible : ni l'un ni l'autre. Finie : passer à une version suivante, avec la date de fin de vie, la date du jour lue et le conseil de vérifier l'horloge | `text.rs`, `refusal` ; `end_of_life.rs` |
-| 2. Choix retenus | `apply --resume` | leur date, ce qui est fait, reste, attend encore une clé, est nouveau ou a disparu depuis, et les choix devenus impossibles avec leur raison | `resume.rs`, `write_changes` |
+| 2. Choix retenus | `apply --resume` | leur date, ce qui est fait, reste, attend encore une clé, est nouveau ou a disparu depuis, et les choix devenus impossibles avec leur raison | `crates/application/src/flow/resume.rs`, qui le décide ; `resume.rs`, `write_changes` |
 | 2. Choix retenus | `apply` avec d'autres choix | une note : ils existent et ne servent pas ici | `resume.rs`, `write_unused` |
 
-Le choix du noyau Fedora par défaut tient d'un plan au suivant, sans être redemandé ni annoncé (`kernel_choice.rs`).
+Le choix du noyau Fedora par défaut tient d'un plan au suivant, sans être redemandé ni annoncé : le parcours l'ajoute à tout plan, reprise et commande `plan` comprises (`crates/application/src/flow/plan.rs`).
 
 ## Le plan
 

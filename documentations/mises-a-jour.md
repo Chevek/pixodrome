@@ -32,7 +32,7 @@ Le journal de root est le dernier fichier de `/var/log/pixodrome/`, sa copie dan
 
 | Symptôme | Regarder | Code | Essai |
 |---|---|---|---|
-| Pas de rappel dans le terminal après le redémarrage | voir juste après | `packaging/pixodrome.sh`, `crates/cli/src/resume.rs` (`write_reminder`), `crates/application/src/saved_choices.rs` (`read`) | `tests/reminder.sh`, `crates/cli/tests/resume.rs`, `tests/containers/package.sh` |
+| Pas de rappel dans le terminal après le redémarrage | voir juste après | `packaging/pixodrome.sh`, `crates/cli/src/resume.rs` (`write_reminder`), `crates/application/src/saved_choices.rs` (`read`), `crates/application/src/flow/resume.rs` (`reminder_is_due`) | `tests/reminder.sh`, `crates/cli/tests/resume.rs`, `tests/containers/package.sh` |
 | « Held back » : un noyau ou un pilote ne vient pas | `/var/lib/pixodrome/held-back` (la cause), `/var/log/pixodrome/nvidia-NOYAU.log` (la compilation, en root) | `system/pixodrome-module-build` (`hold_back`, `publish`), `crates/application/src/update/held.rs` | `tests/module-build.sh`, `tests/containers/nvidia-update.sh 45 current-held` |
 | « it would have removed other packages to prepare the NVIDIA driver », ou erreur pendant cette préparation | journal de root | `crates/application/src/update/module.rs` (`headers`), `system/pixodrome-module-build` (`prepare`) | `tests/containers/nvidia-update.sh 45 current-fedora` |
 | « DNF ended with the error », « they are not ready » | journal de root, après `preparing` ou `preparing-module` | `crates/application/src/update/module.rs` (`PREPARE_WITH_MODULE`), `system/pixodrome-module-build` (`exclusion`, `arguments`) | `tests/containers/nvidia-update.sh 45 current-held` |
