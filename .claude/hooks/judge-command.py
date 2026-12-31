@@ -13,6 +13,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 OURS = "chevek/pixodrome"
 PROJECT = Path(__file__).resolve().parents[2]
@@ -197,9 +198,16 @@ def without_redirections(words):
     return kept
 
 
+class Command(NamedTuple):
+    words: list
+    by_xargs: bool  # xargs completes the words
+    has_input: bool  # "<" gives it something to read, even nothing
+
+
 def simple(words):
-    """What really runs, as (words, whether xargs completes them): without the keywords, the
-    variables and the commands that run another. "bash -c" gives several."""
+    """What really runs: without the keywords, the variables and the commands that run another.
+    "bash -c" gives several."""
+    has_input = any(re.match(r"0?<", word) for word in words)
     words = without_redirections(words)
     by_xargs = False
     while words:
@@ -230,7 +238,7 @@ def simple(words):
                 if option.endswith("o"):
                     del words[:1]
         else:
-            return [(words, by_xargs)]
+            return [Command(words, by_xargs, has_input)]
     return []
 
 
@@ -257,8 +265,8 @@ def comes_from_pgrep(word, text):
 
 
 def kills(all_commands, text):
-    by_line = any(name_of(w[0]) == "pgrep" and has_flag(w[1:], "f", "--full") for w, _ in all_commands)
-    for words, by_xargs in all_commands:
+    by_line = any(name_of(w[0]) == "pgrep" and has_flag(w[1:], "f", "--full") for w, *_ in all_commands)
+    for words, by_xargs, _ in all_commands:
         name, rest = name_of(words[0]), words[1:]
         full = name == "pkill" and has_flag(rest, "f", "--full")
         found = by_line and (by_xargs or any(comes_from_pgrep(w, text) for w in rest))
@@ -289,6 +297,47 @@ def computer(words):
             f"{name} would change this computer or its session: run it in a container (tests/containers) or a "
             "machine (tests/vm). To see a plan: pixodrome-cli plan."
         )
+
+
+def waits_for_an_answer(words, has_input):
+    answers = {"-y", "--assumeyes", "--assumeno", "--help", "-h", "--version"}
+    if name_of(words[0]) in {"dnf", "dnf5"} and not has_input and not answers & set(words):
+        refuse(
+            "Even to search, dnf can ask whether to accept the key of a repository, and nobody answers: one waited "
+            f"for two hours. Write: {name_of(words[0])} ... < /dev/null"
+        )
+
+
+BUILDS = {"build", "b", "run", "r", "test", "t", "check", "c", "clippy", "bench", "doc", "install"}
+
+
+def builds_in_memory(text):
+    """cargo that writes in /tmp, by CARGO_TARGET_DIR, --target-dir or the "cd" before it."""
+    values, directory = {}, ""
+
+    def expanded(word):
+        return re.sub(r"\$\{?(\w+)\}?", lambda name: values.get(name[1], name[0]), word)
+
+    for words in commands(text):
+        for word in words:
+            if ASSIGNMENT.match(word):
+                name, _, value = word.partition("=")
+                values[name] = expanded(value)
+        if words[0] == "unset":
+            for name in words[1:]:
+                values.pop(name, None)
+        if words[0] == "cd" and len(words) > 1:
+            directory = str(Path(directory, expanded(words[1])))
+        for command in simple(words):
+            if name_of(command.words[0]) != "cargo" or not BUILDS & set(command.words[1:3]):
+                continue
+            target = value_of(command.words, "--target-dir")
+            target = expanded(target) if target else values.get("CARGO_TARGET_DIR") or directory
+            if Path("/tmp") in Path(target).parents:
+                refuse(
+                    "/tmp is in memory, and too small for a build, which then fails or fills it. Build in the worktree, "
+                    "or with CARGO_TARGET_DIR=~/.cache/pixodrome-notes/NAME/target, to delete at the end."
+                )
 
 
 def seconds(duration):
@@ -412,7 +461,7 @@ def published_files(words, all_commands):
     files += [w.partition("=@")[2] for w in words]
     files += [name for w in words for name in re.findall(r"\$\((?:cat |< ?)[\"']?([^)\"']+)", w)]
     if "-" in files:  # from another command
-        files += [w for other, _ in all_commands if name_of(other[0]) == "cat" for w in other[1:]]
+        files += [w for other, *_ in all_commands if name_of(other[0]) == "cat" for w in other[1:]]
     return [file for file in files if file]
 
 
@@ -510,7 +559,7 @@ def directory_after(words, before, text, cwd):
     if re.search(r"[$`*?]|^-", target) or not (path.is_absolute() or cwd):
         return None
     path = Path(cwd or "/", path)
-    is_made = any(path.name in word for other, _ in before for word in other[1:])
+    is_made = any(path.name in word for other, *_ in before for word in other[1:])
     stops = re.search(rf"\bcd\s+[\"']?{re.escape(target)}[\"']?\s*(&&|\|\|)|\bset -\w*e", text)
     if not (path.is_dir() or is_made or stops):
         refuse(
@@ -528,11 +577,13 @@ def judge(call):
     except (ValueError, IndexError):
         return  # bash will say what is wrong
     kills(all_commands, text)
+    builds_in_memory(text)
     branch = None
-    for i, (words, _) in enumerate(all_commands):
+    for i, (words, _, has_input) in enumerate(all_commands):
         place = directory_after(words, all_commands[:i], text, place)
         cwd = place or repository
         computer(words)
+        waits_for_an_answer(words, has_input)
         slow(words, bool(call["tool_input"].get("run_in_background")))
         if name_of(words[0]) == "git":
             push(words, cwd, branch)

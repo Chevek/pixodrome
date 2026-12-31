@@ -4,10 +4,11 @@ use std::io::{self, Write};
 use std::ops::Range;
 
 use pixodrome_engine::{
-    FOLLOW_DEFAULT_KERNEL, REBUILD_DRIVER, REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL,
-    SHOW_DEFAULT_ENTRY,
+    FOLLOW_DEFAULT_KERNEL, REBUILD_DRIVER, REBUILD_OTHER_MODULES, REMOVE_REFUSED_KERNELS,
+    REMOVE_SUPERSEDED_KERNEL, SHOW_DEFAULT_ENTRY,
 };
 
+use crate::driver_module::SHOW_MENU;
 use crate::eac::{MAKE_ENTRY_AGAIN, REMOVE_OPTIONS};
 use crate::firmware_updates::UPDATE_FIRMWARE;
 use crate::remote::FORGET_FIRMWARE;
@@ -15,25 +16,43 @@ use crate::text::UPDATE_WITH_DNF;
 use crate::update::SHOW_UPDATES;
 
 /// The commands that a text tells to run. Pasted in two parts, they would do something
-/// else: they stay whole, even if the terminal then cuts them, which a copy ignores.
-const WHOLE: [&str; 17] = [
+/// else: they stay whole, even if the terminal then cuts them, which a copy ignores. A test
+/// finds in the texts those that are missing here.
+const WHOLE: &[&str] = &[
     REMOVE_REFUSED_KERNELS,
     REMOVE_SUPERSEDED_KERNEL,
     FOLLOW_DEFAULT_KERNEL,
     SHOW_DEFAULT_ENTRY,
+    SHOW_MENU,
+    "systemctl reboot",
     "systemctl reboot --firmware-setup",
     FORGET_FIRMWARE,
     "systemctl status 'akmods@*'",
     REBUILD_DRIVER,
-    "pixodrome-cli apply --add eac-boot-entry",
-    "pixodrome-cli apply --add nvidia-signed",
-    "pixodrome-cli apply --add nvidia-signed-580xx",
+    REBUILD_OTHER_MODULES,
+    "pixodrome-cli apply --resume",
+    "pixodrome-cli apply --forget",
     "mokutil --list-enrolled",
     "sudo mokutil --enable-validation",
+    "sudo mokutil --delete",
     MAKE_ENTRY_AGAIN,
     SHOW_UPDATES,
     UPDATE_WITH_DNF,
     UPDATE_FIRMWARE,
+    "sudo dnf offline clean",
+    "sudo dnf system-upgrade reboot",
+    "sudo journalctl --unit=dnf5-offline-transaction.service",
+    "dnf history info",
+    "flatpak update",
+    "tuned-adm active",
+    "sudo tuned-adm profile",
+];
+
+/// Those that end with a word of the text or of this computer: it stays with them.
+const WHOLE_WITH_NEXT_WORD: &[&str] = &[
+    "pixodrome-cli ",
+    "pixodrome-cli apply --add ",
+    REMOVE_OPTIONS,
 ];
 
 /// An output that fits its lines in these columns. What fits goes out as it is.
@@ -187,33 +206,40 @@ fn lines(text: &[char], first: usize, columns: usize, next_columns: usize) -> Ve
     lines
 }
 
-/// Where the commands of [`WHOLE`] are, and those that end with the options of this computer.
+/// Where the commands to keep whole are.
 fn whole(text: &[char]) -> Vec<Range<usize>> {
-    let commands = WHOLE.map(|command| command.chars().collect::<Vec<_>>());
-    let mut found = Vec::new();
-    for command in &commands {
-        for (at, part) in text.windows(command.len()).enumerate() {
-            if part == command {
-                found.push(at..at + command.len());
-            }
-        }
-    }
-    let start: Vec<_> = REMOVE_OPTIONS.chars().collect();
-    for (at, part) in text.windows(start.len()).enumerate() {
-        if part == start {
-            let options = &text[at + start.len()..];
-            let length = match options.split_first() {
-                Some(('\'', quoted)) => quoted.iter().position(|c| *c == '\'').map(|end| end + 2),
-                _ => options.iter().position(|c| *c == ' '),
-            };
-            found.push(at..at + start.len() + length.unwrap_or(options.len()));
-        }
+    let mut found: Vec<_> = WHOLE
+        .iter()
+        .flat_map(|command| places(text, command))
+        .collect();
+    for place in WHOLE_WITH_NEXT_WORD
+        .iter()
+        .flat_map(|start| places(text, start))
+    {
+        let word = &text[place.end..];
+        let length = match word.split_first() {
+            Some(('\'', quoted)) => quoted.iter().position(|c| *c == '\'').map(|end| end + 2),
+            _ => word.iter().position(|c| *c == ' '),
+        };
+        found.push(place.start..place.end + length.unwrap_or(word.len()));
     }
     found
 }
 
+fn places(text: &[char], command: &str) -> Vec<Range<usize>> {
+    let command: Vec<char> = command.chars().collect();
+    let windows = text.windows(command.len()).enumerate();
+    windows
+        .filter(|(_, part)| *part == command)
+        .map(|(at, part)| at..at + part.len())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+
     use super::*;
 
     fn wrapped(text: &str, columns: usize) -> String {
@@ -259,21 +285,93 @@ mod tests {
             wrapped(&format!("{path} is it\n"), 10),
             format!("{path}\nis it\n")
         );
-        let options = ["iommu=off", "'iommu=off iommu=off'"];
-        let remove = options.map(|options| format!("{REMOVE_OPTIONS}{options}"));
-        for command in WHOLE.into_iter().chain(remove.iter().map(String::as_str)) {
+        let with_next_word = [
+            "pixodrome-cli eac".to_owned(),
+            "pixodrome-cli apply --add nvidia-signed-580xx".to_owned(),
+            format!("{REMOVE_OPTIONS}iommu=off"),
+            format!("{REMOVE_OPTIONS}'iommu=off iommu=off'"),
+        ];
+        let with_next_word = with_next_word.iter().map(String::as_str);
+        for command in WHOLE.iter().copied().chain(with_next_word) {
             let expected = format!("Run\n{command}\nnow.\n");
             assert_eq!(wrapped(&format!("Run {command} now.\n"), 10), expected);
         }
     }
 
-    /// Those that replace the app store without GNOME nor KDE Plasma.
-    #[test]
-    fn keeps_whole_the_commands_named_without_a_desktop() {
-        for command in ["sudo dnf upgrade", "fwupdmgr update"] {
-            let expected = format!("Run\n{command}\nnow.\n");
-            assert_eq!(wrapped(&format!("Run {command} now.\n"), 10), expected);
+    /// The code of this directory and of those in it, without comments nor unit tests, each
+    /// text on one line.
+    fn texts(directory: &Path, found: &mut Vec<(PathBuf, String)>) {
+        for entry in fs::read_dir(directory).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                texts(&path, found);
+            } else {
+                let code = fs::read_to_string(&path).unwrap();
+                let code = code.split("#[cfg(test)]").next().unwrap();
+                let mut text = String::new();
+                for line in code.lines().map(str::trim_start) {
+                    if line.starts_with("//") {
+                        continue;
+                    }
+                    match line.strip_suffix('\\') {
+                        Some(start) => text += start,
+                        None => text += &format!("{line}\n"),
+                    }
+                }
+                found.push((path, text));
+            }
         }
+    }
+
+    #[test]
+    fn every_command_of_a_text_stays_whole() {
+        // What Pixodrome runs itself has its words apart, or no "sudo".
+        let programs = [
+            "sudo ",
+            "dnf ",
+            "flatpak ",
+            "fwupdmgr ",
+            "journalctl ",
+            "mokutil ",
+            "pixodrome-cli ",
+            "systemctl ",
+            "tuned-adm ",
+        ];
+        let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut missing = Vec::new();
+        for (name, programs) in [("cli", &programs[..]), ("engine", &programs[..1])] {
+            let mut files = Vec::new();
+            texts(&crates.join(name).join("src"), &mut files);
+            assert!(!files.is_empty());
+            for (path, text) in files {
+                for line in text.lines() {
+                    // As the terminal gets it.
+                    let line = line.replace("\\\\", "\\").replace("\\\"", "\"");
+                    let line: Vec<char> = line.chars().collect();
+                    let whole = whole(&line);
+                    // An option that follows would be cut from its command.
+                    let stays_whole = |at: usize| {
+                        let ends = whole.iter().filter(|range| range.contains(&at));
+                        let end = ends.map(|range| range.end).max();
+                        end.is_some_and(|end| !line[end..].starts_with(&[' ', '-']))
+                    };
+                    for place in programs.iter().flat_map(|name| places(&line, name)) {
+                        let is_start = place.start == 0
+                            || !matches!(line[place.start - 1], '-' | '_' | '/' | '.' | 'a'..='z');
+                        let after_sudo = line[..place.start].ends_with(&['s', 'u', 'd', 'o', ' ']);
+                        if is_start && !after_sudo && !stays_whole(place.start) {
+                            let command: String = line[place.start..].iter().take(70).collect();
+                            missing.push(format!("{}: {command}", path.display()));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "a narrow terminal would cut these commands, add them to WHOLE:\n{}",
+            missing.join("\n")
+        );
     }
 
     #[test]

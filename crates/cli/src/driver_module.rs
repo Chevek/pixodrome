@@ -13,7 +13,7 @@ use crate::unfinished_driver;
 
 /// Fedora hides its startup menu. This shows it once, for a minute: read in
 /// /etc/grub.d/12_menu_auto_hide.
-const SHOW_MENU: &str = "sudo grub2-editenv - set menu_show_once=1";
+pub const SHOW_MENU: &str = "sudo grub2-editenv - set menu_show_once=1";
 
 pub fn explanation(
     kernels: Option<&[String]>,

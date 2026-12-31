@@ -8,6 +8,11 @@
             "type": "command",
             "command": "\"${CLAUDE_PROJECT_DIR}\"/.claude/hooks/failed-runs.sh",
             "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PROJECT_DIR}\"/.claude/hooks/old-temporary-files.sh",
+            "timeout": 15
           }
         ]
       }
