@@ -46,13 +46,13 @@ pub fn session_desktop(machine: &dyn Machine) -> Option<Desktop> {
     announced(machine).as_deref().and_then(recognise)
 }
 
-fn announced(machine: &dyn Machine) -> Option<String> {
+pub(crate) fn announced(machine: &dyn Machine) -> Option<String> {
     let announced = machine.env_var("XDG_CURRENT_DESKTOP");
     announced.filter(|value| !value.is_empty())
 }
 
 /// Every name must be known: Budgie announces `Budgie:GNOME`.
-fn recognise(announced: &str) -> Option<Desktop> {
+pub(crate) fn recognise(announced: &str) -> Option<Desktop> {
     let all_in = |known: &[&str]| announced.split(':').all(|name| known.contains(&name));
     if all_in(&["GNOME", "GNOME-Classic"]) {
         Some(Desktop::Gnome)

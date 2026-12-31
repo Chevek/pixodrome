@@ -447,7 +447,7 @@ Après une application, ou sans rien à appliquer, `End` prépare cette demande 
 
 **Limite : pour le reste, `RestartRequest::new` ne refuse rien.** Cette fonction est publique et ne vérifie aucun de ces trois dangers, même s'ils viennent d'une application précédente. Pour les redémarrages ci-dessous, c'est donc encore à l'interface d'y veiller : pour le code MOK, avec [`CodeBeforeUpdates`](#le-code-mok-avant-les-mises-à-jour). Une interface qui l'appellerait après une application, au lieu de passer par `End`, perdrait aussi cette protection. Ces vérifications viendront avec la [tranche 2](feuille-de-route.md#parcours-commun-aux-interfaces).
 
-**Qui redémarre ?** `flow::restarting_desktop` le dit, à appeler avant chaque question sur un redémarrage. `Some` : GNOME ou KDE, celui de la session, qui laisse enregistrer les documents. `None`, dans un autre bureau, une console ou par SSH : `systemctl reboot`. **Dire alors avant la question que toutes les applications seront fermées sans rien demander.** Ce n'est pas toujours le `desktop` du plan : un bureau installé peut être fermé, et le lui demander pourrait lancer son service.
+**Qui redémarre ?** `flow::restarting_desktop` le dit, à appeler avant chaque question sur un redémarrage. `Some` : GNOME ou KDE, qui laisse enregistrer les documents. C'est celui de la session ou, depuis une console ou par SSH, celui que **le même utilisateur** a ouvert sur l'ordinateur : `is_elsewhere` vaut alors `true`. Dire dans ce cas, avant la question, que des documents y sont peut-être ouverts, et après le oui, que la demande s'affiche sur l'écran de l'ordinateur. `None`, dans un autre bureau ou si aucun des deux n'est ouvert : `systemctl reboot`. **Dire alors avant la question que toutes les applications seront fermées sans rien demander.** Ce n'est pas toujours le `desktop` du plan : un bureau installé peut être fermé, et le lui demander pourrait lancer son service. Le constat : [mises-a-jour.md](../documentations/mises-a-jour.md#bureau-ouvert-vu-dune-console-ou-de-ssh).
 
 Les redémarrages qu'elle sert à demander :
 
@@ -460,7 +460,7 @@ Les redémarrages qu'elle sert à demander :
 
 | Champ | Ce que l'interface en fait |
 |---|---|
-| `desktop` | dire ce que fait ce bureau, où l'utilisateur peut encore annuler le redémarrage. `None` : les applications sont fermées aussitôt |
+| `desktop` | dire ce que fait ce bureau, où l'utilisateur peut encore annuler le redémarrage, et si c'est ailleurs que dans cette session (`is_elsewhere`). `None` : les applications sont fermées aussitôt |
 | `during` | `Nothing` : rien de particulier. `OpensFirmware` : les réglages du firmware s'ouvrent ; sans ce redémarrage, le suivant ne les ouvre pas. `InstallsUpdates` : dire de ne pas éteindre ; sans ce redémarrage, les mises à jour restent programmées et le suivant les installe. `can_be_cancelled` : dire comment y renoncer |
 | `choices` | `Saved` : dire ce qui reste (`remaining`), que les choix sont retenus et comment y renoncer. `NotSaved` : dire pourquoi, sans rien empêcher. `NotNeeded` : rien ne reste après ce redémarrage |
 

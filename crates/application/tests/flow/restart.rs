@@ -7,7 +7,8 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use pixodrome_application::flow::{
-    Awaited, ChoicesOutcome, During, RestartReason, RestartRequest, restarting_desktop,
+    Awaited, ChoicesOutcome, During, RestartReason, RestartRequest, RestartingDesktop,
+    restarting_desktop,
 };
 use pixodrome_application::session::{NotRestarted, Restart, Restarter};
 use pixodrome_engine::CommandOutput;
@@ -65,7 +66,11 @@ fn keeps_the_choices_and_tells_what_comes_then_restarts() {
     for (desktop, name) in DESKTOPS {
         for (reason, during, awaited) in SITUATIONS {
             let computer = computer(name);
-            assert_eq!(restarting_desktop(&computer.machine), Some(desktop));
+            let asked = RestartingDesktop {
+                desktop,
+                is_elsewhere: false,
+            };
+            assert_eq!(restarting_desktop(&computer.machine), Some(asked));
             let request = request(&computer, reason);
             assert_eq!(request.during, during, "{reason:?}");
             let remaining = ids(&["tool"]);
@@ -119,6 +124,66 @@ fn systemd_restarts_a_session_without_gnome_nor_kde() {
             };
             assert_eq!(computer.restarts(), [restart], "{reason:?}");
         }
+    }
+}
+
+/// A console or SSH, on this computer where the user has a session of this desktop open.
+fn from_elsewhere(open: &str, installed: &[&str]) -> FakeComputer {
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .env("XDG_CURRENT_DESKTOP", None)
+        .with_desktops(installed)
+        .with_open_desktop(open);
+    FakeComputer::new(machine)
+}
+
+/// Even if the plan is for none of them.
+#[test]
+fn a_console_or_ssh_asks_the_desktop_that_the_user_has_open() {
+    for (desktop, name) in DESKTOPS {
+        for installed in [&["gnome", "plasma"][..], &["gnome"], &["plasma"]] {
+            for (reason, during, awaited) in SITUATIONS {
+                let computer = from_elsewhere(name, installed);
+                let asked = RestartingDesktop {
+                    desktop,
+                    is_elsewhere: true,
+                };
+                assert_eq!(restarting_desktop(&computer.machine), Some(asked));
+                let request = request(&computer, reason);
+                assert_eq!((request.desktop, request.during), (Some(asked), during));
+                assert_eq!(saved(&computer).unwrap().awaited, awaited);
+
+                request.send(&computer).unwrap();
+                assert_eq!(computer.asked_to_restart(), [name]);
+                assert_eq!(computer.restarts().len(), 1, "{reason:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_restart_cancelled_in_the_desktop_open_elsewhere_is_not_a_failure() {
+    for (_, name) in DESKTOPS {
+        let computer =
+            from_elsewhere(name, &["gnome", "plasma"]).desktop_answering(DesktopAnswer::Cancelled);
+        let request = request(&computer, RestartReason::PreparedUpdates);
+        let result = request.send(&computer);
+        assert!(matches!(result, Err(NotRestarted::Cancelled)), "{result:?}");
+        assert_eq!(computer.asked_to_restart(), [name]);
+        assert_eq!(computer.restarts(), []);
+        assert_eq!(saved(&computer).unwrap().has_restarted, Some(false));
+    }
+}
+
+/// The question may wait for hours. KDE Plasma would be started by the request.
+#[test]
+fn a_desktop_closed_since_the_question_is_not_asked() {
+    for (_, name) in DESKTOPS {
+        let computer = from_elsewhere(name, &["gnome", "plasma"]);
+        let request = request(&computer, RestartReason::PreparedUpdates);
+        computer.machine.close_desktop();
+        request.send(&computer).unwrap();
+        assert_eq!(computer.asked_to_restart(), ["systemd"]);
+        assert_eq!(computer.restarts(), [Restart::Normal]);
     }
 }
 

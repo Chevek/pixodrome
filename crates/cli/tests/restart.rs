@@ -90,6 +90,62 @@ fn says_that_a_restart_cancelled_in_the_desktop_is_not_a_failure() {
     }
 }
 
+/// A console or SSH, on this computer where the user has a session of this desktop open.
+fn from_elsewhere(open: &str, by_ssh: bool, answer: DesktopAnswer) -> FakeComputer {
+    let mut computer = computer(open, answer);
+    let machine = computer.machine.copy();
+    let machine = match by_ssh {
+        true => machine.by_ssh(),
+        false => machine.env("XDG_CURRENT_DESKTOP", None),
+    };
+    computer.machine = machine
+        .with_desktops(&["gnome", "plasma"])
+        .with_open_desktop(open);
+    computer
+}
+
+const GNOME_ELSEWHERE: &str = "
+Restarting. The request goes to GNOME, which you have open: what it asks shows on the screen of this computer, not \
+here. GNOME may name the applications that have unsaved work, and ask you to confirm. Without an answer, it restarts \
+after a minute.
+";
+const KDE_ELSEWHERE: &str = "
+Restarting. The request goes to KDE Plasma, which you have open: what it asks shows on the screen of this computer, \
+not here. KDE Plasma may close your applications first, and they may ask you to save your work. Without an answer, it \
+restarts after two minutes: only its notification can cancel that.
+";
+
+#[test]
+fn from_a_console_or_ssh_the_open_desktop_asks_on_the_screen_of_the_computer() {
+    for (desktop, name, text) in [
+        ("GNOME", "GNOME", GNOME_ELSEWHERE),
+        ("KDE", "KDE Plasma", KDE_ELSEWHERE),
+    ] {
+        for by_ssh in [false, true] {
+            let restarts = from_elsewhere(desktop, by_ssh, DesktopAnswer::Restarts);
+            let (_, output, _) = run_apply(None, &restarts, &["--yes"], "y\n");
+            let save = format!(
+                "\nSave your work before restarting, also in {name}, open on this computer.\n"
+            );
+            let (_, after) = output.split_once(&save).expect(&output);
+            let (_, after) = after.split_once("Your answer [y/N]: ").unwrap();
+            assert_eq!(after, text);
+            assert!(!output.contains("closed at once"), "{output}");
+            assert_eq!(restarts.asked_to_restart(), [desktop]);
+            assert_eq!(restarts.restarts(), [Restart::Normal]);
+
+            let cancelled = from_elsewhere(desktop, by_ssh, DesktopAnswer::Cancelled);
+            let told = format!(
+                "{text}\nNot restarted: it was cancelled in {name}, or an application prevented it. \
+                 Do it when you are ready.\n"
+            );
+            assert_eq!(restart(&cancelled), told);
+            assert_eq!(cancelled.asked_to_restart(), [desktop]);
+            assert_eq!(cancelled.restarts(), []);
+        }
+    }
+}
+
 #[test]
 fn asks_systemd_if_the_desktop_cannot_be_asked() {
     for desktop in ["GNOME", "KDE"] {

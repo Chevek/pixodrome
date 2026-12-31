@@ -19,6 +19,15 @@ pub enum Restart {
     FirmwareSettings,
 }
 
+/// The desktop that is asked to restart the computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RestartingDesktop {
+    pub desktop: Desktop,
+    /// It is not the one of this session, but another session of the same user has it open: what it
+    /// asks shows there, on the screen of the computer.
+    pub is_elsewhere: bool,
+}
+
 /// Why the computer does not restart.
 #[derive(Debug)]
 pub enum NotRestarted {
@@ -108,7 +117,7 @@ impl Restarter for Programs {
 /// ask only systemd. `is_remote`: the settings of the firmware must not open.
 pub(crate) fn restart(
     restarter: &dyn Restarter,
-    desktop: Option<Desktop>,
+    desktop: Option<RestartingDesktop>,
     restart: Restart,
     is_remote: bool,
 ) -> Result<(), NotRestarted> {
@@ -176,11 +185,20 @@ fn logind_property(restarter: &dyn Restarter, name: &str) -> Result<String, Refu
     )
 }
 
-fn ask_desktop(restarter: &dyn Restarter, desktop: Option<Desktop>) -> Result<(), Refusal> {
-    match desktop.ok_or(Refusal::NotAsked)? {
+fn ask_desktop(
+    restarter: &dyn Restarter,
+    desktop: Option<RestartingDesktop>,
+) -> Result<(), Refusal> {
+    let asked = desktop.ok_or(Refusal::NotAsked)?;
+    match asked.desktop {
         // Answers once the user has.
         Desktop::Gnome => call(restarter, GNOME, "org.gnome.SessionManager.Reboot", &[]).map(drop),
         Desktop::Kde => {
+            // Closed since the user was asked, it would be started by the request. This name does
+            // not start it.
+            if asked.is_elsewhere && !has_owner(restarter, "org.kde.ksmserver")? {
+                return Err(Refusal::NotAsked);
+            }
             call(restarter, KDE, "org.kde.Shutdown.logoutAndReboot", &[])?;
             follow_kde(restarter).map_err(Refusal::Told)
         }
@@ -190,12 +208,11 @@ fn ask_desktop(restarter: &dyn Restarter, desktop: Option<Desktop>) -> Result<()
 /// KDE answers before it closes the applications, and never tells the result. But the
 /// program that does it ends if the user cancels, and otherwise lasts until the restart.
 fn follow_kde(restarter: &dyn Restarter) -> Result<(), NotRestarted> {
-    const HAS_OWNER: &str = "org.freedesktop.DBus.NameHasOwner";
     loop {
         restarter.run(&["/usr/bin/sleep", "0.5"]).map_err(failed)?;
-        match call(restarter, BUS, HAS_OWNER, &["org.kde.Shutdown"]) {
-            Ok(answer) if answer.contains("true") => {}
-            Ok(_) => break,
+        match has_owner(restarter, "org.kde.Shutdown") {
+            Ok(true) => {}
+            Ok(false) => break,
             // The session has ended, and its bus with it.
             Err(_) => return Ok(()),
         }
@@ -204,6 +221,12 @@ fn follow_kde(restarter: &dyn Restarter) -> Result<(), NotRestarted> {
         Ok(answer) if answer.contains("false") => Err(NotRestarted::Cancelled),
         _ => Ok(()),
     }
+}
+
+/// Whether a program answers to this name on the bus of the session. Starts none.
+fn has_owner(restarter: &dyn Restarter, name: &str) -> Result<bool, Refusal> {
+    let method = "org.freedesktop.DBus.NameHasOwner";
+    call(restarter, BUS, method, &[name]).map(|answer| answer.contains("true"))
 }
 
 fn ask_systemd(restarter: &dyn Restarter, opens_firmware: bool) -> Result<(), NotRestarted> {

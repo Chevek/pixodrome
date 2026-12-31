@@ -22,5 +22,7 @@ pub use end::{Answers, End, EndInputs, Question, Remaining, RestartRefusal};
 pub use pixodrome_engine::is_remote_session;
 pub use plan::{Planned, plan};
 pub use remote::OnSite;
-pub use restart::{ChoicesOutcome, During, RestartReason, RestartRequest, restarting_desktop};
+pub use restart::{
+    ChoicesOutcome, During, RestartReason, RestartRequest, RestartingDesktop, restarting_desktop,
+};
 pub use resume::{Changes, LeftOut, Resumed};

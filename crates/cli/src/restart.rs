@@ -51,11 +51,19 @@ impl Notes {
 }
 
 /// To write after "Save your work before", ahead of every question about a restart: what becomes
-/// of the applications, unless the desktop lets the user save them.
-pub fn closing(machine: &dyn Machine) -> &'static str {
+/// of the applications, unless the desktop lets the user save them, and where else to look.
+pub fn closing(machine: &dyn Machine) -> String {
     match restarting_desktop(machine) {
-        Some(_) => "",
-        None => ": all your applications will be closed at once, without asking you anything",
+        Some(asked) if asked.is_elsewhere => {
+            format!(
+                ", also in {}, open on this computer",
+                desktop(asked.desktop)
+            )
+        }
+        Some(_) => String::new(),
+        None => {
+            ": all your applications will be closed at once, without asking you anything".into()
+        }
     }
 }
 
@@ -82,7 +90,17 @@ pub fn restart(
 ) -> io::Result<()> {
     let notes = Notes::new(request);
     // The desktop may close this terminal: the user must know before what it asks.
-    let what_comes = match request.desktop {
+    let asked = request.desktop.map(|asked| asked.desktop);
+    let is_elsewhere = request.desktop.is_some_and(|asked| asked.is_elsewhere);
+    let where_it_asks = match asked {
+        Some(asked) if is_elsewhere => format!(
+            "The request goes to {}, which you have open: what it asks shows on the screen of this \
+             computer, not here.",
+            desktop(asked)
+        ),
+        _ => String::new(),
+    };
+    let what_comes = match asked {
         None => "All your applications are closed.",
         Some(Desktop::Gnome) => {
             "GNOME may name the applications that have unsaved work, and ask you to confirm. \
@@ -91,16 +109,29 @@ pub fn restart(
         Some(Desktop::Kde) => {
             "KDE Plasma may close your applications first, and they may ask you to save your work. \
              Without an answer, it restarts after two minutes: only its notification can cancel \
-             that. If the terminal warns that pixodrome-cli is still running, close it anyway."
+             that."
         }
     };
-    let told = sentences(&["Restarting.", notes.during, what_comes]);
+    let own_terminal = match asked {
+        Some(Desktop::Kde) if !is_elsewhere => {
+            "If the terminal warns that pixodrome-cli is still running, close it anyway."
+        }
+        _ => "",
+    };
+    let told = [
+        "Restarting.",
+        notes.during,
+        &where_it_asks,
+        what_comes,
+        own_terminal,
+    ];
+    let told = sentences(&told);
     writeln!(output, "\n{told}")?;
     output.flush()?;
     match request.send(restarter) {
         Ok(()) => Ok(()),
         Err(NotRestarted::Cancelled) => {
-            let place = request.desktop.map_or("this session", desktop);
+            let place = asked.map_or("this session", desktop);
             let cancelled = format!(
                 "Not restarted: it was cancelled in {place}, or an application prevented it."
             );
