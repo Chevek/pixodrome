@@ -48,7 +48,7 @@ Le journal de root est le dernier fichier de `/var/log/pixodrome/`, sa copie dan
 
 - Terminal : bash ou zsh, pas fish ; shell interactif dont la sortie est un terminal ; `/etc/profile.d/pixodrome.sh` installé ; `resume.json` présent et appartenant à l'utilisateur, avec le même `XDG_STATE_HOME` que pendant `apply`.
 - Fichier, `~/.local/state/pixodrome/resume.json` : son `boot_id` doit **différer** de `/proc/sys/kernel/random/boot_id`, donc l'ordinateur a redémarré ; `saved_at` date de moins de 30 jours, sinon le fichier est supprimé à la lecture ; aucun champ inconnu.
-- Fichier absent : l'utilisateur a répondu non, personne n'a répondu, il ne restait rien à faire après l'application, ou tout a été appliqué depuis.
+- Fichier absent : aucun redémarrage n'a été proposé, celui des paquets changés depuis le démarrage a été refusé, il ne restait rien à faire après l'application, ou tout a été appliqué depuis.
 
 ## Où est le code
 
