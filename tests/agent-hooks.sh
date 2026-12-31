@@ -9,7 +9,7 @@ trap 'rm -rf "$work"' EXIT
 command_of() {
     python3 -I -c 'import json, sys
 [entry] = json.load(open(sys.argv[1]))["hooks"][sys.argv[2]]
-print(entry["hooks"][0]["command"])' "$here/.claude/settings.json" "$1"
+print(entry["hooks"][int(sys.argv[3])]["command"])' "$here/.claude/settings.json" "$1" "${2:-0}"
 }
 hook="$(command_of PreToolUse)"
 
@@ -112,6 +112,31 @@ refused "cargo run --package=pixodrome-cli -- apply"
 refused "eval 'sudo ls'"
 accepted "pixodrome-cli script apply --directory system"
 accepted "sudo --version"
+
+# A question of dnf that nobody answers.
+refused "dnf repoquery --releasever=44 --whatprovides /usr/share/wayland-sessions/gnome.desktop"
+refused "timeout 60 dnf -q repoquery tree 2>&1 | head -3"
+refused 'version=$(dnf repoquery --latest-limit=1 tree 2> /dev/null)'
+refused "dnf5 info tree > /tmp/log"
+refused "dnf search a < /dev/null; dnf search b"
+accepted "dnf repoquery tree < /dev/null"
+accepted "timeout 60 dnf -q repoquery tree </dev/null 2>&1 | head -3"
+accepted "bash -c 'dnf repoquery tree < /dev/null'"
+accepted "dnf --assumeno repoquery tree"
+accepted "dnf --version"
+accepted "podman run --rm fedora dnf repoquery tree"
+accepted "grep -rn 'dnf repoquery' docs"
+
+# A build in /tmp, which is in memory.
+refused "CARGO_TARGET_DIR=/tmp/target cargo test --locked"
+refused 'S=/tmp/claude-1000/s/1; export CARGO_TARGET_DIR=$S/target; cargo build --locked'
+refused 'S=/tmp/claude-1000/s/1; cargo clippy --target-dir "${S}/target"'
+refused $'S=/tmp\nmkdir -p $S/copy\ncd $S/copy && cargo +stable build'
+accepted "CARGO_TARGET_DIR=~/.cache/pixodrome-notes/review/target cargo test --locked"
+accepted 'S=/tmp/claude-1000/s/1; cargo test --locked > $S/log'
+accepted "export CARGO_TARGET_DIR=/tmp/x; unset CARGO_TARGET_DIR; cargo test --locked"
+accepted 'cd "$W" && cargo build'
+accepted "CARGO_TARGET_DIR=/tmp/target cargo --version"
 
 # Where the work goes.
 refused "git push codeberg main"
@@ -281,3 +306,17 @@ echo "ok   a failure that was corrected is not told"
 printf '#!/usr/bin/bash\nexit 1\n' > "$work/bin/gh"
 [[ -z $(start_session) ]] || { echo "FAIL something is told without a network"; exit 1; }
 echo "ok   without a network, nothing is told"
+
+# Also at the start: what former sessions left in memory.
+grep -q 'old-temporary-files.sh"\?$' <<< "$(command_of SessionStart 1)" || { echo "FAIL the former files are not looked for"; exit 1; }
+left="$work/sessions"
+mkdir -p "$left/former" "$left/small" "$left/open"
+head -c 3M /dev/zero | tee "$left/former/target" > "$left/open/target"
+echo note > "$left/small/note"
+find "$left/former" "$left/small" -exec touch -d "2 days ago" {} +
+told="$("$here/.claude/hooks/old-temporary-files.sh" "$left" 2)"
+[[ $told == *"left 3 MB in memory: $left/former."* && $told != *"$left/open"* && $told != *"$left/small"* ]] ||
+    { echo "FAIL the large files of a former session: $told"; exit 1; }
+[[ -e $left/former/target && -z $("$here/.claude/hooks/old-temporary-files.sh" "$work/absent") ]] ||
+    { echo "FAIL something was deleted, or told without a directory"; exit 1; }
+echo "ok   the large files of a former session are told, and stay"

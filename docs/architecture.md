@@ -105,7 +105,7 @@ Installés par le RPM : les scripts de `system/` et les deux programmes root dan
 ### Une modification ou un reste
 
 1. L'en-tête de `modifications.toml` explique chaque champ. Modèle d'un Flatpak décoché au départ : `refine`. Garder une ligne `desktops` si l'application ne sert qu'à GNOME ou à KDE : sans elle, elle est proposée partout, même dans un autre bureau ou sans bureau.
-2. Vérifier que le paquet existe sur chaque Fedora : `dnf repoquery`, ou `flatpak remote-info flathub ID`.
+2. Vérifier que le paquet existe sur chaque Fedora : `dnf repoquery … < /dev/null` (sans quoi DNF peut attendre une réponse sans fin), ou `flatpak remote-info flathub ID`.
 3. Ajouter un cas à `crates/engine/tests/real_catalogue.rs` si la modification dépend de la machine ou d'une autre.
 4. Lancer `tests/containers/leftovers.sh` si ses commandes remplacent ou retirent un paquet : il affiche ce qui va dans `removes`. Aucun cas n'installe un Flatpak : le cas `flathub` n'essaie que le dépôt.
 
@@ -214,6 +214,7 @@ Une version est retirée à sa fin de vie officielle (décision du mainteneur, 2
 Les règles des agents ont leur propre filet :
 
 - `.claude/hooks/judge-command.py` juge chaque commande de Claude Code avant son lancement ; ses cas sont dans `tests/agent-hooks.sh`.
+- `.claude/hooks/old-temporary-files.sh` signale, au début d'une session, ce que les précédentes ont laissé en mémoire dans `/tmp`.
 - `tools/check.sh` note dans `.git/checked-trees` le contenu qui a réussi ; ce hook ne laisse fusionner que lui, une fois réuni à `main`, et si aucun contrôle GitHub déjà terminé de la PR n'a échoué.
 - `tools/private-details.py` cherche ce qui décrit l'ordinateur du mainteneur dans les fichiers, les commits, les tickets et les PR.
 
