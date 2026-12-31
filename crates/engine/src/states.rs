@@ -204,7 +204,11 @@ impl States {
 
     /// Whether the machine has it, even in an older version or incomplete.
     pub(crate) fn is_applied(&self, id: &str) -> bool {
-        self.get(id).is_applied() || self.incomplete.contains(id)
+        self.get(id).is_applied() || self.is_incomplete(id)
+    }
+
+    pub(crate) fn is_incomplete(&self, id: &str) -> bool {
+        self.incomplete.contains(id)
     }
 }
 
@@ -217,6 +221,14 @@ impl Modification {
     pub fn verify(&self, run: &RunCheck) -> Option<State> {
         let script = self.check.as_deref()?;
         Some(interpret(run(script, LIMIT), self.check_reports_updates))
+    }
+
+    /// The same for its uninstallation: what is only incomplete is there too.
+    pub fn verify_presence(&self, run: &RunCheck) -> Option<State> {
+        let state = self.verify(run)?;
+        let in_place = self.check_in_place.as_deref();
+        let in_place = in_place.filter(|_| state == State::ToDo);
+        Some(in_place.map_or(state, |script| interpret(run(script, LIMIT), false)))
     }
 
     /// [`State::Done`] if what its commands asked for only waits for the restart,

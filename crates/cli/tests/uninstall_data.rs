@@ -263,3 +263,51 @@ fn erases_what_holds_no_data() {
         "{before}"
     );
 }
+
+/// What the user would not guess, before the question then in the report. Some depends on the
+/// computer: without an answer, nothing is said that may be false.
+#[test]
+fn says_what_else_the_uninstallation_changes() {
+    let shortcuts = "The shortcuts of its games no longer work.";
+    let service = "Its service stays.";
+    let notices = format!(
+        "uninstall_notices = [{{ says = \"{shortcuts}\" }}, {{ says = \"{service}\", check = \
+         \"find service\" }}]\nuser_data = ["
+    );
+    for (found, expected) in [
+        (0, &[shortcuts, service][..]),
+        (1, &[shortcuts]),
+        (126, &[shortcuts]),
+    ] {
+        let computer = with(&CATALOGUE.replace("user_data = [", &notices));
+        computer.machine.change_command("find service", found, "");
+        assert_eq!(in_json(&computer).1["software"]["notices"], json!(expected));
+        let (_, output, _) = uninstall(&computer, "y\n");
+        for (text, count) in [(shortcuts, 2), (service, if found == 0 { 2 } else { 0 })] {
+            let line = format!("   {text}\n");
+            assert_eq!(output.matches(&line).count(), count, "{found}: {output}");
+        }
+    }
+}
+
+/// Its menu entry is gone, or an uninstallation was interrupted: the rest can still leave.
+#[test]
+fn what_is_only_incomplete_is_uninstalled_too() {
+    let in_place = "check = \"check game\"\ncheck_in_place = \"find game\"";
+    let catalogue = CATALOGUE.replace("check = \"check game\"", in_place);
+    for (found, after, exit) in [
+        (0, 1, Exit::Success),
+        // Its commands succeeded, but it did not leave.
+        (0, 0, Exit::Incomplete),
+        (1, 1, Exit::NothingApplied),
+        (126, 126, Exit::NothingApplied),
+    ] {
+        let leaves = Execution::succeeds()
+            .transaction(&["E game 1-1"])
+            .changing("find game", after);
+        let computer = with(&catalogue).when_run("remove game", leaves);
+        computer.machine.change_command("check game", 1, "");
+        computer.machine.change_command("find game", found, "");
+        assert_eq!(uninstall(&computer, "y\n").0, exit, "{found} {after}");
+    }
+}

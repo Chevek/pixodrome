@@ -290,7 +290,10 @@ impl Checks<'_> {
                     state => state,
                 })
             }
-            Step::Uninstall(software, _) => uninstalled(self.state(software)),
+            Step::Uninstall(software, _) => {
+                let state = self.with_its_rights(software, |run| software.verify_presence(run));
+                uninstalled(state)
+            }
             // Its check succeeds as long as it is there.
             Step::Leftover(leftover, _) => {
                 let as_user =

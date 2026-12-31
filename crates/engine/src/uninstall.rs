@@ -1,9 +1,35 @@
 //! Whether software may be uninstalled now. The interface asks it before its question, then the
 //! root helper again, which trusts nobody (docs/adr/0013).
 
+use serde::Deserialize;
+
 use crate::states::{LIMIT, interpret};
 use crate::user_data::erased_data;
-use crate::{Catalogue, Modification, Objection, RunCheck, State, Step, UndeterminedReason};
+use crate::{
+    Catalogue, Machine, Modification, Objection, RunCheck, State, Step, UndeterminedReason,
+    Uninstall,
+};
+
+/// What an uninstallation changes elsewhere, or leaves, and that the user would not guess.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UninstallNotice {
+    /// A sentence that is true before the uninstallation and after it.
+    pub says: String,
+    /// Succeeds if it concerns this computer. Absent: it always does. Same rules as
+    /// [`Modification::check`].
+    pub check: Option<String>,
+}
+
+/// Those that concern this computer. Without an answer, a notice could be false: it is left out.
+pub fn uninstall_notices(uninstall: &Uninstall, machine: &dyn Machine) -> Vec<String> {
+    let concerns = |notice: &&UninstallNotice| {
+        let check = notice.check.as_deref();
+        check.is_none_or(|script| interpret(machine.run(script, LIMIT), false) == State::Done)
+    };
+    let notices = uninstall.notices.iter().filter(concerns);
+    notices.map(|notice| notice.says.clone()).collect()
+}
 
 impl Catalogue {
     /// What uninstalls this software, or `None` if it is no software.
@@ -41,7 +67,7 @@ fn objection(software: &Modification, run: &RunCheck) -> Option<Objection> {
     let not_checked = State::Undetermined {
         reason: UndeterminedReason::NotChecked,
     };
-    match software.verify(run).unwrap_or(not_checked) {
+    match software.verify_presence(run).unwrap_or(not_checked) {
         state if state.is_applied() => {}
         State::Undetermined { reason } => {
             return Some(Objection::InstalledUndetermined { id, reason });

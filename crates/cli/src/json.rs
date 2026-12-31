@@ -215,6 +215,7 @@ pub fn write_uninstallation(
             uninstall,
             kept,
             data,
+            notices,
             ..
         } = uninstallation;
         let data = data.iter().map(|DataFound { holds, path, bytes }| {
@@ -236,6 +237,7 @@ pub fn write_uninstallation(
             "user_commands": uninstall.user_commands,
             "kept": kept,
             "data": data.collect::<Vec<_>>(),
+            "notices": notices,
         })
     });
     let refused = |reasons| ("refused", Some(("reasons", json!(reasons))));
@@ -459,10 +461,13 @@ fn retained(retained: &Retained) -> Value {
         modification,
         reason,
         state,
+        is_incomplete,
     } = retained;
     let state = self::state(state, modification.check.as_deref());
     let reason = retained_reason(reason);
-    self::modification(modification, reason, state, retained.to_run())
+    let mut document = self::modification(modification, reason, state, retained.to_run());
+    document["incomplete"] = json!(is_incomplete);
+    document
 }
 
 fn excluded(excluded: &Excluded) -> Value {
@@ -471,12 +476,14 @@ fn excluded(excluded: &Excluded) -> Value {
         reason,
         other_reasons,
         state,
+        is_incomplete,
     } = excluded;
     let state = state
         .as_ref()
         .map(|s| self::state(s, modification.check.as_deref()));
     let reason = excluded_reason(reason);
     let mut document = self::modification(modification, reason, state.into(), false);
+    document["incomplete"] = json!(is_incomplete);
     document["other_reasons"] = other_reasons.iter().map(excluded_reason).collect();
     document
 }

@@ -228,6 +228,7 @@ fn write_before(
         uninstall,
         kept,
         data,
+        notices,
         ..
     } = uninstallation;
     let title = styles.paint(Style::Entry, &software.title);
@@ -243,7 +244,9 @@ fn write_before(
     }
     let stays = format!("What stays: {}.", self::kept(kept));
     write_text(output, display, &stays)?;
-    write_data(output, display, data)
+    write_data(output, display, data)?;
+    let mut notices = notices.iter();
+    notices.try_for_each(|notice| write_text(output, display, notice))
 }
 
 /// Where they are, one on each line.
@@ -288,6 +291,9 @@ fn write_report(
                 let kept = kept(&uninstallation.kept);
                 writeln!(output, "  Still on this computer: {kept}.")?;
                 write_data(output, display, &uninstallation.data)?;
+                for notice in &uninstallation.notices {
+                    write_text(output, display, notice)?;
+                }
             }
             Outcome::Failed { messages, .. } if !messages.is_empty() => {
                 writeln!(output, "  Its last messages:")?;

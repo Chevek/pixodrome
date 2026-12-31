@@ -19,7 +19,7 @@ pub fn ask(
     executor: &dyn SessionExecutor,
     output: &mut dyn Write,
 ) -> io::Result<GivenFiles> {
-    let mut files = GivenFiles::default();
+    let mut files = GivenFiles::for_plan(situation.plan);
     for mut question in file_questions(situation.plan) {
         ask_one(
             situation,
@@ -39,7 +39,7 @@ pub fn ask(
 
 /// The same with `--yes`, which asks nothing.
 pub fn leave_out(situation: &Situation, output: &mut dyn Write) -> io::Result<GivenFiles> {
-    let files = GivenFiles::default();
+    let files = GivenFiles::for_plan(situation.plan);
     let questions = file_questions(situation.plan);
     if questions.is_empty() {
         return Ok(files);

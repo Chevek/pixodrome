@@ -176,6 +176,11 @@ impl Analysis {
         self.states.is_applied(&modification.id)
     }
 
+    /// Whether it is to do, but there all the same.
+    pub(crate) fn is_incomplete(&self, modification: &Modification) -> bool {
+        self.states.is_incomplete(&modification.id)
+    }
+
     /// What the kernel that it would bring is, if it is not at least as new as the others.
     pub(crate) fn older_kernel(&self, modification: &Modification) -> Option<&OlderKernel> {
         self.states.older_kernel(&modification.id)
