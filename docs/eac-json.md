@@ -88,7 +88,7 @@ Champs en plus :
 | `off` | proposer « changer Secure Boot » dans Pixodrome. S'il est déjà actif dans le firmware, ce sont les contrôles de shim qui sont désactivés : `sudo mokutil --enable-validation` les réactive |
 | `undetermined` | Secure Boot est inactif, mais le Setup Mode est illisible : Pixodrome ne peut rien préparer. Dire de démarrer sur le noyau de Fedora avant de l'activer dans le firmware |
 
-Tant qu'un redémarrage est attendu, Pixodrome ne pose pas la question « changer Secure Boot », sauf pour reprendre ce qui a échoué avant de l'activer : dire de relancer Pixodrome, qui propose le redémarrage dès qu'il est sûr, et de choisir « changer » si la question vient. **Le JSON ne dit pas qu'un redémarrage est attendu** : c'est l'avertissement `restart-expected` du plan.
+Tant qu'un redémarrage est attendu, Pixodrome ne pose pas la question « changer Secure Boot », sauf pour reprendre ce qui a échoué avant de l'activer : dire de relancer Pixodrome, qui propose le redémarrage dès qu'il est sûr, et de choisir « changer » si la question vient. **Le JSON ne dit pas qu'un redémarrage est attendu** : c'est l'avertissement `restart-expected` du plan, si `modifications` n'est pas vide.
 
 ## Modules en cause
 

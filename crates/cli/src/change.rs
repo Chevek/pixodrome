@@ -54,7 +54,9 @@ pub fn ask(
     };
     let mut warnings = plan.warnings.iter();
     if warnings.any(|warning| match warning {
-        Warning::RestartExpected(expected) => turn == Turn::Off || expected.unfinished.is_empty(),
+        Warning::RestartExpected(expected) => {
+            expected.is_wanted() && (turn == Turn::Off || expected.unfinished.is_empty())
+        }
         _ => false,
     }) {
         return Ok(None);

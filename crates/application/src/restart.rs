@@ -10,6 +10,8 @@ use crate::{Executor, Outcome};
 pub(crate) struct RestartRecord<'a> {
     executor: &'a dyn Executor,
     expected: ExpectedRestart,
+    /// Whether the file says something, which may have to be corrected.
+    is_recorded: bool,
 }
 
 impl<'a> RestartRecord<'a> {
@@ -17,6 +19,7 @@ impl<'a> RestartRecord<'a> {
     /// that the next start needs are unfinished.
     pub(crate) fn new(steps: &[Step], machine: &dyn Machine, executor: &'a dyn Executor) -> Self {
         let mut expected = ExpectedRestart::read(machine).unwrap_or_default();
+        let is_recorded = expected.has_something();
         for step in steps {
             if let Step::Modification(modification) = step
                 && modification.needed_to_start
@@ -24,7 +27,11 @@ impl<'a> RestartRecord<'a> {
                 add(&mut expected.unfinished, &modification.id);
             }
         }
-        Self { executor, expected }
+        Self {
+            executor,
+            expected,
+            is_recorded,
+        }
     }
 
     /// `mok_screen` is what waits for that screen, if this step was given a code.
@@ -52,9 +59,10 @@ impl<'a> RestartRecord<'a> {
         if waits == Some(true) && modification.takes_effect == Some(TakesEffect::Restart) {
             add(&mut self.expected.modifications, &modification.id);
         }
-        if self.expected.modifications.is_empty() {
+        if !self.expected.has_something() && !self.is_recorded {
             return true;
         }
+        self.is_recorded = true;
         let text = serde_json::to_string(&self.expected);
         text.is_ok_and(|text| self.executor.remember_restart(&text).is_ok())
     }

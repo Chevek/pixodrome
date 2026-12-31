@@ -238,7 +238,10 @@ fn correction(analysis: &Analysis, check: &EacCheck, subject: &EacSubject) -> St
             // Pixodrome does not ask about it until the computer has restarted, except to resume
             // what failed before Secure Boot is turned on.
             Some(SecureBootState::On | SecureBootState::Off)
-                if analysis.expected_restart.is_some() =>
+                if analysis
+                    .expected_restart
+                    .as_ref()
+                    .is_some_and(|expected| expected.is_wanted()) =>
             {
                 "A restart is still expected: run pixodrome-cli apply, which proposes it as soon as \
                  it is safe. If it first asks about Secure Boot, answer c: it shows what must come \

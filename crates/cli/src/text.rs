@@ -778,6 +778,12 @@ pub fn warning(warning: &Warning) -> String {
             older_kernel.as_ref(),
             unfinished.as_ref(),
         ),
+        Warning::RestartExpected(expected) if !expected.is_wanted() => {
+            "a blue screen in English may come at the next start, for a request of an application \
+             that failed, and nothing says which code it would ask for. Better not restart yet: \
+             pixodrome-cli apply says what to do first"
+                .to_owned()
+        }
         Warning::RestartExpected(expected) => {
             let mut text = format!(
                 "a restart is still expected, for: {}",
