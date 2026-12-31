@@ -56,6 +56,10 @@ fn behind(step: &Step, plan: &Plan, reports: &[StepReport]) -> Option<Vec<String
     let mut causes: Vec<String> = Vec::new();
     let retained = plan.retained.iter().map(|retained| retained.modification);
     for dependent in retained.filter(|other| needs(other, &modification.id)) {
+        // Only its update is left out: the version that is there needs this step too.
+        if state(plan, &dependent.id).is_some_and(State::is_applied) {
+            return None;
+        }
         let report = reports.iter().find(|report| report.id == dependent.id)?;
         let behind = match &report.outcome {
             outcome if outcome.lacks_the_user() => std::slice::from_ref(&report.id),

@@ -7,6 +7,7 @@ use crate::states::{LIMIT, Presence, interpret};
 use crate::user_data::erased_data;
 use crate::{
     Catalogue, Machine, Modification, Objection, RunCheck, State, Step, UndeterminedReason,
+    Uninstall,
 };
 
 /// What an application or an uninstallation changes elsewhere, or leaves, and that the user would not
@@ -56,6 +57,24 @@ pub fn uninstall_objections(ids: &[&str], catalogue: &Catalogue, run: &RunCheck)
     ids.iter().enumerate().filter_map(of_one).collect()
 }
 
+impl Uninstall {
+    /// [`State::Done`] if the software is open, [`State::ToDo`] if not, or if nothing can tell in the
+    /// catalogue.
+    fn opened(&self, run: &RunCheck) -> State {
+        let script = self.check_open.as_deref();
+        script.map_or(State::ToDo, |script| interpret(run(script, LIMIT), false))
+    }
+}
+
+impl Modification {
+    /// Whether it is software that is open now. False without an answer.
+    pub fn is_open(&self, machine: &dyn Machine) -> bool {
+        let run = |script: &str, limit| machine.run(script, limit);
+        let uninstall = self.uninstall.as_ref();
+        uninstall.is_some_and(|uninstall| uninstall.opened(&run) == State::Done)
+    }
+}
+
 fn is_known(catalogue: &Catalogue, id: &str) -> bool {
     let mut modifications = catalogue.modifications.iter();
     let mut leftovers = catalogue.leftovers.iter();
@@ -75,14 +94,12 @@ fn objection(software: &Modification, catalogue: &Catalogue, run: &RunCheck) -> 
         _ => return Some(another_form(id, catalogue, run)),
     }
     let uninstall = software.uninstall.as_ref()?;
-    if let Some(is_open) = &uninstall.check_open {
-        match interpret(run(is_open, LIMIT), false) {
-            State::ToDo => {}
-            State::Undetermined { reason } => {
-                return Some(Objection::SoftwareOpenUndetermined { id, reason });
-            }
-            _ => return Some(Objection::SoftwareOpen { id }),
+    match uninstall.opened(run) {
+        State::ToDo => {}
+        State::Undetermined { reason } => {
+            return Some(Objection::SoftwareOpenUndetermined { id, reason });
         }
+        _ => return Some(Objection::SoftwareOpen { id }),
     }
     match erased_data(uninstall, run) {
         Ok(path) => path.map(|path| Objection::WouldEraseData { id, path }),

@@ -5,10 +5,11 @@
 //! The answer is not saved: after a restart, the question comes again.
 
 use pixodrome_engine::{
-    DownloadedFile, FileRefusal, FoundFile, GuidedStep, Machine, Modification, Plan, Step,
+    DownloadedFile, FileRefusal, FoundFile, GuidedStep, Machine, Modification, Plan, State, Step,
     is_remote_session,
 };
 
+use super::resume::state;
 use crate::{GivenFiles, SessionExecutor};
 
 /// "Which file is it?", for a modification that this plan runs.
@@ -18,6 +19,9 @@ pub struct FileQuestion<'a> {
     /// With its official page, to show in any case: nothing proves where a file comes from, and
     /// only the user can check the address.
     pub file: &'a DownloadedFile,
+    /// The software is there, and a more recent file is in the downloads folder. Without an answer,
+    /// it stays as it is.
+    pub is_update: bool,
     /// Those that are not the right one, as they were then.
     refused: Vec<FoundFile>,
     proposed: Option<FoundFile>,
@@ -34,7 +38,8 @@ pub enum FileAnswer {
     Without,
 }
 
-/// The questions of this plan, in its order: none for a file that is already in place. To ask only
+/// The questions of this plan, in its order: none for a file that is already in place, unless a more
+/// recent one is there. To ask only
 /// once nothing else comes before the application, and never if the user is not there to answer.
 pub fn file_questions<'a>(plan: &Plan<'a>) -> Vec<FileQuestion<'a>> {
     let files = GivenFiles::for_plan(plan);
@@ -51,6 +56,7 @@ pub fn file_questions<'a>(plan: &Plan<'a>) -> Vec<FileQuestion<'a>> {
             Some(FileQuestion {
                 modification,
                 file,
+                is_update: state(plan, &modification.id) == Some(&State::UpdateAvailable),
                 refused: Vec::new(),
                 proposed: None,
             })
@@ -90,6 +96,9 @@ impl FileQuestion<'_> {
         let FileAnswer::File(path) = answer else {
             return Ok(());
         };
+        if self.is_update && self.modification.is_open(machine) {
+            return Err(FileRefusal::SoftwareOpen);
+        }
         if let Err(refusal) = self.file.judge(&path, machine) {
             let proposed = self.proposed.take_if(|proposed| proposed.path == path);
             self.refused.extend(proposed);

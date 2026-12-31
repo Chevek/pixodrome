@@ -359,7 +359,13 @@ impl<'a> InSession<'a> {
         match step {
             Step::Uninstall(software, _) => uninstalled(software.verify_presence(&run)),
             Step::Modification(modification) => {
-                let outcome = outcome_of(self.state(modification))?;
+                let mut state = self.state(modification);
+                // The user has given a file, but a still more recent one is there.
+                let has_file = matches!(modification.guided, Some(GuidedStep::DownloadedFile(_)));
+                if has_file && state == Some(State::UpdateAvailable) {
+                    state = Some(State::Done);
+                }
+                let outcome = outcome_of(state)?;
                 if outcome == Outcome::Applied && modification.extensions_are_off(&run) {
                     return Ok(Outcome::ExtensionsOff);
                 }

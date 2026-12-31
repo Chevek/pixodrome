@@ -114,6 +114,9 @@ pub enum FileRefusal {
     },
     /// The check of the catalogue gave no answer.
     NotChecked { reason: UndeterminedReason },
+    /// The file was not looked at: it is for an update of this software, which is open. The user
+    /// closes it, then gives the same answer.
+    SoftwareOpen,
 }
 
 impl DownloadedFile {

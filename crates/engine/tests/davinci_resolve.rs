@@ -334,12 +334,14 @@ fn an_uninstallation_says_how_the_one_of_its_installer_leaves() {
 }
 
 #[test]
-fn a_missing_menu_entry_is_repaired_without_the_file() {
+fn only_a_missing_menu_entry_is_repaired_without_the_file() {
     let catalogue = catalogue();
     for (installed, kept, state) in [
         (0, 0, (State::Done, false)),
         (1, 0, (State::ToDo, true)),
         (1, 1, (State::ToDo, false)),
+        // Its file is then asked for, even if the entry is missing too.
+        (10, 0, (State::UpdateAvailable, false)),
     ] {
         let machine = machine(&[RADEON])
             .command(&format!("{SCRIPT} installed"), installed, "")
@@ -410,6 +412,21 @@ fn it_says_once_installed_what_to_do_with_the_file_and_which_font_to_choose() {
     }
 }
 
+#[test]
+fn it_says_where_the_copy_of_the_projects_is() {
+    let catalogue = catalogue();
+    for (copied, count) in [(0, 1), (1, 0)] {
+        let machine = machine(&[RADEON]).command(&format!("{SCRIPT} copied"), copied, "");
+        let notices = notices_here(&resolve(&catalogue).applied_notices, &machine);
+        let place = "~/.local/share/pixodrome/davinci-resolve-projects";
+        let told = notices.iter().filter(|says| says.contains(place));
+        let told = Vec::from_iter(told);
+        assert_eq!(told.len(), count, "{notices:?}");
+        // One that the last version has saved was opened by the one before (31/12/2026).
+        assert!(told.iter().all(|says| says.contains("may no longer open")));
+    }
+}
+
 /// A session with only these variables about the language, whose checks really run.
 struct InLanguage<'a>(&'a [(&'a str, &'a str)]);
 
@@ -431,7 +448,16 @@ impl Machine for InLanguage<'_> {
     }
     fn run(&self, script: &str, limit: Duration) -> io::Result<CommandOutput> {
         let mut launcher = Command::new("/usr/bin/env");
-        launcher.args(["-u", "LANGUAGE", "-u", "LANG", "-u", "LC_MESSAGES"]);
+        launcher.args([
+            "-u",
+            "HOME",
+            "-u",
+            "LANGUAGE",
+            "-u",
+            "LANG",
+            "-u",
+            "LC_MESSAGES",
+        ]);
         launcher.args(self.0.iter().map(|(name, value)| format!("{name}={value}")));
         System::run_through(Some(launcher), script, limit)
     }
@@ -471,6 +497,7 @@ fn the_uninstallation_shows_the_projects_and_the_media_with_their_size() {
     let projects = "/home/alice/.local/share/DaVinciResolve/Resolve Project Library";
     let backups = "/home/alice/Vidéos/Resolve Project Backups";
     let tool = "/usr/libexec/pixodrome/pixodrome-user-data";
+    let copy = "~/.local/share/pixodrome/davinci-resolve-projects";
     let found = [("libraries", projects), ("media", backups)];
     let machine = found.iter().fold(
         machine(&[RADEON]).other_commands(0),
@@ -484,8 +511,18 @@ fn the_uninstallation_shows_the_projects_and_the_media_with_their_size() {
                 .printing_command(&format!("{tool} size '{place}'"), "2048\n")
         },
     );
+    let machine = machine
+        .printing_command(
+            &format!("{tool} places '{copy}'"),
+            &format!("{copy}\0{copy}\0"),
+        )
+        .printing_command(&format!("{tool} size '{copy}'"), "1024\n");
     let data = user_data(uninstall, &machine);
     let shown = data.iter().map(|d| (d.path.as_deref().unwrap(), d.bytes));
-    let expected = [(projects, Some(2048)), (backups, Some(2048))];
+    let expected = [
+        (projects, Some(2048)),
+        (copy, Some(1024)),
+        (backups, Some(2048)),
+    ];
     assert_eq!(Vec::from_iter(shown), expected);
 }

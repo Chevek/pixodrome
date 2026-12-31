@@ -317,6 +317,7 @@ prepare "$work/21.10.run" > /dev/null
 is "no room for the copy of the projects" "$no_space" "$(PATH="$work/tools:$PATH" install | tail -n 2)"
 rm "$work/tools/cp"
 unchanged "no room"
+is "no copy is said" "fails: 1" "$(answer copied)"
 
 "$here/tests/fake-resolve" "$downloads/DaVinci_Resolve_21.10_Linux.zip" 21.10 "" "You may use this newer software."
 prepare "$downloads/DaVinci_Resolve_21.10_Linux.zip" > /dev/null
@@ -333,6 +334,7 @@ is "the color tables and .license of the user" "mine mine serial" \
 is "their settings" "$settings" "$(tree "$projects/configs")"
 is "a copy of the projects, for them alone" "700 project big" \
     "$(stat -c %a "$copy") $(cat "$copy/Resolve Project Library/Resolve Projects/Project.db" "$copy/Projets/Resolve Projects/Project.db" | xargs)"
+is "which is said" "" "$(answer copied)"
 is "of nothing else" 2 "$(find "$copy" -type f | wc -l)"
 is "and nothing is left" "davinci-resolve davinci-resolve-projects" "$(in_store)"
 refused "the former version" "it is DaVinci Resolve 21.0.4, older than the 21.10 that is installed: your projects may not open with it" "$older"

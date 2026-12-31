@@ -83,7 +83,13 @@ fn ask_one(
 ) -> io::Result<()> {
     let (machine, styles) = (situation.machine, situation.styles);
     let title = &question.modification.title;
-    let needs = format!("{title} needs a file that only you can download.");
+    let (needs, without) = if question.is_update {
+        let needs = format!("The update of {title} needs a file that only you can download.");
+        (needs, "this update".to_owned())
+    } else {
+        let needs = format!("{title} needs a file that only you can download.");
+        (needs, title.clone())
+    };
     writeln!(
         output,
         "\n{}\n   Official page: {}\n   Nothing proves where a file comes from: check that your \
@@ -120,7 +126,7 @@ fn ask_one(
         let prompt = "Your answer:";
         write!(
             output,
-            "  Enter: go on without {title}\n{} ",
+            "  Enter: go on without {without}\n{} ",
             styles.paint(Style::Question, prompt)
         )?;
         output.flush()?;
@@ -141,7 +147,10 @@ fn ask_one(
         let Err(refusal) = question.answer(machine, answer, files) else {
             return Ok(());
         };
-        let why = format!("This file cannot be used: {}.", why(&refusal));
+        let why = match why(&refusal) {
+            Some(why) => format!("This file cannot be used: {why}."),
+            None => format!("{title} is open: close it, then answer again."),
+        };
         let why = styles.paint_label(Style::Failed, &why);
         writeln!(output, "{why} {unchanged}")?;
     }
@@ -165,8 +174,10 @@ fn open_page(
     }
 }
 
-fn why(refusal: &FileRefusal) -> String {
-    match refusal {
+/// What is wrong with the file, or `None` if it is not the file.
+fn why(refusal: &FileRefusal) -> Option<String> {
+    Some(match refusal {
+        FileRefusal::SoftwareOpen => return None,
         FileRefusal::Absent => "there is no file there, or you cannot see it".into(),
         FileRefusal::NotAFile => "it is not a file, but a folder for example".into(),
         FileRefusal::Unreadable => "you do not have the right to read it".into(),
@@ -176,7 +187,7 @@ fn why(refusal: &FileRefusal) -> String {
             "Pixodrome could not check it, {}",
             undetermined_reason(reason)
         ),
-    }
+    })
 }
 
 /// What the user typed, or dropped on the terminal, which puts it between quotes.

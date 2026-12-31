@@ -285,6 +285,18 @@ impl<'a> Entry<'a> {
             let guided = styles.paint(Style::Action, "Guided step");
             let action = match step {
                 GuidedStep::MokScreen => "this one will need an action from you".into(),
+                GuidedStep::DownloadedFile(file) if self.state == Some(&State::UpdateAvailable) => {
+                    format!(
+                        "a more recent version is in your downloads folder. Pixodrome asks for its \
+                         file just before applying{}. Official page: {}",
+                        if file.license.is_some() {
+                            ", then shows its license if it has changed"
+                        } else {
+                            ""
+                        },
+                        file.page
+                    )
+                }
                 GuidedStep::DownloadedFile(file) => format!(
                     "you download its file yourself, and Pixodrome asks for it just before \
                      applying{}. Official page: {}",

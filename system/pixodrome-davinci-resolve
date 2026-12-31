@@ -17,6 +17,8 @@
 #                                            is in the downloads folder. No network is needed
 #   pixodrome-davinci-resolve kept           succeeds if Resolve is there, whatever else is missing
 #   pixodrome-davinci-resolve open           succeeds if the one put there is open
+#   pixodrome-davinci-resolve copied         succeeds if there is a copy of the projects, made before
+#                                            an update
 #   pixodrome-davinci-resolve added-tables   succeeds if the user added color tables (LUT) to it
 #   pixodrome-davinci-resolve libraries      where its projects are, one folder on each line
 #   pixodrome-davinci-resolve media          the folders that it makes among the videos
@@ -414,6 +416,7 @@ case "$1" in
     installed) ! has_update || exit 10; is_installed ;;
     kept) is_kept ;;
     open) is_open ;;
+    copied) [[ -d $copy ]] ;;
     added-tables) [[ $(list_added | wc -c) != 0 ]] ;;
     libraries) libraries ;;
     media) media ;;

@@ -53,7 +53,9 @@
 # check_reports_updates  check rend aussi 10 si une mise à jour est disponible,
 #              11 si le réseau manque pour le savoir, 12 si une autre cause en
 #              empêche. Dans les trois cas, la modification est appliquée ; avec
-#              11 et 12, son état est indéterminé. Sans ce champ, ces codes sont
+#              11 et 12, son état est indéterminé. Avec un fichier à télécharger, 10 veut dire
+#              qu'un fichier plus récent est dans Téléchargements : il est demandé, et check_file
+#              refuse celui qui ne l'est pas. Sans lui, la version en place reste. Sans ce champ, ces codes sont
 #              de simples échecs
 # commands     bash -e, exécuté en root : s'arrête à la première erreur ;
 #              TARGET_USER est l'utilisateur de la session. Leur entrée est vide,
@@ -99,7 +101,8 @@
 #              son module. Ses commandes la réparent : le plan ne la remplace pas sans
 #              demande, et garde la clé qui la signe déjà
 #              Avec un fichier à télécharger, il répond que ce fichier est déjà à sa place : il
-#              n'est pas redemandé, et user_commands n'a pas de $DOWNLOADED_FILE.
+#              n'est pas redemandé, et user_commands n'a pas de $DOWNLOADED_FILE. Pas lancé si
+#              une mise à jour est disponible : elle doit donc réparer aussi
 #              Un logiciel incomplet se désinstalle aussi
 # check_older_kernel  mêmes règles et mêmes droits que check, lancé si elle n'est pas là :
 #              dit si elle apporte un noyau plus ancien que ceux de la machine. 0 : non ;
@@ -1375,7 +1378,7 @@ title = "DaVinci Resolve"
 notice = "It needs a graphics card that can compute, with its driver. This is the free version. It reads neither H.264 nor H.265 video, nor AAC sound, which most phones, cameras and screen recorders make: such a video has no image, or is silent without any error. It cannot export an ordinary MP4 video either. Convert these videos before you edit them."
 notice_if_only = { id = "intel-opencl", says = "On this computer, DaVinci Resolve could only use the Intel graphics card, and this is not tested: it may not open, or be very slow. You can try it, then uninstall it if it does not work." }
 windows = "DaVinci Resolve"
-summary = "Unpacks the file that you downloaded in a folder of Pixodrome in your home directory, without running the installer that it contains, and adds DaVinci Resolve to the menu of the apps, for your account only."
+summary = "Unpacks the file that you downloaded in a folder of Pixodrome in your home directory, without running the installer that it contains, and adds DaVinci Resolve to the menu of the apps, for your account only. An update first copies your projects, then takes the place of the former version."
 source = "https://www.blackmagicdesign.com/products/davinciresolve"
 guided = "downloaded-file"
 file_page = "https://www.blackmagicdesign.com/products/davinciresolve"
@@ -1393,6 +1396,8 @@ accepted_license = "~/.local/share/pixodrome/davinci-resolve/license.txt"
 check = '''
 /usr/libexec/pixodrome/pixodrome-davinci-resolve installed
 '''
+# Une version plus récente dans Téléchargements, sans réseau : Resolve annonce lui-même les nouvelles.
+check_reports_updates = true
 check_in_place = '''
 /usr/libexec/pixodrome/pixodrome-davinci-resolve kept
 '''
@@ -1403,6 +1408,9 @@ user_commands = '''
 # car toute vérification est lancée avec LC_ALL=C.
 applied_notices = [
     { says = "DaVinci Resolve no longer needs the file that you downloaded: you can delete it." },
+    { says = "A copy of your projects, made before the last update of DaVinci Resolve, is in ~/.local/share/pixodrome/davinci-resolve-projects. A project that you open with the new version may no longer open with the former one.", check = '''
+/usr/libexec/pixodrome/pixodrome-davinci-resolve copied
+''' },
     { says = "For a title in Japanese, choose the font \"Noto Sans CJK JP\" in DaVinci Resolve, which never changes it by itself: with its own font, you only see empty squares. This font is already installed.", check = '''
 language="${LANGUAGE:-${LC_MESSAGES:-${LANG:-}}}"
 [[ $language =~ ^ja([_:.]|$) ]]
@@ -1441,6 +1449,7 @@ user_data = [
     { holds = "projects", find = '''
 /usr/libexec/pixodrome/pixodrome-davinci-resolve libraries
 ''' },
+    { holds = "copy of the projects, made before the last update", path = "~/.local/share/pixodrome/davinci-resolve-projects" },
     { holds = "backups of projects, gallery images and temporary files", find = '''
 /usr/libexec/pixodrome/pixodrome-davinci-resolve media
 ''' },
