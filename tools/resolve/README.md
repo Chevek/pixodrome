@@ -1,28 +1,34 @@
 # Essayer DaVinci Resolve dans un conteneur
 
-Comment ouvrir, piloter et contrôler DaVinci Resolve avec `tools/resolve.sh`, sans rien installer sur l'ordinateur. À lire avant d'essayer une nouvelle version, ou de vérifier ce qu'elle lit et exporte. Ce qui est déjà connu est dans [`recherche-logiciels.md`](../../documentations/recherche-logiciels.md#davinci-resolve).
+Comment installer DaVinci Resolve avec Pixodrome dans un conteneur, puis l'ouvrir, le piloter et le contrôler avec `tools/resolve.sh`, sans rien changer sur l'ordinateur. À lire avant d'essayer une nouvelle version, ou de vérifier ce qu'elle lit et exporte. Ce qui est déjà connu est dans [`recherche-logiciels.md`](../../documentations/recherche-logiciels.md#davinci-resolve).
 
-Il faut `podman`, une carte graphique et le `.zip` téléchargé sur le site de l'éditeur. **Ce fichier et ce qu'il contient n'entrent jamais dans le dépôt** : la licence interdit de copier le logiciel.
+Il faut `podman`, une carte graphique AMD et le `.zip` téléchargé sur le site de l'éditeur. **Ce fichier et ce qu'il contient n'entrent jamais dans le dépôt** : la licence interdit de copier le logiciel. Avec une carte NVIDIA, l'installation échoue : le conteneur n'a pas son pilote.
 
-## Commandes
+## Contrôler une nouvelle version
 
 ```sh
 tools/resolve.sh create 45 ~/Téléchargements/DaVinci_Resolve_21.0.4_Linux.zip
-tools/resolve.sh libraries 45
 tools/resolve.sh export 45
+tools/resolve.sh reinstall 45
 tools/resolve.sh remove 45
 ```
 
+Environ cinq minutes, et 15 Go sur le disque. Fedora 44 et 45 peuvent tourner en même temps. Un contrôle qui échoue écrit `FAILED` et rend un code d'erreur.
+
 | Commande | Ce qu'elle prouve | Durée |
 |---|---|---|
-| `create` | l'installation sans root, par dépliage ; environ 10 Go sur le disque | 45 s, une fois les paquets rapides à télécharger |
-| `libraries` | aucune bibliothèque ni aucun symbole ne manque (`ldd -r`) | 1 s |
-| `export` | ouverture, import, montage et export, à la souris ; l'image et le son du résultat sont mesurés | 1 min |
+| `create` | `pixodrome-cli`, construit depuis ce dépôt, installe Resolve sans rien d'autre que les paquets du catalogue ; puis comme `libraries` | 1 à 2 min |
+| `libraries` | aucune bibliothèque ni aucun symbole ne manque. **Un paquet oublié dans le catalogue échoue**, même si les outils de l'essai l'ont apporté ensuite | 1 s |
+| `export` | ouverture par l'entrée de menu, import, montage et export, à la souris ; l'image et le son du résultat sont mesurés. Ce que Resolve a chargé vient aussi du catalogue | 1 min |
+| `reinstall` | Resolve ouvert n'est pas désinstallé ; fermé, il part et le projet reste ; réinstallé, il ouvre ce projet et l'exporte | 1 min 50 |
+| `install` | donne un autre fichier à Pixodrome, dans le même conteneur | 1 min |
 | `formats` | ce que Resolve lit et exporte, par un script ; `formats 45 v` ou `a` pour les images ou les sons seulement | 1 min 40 |
 | `titles` | un titre dans chaque langue de Pixodrome ; l'image `titles.png` est à regarder | 1 min |
 | `open`, puis `do` | rien : laisse Resolve ouvert, pour le piloter | 35 s |
 
-Images et résultats : `target/resolve/VERSION`. Un conteneur par version de Fedora : deux essais peuvent tourner en même temps, un sur chacune.
+Images et résultats : `target/resolve/VERSION`. `apply.txt` et `uninstall.txt` : ce que Pixodrome a dit.
+
+`create` refuse le reste du plan de Pixodrome, sauf Terra, indispensable, et ce qui fait calculer la carte (`others.py`) : une autre modification pourrait apporter le paquet oublié. Le reste est vrai : le paquet RPM, l'assistant root, DNF. Seul le mot de passe est remplacé par une règle de polkit.
 
 ## Quelle version de Resolve
 
@@ -41,7 +47,9 @@ tools/resolve.sh do 45 c:1112,1062 s:3 p:color
 
 - **Sans entrée son, un export ne finit jamais.** L'outil crée un micro factice ; `--no-microphone` montre le blocage.
 - L'écran virtuel est dessiné par la carte graphique. Avec un rendu logiciel (`Xvfb`), Resolve reste à « Loading color page ».
-- Avec deux puces graphiques, Resolve peut calculer sur la petite : la commande affiche laquelle. `--card 0` ne lui en laisse voir qu'une.
+- Avec deux puces graphiques, Resolve ne s'ouvre pas ou calcule sur la petite si rien ne lui dit laquelle prendre. L'outil lui impose la même pour l'affichage et le calcul : la première que ROCm compte, ou `--card 1` pour la suivante. `--card none` n'impose rien. La commande affiche celle qui calcule.
 - Resolve refuse d'exporter hors de `~/Videos`, et sa fenêtre d'erreur bloque un script.
 - Les clics visent des endroits fixes : après une nouvelle version, regarder les images avant de conclure à une panne.
+- `open`, `export`, `reinstall`, `formats` et `titles` commencent par effacer les projets de l'essai précédent.
+- La 21.2.2 cache ce qu'elle a chargé : `export` écrit alors « Not checked » au lieu de le contrôler.
 - Un conteneur ne prouve rien sur SELinux, une vraie session, ni un PC sans micro.
