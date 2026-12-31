@@ -632,11 +632,13 @@ Les suivants ont aussi `modification` : son `id`, `#N` si elle n'en a pas, ou `n
 | `missing-default`, `misplaced-default` | | `default` manque à une optionnelle, ou n'a pas sa place |
 | `software-not-optional` | | un logiciel (`category = "software"`) n'est pas optionnel |
 | `software-selected-at-first` | `field` | un logiciel serait retenu sans être demandé, à cause de `default` ou de `choice` |
+| `software-without-uninstallation` | | un logiciel n'a pas de `uninstall_commands` : Pixodrome désinstalle tout logiciel qu'il installe |
+| `uninstallation-outside-software` | `field` | `field`, réservé aux logiciels, est sur une autre modification |
 | `check-pending-without-restart` | | `check_pending` sans `takes_effect = "restart"` |
 | `needed-to-start-without-restart` | | `needed_to_start` sans `takes_effect = "restart"` |
 | `check-extensions-off-without-user-commands` | | `check_extensions_off` sans `user_commands` |
 | `several-outcomes` | `fields` | un reste a plusieurs champs qui décident de son issue, un seul est permis |
-| `invalid-package-name` | `name` | `removes` contient autre chose qu'un nom de paquet, ou que ses premières lettres, trois au moins, suivies de `*` |
+| `invalid-package-name` | `name` | `removes` ou `uninstall_removes` contient autre chose qu'un nom de paquet, ou que ses premières lettres, trois au moins, suivies de `*` |
 
 ## Détections
 

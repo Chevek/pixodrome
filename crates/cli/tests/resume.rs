@@ -41,6 +41,8 @@ windows = "None"
 summary = "Installs a tool."
 check = "check tool"
 commands = "install tool"
+uninstall_summary = "Removes the tool."
+uninstall_commands = "remove tool"
 
 [[modification]]
 id = "kernel"

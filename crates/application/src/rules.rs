@@ -28,8 +28,9 @@ pub(crate) fn outcome_without_running(
             let failed = failures_behind(modification, reports, is_applied);
             (!failed.is_empty()).then_some(Outcome::Skipped { failed })
         }
-        // The catalogue cannot make a leftover depend on a modification.
-        Step::Leftover(..) => None,
+        // The catalogue cannot make a leftover depend on a modification, and software that leaves
+        // depends on nothing.
+        Step::Leftover(..) | Step::Uninstall(..) => None,
     }
 }
 

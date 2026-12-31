@@ -27,6 +27,7 @@ mod secure_boot;
 mod style;
 mod text;
 mod unfinished_driver;
+mod uninstall;
 mod update;
 mod update_conditions;
 mod wrap;
@@ -51,6 +52,7 @@ const USAGE: &str = "\
 Usage: pixodrome-cli plan [--add ID]... [--refuse ID]... [--commands] [--json] [--catalogue FILE]
        pixodrome-cli apply [--add ID]... [--refuse ID]... [--yes]
        pixodrome-cli apply --resume | --forget
+       pixodrome-cli uninstall ID [--yes] [--json]
        pixodrome-cli eac [--json]
        pixodrome-cli script NAME [--directory DIR]
 
@@ -84,6 +86,15 @@ Only for apply:
                     changed since, then ask as usual. Goes alone
   --forget          only forget these choices. Goes alone
 
+uninstall shows what leaves and what stays, asks for confirmation, then for the
+password of an administrator, and uninstalls this software, even if Pixodrome did
+not install it. ID is the one that plan shows. Your own files and settings stay.
+Refused while the software is open, or while an update waits for the restart.
+
+  --yes             do not ask for confirmation; the password is still asked
+  --json            write what leaves and what stays in JSON, or the result with
+                    --yes. Without --yes, nothing is uninstalled
+
 eac tells whether the startup in progress has the known conditions of Easy
 Anti-Cheat v2, which games like Fortnite need, and how to correct the others.
 Needs no password and changes nothing. It never promises that a game starts.
@@ -107,10 +118,10 @@ pub enum Exit {
     UnreadableScript = 6,
     /// `apply` did nothing: the user declined, chose to change Secure Boot or to
     /// install the system updates first, the password was not given, or the helper
-    /// refused the list.
+    /// refused the list. `uninstall` did nothing either, for the same kinds of reasons.
     NothingApplied = 7,
     /// `apply` started, but at least one modification is not confirmed, or a driver
-    /// is not built.
+    /// is not built. The software that `uninstall` had to uninstall may still be there.
     Incomplete = 8,
     /// `eac` found that a condition is missing or undetermined.
     EacNotReady = 9,
@@ -152,6 +163,7 @@ enum Request {
     Forget,
     /// Not in the help: only the file of the package for the new terminals uses it.
     Reminder,
+    Uninstall(uninstall::Options),
     Eac {
         json: bool,
     },
@@ -216,7 +228,7 @@ fn run_unwrapped(
         }
     };
     let errors_in_terminal = session.errors_in_terminal;
-    let (json, result) = match request {
+    let (json_format, result) = match request {
         Request::Plan(options) => {
             let result =
                 read_machine(&options.catalogue, machine).and_then(|(catalogue, analysis)| {
@@ -243,10 +255,10 @@ fn run_unwrapped(
                     }))
                 });
             let done = |written: io::Result<()>| written.map(|()| Exit::Success);
-            (options.json, result.map(done))
+            (options.json.then_some(json::PLAN_FORMAT), result.map(done))
         }
         Request::Apply { choices, confirmed } => (
-            false,
+            None,
             show_and_apply(choices, confirmed, machine, session, output, errors)?.map(Ok),
         ),
         Request::Forget => {
@@ -256,6 +268,11 @@ fn run_unwrapped(
         Request::Reminder => {
             resume::write_reminder(machine, output)?;
             return Ok(Exit::Success);
+        }
+        Request::Uninstall(options) => {
+            let done = uninstall::run(&options, machine, session, output, errors)?;
+            let format = options.json.then_some(json::UNINSTALL_FORMAT);
+            (format, done.map(Ok))
         }
         Request::Eac { json } => {
             let styles = Styles::new(session.terminal.is_some(), machine);
@@ -303,8 +320,8 @@ fn run_unwrapped(
     match result {
         Ok(result) => result,
         Err(failure) => {
-            if json {
-                json::write_failure(output, json::PLAN_FORMAT, &failure)?;
+            if let Some(format) = json_format {
+                json::write_failure(output, format, &failure)?;
             } else {
                 let styles = Styles::new(errors_in_terminal, machine);
                 let failure = text::failure(&failure);
@@ -431,6 +448,12 @@ fn show_and_apply(
 /// each modification.
 fn read_machine(catalogue: &str, machine: &dyn Machine) -> Result<(Catalogue, Analysis), Failure> {
     let mut analysis = analyse(machine).map_err(Failure::Machine)?;
+    let catalogue = read_catalogue(catalogue, machine)?;
+    analysis.check_states(machine, &catalogue);
+    Ok((catalogue, analysis))
+}
+
+fn read_catalogue(catalogue: &str, machine: &dyn Machine) -> Result<Catalogue, Failure> {
     let path = || catalogue.to_owned();
     let source = machine
         .read_file(catalogue)
@@ -438,18 +461,19 @@ fn read_machine(catalogue: &str, machine: &dyn Machine) -> Result<(Catalogue, An
             path: path(),
             error,
         })?;
-    let catalogue = load_catalogue(&source).map_err(|error| Failure::Catalogue {
+    load_catalogue(&source).map_err(|error| Failure::Catalogue {
         path: path(),
         error,
-    })?;
-    analysis.check_states(machine, &catalogue);
-    Ok((catalogue, analysis))
+    })
 }
 
 fn parse(arguments: &[String]) -> Result<Request, String> {
     match arguments {
         [command, rest @ ..] if command == "plan" => parse_plan(rest).map(Request::Plan),
         [command, rest @ ..] if command == "apply" => parse_apply(rest),
+        [command, rest @ ..] if command == "uninstall" => {
+            uninstall::Options::parse(rest).map(Request::Uninstall)
+        }
         [command, rest @ ..] if command == "eac" => parse_eac(rest),
         [command, rest @ ..] if command == "script" => parse_script(rest),
         [command] if command == "reminder" => Ok(Request::Reminder),

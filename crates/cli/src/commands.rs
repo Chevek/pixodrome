@@ -3,7 +3,7 @@
 
 use std::io::{self, Write};
 
-use pixodrome_engine::{Machine, Modification, OwnAction};
+use pixodrome_engine::{Machine, Modification, OwnAction, Uninstall};
 
 use crate::Terminal;
 use crate::bash::{Token, tokens};
@@ -35,7 +35,7 @@ impl Display {
     }
 }
 
-/// The commands of a modification, or those of a leftover itself.
+/// The commands of a modification, those of a leftover itself, or those of an uninstallation.
 pub struct Steps<'a> {
     summary: &'a str,
     commands: &'a str,
@@ -57,6 +57,16 @@ impl<'a> From<&'a OwnAction> for Steps<'a> {
         Self {
             summary: &action.summary,
             commands: &action.commands,
+            user_commands: None,
+        }
+    }
+}
+
+impl<'a> From<&'a Uninstall> for Steps<'a> {
+    fn from(uninstall: &'a Uninstall) -> Self {
+        Self {
+            summary: &uninstall.summary,
+            commands: &uninstall.commands,
             user_commands: None,
         }
     }
@@ -120,7 +130,8 @@ pub fn write_script(
     Ok(())
 }
 
-fn write_text(output: &mut dyn Write, display: &Display, text: &str) -> io::Result<()> {
+/// A line under the title of an entry.
+pub fn write_text(output: &mut dyn Write, display: &Display, text: &str) -> io::Result<()> {
     let text: Vec<_> = text.chars().collect();
     let tokens = vec![Token::Plain; text.len()];
     write_line(output, display, MARGIN, &text, &tokens)

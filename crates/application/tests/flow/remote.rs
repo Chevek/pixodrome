@@ -251,6 +251,7 @@ fn an_earlier_request_waits_for_the_user_before_the_updates_too() {
         code_is_noted: true,
         is_in_front,
         restart: false,
+        uninstall: false,
     };
     assert_eq!(code.next(with_code(true)), UpdatesNext::Updates);
     // Not even this plan: it would only give another code, for the same screen.

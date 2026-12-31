@@ -108,6 +108,7 @@ pub const YES: Answers = Answers {
     code_is_noted: true,
     is_in_front: true,
     restart: true,
+    uninstall: false,
 };
 
 /// Applies the plan of these choices, if it has something to run, then builds the end.

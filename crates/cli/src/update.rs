@@ -118,7 +118,7 @@ fn install(
     errors: &mut dyn Write,
 ) -> io::Result<Before> {
     let styles = situation.styles;
-    let copy = create_copy(situation, errors)?;
+    let copy = create_copy(situation.machine, situation.error_styles, errors)?;
     let copy_path = copy.as_ref().map(|copy: &LogCopy| copy.path().to_owned());
     writeln!(output)?;
     output.flush()?;
@@ -306,7 +306,7 @@ impl Progress<'_, '_> {
                     "\n{stopping}: {what}, then the updates are cancelled."
                 )
             }
-            event => write_progress(output, styles, self.situation.plan, event, None),
+            event => write_progress(output, styles, self.situation.catalogue, event, None),
         }
     }
 

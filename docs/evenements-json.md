@@ -1,6 +1,6 @@
 # Les événements de l'assistant root en JSON
 
-Ce que l'assistant root reçoit et écrit quand il applique des modifications ou prépare la mise à jour préalable, et ce qu'une interface fait ensuite : bilan, écran MOK, redémarrage, reprise, journal. À lire pour écrire l'écran d'application d'une interface, ou un programme qui lit l'assistant.
+Ce que l'assistant root reçoit et écrit quand il applique des modifications, prépare la mise à jour préalable ou désinstalle un logiciel, et ce qu'une interface fait ensuite : bilan, écran MOK, redémarrage, reprise, journal. À lire pour écrire l'écran d'application d'une interface, ou un programme qui lit l'assistant.
 
 - **Une interface écrite en Rust ne lit pas ces lignes elle-même** : `session::apply` et `update::session::update`, dans `crates/application`, lancent l'assistant, donnent chaque événement et disent comment il s'est terminé. Elles ne rendent la main qu'à la fin : les appeler hors du fil de l'interface. Les types Rust portent les noms de ce document.
 - Dans quel ordre montrer tout cela, et quelles questions poser : [parcours commun aux interfaces](../documentations/interface-parcours.md).
@@ -14,6 +14,7 @@ La source est `crates/application/src/event.rs`. `crates/application/tests/event
 | Suivre une application | [Déroulement](#déroulement-dune-application), [événements](#événements-dune-application), [commandes de session](#commandes-de-session) |
 | Comprendre un refus, un résultat, un échec | [Refus](#refus), [résultats](#résultats-dune-étape), [raisons d'un échec](#raisons-dun-échec) |
 | Mise à jour préalable | [Avant de la lancer](#avant-la-mise-à-jour-préalable), [déroulement](#mise-à-jour-préalable), [question](#la-question-et-la-réponse), [module NVIDIA](#module-nvidia), [paquets en attente](#paquets-en-attente) |
+| Désinstaller un logiciel, et le document de `pixodrome-cli uninstall --json` | [Désinstallation](#désinstallation) |
 | Écran MOK et son code | [Le code MOK](#le-code-mok) |
 | Redémarrer | [Après le bilan](#après-le-bilan), [demander le redémarrage](#demander-le-redémarrage), [redémarrage refusé](#redémarrage-refusé) |
 | Rappel et reprise après le redémarrage | [Choix retenus](#choix-retenus) |
@@ -25,6 +26,7 @@ La source est `crates/application/src/event.rs`. `crates/application/tests/event
 |---|---|
 | `pkexec /usr/libexec/pixodrome/pixodrome-helper ID…` | une **application** : ces identifiants, modifications puis restes, dans l'ordre du plan (`Plan::ids_to_run`) |
 | `pkexec /usr/libexec/pixodrome/pixodrome-helper --update-system` | la **mise à jour préalable**, sans autre argument |
+| `pkexec /usr/libexec/pixodrome/pixodrome-helper --uninstall ID…` | la **désinstallation** de ces logiciels, et de rien d'autre : voir [Désinstallation](#désinstallation) |
 
 L'assistant ne reçoit rien d'autre : l'utilisateur vient de `pkexec`, et les commandes du catalogue installé. Il cherche lui-même les bureaux installés, refait les détections, et refuse toute la liste si elle ne convient pas à la machine. Il accepte tout plan calculé sur la même machine : un refus vient d'une interface boguée, ou d'une machine qui a changé depuis l'analyse. Montrer la raison et proposer une nouvelle analyse.
 
@@ -34,7 +36,7 @@ L'assistant ne reçoit rien d'autre : l'utilisateur vient de `pkexec`, et les co
 
 | Pendant | Ce que l'interface écrit | Effet |
 |---|---|---|
-| une application | n'importe quoi, ou la fin de l'entrée | demande l'arrêt : la modification en cours se termine, les suivantes ne démarrent pas |
+| une application, une désinstallation | n'importe quoi, ou la fin de l'entrée | demande l'arrêt : la modification en cours se termine, les suivantes ne démarrent pas |
 | la mise à jour préalable | la ligne `accept`, après `update-ready` seulement | donne l'accord. Tout le reste annule : voir [la question](#la-question-et-la-réponse) |
 
 - Garder l'entrée ouverte jusqu'au bilan. Lancé avec `< /dev/null`, l'assistant n'applique rien. La fin de l'interface, même tuée, demande donc l'arrêt. En Rust, `Pkexec::stop` s'en charge.
@@ -122,12 +124,12 @@ Sinon, DNF continue, mais peut encore échouer. Une transaction peut venir d'un 
 
 ## Refus
 
-Les codes de `reasons`, dans `refused`. L'assistant s'arrête à la première cause, dans cet ordre. Seule la liste peut donner plusieurs raisons.
+Les codes de `reasons`, dans `refused`. L'assistant s'arrête à la première cause, dans cet ordre. Seule la liste peut donner plusieurs raisons. Une désinstallation a les mêmes que ce qui est noté « les deux », et `invalid-catalogue`, `empty-list` et la liste.
 
 | Code | Pour | Sens |
 |---|---|---|
 | `no-session-user` | les deux | lancé par root, ou sans `pkexec` |
-| `already-running` | les deux | une application ou une mise à jour préalable est en cours sur cette machine, peut-être dans un autre terminal |
+| `already-running` | les deux | une application, une mise à jour préalable ou une désinstallation est en cours sur cette machine, peut-être dans un autre terminal |
 | `lock-unavailable` | les deux | impossible de savoir s'il y en a une |
 | `invalid-catalogue` | application | le catalogue installé est illisible ou invalide |
 | `empty-list` | application | aucun identifiant |
@@ -157,6 +159,11 @@ Ce qui ne va pas dans la liste. `unknown` et `duplicate` cachent les autres.
 | `wrong-order` | `id`, `after` | doit venir après une de celles-ci |
 | `leftover-absent` | `id` | ce reste n'est pas sur la machine |
 | `leftover-undetermined` | `id`, `reason` | sa vérification n'a pas répondu. `reason` a les codes de [`state.reason`](plan-json.md#état-dune-modification) |
+| `not-software` | `id` | désinstallation : ce n'est pas un logiciel. Rien d'autre ne se désinstalle |
+| `not-installed` | `id` | désinstallation : ce logiciel n'est pas installé |
+| `installed-undetermined` | `id`, `reason` | désinstallation : rien ne dit s'il est installé. `reason` : comme `leftover-undetermined` |
+| `software-open` | `id` | désinstallation : il est ouvert, peut-être sans fenêtre ou par un autre utilisateur. Dire de le quitter |
+| `software-open-undetermined` | `id`, `reason` | désinstallation : rien ne dit s'il est ouvert |
 | `driver-module-missing` | `ids` | le noyau en cours n'a pas le module du pilote NVIDIA installé, et ceci ne sert pas à le réparer. Voir [Module NVIDIA manquant](plan-json.md#module-nvidia-manquant) |
 
 Code retiré : `unsupported-desktop`, le 31/12/2026 ([ticket nº 202](https://github.com/Chevek/pixodrome/issues/202)). L'assistant ne refuse plus un ordinateur sans GNOME ni KDE : seule une modification faite pour eux l'est, par `other-desktop`.
@@ -167,6 +174,7 @@ Les codes de `outcome`, dans `step-finished` et dans `report`.
 
 | Code | Sens et conduite |
 |---|---|
+| `uninstalled` | désinstallation seulement : commandes réussies, et sa vérification ne trouve plus le logiciel. Une réussite |
 | `applied` | commandes réussies, et vérification qui le confirme s'il y en a une. **Ne dit pas si l'effet est immédiat** : c'est `takes_effect`, dans le plan |
 | `already-done` | seul root pouvait le savoir : déjà faite, ses commandes n'ont pas été lancées |
 | `awaiting-restart` | commandes réussies et demande enregistrée, mais rien n'est appliqué avant le redémarrage, où l'utilisateur confirme à l'écran MOK. Ni un échec, ni « appliquée » |
@@ -187,7 +195,7 @@ Les codes de `reason`, dans `failed`, pour une étape comme pour la mise à jour
 |---|---|
 | `command-failed` (`exit_code`) | une commande s'est terminée avec ce code. `null` si un signal l'a tuée |
 | `command-not-run` | commandes impossibles à lancer, ou code MOK impossible à tirer. `messages` est alors vide |
-| `still-to-do` | étape : commandes réussies, mais la vérification répond « à faire » ou « mise à jour disponible », ou le reste est toujours là. **Mise à jour préalable** : ce dont le module NVIDIA a besoin n'a pas pu être établi |
+| `still-to-do` | étape : commandes réussies, mais la vérification répond « à faire » ou « mise à jour disponible », ou le reste, ou le logiciel à désinstaller, est toujours là. **Mise à jour préalable** : ce dont le module NVIDIA a besoin n'a pas pu être établi |
 | `unexpected-removal` (`packages`) | DNF aurait retiré ces paquets, que la modification ne déclare pas, ou qui sont ceux du noyau en cours ou par défaut. Transaction bloquée, mais les précédentes de la même modification ont pu être faites |
 | `transactions-not-controlled` | le contrôle des transactions ne fonctionne plus, commandes non lancées |
 | `uncontrolled-transaction` | DNF a modifié des paquets pendant les commandes, sans passer par le contrôle. Un `dnf` lancé en même temps par l'utilisateur donne le même résultat ; celui d'un service (logithèque, `akmods`) est ignoré, sauf s'il retire un paquet ou le remplace par un autre d'un nom différent |
@@ -201,6 +209,44 @@ Certains réglages appartiennent à l'utilisateur, comme les extensions GNOME ac
 - Sans bilan (`Ending::Interrupted`), rien n'est exécuté dans la session. Rien n'est mémorisé non plus : la vérification répond encore « à faire », et relancer Pixodrome repasse les commandes root, sans effet, puis celles de session. Il en va de même si l'interface s'arrête entre les deux. Le mot de passe est redemandé.
 - `Stop::request` répond `false` pendant ces commandes : l'assistant est fini. Dans le terminal, Ctrl+C interrompt alors la commande, et relancer termine. Une interface graphique n'a qu'à les laisser finir, elles sont brèves.
 - Un programme qui lit l'assistant sans `session::apply` doit les exécuter lui-même.
+
+## Désinstallation
+
+L'utilisateur désinstalle un **logiciel** (`GLOSSARY.md`) par une action à part, jamais par le plan. Raisons : [ADR 0013](adr/0013-seuls-les-logiciels-se-desinstallent.md). Dans quel ordre la montrer, et sa question : [parcours commun](../documentations/interface-parcours.md#désinstaller-un-logiciel).
+
+**En Rust**, dans `crates/application/src/flow/uninstall.rs`, sans root et sans rien changer avant la dernière ligne :
+
+| Appel | Ce qu'il donne |
+|---|---|
+| `flow::uninstall(machine, catalogue, id)` | `Uninstallation` : `software`, `uninstall` (ses commandes et les paquets qui partent) et `kept`, ce qui reste. Ou les raisons du refus, avec les codes de [Refus](#refus), avant toute question et tout mot de passe |
+| `Uninstallation::request(answers)` | la demande, si `Answers::uninstall` vaut `true`. Sinon `None` : la touche Entrée, une fenêtre fermée ou une absence de réponse ne désinstallent rien |
+| `UninstallRequest::send(…)` | lance l'assistant, donne chaque événement, puis une fin (`Ending`), comme `session::apply` |
+
+**L'assistant juge de nouveau** la demande : une interface qui se trompe, ou un logiciel ouvert entre-temps, ne change rien. Un autre paquet qui a besoin du logiciel se voit plus tard, quand DNF calcule la transaction : elle est bloquée (`failed`, `unexpected-removal`), et `packages` le nomme.
+
+**Le déroulement** est celui d'une application : `started`, puis pour chaque logiciel `step-started`, des `output` et `transaction`, `step-finished`, puis `report`. Il n'y a jamais de `mok-code`, de `waiting-for-build` ni de commande de session. Aucune mise à jour ne vient avant, aucun redémarrage n'est proposé après.
+
+### Le document de `pixodrome-cli uninstall ID --json`
+
+Un seul objet, écrit à la fin. Sans `--yes`, rien n'est demandé et rien n'est désinstallé.
+
+| Champ | Sens |
+|---|---|
+| `format` | 1. Augmente dans les mêmes cas que celui des événements |
+| `result` | voir le tableau suivant |
+| `software` | `null` si rien n'est à proposer. Sinon `id`, `title`, `summary` (ce que font les commandes), `commands`, `removes` (les paquets qui partent s'ils sont là) et `kept` : `data`, les fichiers et réglages de l'utilisateur ; `libraries`, les autres paquets venus avec lui, même si rien n'en a plus besoin |
+| `reasons` | avec `refused` seulement : les codes de [Refus](#refus) |
+| `report` | avec `finished` seulement : le `report` des événements |
+| `detail` | avec `not-launched` seulement : le message du système |
+
+| `result` | Sens | Code de sortie |
+|---|---|---|
+| `to-confirm` | possible, mais sans `--yes` : rien n'a changé | 7 |
+| `refused` | refusé, avant le mot de passe ou par l'assistant : rien n'a changé | 7, ou 2 si l'identifiant est inconnu ou n'est pas celui d'un logiciel |
+| `finished` | l'assistant a donné son bilan : lire `outcome` | 0 si le logiciel est parti, sinon 8 |
+| `dismissed`, `not-authorised`, `not-launched` | [pas de mot de passe, ou pas d'assistant](#lancer-lassistant) : rien n'a changé | 7 |
+| `interrupted` | l'assistant s'est arrêté sans bilan : le résultat est inconnu | 8 |
+| `unsupported-machine`, `invalid-catalogue` | comme pour [le plan](plan-json.md), avec `errors`, et sans `software` | 3, 5 |
 
 ## Avant la mise à jour préalable
 
@@ -537,12 +583,12 @@ Ni commande ni code MOK. L'utilisateur, ou un programme à lui, peut modifier ce
 
 ## Journal
 
-L'assistant écrit un fichier par application, **et un par mise à jour préalable**, dans `/var/log/pixodrome/`, au fil de l'eau : les événements, et les commandes root de chaque étape. Dossier `0700` et fichiers `0600`, à root. Une demande refusée n'en laisse pas. Si le fichier ne peut pas être créé, la demande est refusée avec `log-not-writable`.
+L'assistant écrit un fichier par application, **par mise à jour préalable et par désinstallation**, dans `/var/log/pixodrome/`, au fil de l'eau : les événements, et les commandes root de chaque étape. Dossier `0700` et fichiers `0600`, à root. Une demande refusée n'en laisse pas. Si le fichier ne peut pas être créé, la demande est refusée avec `log-not-writable`.
 
 `session::LogCopy` garde ce que l'interface reçoit dans `$XDG_STATE_HOME/pixodrome/` (par défaut `~/.local/state/pixodrome/`), pour l'utilisateur seul. La créer avant `session::apply` ou `update::session::update`, dire à l'utilisateur si c'est impossible, et donner son chemin (`path`) avec le bilan. Si l'assistant n'a pas commencé, elle est supprimée.
 
 - Nom : date et heure UTC, `2026-12-25_011211.042.log`. Les dix derniers sont gardés dans chaque dossier.
-- Texte : les secondes depuis le début, puis l'événement. `|` précède une ligne de sortie, `$` une commande. Un événement nouveau s'écrit de lui-même, avec ses champs en JSON. La première ligne donne la version et la date, sans dire l'action : `started` ouvre une application, `update-started` une mise à jour préalable.
+- Texte : les secondes depuis le début, puis l'événement. `|` précède une ligne de sortie, `$` une commande. Un événement nouveau s'écrit de lui-même, avec ses champs en JSON. La première ligne donne la version et la date, sans dire l'action : `started` ouvre une application ou une désinstallation, dont les résultats sont `uninstalled`, et `update-started` une mise à jour préalable.
 - La copie contient aussi ce qui s'exécute dans la session, absent du journal de root : les commandes de session, et les Flatpak de l'utilisateur.
 - Les compilations du module NVIDIA qui échouent laissent leur propre journal, `/var/log/pixodrome/nvidia-NOYAU.log`. Il ne compte pas dans les dix, et la compilation suivante pour ce noyau le supprime ou le remplace.
 - Un dossier qui est un lien symbolique, qui appartient à un autre utilisateur ou qu'un autre peut modifier est refusé.

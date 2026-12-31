@@ -24,7 +24,10 @@ fn main() -> ExitCode {
         .map(|argument| argument.to_string_lossy().into_owned())
         .collect();
     let stop = Stop::default();
-    let applies = arguments.first().is_some_and(|command| command == "apply");
+    // Those that change the computer.
+    let applies = arguments
+        .first()
+        .is_some_and(|command| ["apply", "uninstall"].contains(&command.as_str()));
     let restarter = SessionRestarter::default();
     if applies && let Err(error) = stop_on_interrupt(stop.clone(), restarter.clone()) {
         eprintln!("pixodrome-cli: cannot listen to Ctrl+C: {error}");

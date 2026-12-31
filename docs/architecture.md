@@ -52,8 +52,9 @@ Le point d'entrée pour chaque question.
 | Contrôle EAC | `crates/engine/src/eac.rs`, `eac/signatures.rs` ; phrases : `crates/cli/src/eac.rs` ; mêmes règles dans `system/97-pixodrome-eac.install` |
 | Déroulement d'une application, échec, arrêt | `crates/application/src/apply.rs`, `rules.rs`, `stop.rs` |
 | Assistant root : entrée, refus, verrou | `crates/application/src/helper.rs`, `request.rs`, `executor.rs` |
-| L'unité systemd de l'assistant root, hors de la session de l'utilisateur | `crates/application/src/own_unit.rs`, appelé en premier par `serve` dans `helper.rs`, pour les deux actions ; phrase, `write_progress` dans `crates/cli/src/apply.rs` ; essai, `tests/containers/stop.sh` ; `documentations/essai-moteur.md` |
+| L'unité systemd de l'assistant root, hors de la session de l'utilisateur | `crates/application/src/own_unit.rs`, appelé en premier par `serve` dans `helper.rs`, pour les trois actions ; phrase, `write_progress` dans `crates/cli/src/apply.rs` ; essai, `tests/containers/stop.sh` ; `documentations/essai-moteur.md` |
 | Retrait de paquet bloqué | `crates/application/src/transaction.rs`, `check.rs`, `control.rs`, `packaging/pixodrome.actions` |
+| Désinstallation d'un logiciel, par `pixodrome-cli uninstall` | ce qui l'empêche, jugé deux fois, `crates/engine/src/uninstall.rs` ; faits, question et demande, `crates/application/src/flow/uninstall.rs` ; côté root, `crates/application/src/uninstall.rs`, puis `apply.rs`, par `Step::Uninstall` ; phrases, `crates/cli/src/uninstall.rs` ; tests, `crates/cli/tests/uninstall.rs`, `crates/application/tests/refusals.rs`, `tests/containers/uninstall.sh` ; pourquoi, [ADR 0013](adr/0013-seuls-les-logiciels-se-desinstallent.md) |
 | Mise à jour préalable | `crates/application/src/update.rs` et `update/` ; écran : `crates/cli/src/update.rs`, `requirement.rs`, `scheduled.rs` |
 | Fin : ce qui reste après une application, dans quel ordre, les choix à retenir ou à oublier, les questions, le redémarrage refusé | `crates/application/src/flow/end.rs`, d'après `next_steps.rs` et `saved_choices.rs` ; phrases : `finish` et `write_remaining` dans `crates/cli/src/apply.rs` ; tests : `crates/application/tests/flow/`, `crates/cli/tests/apply.rs` |
 | Redémarrage : retenir les choix, dire ce qui va se passer, le demander | `crates/application/src/flow/restart.rs`, seul à appeler `desktop_restart.rs` (GNOME, KDE, systemd) ; qui redémarre, et si les applications sont fermées sans rien demander, `restarting_desktop` ; depuis une console ou SSH, le bureau que l'utilisateur a ouvert sur l'ordinateur, `crates/engine/src/open_desktop.rs`, et pourquoi, [mises-a-jour.md](../documentations/mises-a-jour.md#bureau-ouvert-vu-dune-console-ou-de-ssh) ; phrases : `crates/cli/src/restart.rs` ; tests : `crates/application/tests/flow/`, `crates/cli/tests/restart.rs`, `crates/engine/tests/open_desktop.rs` ; vraies sessions, `tests/containers/restart.sh` |
@@ -76,11 +77,11 @@ Le point d'entrée pour chaque question.
 
 | Chemin | Contenu | Écrit par |
 |---|---|---|
-| `/run/pixodrome.lock` | une seule application à la fois | assistant root |
+| `/run/pixodrome.lock` | une seule action à la fois | assistant root |
 | `/run/pixodrome-restart.json` | un redémarrage est attendu, ou une demande attend l'écran MOK | assistant root |
 | `/run/pixodrome-next-kernel` | noyau choisi par Pixodrome, que le prochain démarrage lancera : d'ici là, DNF ne retire aucun ancien noyau | `system/pixodrome-default-kernel` |
 | `/run/pixodrome-signing.lock` | une seule signature de noyau à la fois. Réservé à root : un verrou sur `/boot`, que tous peuvent lire, retiendrait la signature | `system/96-pixodrome-sign.install` |
-| `/var/log/pixodrome/` | un journal par application, et ceux de la compilation du module NVIDIA | assistant root |
+| `/var/log/pixodrome/` | un journal par action, et ceux de la compilation du module NVIDIA | assistant root |
 | `/var/lib/pixodrome/update.json` | dernière mise à jour armée | assistant root |
 | `/var/lib/pixodrome/held-back` | noyau ou pilote laissé de côté par cette mise à jour | `system/pixodrome-module-build` |
 | `/var/lib/pixodrome/module` | dossier de travail où le module NVIDIA est compilé | `system/pixodrome-module-build` |
@@ -104,10 +105,11 @@ Installés par le RPM : les scripts de `system/` et les deux programmes root dan
 
 ### Une modification ou un reste
 
-1. L'en-tête de `modifications.toml` explique chaque champ. Modèle d'un Flatpak décoché au départ : `refine` ; d'un logiciel : `steam`, avec `category = "software"`, que le plan montre à part. Garder une ligne `desktops` si l'application ne sert qu'à GNOME ou à KDE : sans elle, elle est proposée partout, même dans un autre bureau ou sans bureau.
+1. L'en-tête de `modifications.toml` explique chaque champ. Modèle d'un Flatpak décoché au départ : `refine` ; d'un logiciel : `steam`, avec `category = "software"`, que le plan montre à part, et ses champs de désinstallation, obligatoires. Garder une ligne `desktops` si l'application ne sert qu'à GNOME ou à KDE : sans elle, elle est proposée partout, même dans un autre bureau ou sans bureau.
 2. Vérifier que le paquet existe sur chaque Fedora : `dnf repoquery … < /dev/null` (sans quoi DNF peut attendre une réponse sans fin), ou `flatpak remote-info flathub ID`.
 3. Ajouter un cas à `crates/engine/tests/real_catalogue.rs` si la modification dépend de la machine ou d'une autre.
-4. Lancer `tests/containers/leftovers.sh` si ses commandes remplacent ou retirent un paquet : il affiche ce qui va dans `removes`. Aucun cas n'installe un Flatpak : le cas `flathub` n'essaie que le dépôt.
+4. Pour un logiciel : son cas dans `each_software_is_uninstalled_only_once_installed_and_closed` (`crates/engine/tests/real_catalogue.rs`) et dans `tests/containers/uninstall.sh`, qui l'installe, le désinstalle et compare les paquets.
+5. Lancer `tests/containers/leftovers.sh` si ses commandes remplacent ou retirent un paquet : il affiche ce qui va dans `removes`. Aucun cas n'installe un Flatpak : le cas `flathub` n'essaie que le dépôt.
 
 ### Un noyau CachyOS ou une série de cartes NVIDIA
 
@@ -144,7 +146,7 @@ Elle s'écrit dans le parcours (`crates/application/src/flow/`), jamais dans une
 
 ### Une demande à l'assistant root
 
-Lire d'abord l'[ADR 0002](adr/0002-assistant-root-par-identifiants.md) : des identifiants, ou une action fixe sans paramètre, jamais une commande. Modèle d'une seconde action : `crates/application/src/update/helper.rs`.
+Lire d'abord l'[ADR 0002](adr/0002-assistant-root-par-identifiants.md) : des identifiants, ou une action fixe sans paramètre, jamais une commande. Modèles d'une autre action : `crates/application/src/update/helper.rs`, sans paramètre, et `crates/application/src/uninstall.rs`, avec des identifiants.
 
 L'assistant refuse **avant** la première commande, dans cet ordre :
 
@@ -153,7 +155,7 @@ L'assistant refuse **avant** la première commande, dans cet ordre :
 3. `authorise` : l'utilisateur vient de `pkexec`, et une seule action tourne à la fois.
 4. `publish_local_key` : le certificat de la clé locale est publié, pour le plan suivant. Un échec n'arrête rien : la liste est jugée avec la clé d'`akmods`, pas avec cette copie. Si la liste est refusée et que cette étape a changé ce que le plan savait, le refus dit aussi de relancer (`run-again`).
 5. Une nouvelle analyse de la machine et de ses bureaux installés, et le jugement de la liste (`request.rs`).
-6. Pour une application : aucune mise à jour programmée, de qui que ce soit, sauf pour réparer le module NVIDIA. Pour une mise à jour préalable : aucune de PackageKit, d'un outil inconnu ou pour changer de version de Fedora ; elle remplace les autres.
+6. Pour une désinstallation : aucune mise à jour programmée. Pour une application : aucune mise à jour programmée, de qui que ce soit, sauf pour réparer le module NVIDIA. Pour une mise à jour préalable : aucune de PackageKit, d'un outil inconnu ou pour changer de version de Fedora ; elle remplace les autres.
 7. Le contrôle DNF bloque vraiment (`Control::blocks`).
 8. Le journal s'ouvre, en dernier : une liste refusée n'en a pas.
 

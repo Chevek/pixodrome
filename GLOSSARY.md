@@ -39,12 +39,12 @@ _En anglais_: on demand (`on_demand`)
 _Avoid_: automatique, cachée
 
 **Logiciel**:
-Modification optionnelle qui installe une application choisie par l'utilisateur, comme un magasin de jeux ou un outil de création. Elle dépend des usages, donc n'est jamais cochée au départ. Un outil méconnu dont le projet a besoin, comme ProtonPlus ou Flatseal, n'en est pas un : il vient d'office ou coché. Le plan la montre dans un groupe à part. Pixodrome l'installe. La désinstaller, et la mettre à jour si rien d'autre ne le fait, n'est pas encore dans le code ([feuille de route](docs/feuille-de-route.md)).
+Modification optionnelle qui installe une application choisie par l'utilisateur, comme un magasin de jeux ou un outil de création. Elle dépend des usages, donc n'est jamais cochée au départ. Un outil méconnu dont le projet a besoin, comme ProtonPlus ou Flatseal, n'en est pas un : il vient d'office ou coché. Le plan la montre dans un groupe à part. Pixodrome l'installe et la désinstalle. La mettre à jour si rien d'autre ne le fait n'est pas encore dans le code ([feuille de route](docs/feuille-de-route.md)).
 _En anglais_: software (`category = "software"`)
 _Avoid_: application, app, programme, paquet
 
 **Désinstallation**:
-Retrait d'un **logiciel**, demandé par l'utilisateur en dehors du plan, avec tout ce que Pixodrome avait ajouté pour lui seul. Elle ne touche jamais aux données de l'utilisateur. Aucune autre modification ne se désinstalle. Pas encore dans le code.
+Retrait d'un **logiciel**, demandé par l'utilisateur en dehors du plan, avec tout ce que Pixodrome avait ajouté pour lui seul. Elle ne touche jamais aux données de l'utilisateur. Ce qui est venu avec lui sans être pour lui seul, comme des bibliothèques, reste. Aucune autre modification ne se désinstalle. Dans le code : `uninstall`, `Step::Uninstall`.
 _En anglais_: uninstall
 _Avoid_: retrait, suppression, annulation
 

@@ -85,6 +85,8 @@ accepted "podman exec \"\$container\" bash -c 'pkill -f trial.sh'"
 refused "cargo run --locked -q -p pixodrome-cli -- apply --yes"
 refused "timeout 60 ./target/debug/pixodrome-cli apply"
 refused "pixodrome-cli --catalogue modifications.toml apply"
+refused "pixodrome-cli uninstall steam --yes"
+refused "cargo run --locked -q -p pixodrome-cli -- uninstall steam"
 refused "/usr/libexec/pixodrome/pixodrome-helper --update-system"
 refused "cargo run -p pixodrome-cli --bin pixodrome-helper -- --update-system"
 refused "bash system/pixodrome-gnome-extension UUID"
@@ -95,7 +97,9 @@ refused $'cat <<< text\nsudo ls'
 refused $'cat <<E\ntext\nE\nsudo ls'
 accepted "cargo run --locked -q -p pixodrome-cli -- apply --help 2>&1 | head -40"
 accepted "cargo run --locked -q -p pixodrome-cli -- plan --catalogue modifications.toml --json"
+accepted "cargo run --locked -q -p pixodrome-cli -- uninstall --help"
 accepted "cargo test --locked -p pixodrome-cli --test apply"
+accepted "cargo test --locked -p pixodrome-cli --test uninstall"
 accepted "m type \$'clear; pixodrome-cli apply\\n'"
 accepted $'$V type "clear; pixodrome-cli apply --add caffeine\n"'
 accepted 'podman exec --user alice "$container" pixodrome-cli apply --yes'

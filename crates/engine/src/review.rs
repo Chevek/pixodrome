@@ -104,6 +104,26 @@ pub enum Objection {
     DriverModuleMissing {
         ids: Vec<String>,
     },
+    /// Only for an uninstallation, like those below: nothing else is ever uninstalled.
+    NotSoftware {
+        id: String,
+    },
+    NotInstalled {
+        id: String,
+    },
+    /// Its check gave no answer: nothing is uninstalled on a guess.
+    InstalledUndetermined {
+        id: String,
+        reason: UndeterminedReason,
+    },
+    /// Perhaps by another user, or without a window.
+    SoftwareOpen {
+        id: String,
+    },
+    SoftwareOpenUndetermined {
+        id: String,
+        reason: UndeterminedReason,
+    },
 }
 
 /// All that is wrong with this list on this machine: empty for every
@@ -163,9 +183,11 @@ pub fn objections(
                         id: leftover.id.clone(),
                         after: vec![other.id.clone()],
                     }),
-                    Step::Leftover(..) => None,
+                    Step::Leftover(..) | Step::Uninstall(..) => None,
                 }));
             }
+            // [`Catalogue::step`] never gives it: a list only applies.
+            Step::Uninstall(..) => {}
         }
     }
     let repair = repair(catalogue, analysis, |m| ids.contains(&m.id.as_str()));
@@ -176,7 +198,7 @@ pub fn objections(
     let ids: Vec<_> = others.map(|id| id.to_string()).collect();
     let too_early = entries.iter().filter_map(|entry| match entry {
         Step::Modification(m) => review.comes_too_early(m).then(|| m.id.clone()),
-        Step::Leftover(..) => None,
+        Step::Leftover(..) | Step::Uninstall(..) => None,
     });
     let too_early: Vec<_> = too_early.collect();
     let has_module = || MissingModule::find(catalogue, analysis, run).is_none();
@@ -214,7 +236,12 @@ impl Objection {
             | Self::MissingPrerequisite { id, .. }
             | Self::WrongOrder { id, .. }
             | Self::LeftoverAbsent { id }
-            | Self::LeftoverUndetermined { id, .. } => id == wanted,
+            | Self::LeftoverUndetermined { id, .. }
+            | Self::NotSoftware { id }
+            | Self::NotInstalled { id }
+            | Self::InstalledUndetermined { id, .. }
+            | Self::SoftwareOpen { id }
+            | Self::SoftwareOpenUndetermined { id, .. } => id == wanted,
         }
     }
 }

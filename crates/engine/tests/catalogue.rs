@@ -206,7 +206,7 @@ fn needs_a_default_for_optional_modifications_only() {
 #[test]
 fn software_is_optional_and_never_selected_at_first() {
     let with = |mode, fields: &str| {
-        let fields = format!("category = \"software\"\n{fields}");
+        let fields = format!("category = \"software\"\n{UNINSTALL}\n{fields}");
         violations(&catalogue(&[("steam", mode, &fields)]))
     };
     let selected = |field: &str| {
@@ -220,6 +220,51 @@ fn software_is_optional_and_never_selected_at_first() {
     assert_eq!(with("optional", grouped), [selected("choice")]);
     for mode in ["essential", "auto"] {
         assert_eq!(with(mode, ""), [of("steam", Rule::SoftwareNotOptional)]);
+    }
+}
+
+/// The least that software says of its uninstallation.
+const UNINSTALL: &str = "uninstall_summary = \"\"\nuninstall_commands = \"\"";
+
+#[test]
+fn software_says_how_to_uninstall_it_and_nothing_else_can() {
+    let with = |category: &str, fields: &str| {
+        let fields = format!("category = \"{category}\"\ndefault = false\n{fields}");
+        violations(&catalogue(&[("steam", "optional", &fields)]))
+    };
+    assert_eq!(
+        with("software", ""),
+        [of("steam", Rule::SoftwareWithoutUninstallation)]
+    );
+    let field = "uninstall_summary".into();
+    assert_eq!(
+        with("software", "uninstall_commands = \"\""),
+        [of("steam", Rule::MissingField { field })]
+    );
+    let name = "steam/data".into();
+    assert_eq!(
+        with(
+            "software",
+            &format!(
+                "{UNINSTALL}\nuninstall_removes = [\"steam\", \"steam/data\"]\ncheck_open = \"\""
+            )
+        ),
+        [of("steam", Rule::InvalidPackageName { name })]
+    );
+    for field in [
+        "uninstall_summary = \"\"",
+        "uninstall_commands = \"\"",
+        "uninstall_removes = []",
+        "check_open = \"\"",
+    ] {
+        let name = field.split(' ').next().unwrap().to_owned();
+        assert_eq!(
+            with("tools", field),
+            [of(
+                "steam",
+                Rule::UninstallationOutsideSoftware { field: name }
+            )]
+        );
     }
 }
 

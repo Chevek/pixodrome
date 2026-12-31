@@ -90,6 +90,16 @@
 #              Lancé après check : le bilan le dit, et ce choix ne change pas
 # guided       demande une action de l'utilisateur
 #
+# Seulement pour un logiciel, qui a toujours les deux premiers (docs/adr/0013) :
+# uninstall_summary  une phrase simple qui dit ce qui part, mêmes règles que summary
+# uninstall_commands  bash -e, exécuté en root, comme commands : retire le logiciel et ce qui
+#              n'est venu que pour lui, d'où qu'il vienne, jamais les données de l'utilisateur.
+#              Réussi si check échoue ensuite
+# uninstall_removes  les paquets qui partent, mêmes règles que removes. Un autre paquet qui en a
+#              besoin n'y est pas : il bloque alors la désinstallation, exprès
+# check_open   mêmes règles et mêmes droits que check, mais réussit si le logiciel est ouvert,
+#              même par un autre utilisateur : il n'est alors pas désinstallé
+#
 # [[leftover]] décrit un reste (voir GLOSSARY.md), sans affirmer son origine :
 # id           jamais celui d'une modification ni d'un autre reste
 # role         ce que ce reste est pour cette même décision : "other-cachyos", "other-driver"
@@ -1170,6 +1180,15 @@ rpm -q steam
 commands = '''
 dnf install -y steam
 '''
+uninstall_summary = "Removes Steam and its entry in the menu of the apps."
+uninstall_commands = '''
+dnf remove -y steam
+'''
+# Le second exige Steam : il reste sur un ordinateur où Steam est passé de 32 à 64 bits.
+uninstall_removes = ["steam", "steam-arch-transition"]
+check_open = '''
+pgrep -x steam
+'''
 
 # ───────────────────────────── Polices ────────────────────────────
 
@@ -1450,6 +1469,15 @@ rpm -q openrgb
 commands = '''
 dnf install -y openrgb
 '''
+uninstall_summary = "Removes OpenRGB and its entry in the menu of the apps."
+uninstall_commands = '''
+dnf remove -y openrgb
+'''
+uninstall_removes = ["openrgb"]
+# Pas son service, que le paquet arrête en partant : il n'a pas de fenêtre à fermer.
+check_open = '''
+ps -C openrgb -o unit= | grep -qvE '^ *openrgb\.service *$'
+'''
 
 [[modification]]
 id = "fastfetch"
@@ -1464,6 +1492,14 @@ rpm -q fastfetch
 '''
 commands = '''
 dnf install -y fastfetch
+'''
+uninstall_summary = "Removes the command fastfetch."
+uninstall_commands = '''
+dnf remove -y fastfetch
+'''
+uninstall_removes = ["fastfetch"]
+check_open = '''
+pgrep -x fastfetch
 '''
 
 [[modification]]

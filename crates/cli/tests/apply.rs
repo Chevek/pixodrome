@@ -397,7 +397,7 @@ fn a_second_application_is_refused_with_its_reason() {
     let (exit, _, errors) = apply(&computer, &["--yes"], "");
     assert_eq!(exit, Exit::NothingApplied);
     assert!(
-        errors.contains("already applying modifications"),
+        errors.contains("already changing this computer"),
         "{errors}"
     );
 }

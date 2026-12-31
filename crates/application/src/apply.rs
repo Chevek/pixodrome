@@ -105,8 +105,12 @@ pub fn apply(
         });
         reports.push(StepReport { id, outcome });
     }
-    // Even after a failure: the interface may propose to restart.
-    let driver_build = background::wait(machine, &mut || listener(&Event::WaitingForBuild));
+    // Even after a failure: the interface may propose to restart. Never after an uninstallation,
+    // which builds nothing.
+    let is_applying = steps.iter().any(|s| !matches!(s, Step::Uninstall(..)));
+    let driver_build = is_applying
+        .then(|| background::wait(machine, &mut || listener(&Event::WaitingForBuild)))
+        .flatten();
     let mut report = Report {
         kept_kernel: None,
         steps: reports,
@@ -282,6 +286,11 @@ impl Checks<'_> {
                     state => state,
                 })
             }
+            Step::Uninstall(software, _) => match self.state(software) {
+                Some(state) if state.is_applied() => Err(FailureReason::StillToDo),
+                Some(State::Undetermined { reason }) => Ok(Outcome::Unconfirmed { reason }),
+                _ => Ok(Outcome::Uninstalled),
+            },
             // Its check succeeds as long as it is there.
             Step::Leftover(leftover, _) => {
                 let as_user =

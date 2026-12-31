@@ -229,7 +229,7 @@ impl Report {
         self.confirms_every_step() && self.driver_build.is_none()
     }
 
-    /// Whether every step is confirmed, even if it waits for the restart. A driver
+    /// Whether every step is confirmed, uninstallations included, even if it waits for the restart. A driver
     /// that they left to build may still be missing.
     pub fn confirms_every_step(&self) -> bool {
         let mut steps = self.steps.iter();
@@ -237,6 +237,7 @@ impl Report {
             matches!(
                 step.outcome,
                 Outcome::Applied
+                    | Outcome::Uninstalled
                     | Outcome::ExtensionsOff
                     | Outcome::AlreadyDone
                     | Outcome::AwaitingRestart
@@ -260,6 +261,8 @@ pub enum Outcome {
     /// Applied, but this GNOME extension stays without effect: the user has turned
     /// off all the extensions, and Pixodrome does not change that choice.
     ExtensionsOff,
+    /// The commands of its uninstallation succeeded, and its check no longer finds it.
+    Uninstalled,
     /// Only root could know it: its check says that it was done before, and its
     /// commands did not run.
     AlreadyDone,
@@ -302,7 +305,8 @@ pub enum FailureReason {
     CommandFailed { exit_code: Option<i32> },
     /// The commands could not be started.
     CommandNotRun,
-    /// The commands succeeded, but the check says that it is still to do.
+    /// The commands succeeded, but the check says that it is still to do. For what had to leave,
+    /// that it is still there.
     StillToDo,
     /// DNF would have removed these packages, whose removal is not declared. The
     /// transaction was blocked; those before it may have been done.

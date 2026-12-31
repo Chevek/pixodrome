@@ -42,7 +42,7 @@ Requires:       /usr/bin/ionice
 Requires:       /usr/bin/gdbus
 # Reads the versions of the driver signed by Universal Blue, before its installation.
 Requires:       /usr/bin/skopeo
-# Waits for the drivers that are being built.
+# Waits for the drivers that are being built, and tells whether software is open. "ps" comes with it.
 Requires:       /usr/bin/pgrep
 
 %description

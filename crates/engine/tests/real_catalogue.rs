@@ -18,7 +18,7 @@ use pixodrome_engine::{
     LeftoverRole, Machine, Objection, Obstacle, OlderKernelPossible, Plan, REBUILD_DRIVER,
     RefusedKernels, RetainedReason, Role, SecureBootEffect, SecureBootState, StartingKernel, State,
     TakesEffect, UndeterminedReason, Warning, WayOut, analyse, compute_plan, load_catalogue,
-    objections, precautions,
+    objections, precautions, uninstall_objections,
 };
 
 const V2_FLAGS: &str = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3";
@@ -88,6 +88,53 @@ fn the_catalogue_carries_out_every_step_of_the_decision() {
             (LeftoverRole::OtherDriver, "nvidia-rpmfusion"),
         ]
     );
+}
+
+/// Whoever installed it: its package alone tells it, and the user can see whether it is open.
+#[test]
+fn each_software_is_uninstalled_only_once_installed_and_closed() {
+    let catalogue = catalogue();
+    let software = catalogue.modifications.iter().filter(|m| m.is_software());
+    let software: Vec<_> = software.map(|m| m.id.as_str()).collect();
+    assert_eq!(software, ["steam", "openrgb", "fastfetch"]);
+    for (id, is_installed, is_open, removes) in [
+        (
+            "steam",
+            "rpm -q steam",
+            "pgrep -x steam",
+            &["steam", "steam-arch-transition"][..],
+        ),
+        (
+            "openrgb",
+            "rpm -q openrgb",
+            r"ps -C openrgb -o unit= | grep -qvE '^ *openrgb\.service *$'",
+            &["openrgb"],
+        ),
+        (
+            "fastfetch",
+            "rpm -q fastfetch",
+            "pgrep -x fastfetch",
+            &["fastfetch"],
+        ),
+    ] {
+        let found = |installed, open| {
+            let machine = FakeMachine::fedora("45", "GNOME")
+                .command(is_installed, installed, "")
+                .command(is_open, open, "");
+            let run = |script: &str, limit| machine.run(script, limit);
+            uninstall_objections(&[id], &catalogue, &run)
+        };
+        let id = id.to_owned();
+        assert_eq!(found(0, 1), []);
+        assert_eq!(found(0, 0), [Objection::SoftwareOpen { id: id.clone() }]);
+        assert_eq!(found(1, 0), [Objection::NotInstalled { id: id.clone() }]);
+        let step = catalogue.uninstall_step(&id).unwrap();
+        assert_eq!(step.removes(), removes);
+        assert_eq!(step.commands().trim(), format!("dnf remove -y {id}"));
+    }
+    for other in catalogue.modifications.iter().filter(|m| !m.is_software()) {
+        assert!(catalogue.uninstall_step(&other.id).is_none());
+    }
 }
 
 fn analysis(machine: &FakeMachine, catalogue: &Catalogue) -> Analysis {

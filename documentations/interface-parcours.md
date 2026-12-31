@@ -13,7 +13,7 @@ Ne sont pas ici : les fonctions et les champs à lire ([plan](../docs/plan-json.
 - Les textes supportent l'allongement dû à la traduction.
 - L'intégration au bureau passe avant la symétrie : en cas de conflit, la HIG du bureau l'emporte.
 - Aucune règle du moteur n'est refaite dans une interface : elle montre le plan, elle ne le corrige pas.
-- Ne jamais promettre d'annuler une modification appliquée : aucune ne se défait.
+- Ne jamais promettre d'annuler une modification appliquée : aucune ne se défait. Seul un **logiciel** se désinstalle, et par une [action à part](#désinstaller-un-logiciel) : le décocher ou le refuser dans le plan ne le retire pas.
 - Un message sur un résultat suit `CODING_STANDARDS.md`.
 
 ## Le parcours en bref
@@ -29,6 +29,8 @@ Ne sont pas ici : les fonctions et les champs à lire ([plan](../docs/plan-json.
 9. Ce qui reste, code MOK compris
 10. Redémarrage, une fois les choix retenus
 11. Retour dans la session
+
+[Désinstaller un logiciel](#désinstaller-un-logiciel) n'est pas une étape de ce parcours : c'est une action à part.
 
 La plupart des étapes n'apparaissent que si elles sont utiles. Sans rien de particulier, il reste 3, 4, 5, 6, 7, 8 et souvent 10.
 
@@ -95,6 +97,20 @@ Chaque modification a son titre, son équivalent Windows, sa raison, son état, 
 | 10. Redémarrage | enregistrer son travail, puis : redémarrer, redémarrer dans le firmware, ou pas maintenant. Depuis une console ou par SSH, si l'utilisateur a GNOME ou KDE ouvert sur l'ordinateur, ce bureau redémarre : dire avant la question d'y enregistrer aussi son travail, puis où sa demande s'affiche : sur l'écran de l'ordinateur, vu de SSH ; sur une autre console, où passer avec Ctrl+Alt et une touche de fonction, si l'utilisateur est devant. Interrompu par Ctrl+C pendant cette attente, dire que ce bureau peut encore redémarrer l'ordinateur, et où l'annuler. Sans GNOME ni KDE ouvert, dire **avant la question** que toutes les applications seront fermées sans rien demander. Les deux, ici comme à l'étape 5. Dire avant que GNOME redémarre seul après une minute, et KDE après deux, depuis une autre console ou par SSH aussi. Par SSH, dire que KDE ne montre rien tant que son écran est verrouillé. Annuler dans le bureau n'est pas un échec. Le parcours refuse un redémarrage qui n'est pas proposé, ou dont le code MOK n'est pas noté | `crates/application/src/flow/end.rs`, `restart_request` ; `apply.rs`, `confirm_restart` ; `restart.rs` ; la demande, `crates/application/src/flow/restart.rs` |
 | 11. Retour | un nouveau terminal affiche une ligne de rappel. Ouvrir Pixodrome refait tout le parcours, depuis l'étape 2 | `resume.rs`, `write_reminder` |
 
+## Désinstaller un logiciel
+
+Une action à part, que l'utilisateur demande pour un seul logiciel, qu'il ait été installé par Pixodrome ou non ([ADR 0013](../docs/adr/0013-seuls-les-logiciels-se-desinstallent.md)). Dans `pixodrome-cli` : `uninstall ID`. Ni mise à jour préalable, ni redémarrage proposé. Tout est décidé dans `crates/application/src/flow/uninstall.rs` ; les phrases sont dans `crates/cli/src/uninstall.rs`.
+
+| Étape | Ce qui est montré ou demandé |
+|---|---|
+| 1. Refus | avant toute question, avec sa raison : l'ordinateur n'est pas pris en charge ; ce n'est pas un logiciel ; il n'est pas installé ; il est ouvert, à quitter d'abord ; une mise à jour est programmée, à installer d'abord en redémarrant. Une vérification sans réponse refuse aussi |
+| 2. Ce qui part | le titre, ce que font les commandes, ces commandes exactes, et les paquets qui partent |
+| 3. Ce qui reste | les fichiers et les réglages de l'utilisateur, et les autres paquets venus avec lui, comme les bibliothèques, même si rien n'en a plus besoin |
+| 4. Question | « Désinstaller X ? » Entrée, une fenêtre fermée ou une absence de réponse : non |
+| 5. Mot de passe | comme pour une application. L'assistant root juge de nouveau la demande. Il refuse aussi si une autre action est en cours |
+| 6. Progression | la sortie des commandes et la transaction DNF. Un autre paquet qui a besoin du logiciel bloque tout : le nommer, rien n'est retiré |
+| 7. Bilan | désinstallé ou non, pourquoi, ce qui reste encore, et où sont les journaux |
+
 ## À distance
 
 Deux moments, avant le démarrage de Fedora, demandent d'être devant l'ordinateur : l'**écran MOK**, où il s'arrête et attend sans compte à rebours, et les **réglages du firmware**. Depuis un autre ordinateur, on ne pourrait plus le joindre (décision du mainteneur, 31/12/2026).
@@ -122,6 +138,7 @@ Une interface garde le même défaut : la touche Entrée, une fenêtre fermée o
 | Installer les mises à jour, réessayer, redémarrer pour elles | non | non posée : rien n'est fait, code de sortie 10. L'application continue si le système est à jour mais pas redémarré, s'il ne reste que des paquets en attente, ou si nos mises à jour datent de moins de 24 heures |
 | Télécharger sur une connexion limitée | non | jamais atteinte |
 | Appliquer | non | oui, sauf une réparation du pilote qui annulerait une mise à jour programmée : code 10 |
+| Désinstaller un logiciel | non | oui, le mot de passe reste demandé |
 | Code MOK noté | non, donc pas de redémarrage | posée quand même |
 | Être devant l'ordinateur, à distance | non, donc pas de redémarrage | posée quand même |
 | Redémarrer | non | posée quand même |

@@ -1,5 +1,6 @@
 //! Puts the plan into JSON, for other programs and for bug reports. The format
-//! is described in `docs/plan-json.md`. The EAC check has its own, in `docs/eac-json.md`.
+//! is described in `docs/plan-json.md`. The EAC check has its own, in `docs/eac-json.md`, and
+//! an uninstallation too, in `docs/evenements-json.md`.
 //!
 //! The matches and the patterns name everything on purpose: a new variant or
 //! field of the engine does not compile until its place here is decided.
@@ -8,6 +9,9 @@ use std::io::{self, ErrorKind, Write};
 
 use crate::Failure;
 
+use pixodrome_application::RefusalReason;
+use pixodrome_application::flow::{Kept, Uninstallation};
+use pixodrome_application::session::Ending;
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, CatalogueError, ChoiceError, ContraryOption, Detection, EacCheck,
     EacCondition, EacState, EacSubject, EndOfLife, Excluded, ExcludedReason, ExpectedRestart,
@@ -24,6 +28,8 @@ use serde_json::{Map, Value, json};
 pub const PLAN_FORMAT: u32 = 1;
 /// The same, for the EAC check.
 pub const EAC_FORMAT: u32 = 1;
+/// The same, for an uninstallation.
+pub const UNINSTALL_FORMAT: u32 = 1;
 
 /// The desktops that `XDG_CURRENT_DESKTOP` may name in the JSON. Anyone can
 /// write anything in this variable: other names are left out, for privacy.
@@ -187,6 +193,70 @@ fn startup_option(contrary: &ContraryOption) -> Value {
     json!({ "option": option, "from_tuned": from_tuned, "times": times })
 }
 
+/// What became of an uninstallation.
+pub enum UninstallResult<'a> {
+    /// Nothing was uninstalled: the user has to agree first.
+    ToConfirm,
+    /// Before the password.
+    Refused(&'a [RefusalReason]),
+    Ended(&'a Ending),
+}
+
+/// `uninstallation` is absent if there is none to propose.
+pub fn write_uninstallation(
+    output: &mut dyn Write,
+    uninstallation: Option<&Uninstallation>,
+    result: &UninstallResult,
+) -> io::Result<()> {
+    let software = uninstallation.map(|uninstallation| {
+        let Uninstallation {
+            software,
+            uninstall,
+            kept,
+        } = uninstallation;
+        let kept: Vec<_> = kept
+            .iter()
+            .map(|kept| match kept {
+                Kept::Data => "data",
+                Kept::Libraries => "libraries",
+            })
+            .collect();
+        json!({
+            "id": software.id,
+            "title": software.title,
+            "summary": uninstall.summary,
+            "commands": uninstall.commands,
+            "removes": uninstall.removes,
+            "kept": kept,
+        })
+    });
+    let refused = |reasons| ("refused", Some(("reasons", json!(reasons))));
+    let (result, detail) = match result {
+        UninstallResult::ToConfirm => ("to-confirm", None),
+        UninstallResult::Refused(reasons) => refused(*reasons),
+        UninstallResult::Ended(ending) => match ending {
+            Ending::Finished(report) => ("finished", Some(("report", json!(report)))),
+            Ending::Refused(reasons) => refused(reasons.as_slice()),
+            Ending::Dismissed => ("dismissed", None),
+            Ending::NotAuthorised => ("not-authorised", None),
+            Ending::NotLaunched(error) => {
+                let detail = error.to_string();
+                ("not-launched", Some(("detail", json!(detail))))
+            }
+            Ending::Interrupted => ("interrupted", None),
+        },
+    };
+    let mut document = json!({
+        "format": UNINSTALL_FORMAT,
+        "result": result,
+        "software": software,
+    });
+    if let Some((name, detail)) = detail {
+        document[name] = detail;
+    }
+    write(output, &document)
+}
+
 /// `format` is the one of the document that could not be made.
 pub fn write_failure(output: &mut dyn Write, format: u32, failure: &Failure) -> io::Result<()> {
     let (result, errors) = match failure {
@@ -301,6 +371,12 @@ fn violation(violation: &Violation) -> Value {
         Rule::SoftwareNotOptional => json!({ "code": "software-not-optional" }),
         Rule::SoftwareSelectedAtFirst { field } => {
             json!({ "code": "software-selected-at-first", "field": field })
+        }
+        Rule::SoftwareWithoutUninstallation => {
+            json!({ "code": "software-without-uninstallation" })
+        }
+        Rule::UninstallationOutsideSoftware { field } => {
+            json!({ "code": "uninstallation-outside-software", "field": field })
         }
         Rule::CheckPendingWithoutRestart => {
             json!({ "code": "check-pending-without-restart" })
@@ -427,6 +503,8 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         check_older_kernel: _,
         mok_request: _,
         check_extensions_off: _,
+        // Apart from the plan.
+        uninstall: _,
     } = modification;
     json!({
         "id": id,
