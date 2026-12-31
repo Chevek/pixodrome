@@ -5,7 +5,8 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-export PIXODROME_ROOT="$work/root" PATH="$work/bin:/usr/bin" FAKES="$work"
+export PIXODROME_ROOT="$work/root" PATH="$work/bin:/usr/bin" FAKES="$work" HOME="$work/home"
+unset XDG_DATA_HOME FLATPAK_USER_DIR
 installation="$PIXODROME_ROOT/var/lib/flatpak"
 mkdir -p "$work/bin" "$installation"/{app,runtime}
 fail() { echo "FAIL $1"; exit 1; }
@@ -27,6 +28,7 @@ case "$*" in
         echo "error: $4/*unspecified*/*unspecified* not installed" >&2
         exit 1
         ;;
+    "info --user "*) [[ -s ${XDG_DATA_HOME:-$HOME/.local/share}/flatpak/app/$3/origin ]] ;;
     "list --system --runtime --columns=application,origin")
         for origin in "$root"/runtime/*/origin; do
             printf '%s\t%s\n' "$(basename "$(dirname "$origin")")" "$(< "$origin")"
@@ -163,6 +165,21 @@ origins() { flatpak list --system --runtime --columns=application,origin | cut -
 
 start none
 is "nothing of Fedora is there" "" "$(found)"
+own() { field check obs-studio-user | grep fails || echo there; }
+is "nor one of the user alone" "fails: 1" "$(own)"
+for folder in "$HOME/.local/share" "$work/data"; do
+    [[ $folder == "$HOME"* ]] || export XDG_DATA_HOME="$folder"
+    mkdir -p "$folder/flatpak/app/$obs"
+    is "one of the user that Flatpak cannot read" "fails: 126" "$(own)"
+    echo flathub > "$folder/flatpak/app/$obs/origin"
+    is "one of the user alone, in ${folder##*/}" there "$(own)"
+    is "it is not the one of all the users" "fails: 1" "$(field check)"
+    rm -r "$folder/flatpak"
+done
+unset XDG_DATA_HOME
+is "none is left" "fails: 1" "$(own)"
+is "without Flatpak, there is none" "fails: 1" "$(PATH=/nowhere /usr/bin/bash -p "$work/field" || echo "fails: $?")"
+
 start package
 is "the package of Fedora is found" obs-studio-package "$(found)"
 is "OBS Studio of Flathub comes first, then the packages leave" \

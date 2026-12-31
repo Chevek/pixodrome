@@ -26,6 +26,11 @@ fn places(quoted: &str) -> String {
     format!("/usr/libexec/pixodrome/pixodrome-user-data places {quoted}")
 }
 
+/// What finds the one of Flathub.
+const LISTED: &str = "command -v flatpak || exit 1\n\
+                      applications=\"$(flatpak list --app --columns=application)\" || exit 126\n\
+                      grep -qxF com.epicgames.launcher <<< \"$applications\"";
+
 fn catalogue() -> Catalogue {
     load_catalogue(include_str!("../../../modifications.toml")).unwrap()
 }
@@ -86,10 +91,7 @@ fn a_missing_menu_entry_is_repaired_without_the_file() {
 #[test]
 fn the_one_of_flathub_stays_and_is_told_before_a_second_one_comes() {
     let catalogue = catalogue();
-    let listed = "command -v flatpak || exit 1\n\
-                  applications=\"$(flatpak list --app --columns=application)\" || exit 126\n\
-                  grep -qxF com.epicgames.launcher <<< \"$applications\"";
-    let with_flathub = || machine("KDE").command(listed, 0, "");
+    let with_flathub = || machine("KDE").command(LISTED, 0, "");
     let outcome = |plan: &Plan| {
         let mut leftovers = plan.leftovers.iter();
         let planned = leftovers.find(|planned| planned.leftover.id == FLATHUB);
@@ -126,6 +128,25 @@ fn the_one_of_flathub_stays_and_is_told_before_a_second_one_comes() {
     assert_eq!(outcome(&plan(&catalogue, &machine("KDE"), &[])), None);
 }
 
+/// The user sees it in the menu.
+#[test]
+fn an_uninstallation_says_how_the_one_of_flathub_leaves() {
+    let catalogue = catalogue();
+    let machine = machine("GNOME")
+        .command(&places(ERASED), 0, "")
+        .command(LISTED, 0, "");
+    let run = |script: &str, limit| pixodrome_engine::Machine::run(&machine, script, limit);
+    let another = Objection::AnotherForm {
+        id: LAUNCHER.into(),
+        leftover: FLATHUB.into(),
+        title: "Epic Games Launcher from Flathub".into(),
+        removed_with: "flatpak uninstall com.epicgames.launcher".into(),
+        replaceable: false,
+    };
+    let objections = uninstall_objections(&[LAUNCHER], &catalogue, &run);
+    assert_eq!(objections, [another]);
+}
+
 /// The path of the file is given to the script as it is, whatever it holds.
 #[test]
 fn a_wrong_file_is_refused_with_its_reason() {
@@ -157,7 +178,8 @@ fn it_leaves_once_closed_and_its_games_stay() {
             .command(INSTALLED, installed, "")
             .command(KEPT, kept, "")
             .command(OPEN, open, "")
-            .other_commands(0);
+            .other_commands(0)
+            .command(LISTED, 1, "");
         let run = |script: &str, limit| pixodrome_engine::Machine::run(&machine, script, limit);
         uninstall_objections(&[LAUNCHER], &catalogue, &run)
     };
@@ -173,6 +195,7 @@ fn it_leaves_once_closed_and_its_games_stay() {
         .other_commands(0)
         .command(INSTALLED, 1, "")
         .command(KEPT, 1, "")
+        .command(LISTED, 0, "")
         .printing_command(&places(ERASED), &format!("{entry}\0{entry}\0"));
     let run = |script: &str, limit| pixodrome_engine::Machine::run(&cut, script, limit);
     assert_eq!(uninstall_objections(&[LAUNCHER], &catalogue, &run), []);

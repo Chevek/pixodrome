@@ -185,6 +185,23 @@ impl States {
         apart.unwrap_or_else(|| (self.get(id), self.is_applied(id)))
     }
 
+    /// The software that is there in a form that nothing replaces is installed.
+    fn counting_other_forms(mut self, leftovers: &[Leftover]) -> Self {
+        for leftover in leftovers {
+            let software = leftover.counts_as();
+            let Some(software) = software.filter(|id| self.get(id) == State::ToDo) else {
+                continue;
+            };
+            let state = match Presence::from(self.get(&leftover.id)) {
+                Presence::Absent => continue,
+                Presence::Found => State::Done,
+                Presence::Undetermined(reason) => State::Undetermined { reason },
+            };
+            self.answers.insert(software.to_owned(), state);
+        }
+        self
+    }
+
     fn set_apart(mut self, is_apart: impl Fn(&str) -> bool) -> Self {
         let ids: Vec<_> = self
             .answers
@@ -366,7 +383,9 @@ pub(crate) fn check_states(
             .flat_map(|worker| worker.join().unwrap_or_else(|panic| resume_unwind(panic)))
             .collect()
     });
-    States::from_iter(results).set_apart(|id| is_one_apart(id, catalogue, analysis))
+    States::from_iter(results)
+        .counting_other_forms(&catalogue.leftovers)
+        .set_apart(|id| is_one_apart(id, catalogue, analysis))
 }
 
 /// The decision about the driver has to know which one is there, also where none can come for sure:

@@ -958,7 +958,9 @@ fn found_outcome<'a>(
                     undetermined: None,
                 };
             }
-            (Disposition::Reported, None) => LeftInPlaceReason::OnlyReported,
+            (Disposition::Reported | Disposition::CountsAs(_), None) => {
+                LeftInPlaceReason::OnlyReported
+            }
             (Disposition::ReplacedBy(by), None) => {
                 let by = by.clone();
                 if selection.contains(&by) {

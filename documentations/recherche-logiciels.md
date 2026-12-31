@@ -164,6 +164,8 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 - Flatpak refuse d'installer celui de Flathub par-dessus celui de Fedora : `flatpak install --reinstall flathub com.obsproject.Studio` le remplace en une fois. Dépôt injoignable : l'ancien reste, avec ses greffons. **Ne jamais désinstaller d'abord.**
 - `--reinstall` peut échouer en rendant 0 (« Update is older than current version », vu avec DroidCam) : relire l'origine.
 - Un greffon de Fedora reste après ce remplacement, et empêche celui de Flathub de venir. Le retirer, puis installer l'autre, marche.
+- OBS ouvert (`pgrep -x obs`) : les commandes refusent avant tout changement, et disent de le quitter.
+- **Celui d'un seul utilisateur** (`flatpak install --user`) : root ne le voit pas. Il est dans `~/.local/share/flatpak`, que déplacent `XDG_DATA_HOME` et `FLATPAK_USER_DIR`. Pixodrome le signale, le compte comme installé et n'y touche pas : en installer un second pour tous donnerait deux OBS avec les mêmes réglages.
 - En paquet : `obs-studio`, `obs-studio-libs`, `obs-studio-devel` et leurs neuf greffons partent ensemble. Sept viennent de Fedora ; `obs-studio-plugin-x264` vient de RPM Fusion *free*, et `obs-studio-plugin-distroav` de *nonfree*. Terra n'en a aucun (`dnf repoquery --whatrequires`, Fedora 44 et 45, 31/12/2026). La bibliothèque de capture reste. `rpm -e --test` dit avant tout changement si un autre paquet en a besoin.
 
 ## Ce que font les outils d'AppImage

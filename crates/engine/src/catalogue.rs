@@ -78,6 +78,9 @@ pub struct Leftover {
     /// Succeeds if it is present; changes nothing.
     pub check: String,
     pub disposition: Disposition,
+    /// Only for another form of the software that it names: the command with which the user removes
+    /// it. Pixodrome never runs it.
+    pub removed_with: Option<String>,
 }
 
 /// What the catalogue provides for a leftover: one thing only.
@@ -91,6 +94,9 @@ pub enum Disposition {
     /// The commands of each of these modifications, of its group or software, replace it, once
     /// the user has added one of them and if it is to run.
     ReplacedOnRequestBy(Vec<String>),
+    /// This software counts as installed: nothing replaces this form of it, nor installs another
+    /// one next to it.
+    CountsAs(String),
     OwnAction(OwnAction),
     KeepsWhole {
         /// The repository that updates it, and that Pixodrome does not filter as
@@ -113,9 +119,27 @@ impl Leftover {
         match &self.disposition {
             Disposition::ReplacedBy(id) => std::slice::from_ref(id),
             Disposition::ReplacedOnRequestBy(ids) => ids,
-            Disposition::Reported | Disposition::OwnAction(_) | Disposition::KeepsWhole { .. } => {
-                &[]
-            }
+            Disposition::Reported
+            | Disposition::CountsAs(_)
+            | Disposition::OwnAction(_)
+            | Disposition::KeepsWhole { .. } => &[],
+        }
+    }
+
+    /// Whether it is this software, in another form than the one of the catalogue.
+    pub(crate) fn is_form_of(&self, software: &str) -> bool {
+        let is_named = |ids: &[String]| ids.iter().any(|id| id == software);
+        self.removed_with.is_some()
+            && (is_named(self.replacements())
+                || is_named(&self.conflicts)
+                || self.counts_as() == Some(software))
+    }
+
+    /// The software that is installed if this leftover is there.
+    pub fn counts_as(&self) -> Option<&str> {
+        match &self.disposition {
+            Disposition::CountsAs(id) => Some(id),
+            _ => None,
         }
     }
 
@@ -477,6 +501,10 @@ pub enum Rule {
     },
     /// Pixodrome uninstalls each software that it installs.
     SoftwareWithoutUninstallation,
+    /// Only software may be there in another form: this field says something of one.
+    OtherFormOutsideSoftware {
+        field: String,
+    },
     /// Only software is uninstalled.
     UninstallationOutsideSoftware {
         field: String,
@@ -605,6 +633,10 @@ impl fmt::Display for Rule {
                 f,
                 "missing `uninstall_commands` or `uninstall_user_commands`: software must say how \
                  to uninstall it"
+            ),
+            Self::OtherFormOutsideSoftware { field } => write!(
+                f,
+                "`{field}` is only for another form of software, and this leftover names none"
             ),
             Self::UninstallationOutsideSoftware { field } => {
                 write!(
@@ -948,6 +980,7 @@ fn read_leftover(index: usize, table: Table, violations: &mut Vec<Violation>) ->
         conflicts: fields.list("conflicts"),
         check: fields.required("check").unwrap_or_default(),
         disposition,
+        removed_with: fields.optional("removed_with"),
     };
     fields.finish();
     leftover
@@ -985,6 +1018,13 @@ fn read_disposition(fields: &mut Fields) -> Disposition {
     if let Some(name) = first(fields, &["replaced_on_request_by"]) {
         let ids = fields.list(name);
         found.push((name, Disposition::ReplacedOnRequestBy(ids)));
+    }
+    if let Some(name) = first(fields, &["counts_as"]) {
+        let id = fields.required(name);
+        found.push((
+            name,
+            id.map_or(Disposition::Reported, Disposition::CountsAs),
+        ));
     }
     if let Some(name) = first(fields, &["keeps_whole", "filtered_by"]) {
         let names = (
@@ -1039,6 +1079,7 @@ fn check_leftovers(
         let (field, named) = match &leftover.disposition {
             Disposition::ReplacedBy(id) => ("replaced_by", std::slice::from_ref(id)),
             Disposition::ReplacedOnRequestBy(ids) => ("replaced_on_request_by", &ids[..]),
+            Disposition::CountsAs(id) => ("counts_as", std::slice::from_ref(id)),
             Disposition::KeepsWhole { filtered_by, .. } => {
                 ("filtered_by", std::slice::from_ref(filtered_by))
             }
@@ -1053,6 +1094,19 @@ fn check_leftovers(
         // Without identifiers, both are named by their place.
         if used && !id.starts_with('#') {
             refuse(Rule::DuplicateId);
+        }
+        let is_software = |id: &str| modifications.iter().any(|m| m.id == id && m.is_software());
+        match leftover.counts_as() {
+            Some(id) if is_modification(id) && !is_software(id) => {
+                let field = "counts_as".into();
+                refuse(Rule::OtherFormOutsideSoftware { field });
+            }
+            _ => {}
+        }
+        let mut software = modifications.iter().filter(|m| m.is_software());
+        if leftover.removed_with.is_some() && !software.any(|m| leftover.is_form_of(&m.id)) {
+            let field = "removed_with".into();
+            refuse(Rule::OtherFormOutsideSoftware { field });
         }
         if let Disposition::ReplacedOnRequestBy(ids) = &leftover.disposition {
             for id in ids {

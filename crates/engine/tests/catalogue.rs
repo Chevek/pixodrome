@@ -663,6 +663,46 @@ fn a_leftover_is_only_replaced_on_request_by_its_own_group() {
     );
 }
 
+/// Otherwise nothing would ever read these fields.
+#[test]
+fn another_form_is_one_of_software() {
+    let source = |fields: &str| {
+        let software = "[[modification]]\nid = \"studio\"\nmode = \"optional\"\ndefault = false\n\
+                        category = \"software\"\ntitle = \"\"\nwindows = \"\"\nsummary = \"\"\n\
+                        commands = \"\"\nuninstall_summary = \"\"\nuninstall_commands = \"\"\n";
+        with_leftovers(&[]) + software + &format!("[[leftover]]\n{}\n{fields}\n", bare("lha"))
+    };
+    for named in [
+        "counts_as = \"studio\"",
+        "replaced_on_request_by = [\"studio\"]",
+        "conflicts = [\"studio\"]",
+    ] {
+        assert_eq!(violations(&source(named)), [], "{named}");
+        let removed = source(&format!("{named}\nremoved_with = \"rm\""));
+        assert_eq!(violations(&removed), [], "{named}");
+    }
+    let outside = |field: &str| {
+        let field = field.into();
+        leftover("lha", Rule::OtherFormOutsideSoftware { field })
+    };
+    for (fields, field) in [
+        ("counts_as = \"steam\"", "counts_as"),
+        ("removed_with = \"rm\"", "removed_with"),
+        (
+            "conflicts = [\"steam\"]\nremoved_with = \"rm\"",
+            "removed_with",
+        ),
+    ] {
+        assert_eq!(violations(&source(fields)), [outside(field)], "{fields}");
+    }
+    let message = load_catalogue(&source("counts_as = \"steam\"")).unwrap_err();
+    assert_eq!(
+        message.to_string(),
+        "1 error\n- leftover lha: `counts_as` is only for another form of software, and this \
+         leftover names none"
+    );
+}
+
 #[test]
 fn a_repository_kept_whole_comes_with_what_filters_it() {
     for (fields, missing) in [
