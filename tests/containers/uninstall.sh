@@ -405,12 +405,27 @@ try_davinci_resolve() {
     logs="$(podman exec "$container" ls /var/log/pixodrome)" packages="$(whole)"
     podman exec --user alice "$container" pixodrome-cli plan > "$work/output" 2>&1 || fail "no plan"
     shown "applied, an update is available"
-    podman exec --interactive --user alice "$container" pixodrome-cli apply --add davinci-resolve \
+    # Nobody asked for it: an application proposes it, and leaving it is no failure.
+    as_alice 'mkdir -p ~/.local/share/DaVinciResolve/configs
+        echo "Films:/mnt/films:*:::DISK" > ~/.local/share/DaVinciResolve/configs/.dblist' || fail "no library"
+    podman exec --interactive --user alice "$container" pixodrome-cli apply > "$work/output" 2>&1 <<< $'y\n' ||
+        { cat "$work/output" >> "$work/log"; fail "leaving the update is a failure"; }
+    cat "$work/output" >> "$work/log"
+    for text in 'these project libraries cannot be: "Films" (not found)' "Nothing to apply." \
+        "DaVinci Resolve is not updated: the version that is already installed stays."; do
+        shown "$text"
+    done
+    podman exec --user alice "$container" pixodrome-cli apply --yes > "$work/output" 2>&1 || fail "--yes fails"
+    shown "Nothing to apply."
+    inside 'grep -qF "DaVinci Resolve 21.0.4" "$1/resolve/docs/ReadMe.html"
+        rm -r ~alice/.local/share/DaVinciResolve/configs' "$folder" || fail "it did not stay"
+    ok "without the disk of a project library, it stays, and the reason is said"
+    podman exec --interactive --user alice "$container" pixodrome-cli apply \
         > "$work/output" 2>&1 <<< $'y\ny\ny' || { cat "$work/output" >> "$work/log"; fail "it is not updated"; }
     cat "$work/output" >> "$work/log"
     for text in "Found in your downloads folder: /home/alice/Downloads/DaVinci_Resolve_21.2.2_Linux.zip" \
         "1. You may use this newer software." "- DaVinci Resolve (davinci-resolve): applied" \
-        "A copy of your projects, made before the last update of DaVinci Resolve, is in ~/.local/share/pixodrome/davinci-resolve-projects."; do
+        "your projects were copied to ~/.local/share/pixodrome/davinci-resolve-projects."; do
         shown "$text"
     done
     inside 'grep -qF "DaVinci Resolve 21.2.2" "$1/resolve/docs/ReadMe.html"
@@ -434,7 +449,7 @@ try_davinci_resolve() {
     uninstall 0 davinci-resolve --yes
     twice "projects, 6.0 MiB: /home/alice/.local/share/DaVinciResolve/Resolve Project Library"
     twice "backups of projects, gallery images and temporary files, 2.0 MiB: /home/alice/Films/Resolve Project Backups"
-    twice "copy of the projects, made before the last update, 3.0 MiB: /home/alice/.local/share/pixodrome/davinci-resolve-projects"
+    twice "earlier copy of the projects, 3.0 MiB: /home/alice/.local/share/pixodrome/davinci-resolve-projects"
     said_twice "The color tables (LUTs) that you added"
     same_home "$(sort <<< "$data"$'\n'"/home/alice/.local/share/DaVinciResolve/Added LUTs/mine.cube")" "$(home)" ||
         fail "something of it stays, or something else left"

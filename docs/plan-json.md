@@ -122,7 +122,7 @@ Conséquence : le JSON seul ne dit pas quels redémarrages sont sans danger, car
 |---|---|---|
 | `to-do` | à faire | `true` |
 | `done` | déjà faite | `false` |
-| `update-available` | appliquée, et une mise à jour existe. Avec un [fichier à télécharger](evenements-json.md#fichier-à-télécharger) : un fichier plus récent est dans le dossier Téléchargements, et sera demandé | `true` |
+| `update-available` | appliquée, et une mise à jour existe. Avec un [fichier à télécharger](evenements-json.md#fichier-à-télécharger) : un fichier plus récent est dans le dossier Téléchargements, et une application le demande, sauf avec `--yes`, même si l'utilisateur n'a pas ajouté ce logiciel. Dit seulement s'il ne manque rien d'autre | `true` |
 | `parts-missing` (`parts`) | appliquée, mais il manque ces parties, comme un greffon : une liste de textes anglais du catalogue, jamais vide. Elle compte comme installée ; ses commandes réessaient ces parties | `true` |
 | `undetermined` (`reason`) | la vérification n'a pas répondu. Jamais à montrer comme un non | `true` |
 
@@ -153,6 +153,7 @@ Conséquence : le JSON seul ne dit pas quels redémarrages sont sans danger, car
 | `preferred-with` (`detections`) | la première de son groupe, à cause de ce qui a été trouvé |
 | `first-of-group` | la première possible de son groupe, sans autre raison |
 | `chosen` | l'utilisateur l'a ajoutée |
+| `update-offered` | jamais dans ce document. Un logiciel déjà là, dont l'utilisateur a téléchargé un fichier plus récent : une application propose sa mise à jour ([fichier à télécharger](evenements-json.md#fichier-à-télécharger)) |
 | `required-by` (`choice`) | nécessaire à `choice`, que l'utilisateur a ajoutée |
 | `selected-with` (`software`) | vient avec `software`, un logiciel retenu, tant que l'utilisateur ne la refuse pas |
 | `needed-by` (`modifications`) | nécessaire à ces modifications retenues. Elle ne vient pas d'elle-même |

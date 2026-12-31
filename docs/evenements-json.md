@@ -240,12 +240,14 @@ Une étape de session peut avoir besoin d'un fichier que seul l'utilisateur peut
 
 | Appel | Ce qu'il donne |
 |---|---|
+| `Planned::offering_updates(catalogue, analyse)` | le plan avec les mises à jour des logiciels dont un fichier plus récent est dans Téléchargements, sans que l'utilisateur les ait ajoutés ; leurs identifiants sont dans `offered`, jamais dans les choix retenus. À appeler avant de montrer le plan d'une application, si l'utilisateur est là pour répondre. `SavedChoices::resume` le fait déjà |
 | `flow::file_questions(plan)` | une `FileQuestion` par étape à exécuter qui en a besoin, dans l'ordre. Aucune si l'étape est seulement `incomplete` dans le [plan](plan-json.md#une-modification) : son fichier est déjà à sa place. `is_update` : le logiciel est là, et un fichier plus récent aussi ; sans réponse, il reste tel quel |
 | `FileQuestion::look(machine)` | le fichier à proposer : le plus récent du dossier Téléchargements qui porte un tel nom, sauf s'il vient d'être refusé et n'a pas changé. À rappeler chaque fois que la question est montrée |
 | `FileQuestion::can_open_page(machine)`, puis `open_page(executor)` | si l'utilisateur a un navigateur devant lui (un bureau, et pas à distance), puis l'ouvre. `false` : la page n'a pas pu s'ouvrir. L'adresse, `file.page`, se montre toujours |
 | `FileQuestion::answer(machine, réponse, files)` | `FileAnswer::File`, un chemin complet, est jugé sans rien changer, et retenu dans `files`. `FileAnswer::Without`, la valeur par défaut, continue sans. Une erreur (`FileRefusal`) dit pourquoi le fichier ne va pas : la montrer, puis reposer la question |
+| `flow::without_declined(catalogue, analyse, choix, offered, files)` | une fois toutes les réponses et les licences données : le plan sans les mises à jour de `offered` que l'utilisateur a laissées, ni ce qui ne venait que pour elles. C'est lui qu'il faut alors compter et appliquer : le bilan n'en dit rien. `None` : le plan ne change pas |
 | `flow::left_out(plan, files)` | ce qui ne sera pas exécuté, dans l'ordre du plan, avec le résultat que le bilan donnera : sans fichier, ce qui en dépend, et ce qui ne vient que pour eux. À montrer, puis à donner à `InSession` : ni root ni la session ne l'exécutent |
-| `flow::still_to_run(plan, files)` | le reste : à compter dans la question « Appliquer ». Si aucune de ces étapes n'a besoin de root, il n'y a pas de mot de passe |
+| `flow::still_to_run(plan, files)` | le reste : à compter dans la question « Appliquer ». `flow::still_needs_root(plan, files)` : si aucune de ces étapes n'a besoin de root, il n'y a pas de mot de passe |
 
 `files` commence par `GivenFiles::for_plan(plan)`, qui sait quels fichiers sont déjà à leur place, puis va dans `InSession`. Sans aucune réponse, comme avec `--yes`, ces étapes finissent en `file-not-given`, ce qui ne vient que pour elles en `not-needed`, et le reste continue. Une interface qui se trompe de liste ne fait rien exécuter de plus : root en reçoit seulement moins, et la refuse s'il y manque un prérequis. Le chemin n'est donné qu'aux commandes de session de cette étape, dans `$DOWNLOADED_FILE` : ni l'assistant root, ni un événement, ni les choix retenus ne l'ont, et Pixodrome ne l'écrit dans aucun journal. Après un redémarrage, la question revient donc.
 
@@ -253,6 +255,7 @@ Une étape de session peut avoir besoin d'un fichier que seul l'utilisateur peut
 |---|---|
 | `Absent`, `NotAFile`, `Unreadable` | rien à ce chemin, ou l'utilisateur ne peut pas le voir ; un dossier, par exemple ; pas le droit de le lire |
 | `Wrong` (`why`) | ce n'est pas le bon fichier. `why` : la raison du catalogue, en anglais, la fin d'une phrase ; parfois absente |
+| `NotNow` (`why`) | c'est le bon fichier, mais autre chose empêche de l'installer, comme le disque débranché d'une bibliothèque de projets. `why` dit pourquoi, puis quoi faire. Le même fichier est proposé de nouveau |
 | `SoftwareOpen` | le fichier n'a pas été regardé : il sert à mettre à jour un logiciel qui est ouvert. Dire de le fermer, puis de répondre de nouveau |
 | `NotChecked` (`reason`) | la vérification n'a pas répondu, comme [`state.reason`](plan-json.md#état-dune-modification). Le fichier n'est pas accepté |
 
@@ -264,7 +267,7 @@ Le fichier donné peut contenir une licence (`guided_step.license` dans le [plan
 |---|---|
 | `flow::remove_left(machine)` | rien : supprime ce qu'une préparation a laissé quand l'ordinateur s'est arrêté. À appeler chaque fois que l'utilisateur vient appliquer quelque chose, avant tout le reste |
 | `FileQuestion::license(machine, files)` | `None` : pas de licence, ou pas de fichier. Sinon une `Preparation`, avec la place nécessaire et la place libre (`space`), à dire avant de continuer. Une erreur (`LicenseProblem`) : la raison de `license-not-shown`, déjà notée dans `files` |
-| `Preparation::run(machine, executor, files, on_line)` | prépare le fichier, parfois en plusieurs minutes, donc hors du fil de l'écran. `on_line` reçoit ce qui s'affiche, qui peut nommer le fichier : jamais dans un journal. Puis `Prepare::Ask`, la question, ou `Prepare::AlreadyAccepted`, si ce même texte a déjà été accepté |
+| `Preparation::run(machine, executor, files, on_line)` | prépare le fichier, parfois en plusieurs minutes, donc hors du fil de l'écran. `on_line` reçoit ce qui s'affiche, qui peut nommer le fichier : jamais dans un journal. Puis `LicenseStatus::ToAccept`, la question, ou `LicenseStatus::AlreadyAccepted`, si ce même texte a déjà été accepté |
 | `LicenseQuestion::answer(réponse, files)` | `LicenseAnswer::Accepted`, ou `Refused`, la valeur par défaut. `text` est le texte entier, tel que dans le fichier : en retirer les caractères de contrôle avant de l'afficher |
 
 `files` garde le dossier préparé, donné aux commandes de session de cette étape dans `$PREPARED_FOLDER`, et le supprime en disparaissant : **le lâcher avant de proposer un redémarrage**, donc lâcher `InSession` dès que `session::apply` a répondu. Si l'interface est arrêtée ou tuée, un petit shell, lancé avec la préparation, le supprime à sa place. Ni le fichier, ni ce dossier ne vont à root, à un événement ou à un journal.
