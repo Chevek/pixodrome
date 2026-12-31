@@ -704,6 +704,7 @@ Nombre de résultats différents selon la carte, toutes situations comprises :
 | `file_names` | noms que ce fichier peut avoir |
 | `check_file` | réussit si le fichier donné est le bon, sans le lancer |
 | `commands` | commandes exécutées en root |
+| `check_lost` | réussit si ces parties manquent parce que le noyau ou la clé a changé : elle revient alors sans être demandée |
 | `check_parts` | nomme les parties qui manquent, comme un greffon, à ce qui est installé |
 | `afterwards` | une ligne à coller ailleurs, montrée après le bilan, et ce qu'elle fait |
 | `user_commands` | commandes exécutées dans la session |
@@ -731,6 +732,7 @@ Nombre de résultats différents selon la carte, toutes situations comprises :
 | `replaced_by` | reste : la modification qui le remplace d'office |
 | `replaced_on_request_by` | reste : celles qui le remplacent, mais seulement sur demande |
 | `counts_as` | reste : le logiciel qu'il est déjà, sous une forme que rien ne remplace ; ce logiciel compte comme installé |
+| `uninstalled_as` | reste : le logiciel dont la désinstallation retire aussi cette autre forme |
 | `removed_with` | reste : la commande que l'utilisateur lance lui-même pour retirer cette autre forme d'un logiciel |
 | `keeps_whole` | reste : le dépôt qui le met à jour, et que Pixodrome ne limite donc pas |
 | `filtered_by` | reste : la modification qui limiterait ce dépôt |

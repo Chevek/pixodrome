@@ -295,18 +295,21 @@ fn write_stopped_software(
     inputs: &Inputs,
     output: &mut dyn Write,
 ) -> io::Result<()> {
-    let stopped = lost_with_secure_boot(inputs.catalogue, inputs.analysis);
-    let stopped: Vec<_> = stopped.map(|software| software.id.as_str()).collect();
-    if stopped.is_empty() {
-        return Ok(());
+    for stopped in lost_with_secure_boot(inputs.catalogue, inputs.analysis) {
+        let id = &stopped.software.id;
+        let warning = if stopped.is_certain {
+            format!("would stop this: {id}. It refuses its module, an addition to the Linux kernel")
+        } else {
+            format!(
+                "may stop this: {id}. Pixodrome could not tell whether it accepts the key that signed \
+                 its module, an addition to the Linux kernel"
+            )
+        };
+        let warning = format!("Warning: Secure Boot {warning}. The rest works as before.");
+        let warning = situation.styles.paint_label(Style::Warning, &warning);
+        writeln!(output, "\n{warning}")?;
     }
-    let warning = format!(
-        "Warning: Secure Boot would stop this: {}. No key that it accepts signs its module. The rest \
-         works as before.",
-        stopped.join(", ")
-    );
-    let warning = situation.styles.paint_label(Style::Warning, &warning);
-    writeln!(output, "\n{warning}")
+    Ok(())
 }
 
 fn write_not_on(situation: &Situation, output: &mut dyn Write, why: &str) -> io::Result<()> {

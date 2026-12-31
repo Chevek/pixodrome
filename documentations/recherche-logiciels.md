@@ -165,8 +165,10 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 - `akmods` a besoin de `kernel-devel-matched`, qui a besoin du noyau de sa version : avec un noyau plus ancien que celui des dépôts, **DNF apporterait le dernier noyau**. Nommer `kernel-devel-NOYAU` et `kernel-devel-matched-NOYAU` l'évite (compilé ainsi pour 6.19.10-300.fc44, alors que 7.3.11 était dans les dépôts).
 - Une compilation en échec ne fait pas échouer `akmods@NOYAU.service` : `akmods` finit toujours par 0, sauf sans les en-têtes du noyau (lu dans 0.6.2-14, 31/12/2026). Pixodrome propose donc quand même le redémarrage.
 - Après un échec, `akmods` seul ne réessaie plus ; `akmods --kernels NOYAU` réessaie, et réussit une fois la cause levée (Fedora 44).
+- **Une caméra déjà là**, de RPM Fusion ou réglée à la main, compte comme installée. Tout réglage de chargement est reconnu : `v4l2loopback` dans un `modules-load.d` de `/etc`, `/run` ou `/usr/lib`. Pixodrome n'y touche que si l'utilisateur la demande, et ne remplace pas son akmod.
+- **Quand elle revient d'office** : seulement si un noyau ou la clé locale a changé depuis le dernier `pixodrome-camera install`, qui le note dans `/var/lib/pixodrome/camera`. Une compilation qui échoue est dite (« that could not be built ») et réessayée sur demande, pas à chaque plan. Le même fichier dit quel noyau démarre par défaut, que seul root peut lire : `missing` regarde donc le même que `install`, même si l'utilisateur a choisi un ancien noyau.
 - Retirer `v4l2loopback*`, `akmod-v4l2loopback` et `kmod-v4l2loopback*` ensemble, avec `clean_requirements_on_remove=False` : retirer l'akmod seul laisse le module et ses réglages. Restent les compilateurs, `help2man` et les en-têtes du noyau.
-- `akmods` part aussi s'il est venu avec la caméra, ce que DNF retient (raison « Dependency »), et si `rpm -e --test` ne trouve rien qui en ait besoin. **Piège** : `dnf install akmods` ne change pas cette raison s'il est déjà là ; seul `dnf mark user` le fait (Fedora 44).
+- `akmods` part aussi s'il est venu avec la caméra, ce que DNF retient (raison « Dependency »), et si `rpm -e --test` ne trouve rien qui en ait besoin. **Piège** : `dnf install akmods` ne change pas cette raison s'il est déjà là ; seul `dnf mark user` le fait (Fedora 44). Il en va de même de `kernel-devel-matched` : nommé par Pixodrome, il aurait la raison « User », donc `dnf mark dependency` la corrige aussitôt, et celui que l'utilisateur a demandé reste. `help2man` reste toujours. Tout part en une transaction : interrompue, il ne manque rien, ou tout est parti.
 - **La clé locale** : la caméra ne la demande jamais, et s'en sert si Secure Boot l'accepte déjà. « Jamais créée pour la caméra » veut dire « jamais demandée ni enrôlée » : `akmods.service`, de Fedora, crée une paire de clés au premier démarrage, que rien n'enrôle. Le module peut donc être signé par une clé que Secure Boot refuse.
 - **Un module compilé avant la clé garde son ancienne signature, ou n'en a pas** : `akmods` ne le refait pas de lui-même. `akmods --force --rebuild --kernels NOYAU --akmod v4l2loopback` le recompile et le signe. `pixodrome-camera missing` nomme cette signature dès que la clé est enrôlée, même avec Secure Boot inactif : le passage suivant la refait d'office. Essayé sur Fedora 44 seulement, vrai module et vraie clé, faux `mokutil` et firmware simulé (cas `virtual_camera`, 31/12/2026).
 - Demandée dans le même plan que la clé locale (premier pilote « Performance » par exemple), la caméra attend le passage suivant. Si la clé locale part, le plan dit que la caméra ne servira plus avec Secure Boot. Rien ne la retire.
@@ -184,6 +186,7 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 - [D] Ce noyau accepte le module qui vient avec lui, signé par sa clé de compilation, que ni le firmware ni `shim` n'ont.
 - Ces deux fichiers partent quand le module de Terra arrive. L'inverse n'est pas vrai : les paquets de Terra restent si le noyau de Fedora est revenu puis reparti, et leurs réglages servent aux deux noyaux.
 - Un changement de noyau par défaut, dans un sens ou dans l'autre, peut donc laisser la caméra sans module ou sans réglages : l'état est `parts-missing`, et le passage suivant la rend, sans que l'utilisateur la redemande.
+- **Limite** : un noyau CachyOS hors du catalogue, que l'utilisateur a installé, signé lui-même et mis par défaut. Avec Secure Boot actif et sans clé locale, le plan refuse la caméra, alors que le module de ce noyau marcherait : le moteur ne connaît que le choix du noyau par défaut fait par Pixodrome (`starts_cachyos`, `crates/engine/src/software_module.rs`).
 
 **Webcams et cartes d'acquisition** : [D] un appareil USB standard (UVC) ne demande rien. [P] Les cartes Blackmagic et certaines Elgato demandent un pilote à part.
 
@@ -200,8 +203,14 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 - `--reinstall` peut échouer en rendant 0 (« Update is older than current version », vu avec DroidCam) : relire l'origine.
 - Un greffon de Fedora reste après ce remplacement, et empêche celui de Flathub de venir. Le retirer, puis installer l'autre, marche.
 - OBS ouvert (`pgrep -x obs`) : les commandes refusent avant tout changement, et disent de le quitter. Vu avec le vrai OBS de Fedora, en machine virtuelle, Fedora 44 GNOME et 45 KDE, 31/12/2026.
-- **Celui d'un seul utilisateur** (`flatpak install --user`) : root ne le voit pas. Il est dans `~/.local/share/flatpak`, que déplacent `XDG_DATA_HOME` et `FLATPAK_USER_DIR`. Pixodrome le signale, le compte comme installé et n'y touche pas : en installer un second pour tous donnerait deux OBS avec les mêmes réglages.
+- **Celui d'un seul utilisateur** (`flatpak install --user`) : root ne le voit pas. Il est dans `~/.local/share/flatpak`. **Limite** : déplacé par `XDG_DATA_HOME` ou `FLATPAK_USER_DIR`, il n'est pas reconnu, car l'assistant root ne reçoit aucune variable de la session et doit répondre comme l'interface. Pixodrome le signale, le compte comme installé et n'y touche pas : en installer un second pour tous donnerait deux OBS avec les mêmes réglages.
 - En paquet : `obs-studio`, `obs-studio-libs`, `obs-studio-devel` et leurs neuf greffons partent ensemble. Sept viennent de Fedora ; `obs-studio-plugin-x264` vient de RPM Fusion *free*, et `obs-studio-plugin-distroav` de *nonfree*. Terra n'en a aucun (`dnf repoquery --whatrequires`, Fedora 44 et 45, 31/12/2026). La bibliothèque de capture reste. `rpm -e --test` dit avant tout changement si un autre paquet en a besoin.
+
+**Désinstaller l'OBS de Fedora** (décision du 31/12/2026, `docs/feuille-de-route.md`)
+
+- `pixodrome-cli uninstall obs-studio` le retire comme celui de Flathub, en paquet ou en Flatpak, avec ses greffons, la caméra virtuelle et la bibliothèque de capture. S'ils sont là tous les deux, ils partent ensemble.
+- Rien ne part si l'origine du Flatpak est illisible, ou si un autre paquet a besoin des siens.
+- Les réglages restent : dans `~/.config/obs-studio` pour le paquet, dans `~/.var/app/com.obsproject.Studio` pour le Flatpak.
 
 ## Ce que font les outils d'AppImage
 

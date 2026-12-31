@@ -101,10 +101,13 @@ fn with_cachyos(catalogue: &Catalogue, machine: FakeMachine, applied: &[&str]) -
         .dir("/boot", &["vmlinuz-7.4.0-1.cachyos1.lto.fc45.x86_64"])
 }
 
-/// It is installed, but `pixodrome-camera missing` says that this is not there.
+/// It is installed, but `pixodrome-camera missing` says that this is not there, as another kernel or
+/// another key came since.
 fn lacking(machine: FakeMachine, missing: &str) -> FakeMachine {
-    let script = "\n/usr/libexec/pixodrome/pixodrome-camera missing\n";
-    machine.printing_command(script, missing)
+    let camera = "/usr/libexec/pixodrome/pixodrome-camera";
+    machine
+        .printing_command(&format!("\n{camera} missing\n"), missing)
+        .command(&format!("\n{camera} lost\n"), 0, "")
 }
 
 fn is_excluded(plan: &Plan, id: &str) -> bool {
@@ -468,6 +471,13 @@ fn comes_back_once_its_module_is_missing() {
 
         let refused = plan(&catalogue, &machine, &choices(&[], &[CAMERA]));
         assert_eq!(retained(&refused, CAMERA), None);
+
+        // Its build failed for this kernel, or Pixodrome never installed it: the user asks for it.
+        machine.change_command("\n/usr/libexec/pixodrome/pixodrome-camera lost\n", 1, "");
+        let stays = plan(&catalogue, &machine, &choices(&[], &[]));
+        assert_eq!(reasons(&stays, CAMERA), [ExcludedReason::NotSelected]);
+        let asked = plan(&catalogue, &machine, &choices(&[CAMERA], &[]));
+        assert!(asked.ids_to_run().contains(&CAMERA), "{missing}");
     }
     // Not where Secure Boot would refuse it.
     let refused = having(
@@ -592,7 +602,8 @@ fn is_among_what_secure_boot_would_stop() {
     let stopped_on = |machine: FakeMachine| {
         let analysis = analysis(&machine, &catalogue);
         let stopped = lost_with_secure_boot(&catalogue, &analysis);
-        Vec::from_iter(stopped.map(|m| m.id.clone()))
+        assert!(stopped.iter().all(|stopped| stopped.is_certain));
+        Vec::from_iter(stopped.iter().map(|stopped| stopped.software.id.clone()))
     };
     let stopped = |applied: &[&str]| stopped_on(having(&catalogue, machine(RADEON), applied));
     assert_eq!(stopped(&[OBS, CAMERA]), [CAMERA]);
@@ -613,6 +624,31 @@ fn is_among_what_secure_boot_would_stop() {
     assert_eq!(stopped_on(accepted), [""; 0]);
     let refused = with_cachyos(&catalogue, machine(RADEON), &applied);
     assert_eq!(stopped_on(refused), [CAMERA]);
+}
+
+/// Another key perhaps signed it, or Secure Boot perhaps accepts the local one.
+#[test]
+fn is_perhaps_stopped_by_secure_boot_as_long_as_a_key_is_unknown() {
+    let catalogue = catalogue();
+    let unknown = |machine: FakeMachine| machine.secure_boot(false, Some(&unknown_mok()));
+    let no_list = std::io::ErrorKind::Other;
+    for (name, machine) in [
+        ("an unknown key, perhaps this one", unknown(machine(RADEON))),
+        (
+            "an unknown key, which is another one",
+            unknown(machine(RADEON)).local_key(),
+        ),
+        (
+            "a list that cannot be read",
+            machine(RADEON).unreadable_dir("/sys/firmware/efi/efivars", no_list),
+        ),
+    ] {
+        let machine = having(&catalogue, machine, &[OBS, CAMERA]);
+        let analysis = analysis(&machine, &catalogue);
+        let stopped = lost_with_secure_boot(&catalogue, &analysis);
+        assert_eq!(stopped.len(), 1, "{name}");
+        assert!(!stopped[0].is_certain, "{name}");
+    }
 }
 
 fn refusals(catalogue: &Catalogue, machine: &FakeMachine, list: &[&str]) -> Vec<Objection> {

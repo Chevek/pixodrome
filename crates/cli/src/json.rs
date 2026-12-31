@@ -533,6 +533,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         check_without_root: _,
         check_reports_updates: _,
         check_parts: _,
+        check_lost: _,
         check_pending: _,
         check_signer: _,
         check_in_place: _,
@@ -599,6 +600,7 @@ pub fn leftover(planned: &PlannedLeftover) -> Value {
         conflicts: _,
         // The refusal of an uninstallation gives it.
         removed_with: _,
+        uninstalled_as: _,
     } = leftover;
     let (outcome, reason) = match outcome {
         LeftoverOutcome::Replaced { by } => (

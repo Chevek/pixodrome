@@ -15,7 +15,7 @@ settings=("$root/etc/modules-load.d/pixodrome-camera.conf" "$root/etc/modprobe.d
 create_key local -set_serial 0xD11C83243AC35ABDC2857F0423DD30B0
 create_key other
 # Only the fake tools and these few real ones can be found.
-for tool in bash cat grep head ls mkdir od rm sed sleep sort stat tail timeout tr xargs; do ln -s "/usr/bin/$tool" "$root/bin/$tool"; done
+for tool in bash cat grep head ls mkdir od rm sed sha256sum sleep sort stat tail timeout tr xargs; do ln -s "/usr/bin/$tool" "$root/bin/$tool"; done
 fake() { printf '#!/usr/bin/bash\nroot="%s"\n%s\n' "$root" "$2" > "$root/bin/$1"; chmod +x "$root/bin/$1"; }
 fail() { echo "FAIL $1"; cat "$root/output" "$root/log" 2> /dev/null || true; exit 1; }
 expect() { if eval "$2"; then echo "ok   $1"; else fail "$1"; fi; }
@@ -50,21 +50,33 @@ case "$1" in
 esac'
 fake dnf 'echo "dnf $*" >> "$root/log"
 case "$1" in
-    repoquery) cat "$root/reason" ;;
-    remove) for p in "${@:4}"; do sed -i "/^$p/d" "$root/packages"; done ;;
+    repoquery) cat "$root/reasons" ;;
+    mark) sed -i "s/^$4 .*/$4 Dependency/" "$root/reasons" ;;
+    remove) for p in "${@:4}"; do sed -i "/^$p/d" "$root/packages"; done
+        [[ $* != *akmod-modules* ]] || rm "$root/usr/lib/modules-load.d/v4l2loopback.conf" ;;
     install) [[ ! -e $root/offline ]] || exit 1
-        [[ $* != *akmod-v4l2loopback* ]] || { printf "%s-0.15.4-1.fc44.x86_64\n" {,akmod-}v4l2loopback v4l2loopback-akmod-modules
-            echo akmods-0.6.2-14.fc44.noarch; } >> "$root/packages" ;;
+        [[ $* != *akmod-v4l2loopback* ]] || {
+            { printf "%s-0.15.4-1.fc44.x86_64\n" {,akmod-}v4l2loopback v4l2loopback-akmod-modules
+            echo akmods-0.6.2-14.fc44.noarch; } >> "$root/packages"
+            mkdir -p "$root/usr/lib/modules-load.d"; echo v4l2loopback > "$root/usr/lib/modules-load.d/v4l2loopback.conf"
+        }
+        for p in "${@:3}"; do
+            [[ $p != kernel-devel-matched-* ]] || { echo "$p" >> "$root/packages"; sed -i "s/^kernel-devel-matched .*/kernel-devel-matched User/" "$root/reasons"; }
+        done ;;
 esac'
 printf '%s\n' "akmod-v4l2loopback akmods" "akmod-nvidia akmods" "akmods kernel-devel-matched" "droidcam v4l2loopback-0" > "$root/needs"
 
+# What a package or the user puts there.
+loads_it() { mkdir -p "$root/${2:-usr/lib}/modules-load.d"; echo v4l2loopback > "$root/${2:-usr/lib}/modules-load.d/$1"; }
 # A computer with these packages, whose akmods came with another package.
 computer() {
     rm -f "$root"/boot/* "$root"/{loaded,watched,broken,offline} "$root/var/lib/pixodrome"/* "$root"/etc/*/*.d/* "$root"/etc/dnf/libdnf5-plugins/actions.d/* "${settings[@]}"
     no_firmware
     touch "$root/boot/vmlinuz-$old" "$root/boot/vmlinuz-$kernel" "$root/boot/vmlinuz-0-rescue-0123"
     echo "$kernel" > "$root/default"; echo "$kernel" > "$root/in-use"; echo unsigned > "$root/signer"
-    echo Dependency > "$root/reason"; : > "$root/modules"; : > "$root/log"
+    printf '%s Dependency\n' akmods kernel-devel-matched > "$root/reasons"; rm -rf "$root"/{etc,usr/lib}/modules-load.d
+    [[ $* != *akmod-modules* ]] || loads_it v4l2loopback.conf
+    : > "$root/modules"; : > "$root/log"
     printf '%s\n' "kernel-core-${kernel%.x86_64}.x86_64" "$@" > "$root/packages"
 }
 run() {
@@ -108,7 +120,7 @@ touch "$root/broken"
 run 0 install
 expect "a build that fails says where its reason is" 'grep -q "/var/cache/akmods/v4l2loopback" "$root/output"'
 run 0 missing
-expect "and names what is missing" '[[ $(cat "$root/output") == "module for the kernel $kernel" ]]'
+expect "and names what is missing" '[[ $(cat "$root/output") == "module for the kernel $kernel, that could not be built" ]]'
 
 # Built before the key of this computer: akmods never signs again by itself.
 for secure_boot in 1 0; do
@@ -194,8 +206,59 @@ touch "$root/offline"
 run 1 install
 expect "without the headers, nothing else comes" '[[ $(asked "dnf install" | grep -c .) == 1 ]]'
 
+# That of RPM Fusion, or one that the user made: it works.
+for place in "v4l2loopback.conf usr/lib" "mine.conf etc"; do
+    computer akmod-v4l2loopback-0.15.4-1.fc44.x86_64
+    # shellcheck disable=SC2086
+    loads_it $place
+    echo "$kernel unsigned" > "$root/modules"
+    run 0 missing
+    expect "what already loads it at each startup counts ($place)" '[[ ! -s $root/output ]]'
+    : > "$root/modules"
+    run 1 lost
+    expect "nothing says that a kernel or a key changed ($place)" '[[ ! -s $root/output ]]'
+    run 0 install
+    expect "asked for, its module is built, and no other package takes its place ($place)" \
+        '[[ $(asked akmods) == "--kernels $kernel" ]] && ! asked "dnf install" | grep -q terra'
+done
+mkdir -p "$root/etc/modules-load.d"; ln -s /dev/null "$root/etc/modules-load.d/v4l2loopback.conf"
+loads_it v4l2loopback.conf
+rm "$root/etc/modules-load.d/mine.conf"
+run 0 missing
+expect "a setting that the user turned off does not count" '[[ $(cat "$root/output") == "loading at each startup" ]]'
+
+# The user made an older kernel the default one: only root can read it.
+computer
+echo "$old" > "$root/default"
+run 0 install
+expect "it is built for the kernel that starts" '[[ $(asked akmods) == "--kernels $old" ]]'
+run 0 missing
+expect "and the same one is looked at" '[[ ! -s $root/output ]]'
+
+# It is given back without being asked for only once a kernel or the key changed.
+computer
+touch "$root/broken"
+run 0 install
+run 1 lost
+run 0 missing
+expect "a build that failed is told" '[[ $(cat "$root/output") == "module for the kernel $kernel, that could not be built" ]]'
+new=7.4.1-200.fc44.x86_64
+touch "$root/boot/vmlinuz-$new"
+run 0 lost
+run 0 missing
+expect "a new kernel is another matter" '[[ $(cat "$root/output") == "module for the kernel $new" ]]'
+echo "$new" > "$root/default"
+run 0 install
+run 1 lost
+enrolled 0
+run 0 lost
+run 0 install
+run 1 lost
+expect "neither a kernel nor a key is tried twice without being asked for" '[[ $(asked akmods | grep -c .) == 3 ]]'
+
 # The display keeps an older kernel, whose driver could be built.
 computer akmod-v4l2loopback-0.15.4-1.fc44.x86_64
+rm -rf "$root"/{etc,usr/lib}/modules-load.d
 echo "$kernel $old" > "$root/var/lib/pixodrome/waiting-kernel"
 echo "$old unsigned" > "$root/modules"
 run 0 missing
@@ -219,12 +282,24 @@ run 0 remove
 expect "akmods stays for the NVIDIA driver" '[[ $(left | wc -l) == 3 ]]'
 
 computer "${camera[@]}" "${builders[@]}"
-echo User > "$root/reason"
+printf '%s User\n' akmods kernel-devel-matched > "$root/reasons"
 run 0 remove
 expect "akmods stays if it was asked for" '[[ $(left) == "$(printf "%s\n" "${builders[@]}")" ]]'
 
+computer "${camera[@]}" "${builders[@]}"
+printf '%s\n' "akmods Dependency" "kernel-devel-matched User" > "$root/reasons"
+run 0 remove
+expect "what the user asked for stays, even if akmods leaves" '[[ $(left) == "${builders[1]}" ]]'
+
+computer
+run 0 install
+run 0 remove
+expect "what only came for it leaves, although it was named" '! left | grep -q -e akmods -e kernel-devel-matched'
+expect "in one transaction: nothing is left behind if it is interrupted" '[[ $(asked "dnf remove" | wc -l) == 1 ]]'
+
 computer "${camera[@]}" "${builders[@]}" droidcam-2.1-1.fc44.x86_64
 mkdir -p "${settings[@]%/*}"; touch "${settings[@]}"
+run 0 needed
 run 3 remove
 expect "it stays for another package" '[[ -z $(asked "dnf remove") && -e ${settings[0]} && -e ${settings[1]} ]]'
 
@@ -236,6 +311,17 @@ run 0 remove
 expect "with the kernel of CachyOS, only its settings leave" '[[ -z $(asked dnf) && ! -e ${settings[0]} && ! -e ${settings[1]} ]]'
 expect "and its module leaves the memory" '[[ ! -e $root/loaded ]]'
 
+# An earlier removal was interrupted.
 computer
+with_cachyos
+run 0 install
+rm "${settings[0]}"
+run 0 remove
+expect "what is left of it leaves" '[[ ! -e ${settings[1]} ]]'
+
+computer "${camera[@]}" "${builders[@]}"
+run 1 needed
+computer
+run 1 needed
 run 0 remove
 expect "without it, nothing is done" '[[ -z $(asked "dnf remove") ]]'

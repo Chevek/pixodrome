@@ -152,7 +152,7 @@ Ce qui ne va pas dans la liste. `unknown` et `duplicate` cachent les autres.
 | `duplicate` | `id` | présent deux fois |
 | `other-desktop` | `id`, `desktops` | faite pour un bureau qui n'est pas installé, quel que soit celui de la session |
 | `not-detected`, `none-detected`, `ruled-out`, `undetermined` | `id`, `detections` | ne convient pas à la machine, avec le [sens du plan](plan-json.md#pourquoi-une-modification-est-écartée). `ruled-out` et `undetermined` valent aussi pour les conditions d'un reste |
-| `awaiting-local-key` | `id` | c'est un noyau CachyOS, ce qui le met par défaut, ou ce qui remplacerait un pilote en place, avant que la clé locale, demandée par cette liste ou par une précédente, soit confirmée |
+| `awaiting-local-key` | `id` | c'est un noyau CachyOS, ce qui le met par défaut, ou ce qui remplacerait un pilote en place, avant que la clé locale, demandée par cette liste ou par une précédente, soit confirmée. Ou c'est un logiciel dont cette clé signera le module, comme la caméra virtuelle d'OBS Studio |
 | `awaiting-universal-blue-key` | `id` | « Protected Games » remplacerait un pilote qui marche, ou peut-être, avant que la clé d'Universal Blue soit confirmée. Un pilote que root constate refusé par Secure Boot n'attend pas, ni la mise à jour de ce même pilote, que la même clé signe |
 | `incompatible` | `ids`, deux | ces deux-là ne vont pas ensemble |
 | `incompatible-with-computer` | `id`, `with` | ne va pas avec cette modification ou ce reste, qui est sur la machine ou que le prochain démarrage demande |
@@ -164,7 +164,7 @@ Ce qui ne va pas dans la liste. `unknown` et `duplicate` cachent les autres.
 | `leftover-undetermined` | `id`, `reason` | sa vérification n'a pas répondu. `reason` a les codes de [`state.reason`](plan-json.md#état-dune-modification) |
 | `not-software` | `id` | désinstallation : ce n'est pas un logiciel. Rien d'autre ne se désinstalle |
 | `not-installed` | `id` | désinstallation : ce logiciel n'est pas installé, et rien de ce que Pixodrome a rangé pour lui ne reste |
-| `another-form` | `id`, `leftover`, `title`, `removed_with`, `replaceable` | désinstallation : ce logiciel est là, mais sous une autre forme que Pixodrome ne désinstalle pas. `leftover` et `title` : le reste qui la décrit ; `removed_with` : la commande que l'utilisateur lance lui-même pour la retirer ; `replaceable` : ajouter ce logiciel au plan la remplace |
+| `another-form` | `id`, `leftover`, `title`, `removed_with` | désinstallation : ce logiciel est là, mais sous une autre forme que Pixodrome ne désinstalle pas. `leftover` et `title` : le reste qui la décrit ; `removed_with` : la commande que l'utilisateur lance lui-même pour la retirer |
 | `installed-undetermined` | `id`, `reason` | désinstallation : rien ne dit s'il est installé, ou s'il est là sous une autre forme. `reason` : comme `leftover-undetermined` |
 | `software-open` | `id` | désinstallation : il est ouvert, peut-être sans fenêtre ou par un autre utilisateur. Dire de le quitter |
 | `software-open-undetermined` | `id`, `reason` | désinstallation : rien ne dit s'il est ouvert |

@@ -1254,20 +1254,10 @@ fn objection(objection: &Objection) -> String {
             leftover: _,
             title,
             removed_with,
-            replaceable,
-        } => {
-            let mut text = format!(
-                "{id} is there in another form, that Pixodrome does not uninstall: {title}. To \
-                 remove it yourself, run \"{removed_with}\""
-            );
-            if *replaceable {
-                text.push_str(&format!(
-                    ". To replace it with the one that Pixodrome installs, run \"pixodrome-cli \
-                     apply --add {id}\""
-                ));
-            }
-            text
-        }
+        } => format!(
+            "{id} is there in another form, that Pixodrome does not uninstall: {title}. To remove it \
+             yourself, run \"{removed_with}\""
+        ),
         Objection::InstalledUndetermined { id, reason } => {
             let reason = undetermined_reason(reason);
             format!("whether {id} is installed is undetermined, {reason}")

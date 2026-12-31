@@ -106,7 +106,7 @@ pub use kept_kernel::{
     FEDORA_SIGNATURE_CHECK, KEPT_KERNEL_CHECK, KeptKernel, OLDER_KERNEL_ROOM, OlderKernelRoom,
     kept_kernel,
 };
-pub use local_key_first::LOCAL_KEY_REQUEST;
+pub use local_key_first::{LOCAL_KEY_REQUEST, signs_what_waits};
 pub use local_key_removal::{LIST_ENROLLED_KEYS, LOCAL_KEY_REMOVAL};
 pub use machine::{CommandOutput, Machine, System};
 pub use open_desktop::{OPEN_DESKTOP_CHECK, desktop_open_elsewhere};
@@ -126,7 +126,7 @@ pub use secure_boot::{
 };
 pub use session_desktop::session_desktop;
 pub use setup_mode::{KERNEL_IN_USE_CHECK, OTHER_KERNELS_CHECK};
-pub use software_conflicts::{SoftwareLoss, lost_with_secure_boot};
+pub use software_conflicts::{SoftwareLoss, StoppedSoftware, lost_with_secure_boot};
 pub use states::{RunCheck, State, UndeterminedReason};
 pub use unfinished_driver::{OutOfSpace, UNFINISHED_DRIVER_CHECK, UnfinishedDriver};
 pub use uninstall::{UninstallNotice, uninstall_notices, uninstall_objections};

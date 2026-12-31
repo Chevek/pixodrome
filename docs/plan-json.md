@@ -200,7 +200,7 @@ Une modification qui attend la clé locale peut en écarter une autre, qui a alo
 
 | Code | Sens |
 |---|---|
-| `incompatible` (`with`) | incompatible avec ces modifications retenues, ou avec ce pilote en place : voir `kernel-needs-driver` |
+| `incompatible` (`with`) | incompatible avec ces modifications retenues, ou avec ce pilote en place : pour un noyau CachyOS, voir `kernel-needs-driver` ; la caméra virtuelle d'OBS Studio, elle, ne va pas avec « Protected Games », retenu ou en place |
 | `missing-prerequisites` (`missing`) | il lui faut ces modifications, qui ne sont pas retenues |
 | `no-alternative-prerequisite` (`candidates`) | il lui faut l'une de ces modifications, et aucune n'est retenue |
 | `leftover-in-place` (`leftover`) | ce reste tient la place du groupe, ou celle du logiciel, comme un OBS Studio de Fedora ; ou peut-être, si sa présence est indéterminée. Seul l'utilisateur peut le remplacer, en l'ajoutant. L'`explanation` du reste dit alors ce qui part, et où restent les réglages |
@@ -634,7 +634,7 @@ Les suivants ont aussi `modification` : son `id`, `#N` si elle n'en a pas, ou `n
 | `prerequisite-below` | `field`, `id` | ce prérequis vient après elle dans le fichier |
 | `essential-needs-refusable` | `field`, `id` | une indispensable dépend d'une modification qui peut être refusée |
 | `outside-group` | `field`, `id` | un reste nomme, dans `replaced_on_request_by`, une modification d'un autre groupe `choice`, qui n'est pas un logiciel |
-| `other-form-outside-software` | `field` | un reste a `counts_as` ou `removed_with`, réservés à une autre forme d'un logiciel, sans en nommer un |
+| `other-form-outside-software` | `field` | un reste a `counts_as`, `uninstalled_as` ou `removed_with`, réservés à une autre forme d'un logiciel, sans en nommer un |
 | `missing-role` | `role` | des entrées ont un `role`, mais aucune n'a celui-ci |
 | `duplicate-role` | `role` | une entrée plus haut dans le fichier a déjà ce `role` |
 | `one-sided-conflict` | `id` | le conflit n'est déclaré que d'un côté |

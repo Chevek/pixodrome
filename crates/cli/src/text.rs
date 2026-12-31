@@ -1067,16 +1067,17 @@ pub fn warning(warning: &Warning, desktop: Option<Desktop>) -> String {
         ),
         Warning::SoftwareLost { id, cause } => match cause {
             SoftwareLoss::RemovedBy { by } => format!(
-                "{id} leaves with {by}, retained below, which removes the tool that builds its \
-                 module on this computer. The rest works as before"
+                "{id} leaves with {by}, retained below, unless another package needs it: this driver \
+                 removes the tool that builds its module, an addition to the Linux kernel. The rest \
+                 works as before"
             ),
             SoftwareLoss::SecureBoot => format!(
-                "{id} does not work with Secure Boot, which refuses its module. The rest works as \
-                 before. To remove it: pixodrome-cli uninstall {id}"
+                "{id} does not work with Secure Boot, which refuses its module, an addition to the \
+                 Linux kernel. The rest works as before. To remove it: pixodrome-cli uninstall {id}"
             ),
             SoftwareLoss::KeyRemoved => format!(
                 "{id} no longer works with Secure Boot once the key of this computer is removed: this \
-                 key signs its module, or would have to. The rest works as before. To remove it: \
+                 key signs its module, an addition to the Linux kernel, or would have to. The rest works as before. To remove it: \
                  pixodrome-cli uninstall {id}"
             ),
         },

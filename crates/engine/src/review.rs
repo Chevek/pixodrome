@@ -120,13 +120,12 @@ pub enum Objection {
         id: String,
     },
     /// Not the one of the catalogue: this leftover is there, that only the user removes, with this
-    /// command. `replaceable`: the commands of the software replace it, if the user adds it.
+    /// command.
     AnotherForm {
         id: String,
         leftover: String,
         title: String,
         removed_with: String,
-        replaceable: bool,
     },
     /// Its check gave no answer: nothing is uninstalled on a guess.
     InstalledUndetermined {

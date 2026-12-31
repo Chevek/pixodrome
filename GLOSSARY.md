@@ -256,8 +256,8 @@ _En anglais_: driver signed by Universal Blue, « Protected Games » à l'écran
 _Avoid_: pilote officiel, pilote EAC
 
 **Module**:
-Partie du pilote NVIDIA que le noyau charge. Il ne vaut que pour une version du noyau : sans lui, l'affichage passe par nouveau, le pilote libre.
-_En anglais_: module
+Ajout que le noyau charge, et qui ne vaut que pour une version du noyau. Seul, le mot désigne celui du pilote NVIDIA : sans lui, l'affichage passe par nouveau, le pilote libre. La caméra virtuelle d'OBS Studio a aussi le sien, `v4l2loopback` : le nommer « module de la caméra ».
+_En anglais_: module, « an addition to the Linux kernel » à l'écran
 _Avoid_: pilote
 
 **Module inachevé**:

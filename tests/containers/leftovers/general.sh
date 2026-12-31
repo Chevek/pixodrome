@@ -54,6 +54,7 @@ case_lact() {
 # shellcheck disable=SC2016
 case_virtual_camera() {
     local camera=obs-virtual-camera obs=obs-studio kernel headers library=obs-studio-plugin-vkcapture-hook-libs
+    local lost="runuser -u nobody -- /usr/libexec/pixodrome/pixodrome-camera lost"
     local module="modinfo -k \"\$1\" -n v4l2loopback" builders=(akmods.noarch kernel-devel-matched.x86_64)
     start "$AMD"
     install_pixodrome
@@ -68,7 +69,9 @@ case_virtual_camera() {
     expect_plan "retained $obs $camera" "$obs $camera"
     expect_plan "state $camera" to-do
     prepare "dnf install -y --setopt=install_weak_deps=False $library.{x86_64,i686}
-        printf '#!/usr/bin/bash\necho \"\$*\" >> /root/flatpak\n' > /usr/bin/flatpak; chmod +x /usr/bin/flatpak"
+        printf '#!/usr/bin/bash\necho \"\$*\" >> /root/flatpak\n[[ ! -e /root/obs || \$1 != info ]] || echo flathub\n' > /usr/bin/flatpak
+        chmod +x /usr/bin/flatpak"
+    podman cp "$here/system/pixodrome-flatpak-from" "$container:/usr/libexec/pixodrome/"
     apply_needs_of_camera
 
     run_again $camera
@@ -91,6 +94,7 @@ case_virtual_camera() {
     show_firmware 1
     expect "Secure Boot refuses this module" "[[ \$(/usr/libexec/pixodrome/pixodrome-camera missing) == 'signature of its module for the kernel $kernel' ]]"
     expect_plan "state $camera" parts-missing
+    expect "the key changed since it was installed" "$lost"
     expect_plan "retained $obs $camera" "$obs $camera"
     run_again $camera
     last="${kernel%.x86_64}" expect_module_key "it is built again" /etc/pki/akmods/certs/public_key.der
@@ -102,6 +106,7 @@ case_virtual_camera() {
     expect_plan "state $camera" parts-missing
     run_again $camera
     expect_plan "state $camera" parts-missing
+    expect "it is not tried at each plan" "refute $lost"
     expect "akmods says why" 'ls /var/cache/akmods/v4l2loopback/*-for-"$1".failed.log' "$kernel"
     prepare "$headers; cp /root/videodev2.h \$headers"
     run_again $camera
@@ -119,14 +124,18 @@ case_virtual_camera() {
 
     # Another package needs the camera: OBS Studio leaves without it.
     make_package needs-the-camera 1 1 "Requires: v4l2loopback"
-    prepare "dnf install -y /root/rpms/needs-the-camera-*.rpm"
+    prepare "dnf install -y /root/rpms/needs-the-camera-*.rpm; touch /root/obs"
+    local needed="runuser -u nobody -- /usr/libexec/pixodrome/pixodrome-camera needed"
+    expect "without root, it is said first that the camera stays" "$needed"
     uninstall $obs
     expect_removed $library.{x86_64,i686}
     expect_plan "state $camera" "done"
+    expect "and once OBS Studio has left" "$needed"
     prepare "rpm -e needs-the-camera; dnf install -y --setopt=install_weak_deps=False $library.{x86_64,i686}"
+    expect "then that it does not" "refute $needed"
     uninstall $obs
     expect_camera_removed "$kernel" "${builders[@]}" $library.{x86_64,i686}
-    expect "OBS Studio left last" "tail -n 1 /root/flatpak | grep '^uninstall .*com.obsproject.Studio$'"
+    expect "OBS Studio left last" "tail -n 1 /root/flatpak | grep '^uninstall .*com.obsproject.Studio$'; rm /root/obs"
 
     # What the driver "Protected Games" may remove is enough for it. The user keeps akmods: installing
     # it again would not be enough, as DNF then changes nothing.
