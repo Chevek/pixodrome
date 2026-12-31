@@ -37,9 +37,17 @@ Le service `akmods-keygen@`, qui lance la même commande au démarrage, avait le
 
 ## À surveiller : la clé de « db »
 
-Un noyau CachyOS refuse un module signé par une clé qui n'est que dans « db » ([nº 101](https://github.com/CachyOS/copr-linux-cachyos/issues/101)). La [PR nº 139](https://github.com/CachyOS/copr-linux-cachyos/pull/139) leur ajoute le correctif que Fedora a déjà. Au 30/12/2026 elle est **ouverte**, et aucun noyau publié ne l'a : ils datent du 20 au 26/12/2026. Il n'existe qu'une construction d'essai du noyau GCC, dans `kernel-cachyos-dev`, que Pixodrome n'a pas essayée.
+Un noyau CachyOS refuse un module signé par une clé qui n'est que dans « db » ([nº 101](https://github.com/CachyOS/copr-linux-cachyos/issues/101)). La [PR nº 139](https://github.com/CachyOS/copr-linux-cachyos/pull/139) leur ajoute le correctif que Fedora a déjà. Elle est **fusionnée** depuis le 30/12/2026 à 18 h 38 UTC, dans les recettes de tous leurs noyaux. Au 31/12/2026, **aucun noyau publié ne l'a** : le COPR n'en a construit aucun depuis.
 
-**Piège :** cette construction porte le numéro du noyau déjà publié, 7.4.0-5.cachyos1. Un numéro de version ne dit donc pas à lui seul si un noyau a le correctif.
+| Noyau du catalogue | Dernière version publiée | Construite le |
+|---|---|---|
+| `kernel-cachyos-lto` | 7.4.0-5.cachyos1.lto | 26/12/2026 |
+| `kernel-cachyos` (GCC) | 7.4.0-5.cachyos1 | 26/12/2026 |
+| `kernel-cachyos-lts` | 6.18.70-1.cachylts1 | 24/12/2026 |
+
+Il n'existe qu'une construction d'essai du noyau GCC, dans `kernel-cachyos-dev`. CachyOS dit qu'elle démarre en machine virtuelle ; Pixodrome ne l'a pas essayée.
+
+**Piège :** cette construction porte le numéro du noyau déjà publié, 7.4.0-5.cachyos1. Un numéro de version ne dit donc pas à lui seul si un noyau a le correctif. Regarder la date de construction, dans les pages « Builds » de [`kernel-cachyos-lto`](https://copr.fedorainfracloud.org/coprs/bieszczaders/kernel-cachyos-lto/builds/) et de [`kernel-cachyos`](https://copr.fedorainfracloud.org/coprs/bieszczaders/kernel-cachyos/builds/) : après la fusion. Puis vérifier que la recette du paquet source contient le correctif `03d4694fa651`.
 
 Une fois les noyaux LTO, GCC et LTS publiés avec lui, essayer d'abord en machine virtuelle un module signé par une clé de « db » seule (essai Z de [`essai-machine-virtuelle.md`](essai-machine-virtuelle.md)). S'il se charge, revoir :
 
