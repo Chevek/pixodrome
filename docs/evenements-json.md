@@ -330,7 +330,7 @@ L'assistant tire un nouveau code à chaque application, quand une modification d
 | `requests` | `enroll`, `delete`, dans l'ordre à suivre à l'écran MOK. Vide : rien n'est enregistré, l'écran ne viendra pas et le code ne sert à rien. Une demande que `mokutil` n'a pas pu lire est comptée |
 | `code_is_certain` | `false` si toutes les commandes qui ont reçu le code ont échoué. Une demande plus ancienne attend alors peut-être encore, avec son propre code : conseiller de relancer avant de redémarrer |
 
-L'interface garde le code, et le parcours ne le reçoit jamais : elle lui dit seulement qu'il y en a eu un (`EndInputs::gave_mok_code`).
+L'interface garde le code, et le parcours ne le reçoit jamais : le bilan lui dit seulement qu'il y en a eu un.
 
 1. Elle montre le code dès `mok-code`, avec le conseil de le noter ou de le photographier, en minuscules, sans Maj ni Verr. Maj.
 2. À la fin, elle suit `Remaining::MokCode`, dont le `CodeAdvice` (`crates/application/src/flow/code.rs`) dit quoi faire du code :
@@ -340,9 +340,9 @@ L'interface garde le code, et le parcours ne le reçoit jamais : elle lui dit se
 | `WriteDown` | cette application a donné le code | le montrer de nouveau, avec les étapes de l'écran MOK (`requests`, dans l'ordre) et quoi faire s'il est perdu (`if_lost`) | oui |
 | `Find` | une application précédente l'a donné, et Pixodrome ne le connaît plus | les mêmes étapes, en disant de retrouver ce code | oui |
 | `Forget` | rien n'est enregistré | dire que l'écran MOK ne le demandera pas | non |
-| `AskAgain` | le code est incertain, ou l'application a fini sans bilan | conseiller de relancer avec les mêmes choix avant de redémarrer : cela annule les demandes en attente et donne un nouveau code. Si `is_earlier` vaut `false`, montrer aussi le code reçu : l'écran MOK le demandera peut-être | seulement si `is_earlier` vaut `true` |
+| `AskAgain` | le code est incertain | conseiller de relancer avec les mêmes choix avant de redémarrer : cela annule les demandes en attente et donne un nouveau code. Si `is_earlier` vaut `false`, montrer aussi le code reçu : l'écran MOK le demandera peut-être | seulement si `is_earlier` vaut `true` |
 
-Une interface qui, sans bilan, montre seulement l'interruption et ne construit pas la fin, comme `pixodrome-cli`, demande ce conseil à `CodeAdvice::without_report`.
+**Application finie sans bilan** (`Ending::Interrupted`, par exemple) : ne pas construire la fin. Montrer l'interruption, puis suivre `CodeAdvice::without_report`, à qui l'interface dit si elle a reçu `mok-code` : si oui, le conseil est `AskAgain`. Aucun redémarrage n'est proposé, et les choix déjà retenus le restent.
 
 Un code incertain de cette application ne retient donc pas le redémarrage, s'il est proposé : `CodeAdvice::holds_restart` est seul à en décider.
 
@@ -358,15 +358,14 @@ Les phrases et les étapes de l'écran sont dans `crates/cli/src/apply.rs`, fonc
 
 `flow::End::new` (`crates/application/src/flow/end.rs`) construit la fin : ce qui reste, dans l'ordre à montrer, puis les questions à poser. **Une interface ne le décide pas elle-même.** Exemple : `finish` et `write_remaining`, dans `crates/cli/src/apply.rs`.
 
-L'appeler une fois le bilan reçu, et aussi quand le plan n'a rien à exécuter. `EndInputs` est le même dans les deux cas :
+L'appeler une fois le bilan reçu, et aussi quand le plan n'a rien à exécuter. Jamais après une [application finie sans bilan](#le-code-mok) : la fin pourrait oublier les choix et proposer un redémarrage. `EndInputs` est le même dans les deux cas :
 
 | Champ | Contenu |
 |---|---|
 | `plan`, `choices`, `catalogue`, `desktop` | le plan calculé avant l'application, et les choix qu'il suit |
-| `report` | le bilan. `None` s'il n'y avait rien à appliquer : le redémarrage est alors proposé de nouveau s'il est attendu, sauf si un pilote se compile encore ou si sa compilation a échoué. `None` aussi si l'application a fini sans bilan : rien du plan ne compte alors comme fait |
+| `report` | le bilan. `None` veut seulement dire qu'il n'y avait rien à appliquer : le redémarrage est alors proposé de nouveau s'il est attendu, sauf si un pilote se compile encore ou si sa compilation a échoué |
 | `is_resumed` | si les choix sont ceux d'une [reprise](#la-reprise) |
 | `before_secure_boot` | si le plan ne faisait que préparer l'activation de Secure Boot |
-| `gave_mok_code` | si cette application a envoyé `mok-code`. Jamais le code lui-même |
 
 **La construire enregistre** : le choix du noyau Fedora par défaut, puis les [choix](#choix-retenus), retenus ou oubliés. L'interface n'a rien à écrire. L'abandonner, par exemple en fermant la fenêtre, ne fait rien de plus : les choix sont déjà retenus, et rien ne redémarre.
 
@@ -375,7 +374,7 @@ L'appeler une fois le bilan reçu, et aussi quand le plan n'a rien à exécuter.
 | Élément | Ce que l'interface en fait |
 |---|---|
 | `ChoicesNotForgotten` | les choix retenus ont servi, mais n'ont pas pu être supprimés : dire pourquoi (`reason`) |
-| `KernelChoiceNotKept` | le choix du noyau par défaut n'a pas pu être enregistré : dire pourquoi, et de le redonner au prochain plan |
+| `KernelChoiceNotSaved` | le choix du noyau par défaut n'a pas pu être enregistré : dire pourquoi, et de le redonner au prochain plan |
 | `RestartExpected` | des applications précédentes attendaient déjà un redémarrage : dire tout ce qui l'attend maintenant (`ids`) |
 | `NotReadyForSecureBoot` | l'avertissement `not-ready-for-secure-boot`. Dire quoi faire pour chaque élément |
 | `FinishBeforeSecureBoot` | en Setup Mode : ne pas réactiver Secure Boot avant d'avoir fini ce que disent le bilan, `DriverBuild` ou `Unfinished` |
@@ -387,7 +386,7 @@ L'appeler une fois le bilan reçu, et aussi quand le plan n'a rien à exécuter.
 | `DriverBuild` | un pilote se compile encore, ou sa compilation a échoué : dire de ne pas redémarrer, et comment la suivre |
 | `Unfinished` | ce dont le démarrage a besoin et qui n'a pas abouti (`ids`). Déconseiller de redémarrer, dire d'appliquer de nouveau **sans refuser la modification** : la refuser ne lève pas la prudence |
 | `NewSession` | ce qui attend la prochaine session (`ids`), si rien n'attend un redémarrage |
-| `Choices` | ce que sont devenus les choix, si un redémarrage est proposé et qu'il reste quelque chose à faire ou à confirmer : comme `kept` dans [Demander le redémarrage](#demander-le-redémarrage) |
+| `Choices` | ce que sont devenus les choix, si un redémarrage est proposé et qu'il reste quelque chose à faire ou à confirmer : comme `choices` dans [Demander le redémarrage](#demander-le-redémarrage) |
 | `MokCode` | quoi faire du code MOK, s'il y en a un : voir [Le code MOK](#le-code-mok) |
 
 `questions` vient ensuite : deux au plus, dans l'ordre où les poser une par une, en s'arrêtant au premier non. Une fenêtre peut les réunir sur un seul écran. La liste est fermée aussi.
@@ -420,7 +419,11 @@ En Setup Mode, si quelque chose attend le redémarrage, seul le redémarrage nor
 1. `RestartRequest::new` retient les [choix](#choix-retenus) et rend ce qu'il faut montrer. L'appeler avant de poser la question. Exception, `ChangedPackages` : après le oui, car sans ce redémarrage l'application continue. S'arrêter là ne redémarre rien, et les choix restent retenus.
 2. `send`, seulement après un oui, demande le redémarrage.
 
-Après une application, ou sans rien à appliquer, `End` prépare cette demande et seul `End::restart_request` la donne : une interface ne peut pas la créer elle-même, donc pas oublier le code MOK. `reason` y vaut `None`. Pour les autres redémarrages :
+Après une application, ou sans rien à appliquer, `End` prépare cette demande et seul `End::restart_request` la donne : elle la refuse tant que le code MOK n'est pas noté, qu'une étape nécessaire au démarrage n'a pas abouti ou qu'un pilote se compile. `reason` y vaut `None`.
+
+**Limite : `RestartRequest::new` ne refuse rien.** Cette fonction est publique et ne vérifie aucun de ces trois dangers, même s'ils viennent d'une application précédente. Pour les redémarrages ci-dessous, c'est donc encore à l'interface d'y veiller. Une interface qui l'appellerait après une application, au lieu de passer par `End`, perdrait aussi cette protection. Ces vérifications viendront avec la [tranche 2](feuille-de-route.md#parcours-commun-aux-interfaces).
+
+Les redémarrages qu'elle sert à demander :
 
 | `reason` | Situation |
 |---|---|
@@ -433,7 +436,7 @@ Après une application, ou sans rien à appliquer, `End` prépare cette demande 
 |---|---|
 | `desktop` | dire ce que fait ce bureau, où l'utilisateur peut encore annuler le redémarrage |
 | `during` | `Nothing` : rien de particulier. `OpensFirmware` : les réglages du firmware s'ouvrent ; sans ce redémarrage, le suivant ne les ouvre pas. `InstallsUpdates` : dire de ne pas éteindre ; sans ce redémarrage, les mises à jour restent programmées et le suivant les installe. `can_be_cancelled` : dire comment y renoncer |
-| `kept` | `Saved` : dire ce qui reste (`remaining`), que les choix sont retenus et comment y renoncer. `NotSaved` : dire pourquoi, sans rien empêcher. `NotNeeded` : rien ne reste après ce redémarrage |
+| `choices` | `Saved` : dire ce qui reste (`remaining`), que les choix sont retenus et comment y renoncer. `NotSaved` : dire pourquoi, sans rien empêcher. `NotNeeded` : rien ne reste après ce redémarrage |
 
 `send` s'adresse à GNOME ou à KDE, qui laissent enregistrer les documents, et à `systemctl reboot` seulement si le bureau ne peut pas recevoir la demande. Un refus du bureau n'est jamais contourné.
 
@@ -461,8 +464,9 @@ Les choix de l'utilisateur, gardés avant un redémarrage pour les reprendre apr
 |---|---|
 | `flow::End::new` | après une application, ou sans rien à appliquer : retient les choix à la place des précédents, si un redémarrage est proposé et qu'il reste quelque chose à faire ou à confirmer. Les oublie s'ils ont servi, sauf après la seule réparation du pilote NVIDIA. Sans demander l'accord. Voir [Après le bilan](#après-le-bilan) |
 | `flow::RestartRequest::new` | pour les autres redémarrages : retient les choix, avec ce que le plan a encore à faire (`Plan::ids_to_run`). Voir [Demander le redémarrage](#demander-le-redémarrage) |
-| `flow::plan` | la seule façon d'obtenir un plan, à partir de choix donnés. Y ajoute le noyau Fedora par défaut, s'il a été choisi avant. La rappeler à chaque choix changé, avec la même analyse. Donner ensuite au parcours les `choices` qu'elle rend |
-| `flow::SavedChoices::read` | les choix retenus : les proposer à la reprise, ou dire qu'ils existent si l'utilisateur en donne d'autres. Rend aussi `date`, le jour en UTC, et `has_restarted`, `None` si c'est inconnu. Rend `None` si le fichier manque, a plus de 30 jours, ou n'est pas exactement ce que Pixodrome écrit |
+| `flow::plan` | le plan, à partir de choix donnés ; pour des choix retenus, `SavedChoices::resume`. Ne pas appeler `compute_plan`, du moteur, qui oublierait le choix du noyau. Y ajoute le noyau Fedora par défaut, s'il a été choisi avant. La rappeler à chaque choix changé, avec la même analyse. Donner ensuite au parcours les `choices` qu'elle rend |
+| `flow::SavedChoices::left_unused` | si l'utilisateur donne d'autres choix à appliquer : les choix retenus, s'il y en a. L'appeler avant de montrer le plan, et dire qu'ils existent, que cette application ne s'en sert pas et comment les reprendre. Ne les oublie pas |
+| `flow::SavedChoices::read` | les choix retenus, à proposer à la reprise. Rend aussi `date`, le jour en UTC, et `has_restarted`, `None` si c'est inconnu. Rend `None` si le fichier manque, a plus de 30 jours, ou n'est pas exactement ce que Pixodrome écrit |
 | `SavedChoices::reminder_is_due` | s'il faut rappeler ces choix à qui ne les demande pas : seulement si l'ordinateur a redémarré, pas si c'est inconnu |
 | `SavedChoices::resume` | le plan de la reprise, avec une nouvelle analyse, car ce fichier ne prouve rien. Ne change rien : les choix restent retenus. Voir [La reprise](#la-reprise) |
 | `SavedChoices::forget` | dit s'il y en avait, même inutilisables. Seulement si l'utilisateur les abandonne : `End` les oublie quand ils ont servi |
@@ -500,7 +504,7 @@ Ni commande ni code MOK. L'utilisateur, ou un programme à lui, peut modifier ce
 **Le noyau Fedora par défaut** est un autre choix retenu, dans un fichier vide du même dossier, `fedora-kernel` (`crates/application/src/kernel_choice.rs`). Le système ne le distingue pas de ce que Pixodrome fait de lui-même quand Secure Boot refuserait un noyau, et là, CachyOS reprend sa place une fois signé.
 
 - `flow::plan` et `SavedChoices::resume` ajoutent `kernel-fedora-default` aux choix : l'interface n'a rien à faire ni à dire. Sauf si l'utilisateur demande CachyOS ou refuse Fedora, ou si CachyOS a été remis par défaut depuis. Un utilisateur qui décoche ce noyau le refuse : l'enlever seulement des choix ajoutés le ferait revenir.
-- `flow::End::new` retient ce choix, ou l'oublie, même s'il n'y a rien à appliquer. Il n'a pas de durée. Un échec est à dire (`KernelChoiceNotKept`).
+- `flow::End::new` retient ce choix, ou l'oublie, même s'il n'y a rien à appliquer. Il n'a pas de durée. Un échec est à dire (`KernelChoiceNotSaved`).
 - Il est propre à chaque utilisateur, et l'assistant root ne le lit pas.
 
 **Le rappel** vient de `/etc/profile.d/pixodrome.sh` (`packaging/pixodrome.sh`), qui lance `pixodrome-cli reminder` dans un terminal interactif si le fichier existe et appartient à l'utilisateur. bash et zsh le lisent, pas fish.

@@ -242,18 +242,11 @@ impl<'a> NextSteps<'a> {
     }
 }
 
-/// The report to give to [`NextSteps::new`] when there is none. If the plan has nothing to run, a
-/// restart may still be proposed, for an earlier application or for the firmware, but not while a
-/// driver is being built. If it has, nothing says that any of it is done. Needs no root.
+/// The report to give to [`NextSteps::new`] when a plan has nothing to run: a restart
+/// may still be proposed, for an earlier application or for the firmware, but not
+/// while a driver is being built. Needs no root.
 pub(crate) fn without_application(plan: &Plan, machine: &dyn Machine) -> Report {
-    let steps = plan.ids_to_run().into_iter().map(|id| StepReport {
-        id: id.to_owned(),
-        outcome: Outcome::NotStarted,
-    });
-    let mut report = Report {
-        steps: steps.collect(),
-        ..Report::default()
-    };
+    let mut report = Report::default();
     if NextSteps::new(plan, &report).restart.is_some() {
         report.driver_build = background::now(machine);
     }

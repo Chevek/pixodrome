@@ -12,8 +12,8 @@
 //!   helper through [`session::Helper`], gives back its events, then runs the
 //!   commands of the session through [`SessionExecutor`].
 //!
-//! [`flow`] is what every interface shows and asks around that, and what it keeps: the only
-//! way to a plan, to what remains, to the kept choices and to a restart.
+//! [`flow`] is what every interface shows and asks around that, and what it saves: the only
+//! way to what remains, to the saved choices and to a restart. The plan comes from there too.
 //! [`update`] is the other action of the helper, before an application.
 //!
 //! The events are described in `docs/evenements-json.md`.

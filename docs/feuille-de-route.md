@@ -54,10 +54,10 @@ Spec : [ticket nº 135](https://github.com/Chevek/pixodrome/issues/135). Décisi
 
 ## Parcours commun aux interfaces
 
-Aujourd'hui, l'ordre des questions et ce qui bloque la suite ne sont écrits que dans `crates/cli/src/`, mêlés à l'affichage. Un module commun, le **parcours** (`GLOSSARY.md`), les dira pour toutes les interfaces : [ADR 0012](adr/0012-un-parcours-commun-que-chaque-interface-mene.md).
+Un module commun, le **parcours** (`GLOSSARY.md`), dit l'ordre des questions et ce qui bloque la suite, pour toutes les interfaces. Il a déjà la fin, les choix retenus et le redémarrage. Le reste n'est encore écrit que dans `crates/cli/src/`, mêlé à l'affichage : [ADR 0012](adr/0012-un-parcours-commun-que-chaque-interface-mene.md).
 
 - **Tranche 1, avant l'étape 4** (la fin, les choix retenus, le redémarrage) : spec, [ticket nº 186](https://github.com/Chevek/pixodrome/issues/186).
-- **Tranche 2, premiers tickets de la première spec de l'étape 6 qui touche aux mises à jour** : les mises à jour d'abord, l'enchaînement depuis « Appliquer » (écrit deux fois aujourd'hui, dans `apply.rs` et `change.rs`), la question sur Secure Boot.
+- **Tranche 2, premiers tickets de la première spec de l'étape 6 qui touche aux mises à jour** : les mises à jour d'abord, l'enchaînement depuis « Appliquer » (écrit deux fois aujourd'hui, dans `apply.rs` et `change.rs`), la question sur Secure Boot, et le refus d'un redémarrage dangereux hors de la fin (`RestartRequest::new` ne vérifie rien).
 
 Décisions du mainteneur, 31/12/2026, valables aussi pour la tranche 2 :
 

@@ -1,4 +1,4 @@
-//! The choices kept for after a restart, in the state directory of the user. The flow
+//! The choices saved for after a restart, in the state directory of the user. The flow
 //! saves them, and every interface can resume them once the computer is back.
 //!
 //! The user can change this file, so it proves nothing: a new analysis says what is
@@ -39,7 +39,7 @@ pub enum Awaited {
     OfflineUpdate,
 }
 
-/// What was kept.
+/// What was saved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedChoices {
     pub awaited: Awaited,

@@ -209,15 +209,7 @@ fn an_uncertain_code_of_an_earlier_application_holds_the_restart() {
 
 #[test]
 fn a_code_without_a_report_is_uncertain() {
-    // Killed once the code is given: nothing says what was asked for.
-    let computer = computer("GNOME").killed_after(3);
-    let end = end(&computer, &choices(&[], &[]));
-    let again = CodeAdvice::AskAgain { is_earlier: false };
-    assert_eq!(advice(&end), Some(&again));
-}
-
-#[test]
-fn an_interface_that_only_shows_the_interruption_gets_the_same_advice() {
+    // Nothing says what was asked for, and no end is built.
     let again = CodeAdvice::AskAgain { is_earlier: false };
     assert_eq!(CodeAdvice::without_report(true), Some(again));
     assert_eq!(CodeAdvice::without_report(false), None);

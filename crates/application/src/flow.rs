@@ -1,4 +1,4 @@
-//! The flow: what every interface shows and asks, in what order, and what is kept for the
+//! The flow: what every interface shows and asks, in what order, and what is saved for the
 //! user (docs/adr/0012). One module for each part.
 //!
 //! The interface leads: it asks for what comes next, shows it in its own way, then gives
@@ -17,5 +17,5 @@ pub use crate::saved_choices::{Awaited, SavedChoices};
 pub use code::{CodeAdvice, LostCode};
 pub use end::{Answers, End, EndInputs, Question, Remaining, RestartRefusal};
 pub use plan::{Planned, plan};
-pub use restart::{During, Kept, RestartReason, RestartRequest};
+pub use restart::{ChoicesOutcome, During, RestartReason, RestartRequest};
 pub use resume::{Changes, LeftOut, Resumed};

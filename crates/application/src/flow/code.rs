@@ -47,18 +47,17 @@ pub enum LostCode {
 }
 
 impl CodeAdvice {
-    /// After [`crate::session::Ending::Interrupted`], for an interface that then shows no
-    /// [`super::End`]: nothing says what was asked for. `None` if there was no code.
-    /// `gave_code`: [`super::EndInputs::gave_mok_code`].
+    /// After an application without a report, as [`crate::session::Ending::Interrupted`]: there is
+    /// no [`super::End`] then, and nothing says what was asked for. `None` if there was no code.
+    /// `gave_code`: whether this application sent [`crate::Event::MokCode`].
     pub fn without_report(gave_code: bool) -> Option<Self> {
         gave_code.then_some(Self::AskAgain { is_earlier: false })
     }
 
-    /// `None` if there is no code to speak of. `gave_code`: [`super::EndInputs::gave_mok_code`].
+    /// `None` if there is no code to speak of.
     pub(super) fn new(
         steps: &NextSteps,
         report: &Report,
-        gave_code: bool,
         before_secure_boot: bool,
     ) -> Option<Self> {
         let if_lost = if before_secure_boot {
@@ -68,7 +67,7 @@ impl CodeAdvice {
         } else {
             LostCode::KeyLater
         };
-        // The report has it whenever there was a code. Without a report, only the interface knows.
+        // The report has it whenever this application gave a code.
         if let Some(screen) = &report.mok_screen {
             return Some(if screen.requests.is_empty() {
                 Self::Forget
@@ -78,9 +77,6 @@ impl CodeAdvice {
             } else {
                 Self::AskAgain { is_earlier: false }
             });
-        }
-        if let Some(advice) = Self::without_report(gave_code) {
-            return Some(advice);
         }
         let earlier = steps.earlier_mok_screen?;
         Some(if earlier.code_is_certain {

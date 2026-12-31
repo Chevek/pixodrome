@@ -166,7 +166,7 @@ fn install(
 
 const OF_UPDATE: &str = "Log of this update";
 
-/// The user agreed to this restart, and the updates wait for it. The choices are only kept
+/// The user agreed to this restart, and the updates wait for it. The choices are only saved
 /// now: a cancelled update leaves nothing to resume.
 fn restart(situation: &Situation, session: &mut Session, output: &mut dyn Write) -> io::Result<()> {
     writeln!(

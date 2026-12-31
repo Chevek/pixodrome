@@ -496,7 +496,6 @@ pub fn finish(
         desktop: situation.desktop,
         is_resumed: situation.is_resumed,
         before_secure_boot: situation.before_secure_boot,
-        gave_mok_code: mok_code.is_some(),
     };
     let end = End::new(situation.machine, &inputs);
     for remaining in &end.remaining {
@@ -540,11 +539,11 @@ fn write_remaining(
             return resume::write_not_forgotten(output, styles, reason);
         }
         Remaining::DriverBuild(build) => return write_driver_build(output, styles, build),
-        Remaining::Choices(kept) => return resume::write_kept(kept, styles, output),
+        Remaining::Choices(outcome) => return resume::write_outcome(outcome, styles, output),
         Remaining::MokCode(advice) => {
             return write_code_advice(output, styles, plan, mok_code, advice);
         }
-        Remaining::KernelChoiceNotKept { reason } => {
+        Remaining::KernelChoiceNotSaved { reason } => {
             let warning = format!(
                 "Your choice of the default kernel cannot be saved: {reason}. The next plan may \
                  change it: add this choice again then."
