@@ -64,6 +64,7 @@ Décisions du mainteneur, 31/12/2026, valables aussi pour la tranche 2 :
 - **Déplacer du code ne change ni les textes ni les codes de sortie de `pixodrome-cli`.** Un défaut trouvé en chemin est corrigé dans une autre PR.
 - **Pas de phrases dans le parcours** : elles restent dans `pixodrome-cli` jusqu'à ce que la façon de traduire soit choisie, avant la TUI.
 - Une nouvelle question sur une partie déjà déplacée s'écrit dans le parcours, jamais dans `pixodrome-cli`.
+- **Code MOK incertain : ne plus proposer le redémarrage**, seulement le conseil de relancer. Dans une petite PR, juste après la tranche 1, qui garde le comportement actuel.
 
 ## 4. Moteur ouvert aux autres bureaux, à la console et à SSH
 
