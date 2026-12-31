@@ -23,6 +23,7 @@ Ailleurs : [les résultats déjà obtenus](resultats-machine-virtuelle.md), [ce 
 | Redémarrage demandé au bureau, ou vers le firmware | P |
 | Console, SSH, autre bureau, session fermée de force | AE |
 | Logiciels : OBS Studio, caméra virtuelle, lanceur d'Epic Games, désinstallation | AF |
+| DaVinci Resolve : fichier, licence, menu, mise à jour, désinstallation, SELinux | AG |
 | Mise à jour déjà programmée par Discover | Q, S |
 | Mise à jour préalable, `--resume`, rappel dans le terminal | R |
 | Module NVIDIA compilé avant le redémarrage, réparation du module | T |
@@ -532,3 +533,27 @@ Machines `off`, une GNOME et une KDE ; `secure-boot` pour l'étape 7. Refuser le
    - `getenforce` : « Enforcing ». Refus : `ausearch -m AVC,USER_AVC`, et `journalctl | grep 'avc:  denied'`, sans `-b`, pour tous les démarrages. Le journal seul montre ceux d'une mise à jour hors ligne, où `auditd` ne tourne pas.
    - Étiquettes : `restorecon -Rnv` sur `/etc/modules-load.d`, `/etc/modprobe.d`, `/etc/kernel/install.d`, `/etc/dnf/libdnf5-plugins/actions.d`, `/var/lib/pixodrome`, `/var/log/pixodrome`, `/lib/modules/*/extra` et `~/.local/share/pixodrome` n'affiche rien.
    - Résultat du 31/12/2026, sur les six machines de cet essai : Enforcing partout, aucune étiquette à changer, aucun refus lié à OBS, à sa caméra, au lanceur d'Epic, à une désinstallation ou à l'assistant root. Les seuls refus viennent de services de Fedora, sous GNOME : `systemd-hostnamed` pendant une mise à jour hors ligne (Fedora 45), `systemd-resolved` une fois (Fedora 44).
+
+## AG. DaVinci Resolve
+
+Machines `off`, une GNOME et une KDE. Une machine virtuelle n'a pas de carte qui calcule : Resolve s'arrête à « Unsupported GPU Processing Mode », avant tout projet. L'essai prouve ce qui l'entoure. Le montage et l'export s'essaient avec [`tools/resolve.sh`](../tools/resolve/README.md), en conteneur.
+
+**Le faire proposer sans vraie carte** : `machine.sh card MACHINE intel`. Le catalogue installé reste le vrai : Pixodrome voit une carte Intel, et `intel-opencl` suffit à Resolve. La fausse carte d'AMD ne convient pas, car `rocm` dépend de ce que dit son pilote. Refuser le reste : `pixodrome-cli plan --add davinci-resolve --json` dans la machine, lu par `python3 -I tools/resolve/others.py`, donne les `--refuse`.
+
+Avec les vrais `.zip` de la 21.0.4 et de la 21.2.2 : SELinux et l'ouverture en dépendent. Les envoyer par `machine.sh ssh MACHINE 'cat > Téléchargements/NOM' < NOM`.
+
+1. `apply --add davinci-resolve`, sans fichier dans Téléchargements :
+   - la page officielle s'ouvre dans le navigateur, et le plan avertit du cas « Intel seule ».
+   - Y mettre la 21.0.4, `l`, `y` : la licence s'affiche page par page. Entrée à la question : Resolve et ses paquets sont laissés de côté, le reste continue, `~/.local/share/pixodrome` n'existe pas.
+2. La même commande, licence acceptée :
+   - une seule fenêtre de mot de passe pour toute l'application (`journalctl | grep 'pkexec.*Executing'`).
+   - Aussitôt, sans rouvrir la session : entrée et icône dans le menu.
+   - Ouvert par le menu : accueil, puis « Unsupported GPU Processing Mode ». Sous KDE, son icône dans la barre des tâches.
+3. Laisser cette fenêtre ouverte. Poser à la main ce que Resolve n'a pas pu créer, et noter les sommes : un faux `Project.db` dans sa bibliothèque, un autre dans une bibliothèque ajoutée à `.dblist` (sur une machine, un disque exFAT dans un fichier, `mount -o loop`), une table dans `resolve/LUT/Mes LUT`. Y mettre la 21.2.2, puis `apply` sans `--add` :
+   - la mise à jour est proposée ; `y` : refusée, Resolve est ouvert. La désinstallation aussi.
+   - Le fermer et attendre 10 secondes, débrancher le disque, `y` : refusée, la bibliothèque est nommée. Le rebrancher, `y` : la licence, qui a changé, est redemandée.
+   - Aucun mot de passe. Projets, copie et table ont les mêmes sommes.
+4. Rouvrir la 21.2.2 par le menu, tenter `uninstall davinci-resolve`, fermer, puis recommencer :
+   - refusée, puis réussie sans mot de passe ; plus rien dans le menu.
+   - Projets, copie, et table dans `Added LUTs`, tous nommés par le bilan. Réinstallé, sans mot de passe, il retrouve la table.
+5. **SELinux** : `machine.sh selinux MACHINE` après chaque étape, et `journalctl | grep 'avc:  denied'` à la fin : aucun refus. Étiquettes : `restorecon -Rnv ~/.local/share/pixodrome` ne nomme que la copie des bibliothèques venues d'ailleurs, qui garde l'étiquette d'origine, sans effet sur l'utilisateur.

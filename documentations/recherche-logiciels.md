@@ -70,7 +70,7 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 
 ## DaVinci Resolve
 
-**Ce qui a été essayé** : la version gratuite 21.0.4, avec `tools/resolve.sh` ([mode d'emploi](../tools/resolve/README.md)), sur un PC AMD, en conteneur, Fedora 44 et 45, le 31/12/2026. La 21.2.2 ne l'a été que pour l'installation, l'ouverture, le montage et l'export. « Mesuré » renvoie à ces essais. L'écran y est virtuel : ni vraie session, ni SELinux, ni lecture en direct, ni NVIDIA, ni Intel.
+**Ce qui a été essayé** : la version gratuite 21.0.4, avec `tools/resolve.sh` ([mode d'emploi](../tools/resolve/README.md)), sur un PC AMD, en conteneur, Fedora 44 et 45, le 31/12/2026. La 21.2.2 ne l'a été que pour l'installation, l'ouverture, le montage et l'export. « Mesuré » renvoie à ces essais. L'écran y est virtuel : ni lecture en direct, ni NVIDIA, ni Intel. Une vraie session et SELinux : en machine virtuelle, sans carte ([essai AG](essai-machine-virtuelle.md#ag-davinci-resolve)).
 
 **Fichier**
 
@@ -94,6 +94,8 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 
 - `pixodrome-cli` l'installe, licence comprise, avec les seuls paquets du catalogue : aucune bibliothèque ne manque. Ouvert par son entrée de menu, il importe, monte et exporte, avec image et son.
 - La 21.2.2 a réussi les mêmes essais, sur Fedora 45.
+- En machine virtuelle le même jour, Fedora 45 GNOME et Fedora 44 KDE, les deux versions : aucun refus de SELinux de l'installation à la désinstallation. Sans carte qui calcule, Resolve montre son accueil, puis « Unsupported GPU Processing Mode », et ne crée aucun projet. Fermé, il a mis plus de 5 secondes à s'arrêter (21.0.4) : jusque-là, Pixodrome le dit encore ouvert.
+- Resolve ouvre le micro dès son démarrage : GNOME montre son voyant orange (21.2.2, Fedora 45).
 - Resolve ouvert, la désinstallation est refusée. Fermé, il part, et la bibliothèque de projets ne change pas d'un octet. Réinstallé, il montre le projet, l'ouvre et l'exporte.
 - Sa liste `filelist.txt` ne nomme pas tous ses fichiers (`.DirIcon`, `CentOSUpdate/`), mais toutes ses tables de couleurs : après un export, aucune n'est prise pour un ajout de l'utilisateur.
 
