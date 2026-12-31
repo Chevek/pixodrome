@@ -55,6 +55,9 @@ const WHOLE_WITH_NEXT_WORD: &[&str] = &[
     REMOVE_OPTIONS,
 ];
 
+/// Before a line that the user pastes elsewhere, alone on its line: it stays whole too.
+pub const TO_COPY: &str = "    ";
+
 /// An output that fits its lines in these columns. What fits goes out as it is.
 pub struct Wrapped<'a> {
     output: &'a mut dyn Write,
@@ -208,6 +211,9 @@ fn lines(text: &[char], first: usize, columns: usize, next_columns: usize) -> Ve
 
 /// Where the commands to keep whole are.
 fn whole(text: &[char]) -> Vec<Range<usize>> {
+    if text.iter().take_while(|c| **c == ' ').count() == TO_COPY.len() {
+        return vec![0..text.len()];
+    }
     let mut found: Vec<_> = WHOLE
         .iter()
         .flat_map(|command| places(text, command))
@@ -248,6 +254,12 @@ mod tests {
         wrapped.write_all(text.as_bytes()).unwrap();
         wrapped.write_rest().unwrap();
         String::from_utf8(output).unwrap()
+    }
+
+    #[test]
+    fn never_cuts_a_line_to_paste_elsewhere() {
+        let line = "    env STUDIO=1 %command%\n";
+        assert_eq!(wrapped(line, 10), line);
     }
 
     #[test]

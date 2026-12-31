@@ -17,7 +17,7 @@ use pixodrome_application::{
     Secret,
 };
 use pixodrome_engine::{
-    Brand, Catalogue, Choices, Desktop, Machine, Objection, Plan, TakesEffect, Warning,
+    Afterwards, Brand, Catalogue, Choices, Desktop, Machine, Objection, Plan, TakesEffect, Warning,
 };
 
 use crate::driver_module::{is_missing, write_nothing_allowed, write_rest};
@@ -29,10 +29,11 @@ use crate::resume;
 use crate::scheduled::{is_unchanged, waiting, warn_of_loss};
 use crate::style::{Style, Styles};
 use crate::text::{
-    additions, are, desktop, detection_names, key_of, not_known, not_yet, starts_with,
-    undetermined_reason, version_too_recent, warning,
+    additions, are, desktop, detection_names, key_of, not_known, not_yet, parts_missing,
+    starts_with, undetermined_reason, version_too_recent, warning,
 };
 use crate::update::{Before, come_first};
+use crate::wrap::TO_COPY;
 use crate::{Exit, Session};
 
 /// What the user is about to apply, and where.
@@ -578,6 +579,11 @@ fn write_remaining(
         Remaining::MokCode(advice) => {
             return write_code_advice(output, styles, plan, mok_code, advice);
         }
+        // The user pastes this line: nothing is added to it, not even a color.
+        Remaining::Afterwards { told, .. } => {
+            let Afterwards { explanation, line } = told;
+            return writeln!(output, "\n{explanation}\n\n{TO_COPY}{line}");
+        }
         Remaining::KernelChoiceNotSaved { reason } => {
             let warning = format!(
                 "Your choice of the default kernel cannot be saved: {reason}. The next plan may \
@@ -969,7 +975,9 @@ pub fn styled_outcome(
         Outcome::Applied | Outcome::Uninstalled | Outcome::AlreadyDone => Style::Done,
         Outcome::AwaitingRestart | Outcome::SessionPending | Outcome::NotStarted => Style::ToDo,
         Outcome::Unconfirmed { .. } | Outcome::Other(_) => Style::Undetermined,
-        Outcome::ExtensionsOff | Outcome::Skipped { .. } => Style::Warning,
+        Outcome::ExtensionsOff | Outcome::PartsMissing { .. } | Outcome::Skipped { .. } => {
+            Style::Warning
+        }
         Outcome::Failed { .. } => Style::Failed,
     };
     styles.paint_label(style, &self::outcome(catalogue, id, outcome))
@@ -990,6 +998,7 @@ fn outcome(catalogue: &Catalogue, id: &str, outcome: &Outcome) -> String {
              extensions, and Pixodrome does not change that choice. If you turn them on again, \
              this one is active from your next session"
             .into(),
+        Outcome::PartsMissing { parts } => parts_missing(parts),
         Outcome::AlreadyDone => "already done, nothing was run".into(),
         Outcome::AwaitingRestart => "requested, not active yet: it waits for the restart, where \
              you confirm it on the screen shown then"

@@ -257,7 +257,7 @@ pub(crate) fn without_application(plan: &Plan, machine: &dyn Machine) -> Report 
 /// succeed, `Some(false)` if there is nothing to wait for.
 pub(crate) fn waits(outcome: &Outcome) -> Option<bool> {
     match outcome {
-        Outcome::Applied | Outcome::AwaitingRestart => Some(true),
+        Outcome::Applied | Outcome::PartsMissing { .. } | Outcome::AwaitingRestart => Some(true),
         // Applied: only the search for an update had no answer.
         Outcome::Unconfirmed {
             reason: UndeterminedReason::NetworkUnavailable | UndeterminedReason::UpdateUnknown,

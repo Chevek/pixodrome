@@ -261,6 +261,8 @@ pub enum Outcome {
     /// Applied, but this GNOME extension stays without effect: the user has turned
     /// off all the extensions, and Pixodrome does not change that choice.
     ExtensionsOff,
+    /// Applied, without these parts, which failed: applying it again tries them again.
+    PartsMissing { parts: Vec<String> },
     /// The commands of its uninstallation succeeded, and its check no longer finds it.
     Uninstalled,
     /// Only root could know it: its check says that it was done before, and its

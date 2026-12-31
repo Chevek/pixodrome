@@ -286,11 +286,13 @@ impl Checks<'_> {
                     state => state,
                 })
             }
-            Step::Uninstall(software, _) => match self.state(software) {
-                Some(state) if state.is_applied() => Err(FailureReason::StillToDo),
-                Some(State::Undetermined { reason }) => Ok(Outcome::Unconfirmed { reason }),
-                _ => Ok(Outcome::Uninstalled),
-            },
+            Step::Uninstall(software, _) => {
+                match self.with_its_rights(software, |run| software.verify_presence(run)) {
+                    Some(state) if state.is_applied() => Err(FailureReason::StillToDo),
+                    Some(State::Undetermined { reason }) => Ok(Outcome::Unconfirmed { reason }),
+                    _ => Ok(Outcome::Uninstalled),
+                }
+            }
             // Its check succeeds as long as it is there.
             Step::Leftover(leftover, _) => {
                 let as_user =
@@ -330,6 +332,7 @@ impl Checks<'_> {
 pub(crate) fn outcome_of(state: Option<State>) -> Result<Outcome, FailureReason> {
     match state {
         None | Some(State::Done) => Ok(Outcome::Applied),
+        Some(State::PartsMissing { parts }) => Ok(Outcome::PartsMissing { parts }),
         Some(State::Undetermined { reason }) => Ok(Outcome::Unconfirmed { reason }),
         Some(State::ToDo | State::UpdateAvailable) => Err(FailureReason::StillToDo),
     }

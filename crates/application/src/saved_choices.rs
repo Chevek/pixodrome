@@ -176,8 +176,12 @@ fn is_id(id: &str) -> bool {
 /// nothing is: there is no reason to offer to resume. Empty if only the settings of the
 /// firmware remain.
 pub(crate) fn remaining(steps: &NextSteps, report: &Report) -> Option<Vec<String>> {
-    let is_left =
-        |outcome: &Outcome| *outcome == Outcome::AwaitingRestart || waits(outcome).is_none();
+    let is_left = |outcome: &Outcome| {
+        matches!(
+            outcome,
+            Outcome::AwaitingRestart | Outcome::PartsMissing { .. }
+        ) || waits(outcome).is_none()
+    };
     let left = report.steps.iter().filter(|step| is_left(&step.outcome));
     let mut ids: Vec<_> = left.map(|step| step.id.clone()).collect();
     for id in &steps.unfinished {

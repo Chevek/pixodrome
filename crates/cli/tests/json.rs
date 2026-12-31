@@ -103,6 +103,7 @@ summary = ""
 commands = "dnf install -y gsconnect"
 user_commands = "gnome-extensions enable gsconnect"
 takes_effect = "new-session"
+afterwards = { explanation = "Paste it on the phone.", line = "pair me" }
 
 [[modification]]
 id = "snapshots"
@@ -195,6 +196,7 @@ fn gives_the_whole_plan() {
                     "removes": [],
                     "user_commands": null,
                     "takes_effect": null,
+                    "afterwards": null,
                     "reason": { "code": "essential" },
                     "state": { "code": "done" },
                     "to_run": false,
