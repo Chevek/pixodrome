@@ -340,11 +340,11 @@ L'interface garde le code, et le parcours ne le reçoit jamais : le bilan lui di
 | `WriteDown` | cette application a donné le code | le montrer de nouveau, avec les étapes de l'écran MOK (`requests`, dans l'ordre) et quoi faire s'il est perdu (`if_lost`) | oui |
 | `Find` | une application précédente l'a donné, et Pixodrome ne le connaît plus | les mêmes étapes, en disant de retrouver ce code | oui |
 | `Forget` | rien n'est enregistré | dire que l'écran MOK ne le demandera pas | non |
-| `AskAgain` | le code est incertain | conseiller de relancer avec les mêmes choix avant de redémarrer : cela annule les demandes en attente et donne un nouveau code. Si `is_earlier` vaut `false`, montrer aussi le code reçu : l'écran MOK le demandera peut-être | seulement si `is_earlier` vaut `true` |
+| `AskAgain` | le code est incertain | conseiller de relancer avec les mêmes choix avant de redémarrer : cela annule les demandes en attente et donne un nouveau code. Si `is_earlier` vaut `false`, montrer aussi le code reçu : l'écran MOK le demandera peut-être | aucun redémarrage n'est proposé |
 
 **Application finie sans bilan** (`Ending::Interrupted`, par exemple) : ne pas construire la fin. Montrer l'interruption, puis suivre `CodeAdvice::without_report`, à qui l'interface dit si elle a reçu `mok-code` : si oui, le conseil est `AskAgain`. Aucun redémarrage n'est proposé, et les choix déjà retenus le restent.
 
-Un code incertain de cette application ne retient donc pas le redémarrage, s'il est proposé : `CodeAdvice::holds_restart` est seul à en décider.
+Un code incertain, même noté, n'est peut-être pas le bon : la fin ne propose alors aucun redémarrage, et les choix ne sont pas retenus (décision du mainteneur, 31/12/2026). `CodeAdvice::allows_restart` est seul à en décider.
 
 **Code perdu.** `if_lost` dit quoi faire :
 
@@ -454,7 +454,7 @@ Après chaque étape, l'assistant note ce qui attend le redémarrage dans `/run/
 Le plan le lit et donne l'avertissement [`restart-expected`](plan-json.md#avant-tout). [La fin](#après-le-bilan) en tient compte : `RestartExpected` et `Unfinished` contiennent aussi ce qui vient des applications précédentes.
 
 - Une modification de `Unfinished` n'empêche plus de redémarrer dès qu'une application la réussit, ou que sa vérification la dit déjà faite. De même si une modification appliquée depuis, qui attend le redémarrage, l'annule.
-- Des demandes peuvent attendre l'écran MOK avec le code d'une application précédente : `CodeAdvice::Find`, ou `AskAgain` avec `is_earlier`. Dans les deux cas, le redémarrage attend que l'utilisateur dise avoir encore ce code. Voir [Le code MOK](#le-code-mok).
+- Des demandes peuvent attendre l'écran MOK avec le code d'une application précédente : `CodeAdvice::Find`, ou `AskAgain` avec `is_earlier`. Pour `Find`, le redémarrage attend que l'utilisateur dise avoir encore ce code ; pour `AskAgain`, il n'est pas proposé. Voir [Le code MOK](#le-code-mok).
 
 ## Choix retenus
 

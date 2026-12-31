@@ -87,15 +87,14 @@ impl CodeAdvice {
         })
     }
 
-    /// Whether the restart waits until the user says to have the code. The only place that
-    /// decides it.
+    /// Whether the restart can be proposed. Not with an uncertain code: even a user who has it
+    /// could lose the requests.
+    pub(super) fn allows_restart(&self) -> bool {
+        !matches!(self, Self::AskAgain { .. })
+    }
+
+    /// Whether the restart waits until the user says to have the code.
     pub(super) fn holds_restart(&self) -> bool {
-        match self {
-            Self::WriteDown { .. } | Self::Find { .. } => true,
-            Self::Forget => false,
-            // The advice is to run this application again first, but the restart is proposed at
-            // once all the same. To change after this move: docs/feuille-de-route.md.
-            Self::AskAgain { is_earlier } => *is_earlier,
-        }
+        matches!(self, Self::WriteDown { .. } | Self::Find { .. })
     }
 }

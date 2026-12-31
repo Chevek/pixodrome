@@ -1583,10 +1583,11 @@ fn the_recall_of_a_restart_stands_out() {
     };
     let (output, _) = styled(uncertain, &["--yes"], "");
     let again = "\n\u{1b}[7mBefore restarting\u{1b}[0m: run this command again with the options";
-    // This code may not be the right one, but without any there is no way to answer.
-    let has_code = "\n\u{1b}[1mDo you still have this code? [y/N]\u{1b}[0m ";
-    assert_shows(&output, &[again, has_code]);
-    assert!(!output.contains("Restart now"), "{output}");
+    assert_shows(&output, &[again]);
+    // This code may not be the right one: having it is not enough.
+    for question in ["Do you still have this code?", "Restart now"] {
+        assert!(!output.contains(question), "{output}");
+    }
 
     let forgetful = || with_kernel().forgetting_restarts();
     let (output, _) = styled(forgetful, &["--yes"], "");

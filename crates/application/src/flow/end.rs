@@ -97,8 +97,8 @@ pub struct Answers {
 /// Why the end gives no restart to ask for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RestartRefusal {
-    /// There is no reason to restart, or it is not safe yet: [`End::remaining`] says what
-    /// prevents it.
+    /// There is no reason to restart, or it is not safe yet, or the code of the MOK screen is
+    /// uncertain: [`End::remaining`] says what prevents it.
     NotProposed,
     /// The restart would lose what waits for the MOK screen.
     CodeNotNoted,
@@ -146,7 +146,9 @@ impl End {
             None => forget_if_served(machine, inputs, report),
             Some(_) => Ok(()),
         };
-        let restart = steps.restart.map(|restart| {
+        let code = CodeAdvice::new(&steps, report, before_secure_boot);
+        let is_allowed = code.as_ref().is_none_or(CodeAdvice::allows_restart);
+        let restart = steps.restart.filter(|_| is_allowed).map(|restart| {
             RestartRequest::after_application(machine, desktop, restart, choices, to_resume)
         });
         let mut remaining = Vec::new();
@@ -162,7 +164,6 @@ impl End {
         let outcome = restart.as_ref().map(|restart| restart.choices.clone());
         let outcome = outcome.filter(|outcome| *outcome != ChoicesOutcome::NotNeeded);
         remaining.extend(outcome.map(Remaining::Choices));
-        let code = CodeAdvice::new(&steps, report, before_secure_boot);
         let waits_for_code = code.as_ref().is_some_and(CodeAdvice::holds_restart);
         let mut questions = Vec::new();
         if let Some(restart) = &restart {
