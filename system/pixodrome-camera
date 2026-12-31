@@ -58,7 +58,7 @@ install() {
     # kernel, akmods tries again what failed.
     has_module "$kernel" || akmods --kernels "$kernel" >&2 || true
     has_module "$kernel" ||
-        echo "pixodrome-camera: the virtual camera could not be built for the kernel $kernel: the reason is in /var/cache/akmods/$module" >&2
+        echo "pixodrome-camera: the virtual camera could not be built for the kernel $kernel. If akmods tried, the reason is in /var/cache/akmods/$module" >&2
 }
 
 missing() {

@@ -48,6 +48,104 @@ case_lact() {
     expect_plan "state lact" "done"
 }
 
+# The virtual camera of OBS Studio, really built for the kernel that starts by default, although Fedora
+# has a newer one. Flatpak is a false one: uninstall.sh tries the real OBS Studio.
+# shellcheck disable=SC2016
+case_virtual_camera() {
+    local camera=obs-virtual-camera obs=obs-studio kernel headers library=obs-studio-plugin-vkcapture-hook-libs
+    local module="modinfo -k \"\$1\" -n v4l2loopback" builders=(akmods.noarch kernel-devel-matched.x86_64)
+    start "$AMD"
+    install_pixodrome
+    show_firmware 0
+    once menu || fail "no startup menu"
+    prepare "rm /usr/bin/grubby; dnf reinstall -y grubby"
+    kernel="$(versions_of kernel-core | head -n 1)"
+    install_kernel "kernel-core-$kernel kernel-modules-$kernel"
+    expect_default "the only one" "$kernel"
+    kernel+=.x86_64 headers="headers=/usr/src/kernels/$kernel/include/uapi/linux/videodev2.h"
+    choices=(--add $obs)
+    expect_plan "retained $obs $camera" "$obs $camera"
+    expect_plan "state $camera" to-do
+    prepare "dnf install -y --setopt=install_weak_deps=False $library.{x86_64,i686}
+        printf '#!/usr/bin/bash\necho \"\$*\" >> /root/flatpak\n' > /usr/bin/flatpak; chmod +x /usr/bin/flatpak"
+    apply_needs_of_camera
+
+    run_again $camera
+    expect "its module is built for this kernel" "$module | grep -F '/extra/v4l2loopback/'" "$kernel"
+    expect "nothing signs it" "[[ -z \$(modinfo -k \"\$1\" -F signer v4l2loopback) ]]" "$kernel"
+    expect "it comes at each startup, with the settings of OBS Studio" \
+        'grep -x v4l2loopback /usr/lib/modules-load.d/v4l2loopback.conf
+        modprobe -n -v -S "$1" v4l2loopback | grep -F "exclusive_caps=1 card_label=\"OBS Virtual Camera\""' "$kernel"
+    expect "no other kernel came" '[[ $(rpm -q kernel-core --qf "%{version}-%{release}.%{arch}") == "$1" ]]' "$kernel"
+    expect "no kernel is locked" '[[ ! -s /etc/dnf/versionlock.toml ]] || refute grep -q kernel /etc/dnf/versionlock.toml'
+    expect_removed
+    expect_plan "state $camera" "done"
+
+    # The build fails: OBS Studio does not need it.
+    prepare "$headers; rpm -e kmod-v4l2loopback-$kernel; cp \$headers /root; echo '#error test' >> \$headers"
+    expect_plan "state $camera" parts-missing
+    run_again $camera
+    expect_plan "state $camera" parts-missing
+    expect "akmods says why" 'ls /var/cache/akmods/v4l2loopback/*-for-"$1".failed.log' "$kernel"
+    prepare "$headers; cp /root/videodev2.h \$headers"
+    run_again $camera
+    expect_plan "state $camera" "done"
+
+    # Another module needs akmods, then nothing else does.
+    make_package akmod-other 1 1 "Requires: akmods"
+    prepare "dnf install -y /root/rpms/akmod-other-*.rpm"
+    uninstall $camera
+    expect_camera_removed "$kernel"
+    prepare "rpm -e akmod-other"
+    run_again $camera
+    expect_plan "state $camera" "done"
+    expect "akmods is still said to have come with it" "[[ \$(dnf repoquery --installed --qf '%{reason}' akmods) == Dependency ]]"
+
+    # Another package needs the camera: OBS Studio leaves without it.
+    make_package needs-the-camera 1 1 "Requires: v4l2loopback"
+    prepare "dnf install -y /root/rpms/needs-the-camera-*.rpm"
+    uninstall $obs
+    expect_removed $library.{x86_64,i686}
+    expect_plan "state $camera" "done"
+    prepare "rpm -e needs-the-camera; dnf install -y --setopt=install_weak_deps=False $library.{x86_64,i686}"
+    uninstall $obs
+    expect_camera_removed "$kernel" "${builders[@]}" $library.{x86_64,i686}
+    expect "OBS Studio left last" "tail -n 1 /root/flatpak | grep '^uninstall .*com.obsproject.Studio$'"
+
+    # What the driver "Protected Games" may remove is enough for it. The user keeps akmods: installing
+    # it again would not be enough, as DNF then changes nothing.
+    run_again $camera
+    prepare "dnf mark user -y akmods"
+    as_pixodrome nvidia-signed "/usr/libexec/pixodrome/pixodrome-camera remove" "$(field nvidia-signed removes)" ||
+        fail "the driver cannot remove it"
+    expect_camera_removed "$kernel"
+    expect "dnf check finds no problem" "dnf check"
+}
+# Without OBS Studio, that a false Flatpak would bring.
+apply_needs_of_camera() {
+    local commands
+    commands="$(ask commands terra)" || fail "no plan"
+    as_pixodrome terra "$commands" || fail "the commands of terra failed"
+    packages > "$work/before"
+}
+field() {
+    python3 -I -c '
+import sys, tomllib
+entry = next(m for m in tomllib.load(open(sys.argv[1], "rb"))["modification"] if m["id"] == sys.argv[2])
+value = entry[sys.argv[3]]
+print(value if isinstance(value, str) else "\n".join(value))' "$here/modifications.toml" "$1" "$2"
+}
+uninstall() {
+    as_pixodrome "$1" "$(field "$1" uninstall_commands)" "$(field "$1" uninstall_removes)" ||
+        fail "the uninstallation of $1 failed"
+    ok "$1 is uninstalled"
+}
+expect_camera_removed() {
+    expect_removed {akmod-,}v4l2loopback.x86_64 v4l2loopback-akmod-modules.noarch "kmod-v4l2loopback-$1.x86_64" "${@:2}"
+    # shellcheck disable=SC2016
+    expect "no module is left" 'refute modinfo -k "$1" v4l2loopback' "$1"
+}
+
 # The unrar of Fedora has the same name but does not open an archive with a password. That
 # of RPM Fusion is the real one, in an older version: it shows that updates come from Terra.
 case_archive_formats() {
