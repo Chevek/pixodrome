@@ -80,7 +80,7 @@ Les mêmes champs dans `retained` et dans `excluded`.
 | `requires_if_secure_boot` | liste | la clé qui signe ce qu'elle apporte, vide ou d'un seul élément, déduite du `role` : à appliquer avant si Secure Boot est actif, ou à réactiver (Setup Mode). Pas pour ce qui est déjà là et qu'une ancienne clé personnelle a signé |
 | `requires_if_nvidia` | liste | au moins une si une carte NVIDIA a un pilote du catalogue, ou peut-être |
 | `conflicts` | liste | incompatibles avec elle |
-| `commands` | texte | en root. Toujours là, même si elle est déjà faite |
+| `commands` | texte ou `null` | en root. Toujours là, même si elle est déjà faite. `null` si root n'a rien à faire : `user_commands` est alors toujours là. Si aucune de celles à exécuter n'en a, reste compris, il n'y a ni mot de passe ni mise à jour préalable |
 | `user_commands` | texte ou `null` | ensuite, dans la session, sans root |
 | `removes` | liste | paquets que `commands` peut retirer. Une `*` finale remplace la fin du nom |
 | `takes_effect` | code ou `null` | `restart` : l'effet attend le redémarrage. `new-session` : la prochaine session. `null` : tout de suite, ou à la prochaine ouverture de l'application concernée |
@@ -632,8 +632,10 @@ Les suivants ont aussi `modification` : son `id`, `#N` si elle n'en a pas, ou `n
 | `missing-default`, `misplaced-default` | | `default` manque à une optionnelle, ou n'a pas sa place |
 | `software-not-optional` | | un logiciel (`category = "software"`) n'est pas optionnel |
 | `software-selected-at-first` | `field` | un logiciel serait retenu sans être demandé, à cause de `default` ou de `choice` |
-| `software-without-uninstallation` | | un logiciel n'a pas de `uninstall_commands` : Pixodrome désinstalle tout logiciel qu'il installe |
+| `software-without-uninstallation` | | un logiciel n'a ni `uninstall_commands` ni `uninstall_user_commands` : Pixodrome désinstalle tout logiciel qu'il installe |
 | `uninstallation-outside-software` | `field` | `field`, réservé aux logiciels, est sur une autre modification |
+| `root-field-without-commands` | `field` | seul root lit ce champ, mais elle n'a aucune commande root |
+| `root-needs-session` | `field`, `id` | ses commandes root passeraient avant `id`, dont elle a besoin et qui n'a que des commandes de session |
 | `check-pending-without-restart` | | `check_pending` sans `takes_effect = "restart"` |
 | `needed-to-start-without-restart` | | `needed_to_start` sans `takes_effect = "restart"` |
 | `check-extensions-off-without-user-commands` | | `check_extensions_off` sans `user_commands` |

@@ -447,3 +447,38 @@ fn proposes_no_restart_while_a_driver_is_being_built() {
     assert!(output.contains("may still be in progress"), "{output}");
     assert!(!output.contains("Restart now"), "{output}");
 }
+
+#[test]
+fn the_plan_shows_whose_commands_they_are() {
+    let computer = computer();
+    let plan = |options: &[&str]| {
+        let arguments = [&["plan", "--add", "launcher"], options].concat();
+        run_command(None, &computer, &arguments, "").1
+    };
+    let text = plan(&["--commands"]);
+    assert!(
+        text.contains("   In your session:\n       install launcher\n"),
+        "{text}"
+    );
+    let document: Value = serde_json::from_str(&plan(&["--json"])).unwrap();
+    let launcher = &document["retained"][0];
+    assert_eq!(launcher["id"], "launcher");
+    assert_eq!(launcher["commands"], json!(null));
+    assert_eq!(launcher["user_commands"], "install launcher");
+}
+
+/// One of the two is enough, and it was already there.
+#[test]
+fn a_step_of_the_session_can_need_one_of_several() {
+    let needs = "requires_any = [\"fonts\", \"launcher\"]\ntitle = \"Launcher Theme\"";
+    let catalogue = CATALOGUE
+        .replace("requires = [\"launcher\"]\n", "")
+        .replace("title = \"Launcher Theme\"", needs);
+    let mut computer = computer_without_root();
+    computer.machine = std::mem::take(&mut computer.machine)
+        .file(INSTALLED_CATALOGUE, &catalogue)
+        .command("check fonts", 0, "");
+    let (exit, output, _) = apply(&computer, &["theme"]);
+    assert_eq!(exit, Exit::Success, "{output}");
+    assert_eq!(computer.executed_in_session(), ["install theme"]);
+}
