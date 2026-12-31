@@ -1,9 +1,10 @@
-//! The choices kept for after a restart: when they are saved, what `apply --resume`
+//! The choices kept for after a restart: what is said of them, what `apply --resume`
 //! makes of them, and the line that recalls them in a new terminal.
 
 use std::io::{self, Write};
 
-use pixodrome_application::{Awaited, Report, SavedChoices};
+use pixodrome_application::flow::Kept;
+use pixodrome_application::{Report, SavedChoices};
 use pixodrome_engine::{
     Analysis, Catalogue, ChoiceError, Choices, Machine, Plan, State, Warning, compute_plan,
 };
@@ -14,14 +15,14 @@ use crate::driver_module::is_missing;
 use crate::style::{Style, Styles};
 use crate::text::choice_error;
 
-/// Keeps the choices and says so, before a restart that the user agreed to or is about to be asked
-/// for. `remaining` is what is still to do. Not a question: the user can give them up later.
-pub fn keep(
-    situation: &Situation,
-    awaited: Awaited,
-    remaining: &[String],
-    output: &mut dyn Write,
-) -> io::Result<()> {
+/// Says that the choices are kept, before a restart. Not a question: the user can give them up
+/// later.
+pub fn write_kept(kept: &Kept, styles: Styles, output: &mut dyn Write) -> io::Result<()> {
+    let (remaining, not_saved) = match kept {
+        Kept::NotNeeded => return Ok(()),
+        Kept::Saved { remaining } => (remaining, None),
+        Kept::NotSaved { remaining, reason } => (remaining, Some(reason)),
+    };
     writeln!(output)?;
     if !remaining.is_empty() {
         let remaining = remaining.join(", ");
@@ -30,19 +31,19 @@ pub fn keep(
             "After the restart, still to do or to confirm: {remaining}."
         )?;
     }
-    match SavedChoices::save(situation.machine, awaited, remaining, situation.choices) {
-        Ok(()) => writeln!(
+    match not_saved {
+        None => writeln!(
             output,
             "Your choices are saved for 30 days. To resume them after the restart: pixodrome-cli \
              apply --resume. To forget them: pixodrome-cli apply --forget. A new terminal with bash \
              or zsh recalls it."
         ),
-        Err(error) => {
+        Some(reason) => {
             let warning = format!(
-                "Your choices cannot be saved: {error}. After the restart, use the same options \
+                "Your choices cannot be saved: {reason}. After the restart, use the same options \
                  again."
             );
-            let warning = situation.styles.paint_label(Style::Warning, &warning);
+            let warning = styles.paint_label(Style::Warning, &warning);
             writeln!(output, "{warning}")
         }
     }

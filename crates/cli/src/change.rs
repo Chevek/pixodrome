@@ -4,8 +4,8 @@
 
 use std::io::{self, BufRead, Write};
 
-use pixodrome_application::session::Restart;
-use pixodrome_application::{Awaited, background};
+use pixodrome_application::background;
+use pixodrome_application::flow::RestartReason;
 use pixodrome_engine::{
     Analysis, Answer, Catalogue, Choices, Detection, KernelRefusal, Obstacle, Precautions,
     SecureBootState, Warning, precautions, refused_kernels,
@@ -17,7 +17,7 @@ use crate::apply::{
 };
 use crate::commands::Display;
 use crate::firmware::{ChangeSteps, Turn, write_change_steps};
-use crate::resume;
+use crate::restart;
 use crate::scheduled::is_unchanged;
 use crate::style::Style;
 use crate::text::{warning, write_retained};
@@ -238,9 +238,9 @@ fn show_steps(
     };
     write_change_steps(output, styles, situation.brand, &change)?;
     let remaining = prepared.unwrap_or_else(|| situation.ids_to_run());
-    let firmware = Awaited::Firmware;
-    resume::keep(situation, firmware, &remaining, output)?;
-    propose_restart(situation, Restart::FirmwareSettings, session, output)
+    let reason = RestartReason::SecureBoot;
+    let request = restart::prepare(situation, reason, Some(remaining), output)?;
+    propose_restart(situation, &request, session, output)
 }
 
 /// As they are now: this plan, which could sign them, is not applied.

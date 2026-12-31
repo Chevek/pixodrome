@@ -12,6 +12,7 @@
 //!   helper through [`session::Helper`], gives back its events, then runs the
 //!   commands of the session through [`SessionExecutor`].
 //!
+//! [`flow`] is what every interface shows and asks around that, and what it keeps.
 //! [`update`] is the other action of the helper, before an application.
 //!
 //! The events are described in `docs/evenements-json.md`.
@@ -24,6 +25,7 @@ mod desktop_restart;
 mod event;
 mod executor;
 mod firmware;
+pub mod flow;
 pub mod helper;
 mod in_session;
 mod inherited;

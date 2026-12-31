@@ -62,7 +62,7 @@ Les autres questions. Vue d'ensemble : `docs/architecture.md`.
 | Mise à jour programmée par un autre outil | `crates/application/src/update/scheduled.rs`, `crates/cli/src/scheduled.rs` | `crates/cli/tests/update.rs` |
 | Flatpak, firmwares | `crates/application/src/update/flatpaks.rs`, `crates/application/src/firmware.rs` | `crates/cli/tests/flatpaks.rs` |
 | Module compilé d'avance | `system/pixodrome-module-build`, `crates/application/src/update/module.rs` | `crates/cli/tests/nvidia_module.rs`, `tests/module-build.sh` |
-| Demande de redémarrage | `crates/application/src/desktop_restart.rs`, `crates/cli/src/restart.rs` | `crates/cli/tests/restart.rs` |
+| Demande de redémarrage | `crates/application/src/flow/restart.rs`, `desktop_restart.rs`, `crates/cli/src/restart.rs` | `crates/application/tests/flow/restart.rs`, `crates/cli/tests/restart.rs` |
 
 ## Quand les mises à jour sont exigées
 
@@ -203,7 +203,7 @@ Une fois la mise à jour armée, l'assistant note dans `update.json` la date, l'
 
 ## Demander le redémarrage
 
-Toujours par `desktop_restart::restart`, après un oui, pour que le bureau laisse enregistrer les documents. `systemctl reboot` les fermerait aussitôt : il ne sert que si la demande n'a atteint personne, jamais pour contourner un refus.
+Toujours par `flow::RestartRequest`, après un oui, pour que le bureau laisse enregistrer les documents. `systemctl reboot` les fermerait aussitôt : il ne sert que si la demande n'a atteint personne, jamais pour contourner un refus.
 
 | | GNOME | KDE Plasma |
 |---|---|---|

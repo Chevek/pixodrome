@@ -19,7 +19,7 @@ l'ordinateur ───────┘            │
 ```
 
 - **Le moteur** (`crates/engine`) ne change jamais rien et n'a jamais besoin de root. Il lit l'ordinateur à travers `Machine`. Ses quatre opérations publiques sont en tête de `crates/engine/src/lib.rs`.
-- **L'application** (`crates/application`) contient tout ce qui change le système : derrière `Executor` en root, `Restarter` pour le redémarrage. Elle fournit `pixodrome-helper`, `pixodrome-transaction-check` et la bibliothèque que chaque interface appelle.
+- **L'application** (`crates/application`) contient tout ce qui change le système : derrière `Executor` en root, `Restarter` pour le redémarrage. Elle fournit `pixodrome-helper`, `pixodrome-transaction-check` et la bibliothèque que chaque interface appelle. Son module `flow` est le **parcours** : ce que toute interface montre et demande, dans quel ordre, et ce qui est retenu pour l'utilisateur ([ADR 0012](adr/0012-un-parcours-commun-que-chaque-interface-mene.md)). Il n'a encore que le redémarrage.
 - **La commande** (`crates/cli`) met le plan en phrases ou en JSON. Aucune règle n'y vit : une future interface graphique doit donner le même plan.
 - **Une interface écrite en Rust appelle ces bibliothèques**, sans passer par le JSON : celui-ci sert aux autres programmes, et aux rapports de bogue.
 - **L'assistant root ne croit pas l'interface.** Il reçoit des identifiants, jamais une commande, et juge la liste avec `crates/engine/src/review.rs`.
@@ -52,7 +52,8 @@ Le point d'entrée pour chaque question.
 | Assistant root : entrée, refus, verrou | `crates/application/src/helper.rs`, `request.rs`, `executor.rs` |
 | Retrait de paquet bloqué | `crates/application/src/transaction.rs`, `check.rs`, `control.rs`, `packaging/pixodrome.actions` |
 | Mise à jour préalable | `crates/application/src/update.rs` et `update/` ; écran : `crates/cli/src/update.rs`, `requirement.rs`, `scheduled.rs` |
-| Redémarrage, reprise, rappel dans le terminal | `crates/application/src/desktop_restart.rs`, `saved_choices.rs` ; écran : `crates/cli/src/resume.rs` ; `packaging/pixodrome.sh` ; tests : `tests/reminder.sh`, `crates/cli/tests/resume.rs` |
+| Redémarrage : retenir les choix, dire ce qui va se passer, le demander | `crates/application/src/flow/restart.rs`, seul à appeler `desktop_restart.rs` (GNOME, KDE, systemd) ; phrases : `crates/cli/src/restart.rs` ; tests : `crates/application/tests/flow/`, `crates/cli/tests/restart.rs` |
+| Choix retenus, reprise, rappel dans le terminal | `crates/application/src/saved_choices.rs` ; écran : `crates/cli/src/resume.rs` ; `packaging/pixodrome.sh` ; tests : `tests/reminder.sh`, `crates/cli/tests/resume.rs` |
 | Choix du noyau Fedora par défaut, retenu d'un passage à l'autre | `crates/application/src/kernel_choice.rs`, `crates/engine/src/default_kernel.rs` |
 | Noyau ou pilote laissé de côté par la mise à jour | `system/pixodrome-module-build`, `crates/application/src/update/held.rs` ; écran : `crates/cli/src/held_back.rs` |
 | Clé locale : la reconnaître sans root, publier son certificat | `crates/engine/src/detections/local_key.rs`, `system/pixodrome-local-key` ; tests, `tests/local-key.sh` et `crates/application/tests/local_key.rs` |

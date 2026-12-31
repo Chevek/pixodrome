@@ -97,11 +97,11 @@ impl Restarter for Programs {
     fn opens_firmware(&self, _: bool) {}
 }
 
-/// Restarts the computer. The only way to do it, for every interface: only after the
-/// user has said yes. Returns once the restart is accepted, or once it is known that it
+/// Restarts the computer, for [`crate::flow::RestartRequest::send`]: only after the user has
+/// said yes. Returns once the restart is accepted, or once it is known that it
 /// will not take place, which can take as long as the user needs to save the documents.
 /// The terminal or the window of the interface may be closed before that.
-pub fn restart(
+pub(crate) fn restart(
     restarter: &dyn Restarter,
     desktop: Desktop,
     restart: Restart,
