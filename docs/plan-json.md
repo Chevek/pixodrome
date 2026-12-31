@@ -109,7 +109,7 @@ Extrait, sans tous les champs :
 
 Ils servent au moteur ou à l'assistant, qui les appliquent eux-mêmes : `default`, `desktops`, `when`, `when_any`, `when_none`, `role`, `needed_to_start`, `mok_request`, `check` et tous les `check_…`. Leur sens est en tête de `modifications.toml`.
 
-Conséquence : le JSON seul ne dit pas quels redémarrages sont sans danger, car il faut `needed_to_start`. C'est `NextSteps`, en Rust, qui le décide : voir [Après le bilan](evenements-json.md#après-le-bilan).
+Conséquence : le JSON seul ne dit pas quels redémarrages sont sans danger, car il faut `needed_to_start`. C'est le parcours, en Rust, qui le décide : voir [Après le bilan](evenements-json.md#après-le-bilan).
 
 ## État d'une modification
 
@@ -278,14 +278,14 @@ Les tableaux suivent l'ordre de la liste, à garder à l'affichage. *Information
 - `modifications` : celles qui l'attendent.
 - `unfinished` : celles dont le démarrage a besoin et qui n'ont pas abouti. Si la liste n'est pas vide, déconseiller de redémarrer et dire d'appliquer de nouveau.
 - `mok_screen` : ce qui attend l'écran MOK, avec les champs du [bilan](evenements-json.md#le-code-mok), ou `null`. Le code n'est plus connu.
-- Ne pas proposer le redémarrage d'après ce seul code : `NextSteps` vérifie aussi les pilotes en cours de compilation.
+- Ne pas proposer le redémarrage d'après ce seul code : la fin du parcours vérifie aussi les pilotes en cours de compilation.
 
 `default-kernel-ignored` et `default-kernel-unknown` :
 
 - Donnés dès que le plan retient un pilote NVIDIA (`driver`) ou un choix de noyau par défaut (`kernel_choice`), même déjà faits. L'un des deux peut valoir `null`, jamais les deux.
 - `driver` s'installe quand même, mais le noyau qui démarre n'a peut-être pas son module. `kernel_choice` échoue sans rien changer tant que ce n'est pas corrigé.
 - `command` : à montrer entière, à lancer par l'utilisateur, de préférence avant d'appliquer. Pixodrome ne change pas ce fichier lui-même. `check_command` montre la valeur qu'il n'a pas pu lire : la dernière ligne doit être `GRUB_DEFAULT=saved`.
-- **À répéter dans le bilan** (`NextSteps::default_kernel`), et avant d'activer Secure Boot (`Precautions`).
+- **À répéter dans le bilan** (`Remaining::Kernel`), et avant d'activer Secure Boot (`Precautions`).
 
 ### Secure Boot et clés
 
@@ -299,7 +299,7 @@ Les tableaux suivent l'ordre de la liste, à garder à l'affichage. *Information
 | `other-unknown-key` | `id`, `check_command` | *Information.* Une clé MOK inconnue est enrôlée, et ce n'est pas la clé locale, qu'il y en ait une ou non. Pixodrome ne la supprime jamais : l'entrée EAC `id` reste écartée. Montrer `check_command`, qui liste les clés |
 | `not-ready-for-secure-boot` | `modifications`, `refused`, `remove_command` | Setup Mode, et `modifications` ne convient pas encore avec Secure Boot. Voir le détail ci-dessous |
 
-Puis, en Setup Mode et si l'ordinateur est prêt. Le bilan doit le rappeler : `NextSteps` le donne dans `firmware`.
+Puis, en Setup Mode et si l'ordinateur est prêt. Le bilan doit le rappeler : la fin du parcours le donne (`Remaining::TurnSecureBootBackOn`).
 
 | Code | Champs | Sens et conduite |
 |---|---|---|
@@ -319,7 +319,7 @@ Puis, à part :
 - `refused_driver` : le pilote en place, si Secure Boot le refuse et que cette clé, ou le pilote qui attend, y met fin. Sinon `null`. Dire que la carte ne peut pas s'en servir d'ici là. `nvidia-key-missing` ne vient alors pas.
 - `starts_on` : le noyau qui démarrera par défaut après ce passage, que l'écran MOK soit confirmé ou non. `fedora` ; `cachyos`, déjà installé et que Secure Boot accepte, par exemple signé par une ancienne clé personnelle ; ou `null`, si rien ne permet de le savoir (aucune règle de noyau par défaut, menu de démarrage qui n'en tient pas compte, clé inconnue qui peut être celle d'un noyau d'un autre programme) : ne nommer alors aucun noyau.
 - Dire de redémarrer, de confirmer la clé à l'écran MOK, puis de relancer Pixodrome avec les mêmes choix. Dire aussi qu'un écran manqué ne change rien : le pilote en place reste, et `starts_on` démarre.
-- Le bilan le rappelle : `NextSteps` le donne dans `next_pass`, avec le moment du passage suivant.
+- Le bilan le rappelle : la fin du parcours le donne (`Remaining::NextPass`), avec le moment du passage suivant.
 
 `former-personal-key` ([marche à suivre complète](../documentations/secure-boot.md#une-ancienne-clé-personnelle--quitter-cette-clé)) :
 
@@ -343,7 +343,7 @@ Puis, à part :
 - `after`, dans ce plan ou dans une application précédente, demande de supprimer la clé d'`akmods`. Dire de redémarrer, de confirmer à l'écran MOK, puis de relancer Pixodrome : il pourra ajouter l'entrée `id` s'il ne reste aucune clé inconnue.
 - `add` : ce qu'il faut ajouter aux choix pour refaire les demandes avec un nouveau code, si celui-ci est perdu.
 - Absent si autre chose écarterait encore l'entrée : TPM 2.0, IOMMU, refus.
-- Le bilan le rappelle : `NextSteps` le donne dans `eac_entry_later`.
+- Le bilan le rappelle : la fin du parcours le donne (`Remaining::EacEntryLater`).
 - En Setup Mode, les clés d'usine et Secure Boot viennent seulement après : `not-ready-for-secure-boot` le dit.
 
 `not-ready-for-secure-boot` :
@@ -374,7 +374,7 @@ Un doute suffit pour ne pas être prêt.
 
 | Code | Champs | Sens et conduite |
 |---|---|---|
-| `unsigned-kernels` | `kernels` | Le plan installe ces noyaux sans que rien ne les signe, et Secure Boot est inactif. Activé plus tard, il les refuserait. Dire quoi faire alors : passer par « changer » dans Pixodrome, qui remet d'abord le noyau Fedora par défaut ; si c'est trop tard, choisir le noyau Fedora au démarrage, ou désactiver Secure Boot. **À répéter dans le bilan** (`NextSteps::unsigned_kernels`) |
+| `unsigned-kernels` | `kernels` | Le plan installe ces noyaux sans que rien ne les signe, et Secure Boot est inactif. Activé plus tard, il les refuserait. Dire quoi faire alors : passer par « changer » dans Pixodrome, qui remet d'abord le noyau Fedora par défaut ; si c'est trop tard, choisir le noyau Fedora au démarrage, ou désactiver Secure Boot. **À répéter dans le bilan** (`Remaining::Kernel`) |
 | `superseded-kernel` | `installed`, `by`, `remove_command` | *Information.* Le noyau CachyOS `installed` est là, mais le pilote de la série 580 ne se compile pas pour ses versions récentes. Le plan retient `by`, le noyau LTS. Dire que `installed` reste installé et dans le menu de démarrage. Montrer `remove_command`, à lancer par l'utilisateur une fois l'ordinateur démarré sur `by`. Donné tant que `installed` est là |
 | `kernel-without-driver` | `kernels`, `driver` | *Information.* Ces noyaux CachyOS sont installés, mais `driver`, « Protected Games », ne va qu'avec le noyau Fedora : dire de choisir celui-ci dans le menu. Ne vient pas si un avertissement sur Secure Boot nomme déjà ces noyaux |
 | `eac-entry-blocked` | `id`, `options` | La dernière fois, ces options de démarrage ont empêché l'entrée EAC. Voir ci-dessous |

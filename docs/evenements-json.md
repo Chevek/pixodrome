@@ -58,7 +58,7 @@ Pour la mise à jour préalable, `UpdateEnding` est `Finished`, avec `update-rep
 `format`, dans le premier événement, vaut 1. Il augmente quand un programme existant ne comprendrait plus les événements ; un événement, un code ou un champ ajouté ne l'augmente pas. **Ignorer un événement inconnu, et prévoir un affichage pour un code inconnu.** Cela arrive vraiment : le paquet peut être mis à jour pendant qu'une interface est ouverte.
 
 - **Un code inconnu n'est jamais une réussite.** Un `outcome` inconnu compte comme un échec : ne pas dire que tout est appliqué, et retenir le redémarrage dans les mêmes cas. Un `driver_build` inconnu le retient aussi, et un `update-report` inconnu ne redémarre pas. Une raison inconnue laisse un refus, ou un échec, tel quel.
-- En Rust, chaque énumération a pour cela une variante `Other`, qui garde le texte du code, sans les champs qui l'accompagnent. Elle reçoit aussi un code connu dont les champs sont incompréhensibles, comme une détection inconnue dans un refus. `NextSteps` suit déjà ces règles.
+- En Rust, chaque énumération a pour cela une variante `Other`, qui garde le texte du code, sans les champs qui l'accompagnent. Elle reçoit aussi un code connu dont les champs sont incompréhensibles, comme une détection inconnue dans un refus. La fin du parcours (`flow::End`) suit déjà ces règles.
 - Une ligne qui n'est pas du JSON est ignorée.
 
 - Le nom de l'événement est dans `event`. Un code qui peut avoir des paramètres est dans `code`, avec eux à côté.
@@ -338,37 +338,61 @@ L'interface :
 4. dit quoi faire s'il est perdu : voir ci-dessous ;
 5. sans bilan (application interrompue), montre aussi le code, comme incertain.
 
-**Code perdu.** Si `NextSteps::gives_new_mok_code` vaut `true`, relancer la même application, avec les mêmes choix, refait les demandes avec un nouveau code. Avec `eac-entry-later`, nommer les choix de son `add`. S'il vaut `false`, Secure Boot est inactif : choisir « Continue boot » à l'écran MOK, et la clé sera redemandée une fois Secure Boot actif.
+**Code perdu.** `End::lost_code` dit quoi faire :
+
+- `AskedAgain` : relancer la même application, avec les mêmes choix, refait les demandes avec un nouveau code. Avec `eac-entry-later`, nommer les choix de son `add`.
+- `KeyLater` : Secure Boot est inactif. Choisir « Continue boot » à l'écran MOK, et la clé sera redemandée une fois Secure Boot actif.
+- `KeyBeforeSecureBoot` : de même, mais l'utilisateur s'apprête à activer Secure Boot. Relancer Pixodrome et demander de nouveau ce changement avant de l'activer.
 
 Les phrases et les étapes de l'écran sont dans `crates/cli/src/apply.rs`, fonction `write_mok_screen`.
 
 ## Après le bilan
 
-`NextSteps` (`crates/application/src/next_steps.rs`) croise le plan et le bilan, et dit quoi montrer et quel redémarrage proposer. **Une interface ne le décide pas elle-même.**
+`flow::End::new` (`crates/application/src/flow/end.rs`) construit la fin : ce qui reste, dans l'ordre à montrer, et le redémarrage à proposer. **Une interface ne le décide pas elle-même.** Exemple : `finish` et `write_remaining`, dans `crates/cli/src/apply.rs`.
 
-| Champ | Ce que l'interface en fait |
+L'appeler une fois le bilan reçu, et aussi quand le plan n'a rien à exécuter. `EndInputs` est le même dans les deux cas :
+
+| Champ | Contenu |
 |---|---|
-| `restart` | le redémarrage à proposer : `Normal`, `FirmwareSettings`, ou aucun (`None`) |
-| `after_restart`, `new_session` | ce qui attend un redémarrage, ou la prochaine session |
-| `unfinished` | ce dont le démarrage a besoin et qui n'a pas abouti. Déconseiller de redémarrer, dire d'appliquer de nouveau **sans refuser la modification** : la refuser ne lève pas la prudence |
-| `not_ready` | l'avertissement `not-ready-for-secure-boot`. Dire quoi faire pour chaque élément |
-| `firmware` | l'avertissement du plan sur Secure Boot, à rappeler. `turn-secure-boot-back-on` avec `after_restart` non vide : dire de redémarrer normalement, puis de relancer Pixodrome, et de **ne pas** restaurer les clés d'usine avant |
-| `eac_entry_later` | l'avertissement du même nom : dire de relancer Pixodrome après le redémarrage |
-| `next_pass` | ce qui attend une clé, la clé locale ou celle d'Universal Blue (`key`), selon l'avertissement `local-key-first`. `starts_on` : le noyau qui démarre d'ici là, comme dans cet avertissement. `start` dit quand relancer avec les mêmes choix : `AfterMokScreen`, après le redémarrage et l'écran MOK ; `Now`, tout de suite, car Secure Boot accepte déjà la clé ; `OnceKeyIsAskedFor`, la demande n'a pas abouti et elle est à refaire. Cet échec n'est pas dans `unfinished` : ni le pilote en place ni le noyau de Fedora n'ont besoin de cette clé |
-| `unsigned_kernels` | l'avertissement `unsigned-kernels`, avec les seuls noyaux installés : le bilan doit le répéter |
-| `default_kernel` | l'avertissement `default-kernel-ignored` ou `default-kernel-unknown`, si cette application a lancé le pilote ou le choix qu'il nomme : le bilan doit le répéter, car un autre noyau peut démarrer |
-| `kept_kernel` | l'avertissement `kernel-kept`, fait du `kept_kernel` du bilan et du `protected_games` du plan : dire quel noyau est gardé, sans attendre l'analyse suivante |
-| `expected` | des applications précédentes attendent déjà un redémarrage |
+| `plan`, `choices`, `catalogue`, `desktop` | le plan calculé avant l'application, et les choix qu'il suit |
+| `report` | le bilan. `None` s'il n'y avait rien à appliquer : le redémarrage est alors proposé de nouveau s'il est attendu, sauf si un pilote se compile encore ou si sa compilation a échoué. `None` aussi si l'application a fini sans bilan : rien du plan ne compte alors comme fait |
+| `is_resumed` | si les choix sont ceux d'une [reprise](#la-reprise) |
+| `before_secure_boot` | si le plan ne faisait que préparer l'activation de Secure Boot |
+
+**La construire enregistre** : le choix du noyau Fedora par défaut, puis les [choix](#choix-retenus), retenus ou oubliés. L'interface n'a rien à écrire. L'abandonner, par exemple en fermant la fenêtre, ne fait rien de plus : les choix sont déjà retenus, et rien ne redémarre.
+
+`remaining` est la liste de ce qui reste. Elle est fermée : un élément ajouté empêche une interface de compiler tant qu'elle ne le montre pas. Dans cet ordre :
+
+| Élément | Ce que l'interface en fait |
+|---|---|
+| `ChoicesNotForgotten` | les choix retenus ont servi, mais n'ont pas pu être supprimés : dire pourquoi (`reason`) |
+| `KernelChoiceNotKept` | le choix du noyau par défaut n'a pas pu être enregistré : dire pourquoi, et de le redonner au prochain plan |
+| `RestartExpected` | des applications précédentes attendaient déjà un redémarrage : dire tout ce qui l'attend maintenant (`ids`) |
+| `NotReadyForSecureBoot` | l'avertissement `not-ready-for-secure-boot`. Dire quoi faire pour chaque élément |
+| `FinishBeforeSecureBoot` | en Setup Mode : ne pas réactiver Secure Boot avant d'avoir fini ce que disent le bilan, `DriverBuild` ou `Unfinished` |
+| `RestartBeforeSecureBoot` | en Setup Mode : redémarrer normalement, puis relancer Pixodrome, et **ne pas** restaurer les clés d'usine avant |
+| `TurnSecureBootBackOn` | l'avertissement `turn-secure-boot-back-on`, une fois l'ordinateur prêt : le redémarrage proposé ouvre les réglages du firmware |
+| `EacEntryLater` | l'avertissement `eac-entry-later` : dire de relancer Pixodrome après le redémarrage |
+| `NextPass` | ce qui attend une clé, la clé locale ou celle d'Universal Blue (`key`), selon l'avertissement `local-key-first`. `starts_on` : le noyau qui démarre d'ici là, comme dans cet avertissement. `start` dit quand relancer avec les mêmes choix : `AfterMokScreen`, après le redémarrage et l'écran MOK ; `Now`, tout de suite, car Secure Boot accepte déjà la clé ; `OnceKeyIsAskedFor`, la demande n'a pas abouti et elle est à refaire. Cet échec n'est pas dans `Unfinished` : ni le pilote en place ni le noyau de Fedora n'ont besoin de cette clé |
+| `Kernel` | un avertissement sur un noyau, à répéter : `unsigned-kernels`, avec les seuls noyaux installés ; `default-kernel-ignored` ou `default-kernel-unknown`, si cette application a lancé le pilote ou le choix qu'il nomme, car un autre noyau peut démarrer ; `kernel-kept`, sans attendre l'analyse suivante |
+| `DriverBuild` | un pilote se compile encore, ou sa compilation a échoué : dire de ne pas redémarrer, et comment la suivre |
+| `Unfinished` | ce dont le démarrage a besoin et qui n'a pas abouti (`ids`). Déconseiller de redémarrer, dire d'appliquer de nouveau **sans refuser la modification** : la refuser ne lève pas la prudence |
+| `NewSession` | ce qui attend la prochaine session (`ids`), si rien n'attend un redémarrage |
+| `Choices` | ce que sont devenus les choix, si un redémarrage est proposé et qu'il reste quelque chose à faire ou à confirmer : comme `kept` dans [Demander le redémarrage](#demander-le-redémarrage) |
+
+| Autre champ de `End` | Ce que l'interface en fait |
+|---|---|
+| `restart` | la demande de redémarrage à proposer, normale ou vers le firmware (`during`), ou `None`. Ne l'envoyer qu'après un oui, et une fois le code MOK noté |
 | `earlier_mok_screen` | des demandes attendent l'écran MOK avec le code d'une application précédente. Voir [Redémarrage refusé](#redémarrage-refusé) |
-| `gives_new_mok_code` | voir [Le code MOK](#le-code-mok) |
+| `lost_code` | que faire si le code est perdu : voir [Le code MOK](#le-code-mok) |
 
 Quand `restart` est vide :
 
 - rien n'attend de redémarrage ;
-- ou un redémarrage pourrait laisser la machine sans affichage ou incapable de démarrer : pilote non compilé (`driver_build`), ou `unfinished` non vide, c'est-à-dire une modification marquée `needed_to_start` dans le catalogue (pilote, noyau, clé de signature). L'échec d'une autre, un réglage de la mémoire par exemple, n'empêche rien ;
-- ou `not_ready` l'interdit : jamais de redémarrage dans les réglages du firmware tant qu'il est là.
+- ou un redémarrage pourrait laisser la machine sans affichage ou incapable de démarrer : pilote non compilé (`DriverBuild`), ou une modification marquée `needed_to_start` dans le catalogue (pilote, noyau, clé de signature) qui n'a pas abouti. L'échec d'une autre, un réglage de la mémoire par exemple, n'empêche rien ;
+- ou `NotReadyForSecureBoot` l'interdit, si rien n'attend le redémarrage normal : jamais de redémarrage dans les réglages du firmware tant qu'il est là.
 
-En Setup Mode, si quelque chose attend le redémarrage, seul le redémarrage normal est proposé : ce que cette application a changé n'est jugé qu'après lui. Les clés d'usine ne sont proposées qu'au passage suivant, si `not_ready` est alors vide.
+En Setup Mode, si quelque chose attend le redémarrage, seul le redémarrage normal est proposé : ce que cette application a changé n'est jugé qu'après lui. Les clés d'usine ne sont proposées qu'au passage suivant, si l'ordinateur est alors prêt.
 
 ### Demander le redémarrage
 
@@ -379,7 +403,7 @@ En Setup Mode, si quelque chose attend le redémarrage, seul le redémarrage nor
 
 | `reason` | Situation |
 |---|---|
-| `Application` | après une application, ou sans rien à appliquer : le `restart` de `NextSteps` |
+| `Application` | après une application, ou sans rien à appliquer : `End` la prépare, dans `restart` |
 | `SecureBoot` | vers les réglages du firmware, pour changer Secure Boot |
 | `PreparedUpdates` | nos mises à jour viennent d'être programmées |
 | `ScheduledUpdate` | une mise à jour l'était déjà, par Pixodrome (`is_ours`) ou par un autre programme |
@@ -404,10 +428,9 @@ En Setup Mode, si quelque chose attend le redémarrage, seul le redémarrage nor
 
 Après chaque étape, l'assistant note ce qui attend le redémarrage dans `/run/pixodrome-restart.json` : écrit par root, lisible par tous, sans le code MOK. Tout démarrage vide `/run`, donc le rappel disparaît de lui-même, même après une coupure de courant. Seul `systemctl soft-reboot` garde ce dossier, mais il ne change pas de noyau non plus : le redémarrage reste attendu.
 
-Le plan le lit et donne l'avertissement [`restart-expected`](plan-json.md#avant-tout). `NextSteps` en tient compte : `after_restart` et `unfinished` contiennent aussi ce qui vient des applications précédentes, et `expected` dit qu'il y en a.
+Le plan le lit et donne l'avertissement [`restart-expected`](plan-json.md#avant-tout). [La fin](#après-le-bilan) en tient compte : `RestartExpected` et `Unfinished` contiennent aussi ce qui vient des applications précédentes.
 
-- S'il n'y a rien à appliquer, donner à `NextSteps::new` le bilan de `without_application` : le redémarrage est proposé de nouveau, sauf si un pilote se compile encore ou si sa compilation a échoué.
-- Une modification de `unfinished` n'empêche plus de redémarrer dès qu'une application la réussit, ou que sa vérification la dit déjà faite. De même si une modification appliquée depuis, qui attend le redémarrage, l'annule.
+- Une modification de `Unfinished` n'empêche plus de redémarrer dès qu'une application la réussit, ou que sa vérification la dit déjà faite. De même si une modification appliquée depuis, qui attend le redémarrage, l'annule.
 - `earlier_mok_screen` : rappeler les étapes, ou conseiller de relancer si `code_is_certain` vaut `false`. Dans les deux cas, faire confirmer que l'utilisateur a encore ce code avant de proposer le redémarrage.
 
 ## Choix retenus
@@ -416,13 +439,13 @@ Les choix de l'utilisateur, gardés avant un redémarrage pour les reprendre apr
 
 | Fonction | Usage |
 |---|---|
-| `saved_choices::remaining` | d'après `NextSteps` et le bilan, ce qui reste à faire ou à confirmer, à donner à `RestartRequest::new`. `None` : ne rien retenir. Avant une application, donner `Plan::ids_to_run` |
-| `flow::RestartRequest::new` | retient les choix, à la place des précédents : aucune interface ne les écrit elle-même. L'appeler aussi avant la question sur le code MOK, sans demander l'accord. Voir [Demander le redémarrage](#demander-le-redémarrage) |
+| `flow::End::new` | après une application, ou sans rien à appliquer : retient les choix à la place des précédents, si un redémarrage est proposé et qu'il reste quelque chose à faire ou à confirmer. Les oublie s'ils ont servi, sauf après la seule réparation du pilote NVIDIA. Sans demander l'accord. Voir [Après le bilan](#après-le-bilan) |
+| `flow::RestartRequest::new` | pour les autres redémarrages : retient les choix, avec ce que le plan a encore à faire (`Plan::ids_to_run`). Voir [Demander le redémarrage](#demander-le-redémarrage) |
 | `flow::plan` | la seule façon d'obtenir un plan, à partir de choix donnés. Y ajoute le noyau Fedora par défaut, s'il a été choisi avant. La rappeler à chaque choix changé, avec la même analyse. Donner ensuite au parcours les `choices` qu'elle rend |
 | `flow::SavedChoices::read` | les choix retenus : les proposer à la reprise, ou dire qu'ils existent si l'utilisateur en donne d'autres. Rend aussi `date`, le jour en UTC, et `has_restarted`, `None` si c'est inconnu. Rend `None` si le fichier manque, a plus de 30 jours, ou n'est pas exactement ce que Pixodrome écrit |
 | `SavedChoices::reminder_is_due` | s'il faut rappeler ces choix à qui ne les demande pas : seulement si l'ordinateur a redémarré, pas si c'est inconnu |
 | `SavedChoices::resume` | le plan de la reprise, avec une nouvelle analyse, car ce fichier ne prouve rien. Ne change rien : les choix restent retenus. Voir [La reprise](#la-reprise) |
-| `SavedChoices::forget` | dit s'il y en avait, même inutilisables. À l'abandon, ou quand la reprise n'a plus rien à faire. Les garder si l'utilisateur refuse le plan, si l'application échoue, ou après la seule réparation du pilote NVIDIA |
+| `SavedChoices::forget` | dit s'il y en avait, même inutilisables. Seulement si l'utilisateur les abandonne : `End` les oublie quand ils ont servi |
 
 ### La reprise
 
@@ -457,7 +480,7 @@ Ni commande ni code MOK. L'utilisateur, ou un programme à lui, peut modifier ce
 **Le noyau Fedora par défaut** est un autre choix retenu, dans un fichier vide du même dossier, `fedora-kernel` (`crates/application/src/kernel_choice.rs`). Le système ne le distingue pas de ce que Pixodrome fait de lui-même quand Secure Boot refuserait un noyau, et là, CachyOS reprend sa place une fois signé.
 
 - `flow::plan` et `SavedChoices::resume` ajoutent `kernel-fedora-default` aux choix : l'interface n'a rien à faire ni à dire. Sauf si l'utilisateur demande CachyOS ou refuse Fedora, ou si CachyOS a été remis par défaut depuis. Un utilisateur qui décoche ce noyau le refuse : l'enlever seulement des choix ajoutés le ferait revenir.
-- `kernel_choice::keep` : à appeler une fois le plan accepté, même s'il n'y a rien à appliquer. Retient ce choix, ou l'oublie. Il n'a pas de durée. Un échec est à dire.
+- `flow::End::new` retient ce choix, ou l'oublie, même s'il n'y a rien à appliquer. Il n'a pas de durée. Un échec est à dire (`KernelChoiceNotKept`).
 - Il est propre à chaque utilisateur, et l'assistant root ne le lit pas.
 
 **Le rappel** vient de `/etc/profile.d/pixodrome.sh` (`packaging/pixodrome.sh`), qui lance `pixodrome-cli reminder` dans un terminal interactif si le fichier existe et appartient à l'utilisateur. bash et zsh le lisent, pas fish.
