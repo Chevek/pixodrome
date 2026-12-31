@@ -19,7 +19,7 @@
 #   tools/resolve.sh remove 45              deletes the container
 #
 # Options: --no-microphone, --language ja_JP, --card N: the AMD card that draws and computes, as ROCm
-# counts them, 0 unless said otherwise; "--card none" lets Resolve and its menu entry choose.
+# counts them from 0, in place of the one that the menu entry chooses.
 # Pictures and results go to target/resolve/45. How to use it: tools/resolve/README.md.
 set -euo pipefail
 cd "$(dirname "$0")/.."

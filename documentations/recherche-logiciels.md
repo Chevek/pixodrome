@@ -121,7 +121,17 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 - En `.mp4`, il n'exporte qu'en « YUV 422 10-bit » (APV) : aucun MP4 courant sans le [convertisseur](recherche-convertisseur.md).
 - [P] La [liste officielle de la 21.1](https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_21_Supported_Codec_List.pdf) réserve H.264 et H.265 à Studio, et l'AV1 aux cartes NVIDIA. L'AV1 est pourtant lu ici avec une carte AMD.
 
-**Deux puces graphiques** (mesuré, 21.0.4) : même avec `DRI_PRIME=1`, qui choisit la carte de l'affichage, Resolve prend parfois pour **calculer** la petite puce du processeur. Avec `ROCR_VISIBLE_DEVICES=0`, il ne voit et ne prend que la grosse carte. Le numéro 0 n'est pas garanti sur un autre PC. Si l'affichage et le calcul désignent deux cartes différentes, il peut ne pas s'ouvrir (« Failed to create OpenCL context ») : `tools/resolve.sh` impose donc la même aux deux. Si l'affichage est dessiné par le processeur (rendu logiciel), Resolve reste à « Loading color page ».
+**Deux puces graphiques** (mesuré, 21.0.4, conteneur Fedora 45, un PC AMD à deux puces, 31/12/2026)
+
+- **L'affichage et le calcul vont ensemble.** Sans aucun réglage, ou avec le calcul seul imposé, Resolve ne s'ouvre pas (« Failed to create OpenCL context »). Avec l'affichage seul imposé (`DRI_PRIME`), il calcule sur la petite puce. Il faut poser les deux réglages, ou aucun. Si l'affichage est dessiné par le processeur (rendu logiciel), il reste à « Loading color page ».
+- L'entrée de menu lance donc `system/pixodrome-davinci-resolve-launcher`, qui choisit à chaque ouverture. Installé par Pixodrome, il fait dessiner et calculer la plus puissante, et l'export réussit.
+- **AMD** : `DRI_PRIME=pci-0000_03_00_0`, l'adresse de la carte ([Mesa](https://docs.mesa3d.org/envvars.html)), et `ROCR_VISIBLE_DEVICES=GPU-…`, son identifiant ([AMD](https://rocm.docs.amd.com/en/docs-7.2.1/conceptual/gpu-isolation.html), [code](https://github.com/ROCm/ROCR-Runtime/blob/rocm-7.2.1/runtime/hsa-runtime/core/inc/amd_filter_device.h)). `DRI_PRIME=1` veut dire « pas celle par défaut » : ce peut être la petite.
+  - Beaucoup de cartes n'ont pas d'identifiant (`unique_id` vaut 0) : ni les puces intégrées, ni les RX 400 à 5000, 6600, 6700 et 7600. Le programme donne alors le rang, compté à cette ouverture dans les fichiers que ROCm lit lui-même ([code](https://github.com/ROCm/ROCR-Runtime/blob/rocm-7.2.1/libhsakmt/src/topology.c)) : les nœuds de `/sys/class/kfd/kfd/topology/nodes` dont le fichier `/dev/dri/renderD*` s'ouvre. L'ordre peut donc changer sans le tromper.
+  - La plus puissante : le plus d'unités de calcul × fréquence. La mémoire ne classe pas les puces : Resolve voit 15 Go à la petite.
+- **Intel et AMD** : l'OpenCL d'Intel est caché par `OCL_ICD_VENDORS` et `OCL_ICD_FILENAMES`. `clinfo` ne voit alors que celui d'AMD, avec `ocl-icd` comme avec `OpenCL-ICD-Loader` (Fedora 45, 31/12/2026, sans puce Intel).
+- **NVIDIA et une puce AMD ou Intel** (pas essayé, seulement de faux ordinateurs) : les [trois variables de NVIDIA](https://download.nvidia.com/XFree86/Linux-x86_64/580.119.02/README/primerenderoffload.html) pour l'affichage, celles que pose aussi [le bureau](https://gitlab.freedesktop.org/hadess/switcheroo-control/-/blob/3.0/src/switcheroo-control.c), et `ROCR_VISIBLE_DEVICES` vide pour qu'aucune puce AMD ne calcule. CUDA ne voit que les cartes NVIDIA : avec une seule, il n'y a rien à désigner. Avec plusieurs, [`CUDA_VISIBLE_DEVICES`](https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/environment-variables.html) accepterait leur identifiant, que donne `nvidia-smi`.
+- **Rien ne change** avec une seule puce, deux cartes NVIDIA, une carte dédiée AMD et une NVIDIA, ou si l'utilisateur a déjà choisi par une de ces variables. Une carte AMD qu'il désigne par `DRI_PRIME=pci-…` calcule aussi. `HIP_VISIBLE_DEVICES`, `HSA_OVERRIDE_GFX_VERSION` et, sans NVIDIA, `CUDA_VISIBLE_DEVICES` ne comptent pas : elles ne changent rien à l'OpenCL d'AMD (mesuré).
+- Ne pas mettre `PrefersNonDefaultGPU` dans l'entrée de menu : [D] le bureau poserait `DRI_PRIME` avant le programme, qui le prendrait pour un choix de l'utilisateur.
 
 **Quelles cartes peuvent calculer ?** Resolve n'est proposé qu'avec l'une d'elles.
 
@@ -288,7 +298,6 @@ Seulement pour des fonctions futures. Ce qui manque à celles qui existent est d
 
 - [ ] Resolve dans une vraie session, GNOME puis KDE : ouverture, lecture, montage, export, et SELinux.
 - [ ] Resolve sur un vrai PC sans micro, ou micro désactivé : l'export finit-il ?
-- [ ] Resolve sur un PC à deux puces graphiques : laquelle calcule, et comment désigner la bonne à coup sûr ?
 - [ ] Resolve avec NVIDIA, puis avec Intel seul.
 - [ ] Convertisseur : ce qui manque est dans [`recherche-convertisseur.md`](recherche-convertisseur.md#à-vérifier-avant-ou-pendant-la-spec).
 - [ ] OBS : la caméra virtuelle avec le module d'Universal Blue, puis avec celui d'un noyau CachyOS.

@@ -47,7 +47,7 @@ tools/resolve.sh do 45 c:1112,1062 s:3 p:color
 
 - **Sans entrée son, un export ne finit jamais.** L'outil crée un micro factice ; `--no-microphone` montre le blocage.
 - L'écran virtuel est dessiné par la carte graphique. Avec un rendu logiciel (`Xvfb`), Resolve reste à « Loading color page ».
-- Avec deux puces graphiques, Resolve ne s'ouvre pas ou calcule sur la petite si rien ne lui dit laquelle prendre. L'outil lui impose la même pour l'affichage et le calcul : la première que ROCm compte, ou `--card 1` pour la suivante. `--card none` n'impose rien. La commande affiche celle qui calcule.
+- Avec deux puces graphiques, l'entrée de menu choisit la plus puissante. `--card 0` ou `--card 1`, dans l'ordre de ROCm, impose une autre carte, comme le ferait un utilisateur. La commande affiche celle qui dessine (« Draws with ») et celle qui calcule (« Computes with ») : ce doit être la même.
 - Resolve refuse d'exporter hors de `~/Videos`, et sa fenêtre d'erreur bloque un script.
 - Les clics visent des endroits fixes : après une nouvelle version, regarder les images avant de conclure à une panne.
 - `open`, `export`, `reinstall`, `formats` et `titles` commencent par effacer les projets de l'essai précédent.

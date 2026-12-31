@@ -46,6 +46,7 @@ Tout ce qui reste à y voir :
 - L'écran MOK manqué pendant le passage à « Performance » : l'ancien pilote affiche encore.
 - Remplacement du pilote de RPM Fusion, et changement de série après un changement de carte.
 - Ordinateur portable à deux cartes ; deux cartes NVIDIA de séries différentes.
+- DaVinci Resolve avec une carte NVIDIA, puis sur un portable qui la mélange à une puce AMD ou Intel : il s'ouvre par son entrée de menu, la carte NVIDIA dessine et calcule, et un export réussit. Le choix de la carte n'est essayé qu'avec de faux ordinateurs.
 - L'entrée EAC avec le pilote signé, puis un jeu.
 - Le retour à « Protected Games » depuis CachyOS et « Performance » (Y) : une image à chaque démarrage, même si une seule des deux demandes MOK est confirmée.
 - Une montée de version de Fedora, avec « Performance » puis « Protected Games » : une image à chaque démarrage, de l'ancien noyau au nouveau. En machine virtuelle le 30/12/2026, sans vraie carte, « Protected Games » seulement.
@@ -57,6 +58,7 @@ Tout ce qui reste à y voir :
 
 - Détection de la carte : `gpu-intel`, `gpu-intel-recent`, `gpu-intel-opencl`. Accélération vidéo.
 - DaVinci Resolve avec une carte Intel seule : s'ouvre-t-il, et calcule-t-il ? Pixodrome le propose avec un avertissement.
+- DaVinci Resolve avec une puce Intel et une carte AMD : la carte AMD dessine et calcule. L'OpenCL d'Intel est caché, essayé sans puce Intel seulement.
 - IOMMU et contrôle EAC ; l'IOMMU d'Intel n'est pas essayée non plus en machine virtuelle.
 
 ## Vrai PC AMD
@@ -65,6 +67,7 @@ Tout ce qui reste à y voir :
 - Un jeu protégé après une mise à jour du noyau (essai E de `recherche-eac-v2.md`), et avec une ancienne clé personnelle dans « db ». En machine virtuelle, les 15 conditions sont remplies avec cette clé ; ce qu'en pense EAC n'est pas connu.
 - Accélération vidéo, Steam.
 - DaVinci Resolve avec une ancienne carte que ROCm accepte (R9 285 à RX 5000) : seule une carte récente l'a fait calculer. La détection `gpu-amd-rocm` elle-même n'a été lue que sur un PC AMD, Fedora 45 GNOME.
+- DaVinci Resolve avec deux puces AMD, dans une vraie session : la plus puissante dessine et calcule. Fait en conteneur seulement, avec un écran virtuel dessiné par défaut par la petite puce. Reste aussi un PC où la plus puissante est celle par défaut.
 - `ntsync` : module chargé dès l'application, puis au démarrage suivant, avec les noyaux Fedora et CachyOS.
 
 ## Vrai firmware et vrai clavier
