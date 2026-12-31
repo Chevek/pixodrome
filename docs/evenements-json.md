@@ -366,7 +366,7 @@ L'appeler une fois le bilan reçu, et aussi quand le plan n'a rien à exécuter.
 
 | Champ | Contenu |
 |---|---|
-| `plan`, `choices`, `catalogue`, `desktop` | le plan calculé avant l'application, et les choix qu'il suit |
+| `plan`, `choices`, `catalogue` | le plan calculé avant l'application, et les choix qu'il suit |
 | `report` | le bilan. `None` veut seulement dire qu'il n'y avait rien à appliquer : le redémarrage est alors proposé de nouveau s'il est attendu, sauf si un pilote se compile encore ou si sa compilation a échoué |
 | `is_resumed` | si les choix sont ceux d'une [reprise](#la-reprise) |
 | `before_secure_boot` | si le plan ne faisait que préparer l'activation de Secure Boot |
@@ -398,7 +398,7 @@ L'appeler une fois le bilan reçu, et aussi quand le plan n'a rien à exécuter.
 | Question | Réponse, dans `Answers` |
 |---|---|
 | `CodeIsNoted` : l'utilisateur a-t-il le code dont parle `MokCode` ? Seulement si un redémarrage est proposé | `code_is_noted` |
-| `Restart` : redémarrer, normalement ou vers le firmware (`during`) ? | `restart` |
+| `Restart` : redémarrer, normalement ou vers le firmware (`during`) ? Dire avant ce que deviennent les applications : [qui redémarre](#demander-le-redémarrage) | `restart` |
 
 `End::restart_request` reçoit les réponses, chacune par son nom. **Sans réponse, c'est non.** Elle rend la [demande de redémarrage](#demander-le-redémarrage), à envoyer, ou la refuse, et rien n'est alors demandé au bureau :
 
@@ -440,6 +440,8 @@ Après une application, ou sans rien à appliquer, `End` prépare cette demande 
 
 **Limite : `RestartRequest::new` ne refuse rien.** Cette fonction est publique et ne vérifie aucun de ces trois dangers, même s'ils viennent d'une application précédente. Pour les redémarrages ci-dessous, c'est donc encore à l'interface d'y veiller : pour le code MOK, avec [`CodeBeforeUpdates`](#le-code-mok-avant-les-mises-à-jour). Une interface qui l'appellerait après une application, au lieu de passer par `End`, perdrait aussi cette protection. Ces vérifications viendront avec la [tranche 2](feuille-de-route.md#parcours-commun-aux-interfaces).
 
+**Qui redémarre ?** `flow::restarting_desktop` le dit, à appeler avant chaque question sur un redémarrage. `Some` : GNOME ou KDE, celui de la session, qui laisse enregistrer les documents. `None`, dans un autre bureau, une console ou par SSH : `systemctl reboot`. **Dire alors avant la question que toutes les applications seront fermées sans rien demander.** Ce n'est pas toujours le `desktop` du plan : un bureau installé peut être fermé, et le lui demander pourrait lancer son service.
+
 Les redémarrages qu'elle sert à demander :
 
 | `reason` | Situation |
@@ -451,11 +453,11 @@ Les redémarrages qu'elle sert à demander :
 
 | Champ | Ce que l'interface en fait |
 |---|---|
-| `desktop` | dire ce que fait ce bureau, où l'utilisateur peut encore annuler le redémarrage |
+| `desktop` | dire ce que fait ce bureau, où l'utilisateur peut encore annuler le redémarrage. `None` : les applications sont fermées aussitôt |
 | `during` | `Nothing` : rien de particulier. `OpensFirmware` : les réglages du firmware s'ouvrent ; sans ce redémarrage, le suivant ne les ouvre pas. `InstallsUpdates` : dire de ne pas éteindre ; sans ce redémarrage, les mises à jour restent programmées et le suivant les installe. `can_be_cancelled` : dire comment y renoncer |
 | `choices` | `Saved` : dire ce qui reste (`remaining`), que les choix sont retenus et comment y renoncer. `NotSaved` : dire pourquoi, sans rien empêcher. `NotNeeded` : rien ne reste après ce redémarrage |
 
-`send` s'adresse à GNOME ou à KDE, qui laissent enregistrer les documents, et à `systemctl reboot` seulement si le bureau ne peut pas recevoir la demande. Un refus du bureau n'est jamais contourné.
+`send` s'adresse à GNOME ou à KDE, qui laissent enregistrer les documents, et à `systemctl reboot` seulement sans eux, ou si le bureau ne peut pas recevoir la demande. Un refus du bureau n'est jamais contourné.
 
 - `send` ne rend la main qu'une fois le résultat connu, parfois après plusieurs minutes : l'appeler hors du fil de l'interface, avec une copie (`clone`) de la demande. Le bureau peut fermer l'interface avant.
 - `Ok` : le redémarrage est accepté. `NotRestarted::Cancelled` : annulé dans le bureau, ou empêché par une application. Ce n'est pas un échec : le dire comme tel. `NotRestarted::Failed` donne la raison, non traduite.

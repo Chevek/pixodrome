@@ -30,8 +30,9 @@ Le point d'entrée pour chaque question.
 
 | Question | Fichier |
 |---|---|
-| Fedora ou bureau refusé | `crates/engine/src/analysis.rs` |
-| Bureau de la session, pour le plan ; bureaux installés, pour l'assistant root | `analyse` et `analyse_as_root` dans `crates/engine/src/analysis.rs` ; `crates/engine/src/installed_desktops.rs` ; tests, `crates/application/tests/refusals.rs` |
+| Fedora refusée | `crates/engine/src/analysis.rs` |
+| Bureau du plan : celui de la session, sinon le seul installé ; autre bureau, console et SSH | `crates/engine/src/session_desktop.rs` ; règle, [ADR 0001](adr/0001-moteur-commun-deux-interfaces-natives.md#hors-de-gnome-et-de-kde) ; phrases, `crates/cli/src/other_desktops.rs` ; tests, `crates/cli/tests/other_desktops.rs` ; essai par SSH, `tests/containers/stop.sh` |
+| Bureaux installés, que l'assistant root regarde seuls | `analyse_as_root` dans `crates/engine/src/analysis.rs` ; `crates/engine/src/installed_desktops.rs` ; tests, `crates/application/tests/refusals.rs` |
 | Fin de vie de Fedora : avertissement, puis refus | `crates/engine/src/end_of_life.rs`, `date.rs` ; phrases : `crates/cli/src/end_of_life.rs` ; tests : `crates/cli/tests/end_of_life.rs` |
 | Noyau resté sur l'ancienne version de Fedora, avec « Protected Games » | `crates/engine/src/former_fedora_kernel.rs`, qui interroge `system/pixodrome-nvidia-signed kernel` puis `check-image` ; phrase : `crates/cli/src/former_fedora_kernel.rs` ; tests : `tests/nvidia-signed-check.sh`, `former_fedora_kernel.rs` dans `crates/engine/tests/` et `crates/cli/tests/`, cas `protected_games` de `tests/containers/release-upgrade.sh` |
 | Ce que la machine contient (carte, firmware, clés, TPM) | `crates/engine/src/detections/` ; listes de cartes : `gpu_ids.rs`, généré par `tools/generate-gpu-ids.py` |
@@ -55,7 +56,7 @@ Le point d'entrée pour chaque question.
 | Retrait de paquet bloqué | `crates/application/src/transaction.rs`, `check.rs`, `control.rs`, `packaging/pixodrome.actions` |
 | Mise à jour préalable | `crates/application/src/update.rs` et `update/` ; écran : `crates/cli/src/update.rs`, `requirement.rs`, `scheduled.rs` |
 | Fin : ce qui reste après une application, dans quel ordre, les choix à retenir ou à oublier, les questions, le redémarrage refusé | `crates/application/src/flow/end.rs`, d'après `next_steps.rs` et `saved_choices.rs` ; phrases : `finish` et `write_remaining` dans `crates/cli/src/apply.rs` ; tests : `crates/application/tests/flow/`, `crates/cli/tests/apply.rs` |
-| Redémarrage : retenir les choix, dire ce qui va se passer, le demander | `crates/application/src/flow/restart.rs`, seul à appeler `desktop_restart.rs` (GNOME, KDE, systemd) ; phrases : `crates/cli/src/restart.rs` ; tests : `crates/application/tests/flow/`, `crates/cli/tests/restart.rs` |
+| Redémarrage : retenir les choix, dire ce qui va se passer, le demander | `crates/application/src/flow/restart.rs`, seul à appeler `desktop_restart.rs` (GNOME, KDE, systemd) ; qui redémarre, et si les applications sont fermées sans rien demander, `restarting_desktop` ; phrases : `crates/cli/src/restart.rs` ; tests : `crates/application/tests/flow/`, `crates/cli/tests/restart.rs` |
 | Plan d'une interface, à partir de choix donnés | `crates/application/src/flow/plan.rs`, qui appelle le moteur et `kernel_choice.rs` ; tests : `crates/application/tests/flow/` |
 | Choix retenus, reprise, rappel dans le terminal | `crates/application/src/flow/resume.rs` (ce qui a changé, choix impossibles) ; fichier : `crates/application/src/saved_choices.rs` ; écran : `crates/cli/src/resume.rs` ; `packaging/pixodrome.sh` ; tests : `tests/reminder.sh`, `crates/application/tests/flow/`, `crates/cli/tests/resume.rs` |
 | Choix du noyau Fedora par défaut, retenu d'un passage à l'autre | `crates/application/src/kernel_choice.rs`, appelé par `flow/plan.rs` et `flow/end.rs` ; `crates/engine/src/default_kernel.rs` |

@@ -338,6 +338,11 @@ _Avoid_: vérification, test de compatibilité
 
 ### Les interfaces
 
+**Bureau testé**:
+Bureau où Pixodrome est essayé : GNOME ou KDE Plasma. Un autre bureau n'est pas refusé : Pixodrome y propose ce qui ne dépend d'aucun bureau, et prévient.
+_En anglais_: tested desktop
+_Avoid_: bureau pris en charge, bureau supporté, bureau accepté
+
 **Parcours**:
 Tout ce qu'une interface montre et demande, de l'ouverture de Pixodrome au retour après le redémarrage. Il est le même pour toutes, mais son ordre n'est imposé qu'à partir de « Appliquer ».
 _En anglais_: flow

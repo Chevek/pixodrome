@@ -18,7 +18,7 @@ Preuves : **[conteneur]**, essayé dans des conteneurs Fedora 44 et 45 ; **[VM X
 2. S'il y en a, il montre la taille et demande l'accord. Les Flatpak de l'utilisateur sont mis à jour dans sa session.
 3. Un seul mot de passe : l'assistant met à jour les Flatpak du système, compile le module NVIDIA si besoin, puis fait préparer la transaction par DNF. **Rien n'est encore programmé.**
 4. L'utilisateur voit les retraits et accepte de redémarrer. L'assistant **arme** la mise à jour, puis se termine.
-5. L'interface retient les choix et le dit, puis demande le redémarrage au bureau.
+5. L'interface retient les choix et le dit, puis demande le redémarrage au bureau, ou à systemd sans GNOME ni KDE.
 6. Au démarrage, systemd fait installer la transaction par DNF, avant l'écran de connexion, puis redémarre une seconde fois, même après un échec.
 7. Un nouveau terminal rappelle `pixodrome-cli apply --resume`, qui dit si la mise à jour a réussi, refait l'analyse, puis applique.
 
@@ -151,7 +151,7 @@ Des Flatpak en attente n'exigent jamais rien à eux seuls : Flatpak annonce parf
 - `flatpak update` s'arrête à la première erreur : après un échec, chacun est repris séparément.
 - Dépôt injoignable : Flatpak rend 0. Seule la ligne « Treating remote fetch error as non-fatal » le dit ; si son texte change, ces applications ne seront plus nommées [conteneur, Flatpak 1.18.6].
 
-Les firmwares sont annoncés, avec l'outil du bureau à ouvrir, jamais installés. `fwupdmgr` rend 0 et une liste vide quand il n'a encore rien téléchargé : ne jamais en déduire que tout est à jour.
+Les firmwares sont annoncés, avec l'outil du bureau à ouvrir, ou `fwupdmgr update` sans bureau retenu, jamais installés. De même, `sudo dnf upgrade` remplace le nom de Logiciels ou de Discover. `fwupdmgr` rend 0 et une liste vide quand il n'a encore rien téléchargé : ne jamais en déduire que tout est à jour.
 
 ## Module NVIDIA compilé d'avance
 
@@ -203,7 +203,7 @@ Une fois la mise à jour armée, l'assistant note dans `update.json` la date, l'
 
 ## Demander le redémarrage
 
-Toujours par `flow::RestartRequest`, après un oui, pour que le bureau laisse enregistrer les documents. `systemctl reboot` les fermerait aussitôt : il ne sert que si la demande n'a atteint personne, jamais pour contourner un refus.
+Toujours par `flow::RestartRequest`, après un oui, pour que le bureau laisse enregistrer les documents. `systemctl reboot` ferme les applications aussitôt : il ne sert que si la demande n'a atteint personne, jamais pour contourner un refus, ou s'il n'y a pas de bureau à qui demander.
 
 | | GNOME | KDE Plasma |
 |---|---|---|
@@ -217,6 +217,8 @@ Toujours par `flow::RestartRequest`, après un oui, pour que le bureau laisse en
 - **Firmware** : `SetRebootToFirmwareSetup` de logind, puis la demande au bureau. logind garde ce choix. Il est effacé après une annulation, après `Ctrl+C`, et avant tout redémarrage normal demandé par Pixodrome. La fermeture du terminal ne l'efface pas : KDE ferme Konsole pendant un redémarrage voulu. Un redémarrage depuis le menu du bureau peut alors encore ouvrir le firmware.
 
 Essayé [VM P] : GNOME et KDE, Fedora 44 et 45.
+
+**Dans un autre bureau, une console ou par SSH** : `systemctl reboot`. Chaque question sur un redémarrage dit avant que toutes les applications seront fermées sans rien demander, et la réponse par défaut reste non. Rien de propre à Xfce ou à un autre bureau. Ne pas s'adresser à un bureau installé mais fermé : l'appel pourrait lancer son service de fermeture. À distance, logind demande un mot de passe pour redémarrer (`allow_any` vaut `auth_admin_keep` dans `org.freedesktop.login1.policy`), et `systemctl` le demande dans le terminal ; devant l'ordinateur, il n'en demande pas [lu, Fedora 45].
 
 ## Choix retenus, rappel et reprise
 
