@@ -4,7 +4,7 @@
 
 use std::io::{self, BufRead, Write};
 
-use pixodrome_application::flow::{FileQuestion, LicenseAnswer, Prepare};
+use pixodrome_application::flow::{FileQuestion, LicenseAnswer, LicenseStatus};
 use pixodrome_application::{GivenFiles, LicenseProblem};
 
 use crate::apply::{Situation, is_yes, printable, read_line};
@@ -25,8 +25,7 @@ pub fn ask(
     let title = &question.modification.title;
     let not_shown = |problem: &LicenseProblem, output: &mut dyn Write| {
         let why = format!("The license of {title} cannot be shown: {}.", why(problem));
-        let why = styles.paint_label(Style::Failed, &why);
-        writeln!(output, "{why} {title} is left out.")
+        writeln!(output, "{}", styles.paint_label(Style::Failed, &why))
     };
     let preparation = match question.license(machine, files) {
         None => return Ok(()),
@@ -52,13 +51,13 @@ pub fn ask(
     written?;
     let license = match prepared {
         Err(problem) => return not_shown(&problem, output),
-        Ok(Prepare::AlreadyAccepted) => {
+        Ok(LicenseStatus::AlreadyAccepted) => {
             return writeln!(
                 output,
                 "You have already accepted this license, which has not changed since."
             );
         }
-        Ok(Prepare::Ask(license)) => license,
+        Ok(LicenseStatus::ToAccept(license)) => license,
     };
     // What was typed during the preparation, or to turn the pages, neither hides the text nor
     // accepts it.

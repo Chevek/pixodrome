@@ -35,13 +35,17 @@ pub fn left_out(plan: &Plan, files: &GivenFiles) -> Vec<StepReport> {
     reports
 }
 
-/// What an application of this plan runs, without what is left out. If none of it needs root, there
-/// is neither a password nor a preliminary update.
+/// What an application of this plan runs, without what is left out.
 pub fn still_to_run<'a>(plan: &Plan<'a>, files: &GivenFiles) -> Vec<Step<'a>> {
     let left_out = left_out(plan, files);
     let mut steps = plan.steps_to_run();
     steps.retain(|step| !left_out.iter().any(|report| report.id == step.id()));
     steps
+}
+
+/// Whether one of them needs root: only then are there a password and a preliminary update.
+pub fn still_needs_root(plan: &Plan, files: &GivenFiles) -> bool {
+    still_to_run(plan, files).iter().any(Step::needs_root)
 }
 
 /// What is missing for all those that need this step, each one once. `None` if it stays: it did not

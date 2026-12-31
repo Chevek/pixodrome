@@ -122,6 +122,38 @@ fn write(computer: &FakeComputer, text: &str) {
     fs::write(path, text).unwrap();
 }
 
+/// The updates of the system came first, then the restart: the user has not seen the question yet.
+#[test]
+fn offers_again_the_update_that_only_the_user_can_give() {
+    let editor = r#"
+[[modification]]
+id = "editor"
+mode = "optional"
+default = false
+title = "Editor"
+windows = "None"
+summary = "Installs an editor."
+guided = "downloaded-file"
+file_page = "https://editor.example/"
+file_names = ["Editor*.zip"]
+check_file = "check file"
+check = "check editor"
+check_reports_updates = true
+user_commands = "install editor"
+"#;
+    let catalogue = load_catalogue(&format!("{CATALOGUE}{editor}")).unwrap();
+    let computer = ready();
+    computer.machine.change_command("check editor", 10, "");
+    let mut before = content(days_ago(1));
+    before["remaining"] = json!(["editor"]);
+    before["added"] = json!([]);
+    write(&computer, &before.to_string());
+    let resumed = resume(&computer, &catalogue);
+    assert_eq!(resumed.changes.to_do, ["editor"]);
+    assert_eq!(resumed.planned.offered, ["editor"]);
+    assert_eq!(resumed.planned.choices, choices(&[], &["fonts"]));
+}
+
 #[test]
 fn says_what_has_changed_since_the_choices_were_saved() {
     let computer = ready();

@@ -1009,6 +1009,7 @@ pub fn retained_reason(reason: &RetainedReason) -> Value {
             json!({ "code": "refused-kernels", "kernels": kernels, "cause": cause })
         }
         RetainedReason::Chosen => json!({ "code": "chosen" }),
+        RetainedReason::UpdateOffered => json!({ "code": "update-offered" }),
         RetainedReason::RequiredBy { choice } => {
             json!({ "code": "required-by", "choice": choice })
         }

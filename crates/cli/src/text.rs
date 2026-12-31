@@ -1313,6 +1313,9 @@ fn retained_reason(reason: &RetainedReason) -> String {
             }
         }
         RetainedReason::Chosen => "you added it".into(),
+        RetainedReason::UpdateOffered => {
+            "already installed, and you have downloaded a more recent version".into()
+        }
         RetainedReason::NeededBy { modifications } => {
             format!("needed by {}", modifications.join(", "))
         }

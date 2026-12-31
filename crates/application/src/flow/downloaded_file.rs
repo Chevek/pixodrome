@@ -86,7 +86,7 @@ impl FileQuestion<'_> {
         executor.open_page(&self.file.page).is_ok()
     }
 
-    /// Notes the answer. A wrong file changes nothing: say why, then ask again.
+    /// Notes the answer. A file that is refused changes nothing: say why, then ask again.
     pub fn answer(
         &mut self,
         machine: &dyn Machine,
@@ -100,8 +100,10 @@ impl FileQuestion<'_> {
             return Err(FileRefusal::SoftwareOpen);
         }
         if let Err(refusal) = self.file.judge(&path, machine) {
-            let proposed = self.proposed.take_if(|proposed| proposed.path == path);
-            self.refused.extend(proposed);
+            if !matches!(refusal, FileRefusal::NotNow { .. }) {
+                let proposed = self.proposed.take_if(|proposed| proposed.path == path);
+                self.refused.extend(proposed);
+            }
             return Err(refusal);
         }
         let has_license = self.file.license.is_some();

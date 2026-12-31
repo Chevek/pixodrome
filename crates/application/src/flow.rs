@@ -25,10 +25,10 @@ pub use before_updates::{CodeBeforeUpdates, UpdatesNext};
 pub use code::{CodeAdvice, LostCode};
 pub use downloaded_file::{FileAnswer, FileQuestion, file_questions};
 pub use end::{Answers, End, EndInputs, Question, Remaining, RestartRefusal};
-pub use left_out::{left_out, still_to_run};
-pub use license::{LicenseAnswer, LicenseQuestion, Preparation, Prepare};
+pub use left_out::{left_out, still_needs_root, still_to_run};
+pub use license::{LicenseAnswer, LicenseQuestion, LicenseStatus, Preparation};
 pub use pixodrome_engine::is_remote_session;
-pub use plan::{Planned, plan};
+pub use plan::{Planned, plan, without_declined};
 pub use remote::OnSite;
 pub use restart::{
     ChoicesOutcome, During, RestartReason, RestartRequest, RestartingDesktop, Screen,

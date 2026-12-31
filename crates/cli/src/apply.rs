@@ -17,8 +17,8 @@ use pixodrome_application::{
     RefusalReason, Report, Secret,
 };
 use pixodrome_engine::{
-    Afterwards, Brand, Catalogue, Choices, Desktop, Machine, Objection, Plan, Step, TakesEffect,
-    Warning,
+    Afterwards, Analysis, Brand, Catalogue, Choices, Desktop, Machine, Objection, Plan,
+    TakesEffect, Warning,
 };
 
 use crate::downloaded_file;
@@ -45,7 +45,10 @@ pub struct Situation<'a> {
     pub plan: &'a Plan<'a>,
     /// Those that the plan follows.
     pub choices: &'a Choices,
+    /// The software of the plan that only comes for its update, and that the user did not ask for.
+    pub offered: &'a [String],
     pub catalogue: &'a Catalogue,
+    pub analysis: &'a Analysis,
     /// Whether they were saved before a restart.
     pub is_resumed: bool,
     /// The one of the plan. Not always the one that restarts the computer: see `restart.rs`.
@@ -90,11 +93,7 @@ pub fn confirm_and_apply(
         return Ok(Exit::NothingApplied);
     }
     if ids.is_empty() {
-        let nothing = styles.paint(Style::Done, "Nothing to apply.");
-        writeln!(output, "\n{nothing}")?;
-        // A key set aside, or a restart, may be all that remains.
-        finish(situation, None, None, session, output)?;
-        return Ok(Exit::Success);
+        return nothing_to_apply(situation, session, output);
     }
     // The repair of the NVIDIA driver waits for nothing.
     let (flatpaks, scheduled) = if is_missing(plan) {
@@ -117,8 +116,23 @@ pub fn confirm_and_apply(
     } else {
         downloaded_file::ask(situation, &unchanged, &mut session, output)?
     };
-    let to_run = flow::still_to_run(plan, &files);
-    let needs_root = to_run.iter().any(Step::needs_root);
+    let accepted = flow::without_declined(
+        situation.catalogue,
+        situation.analysis,
+        situation.choices,
+        situation.offered,
+        &files,
+    );
+    let without = accepted.as_ref().map(|plan| Situation {
+        plan,
+        offered: &[],
+        ..*situation
+    });
+    let situation = without.as_ref().unwrap_or(situation);
+    if situation.plan.ids_to_run().is_empty() {
+        return nothing_to_apply(situation, session, output);
+    }
+    let to_run = flow::still_to_run(situation.plan, &files);
     remote::warn_of_mok_screen(situation, output)?;
     // Without anything to run, only the report remains.
     if !confirmed && !to_run.is_empty() {
@@ -130,7 +144,9 @@ pub fn confirm_and_apply(
             writeln!(output, "\n{unchanged}")?;
             return Ok(Exit::NothingApplied);
         }
-        if needs_root && !is_unchanged(situation, scheduled, &unchanged, output)? {
+        if flow::still_needs_root(situation.plan, &files)
+            && !is_unchanged(situation, scheduled, &unchanged, output)?
+        {
             return Ok(Exit::NothingApplied);
         }
     }
@@ -148,6 +164,18 @@ pub fn confirm_and_apply(
     )
 }
 
+fn nothing_to_apply(
+    situation: &Situation,
+    session: Session,
+    output: &mut dyn Write,
+) -> io::Result<Exit> {
+    let nothing = situation.styles.paint(Style::Done, "Nothing to apply.");
+    writeln!(output, "\n{nothing}")?;
+    // A key set aside, or a restart, may be all that remains.
+    finish(situation, None, None, session, output)?;
+    Ok(Exit::Success)
+}
+
 /// Applies the plan, which the user has confirmed, then shows the report and the logs.
 /// `files`: those that the user gave for it. `then` comes last, if there is a report: nothing can be read after a restart. `unchanged`
 /// says what is true if the application does not start.
@@ -162,8 +190,7 @@ pub fn run_application(
 ) -> io::Result<Exit> {
     let (plan, styles) = (situation.plan, situation.styles);
     let ids = plan.ids_to_run();
-    let to_run = flow::still_to_run(plan, &files);
-    let needs_root = to_run.iter().any(Step::needs_root);
+    let needs_root = flow::still_needs_root(plan, &files);
     let copy = create_copy(
         situation.machine,
         situation.error_styles,
@@ -622,7 +649,7 @@ fn write_remaining(
             let Afterwards { explanation, line } = told;
             return writeln!(output, "\n{explanation}\n\n{TO_COPY}{line}");
         }
-        Remaining::AppliedNotice { says, .. } => says.clone(),
+        Remaining::AppliedNotice { says, .. } => printable(says),
         Remaining::KernelChoiceNotSaved { reason } => {
             let warning = format!(
                 "Your choice of the default kernel cannot be saved: {reason}. The next plan may \

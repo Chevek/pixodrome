@@ -3,6 +3,7 @@
 //! here. `system/pixodrome-downloaded-file` looks for it.
 
 use crate::states::{LIMIT, interpret};
+use crate::uninstall::last_line;
 use crate::user_data::quoted;
 use crate::{DataPath, Machine, State, UndeterminedReason};
 
@@ -22,8 +23,8 @@ pub struct DownloadedFile {
     pub page: String,
     /// What its name may look like, for bash, whatever the case: `Launcher*.AppImage`.
     pub names: Vec<String>,
-    /// Succeeds if `$DOWNLOADED_FILE` is this file; otherwise prints why, for the user. Only reads
-    /// it.
+    /// Succeeds if `$DOWNLOADED_FILE` is this file; otherwise prints why, for the user, and ends
+    /// with 10 for [`FileRefusal::NotNow`]. Only reads it.
     pub check: String,
     /// To accept before anything is installed, if it comes with this file.
     pub license: Option<License>,
@@ -91,6 +92,9 @@ pub(crate) fn is_file_name(name: &str) -> bool {
 
 const SCRIPT: &str = "/usr/libexec/pixodrome/pixodrome-downloaded-file";
 
+/// The exit code of [`DownloadedFile::check`] for [`FileRefusal::NotNow`].
+const NOT_NOW: i32 = 10;
+
 /// A file of the downloads folder. The same path is another file once it has changed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FoundFile {
@@ -111,6 +115,12 @@ pub enum FileRefusal {
     Wrong {
         /// What the check of the catalogue says, in English: the end of a sentence about this file.
         why: Option<String>,
+    },
+    /// It is the right one, but something else, that the user can change, prevents its use. The user
+    /// does what this says, then gives the same answer.
+    NotNow {
+        /// What the check of the catalogue says, in English: why, then what to do.
+        why: String,
     },
     /// The check of the catalogue gave no answer.
     NotChecked { reason: UndeterminedReason },
@@ -157,17 +167,14 @@ impl DownloadedFile {
         let mut printed = String::new();
         let result = machine.run(&script, LIMIT);
         let result = result.inspect(|output| printed.clone_from(&output.stdout));
-        match interpret(result, false) {
-            State::Done => Ok(()),
-            State::Undetermined { reason } => not_checked(reason),
-            _ => {
-                let why = printed
-                    .lines()
-                    .map(str::trim)
-                    .rfind(|line| !line.is_empty());
-                let why = why.map(str::to_owned);
-                Err(FileRefusal::Wrong { why })
-            }
+        let is_right = matches!(&result, Ok(output) if output.code == Some(NOT_NOW));
+        match (interpret(result, false), last_line(&printed)) {
+            (State::Done, _) => Ok(()),
+            (State::Undetermined { reason }, _) => not_checked(reason),
+            (_, Some(why)) if is_right => Err(FileRefusal::NotNow { why: why.into() }),
+            (_, why) => Err(FileRefusal::Wrong {
+                why: why.map(str::to_owned),
+            }),
         }
     }
 }

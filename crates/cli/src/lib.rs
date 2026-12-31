@@ -66,6 +66,8 @@ If system updates are waiting, they must come first: it proposes to prepare them
 and to restart, which installs them. Without your agreement to restart, they are
 cancelled.
 What only changes your own files and settings needs neither password nor update.
+If you have downloaded a more recent version of software that only you can
+update, it proposes to install it, without --add.
 Before that, on a computer with Secure Boot, it asks whether to keep it as it
 is: only you can change it, and Pixodrome shows how instead of applying.
 With the firmware in Setup Mode, it does not ask: it prepares this computer,
@@ -415,7 +417,15 @@ fn show_and_apply(
     };
     let is_resumed = matches!(wanted, Wanted::Resumed(_));
     let planned = match wanted {
-        Wanted::Given(choices) => flow::plan(machine, &catalogue, &analysis, choices),
+        Wanted::Given(choices) => {
+            let planned = flow::plan(machine, &catalogue, &analysis, choices);
+            // Nobody is there to give a file.
+            if confirmed {
+                planned
+            } else {
+                planned.map(|planned| planned.offering_updates(&catalogue, &analysis))
+            }
+        }
         Wanted::Resumed(saved) => match saved.resume(machine, &catalogue, &analysis) {
             Ok(resumed) => {
                 resume::write_changes(&saved, &resumed, styles, output)?;
@@ -424,7 +434,12 @@ fn show_and_apply(
             Err(error) => Err(error),
         },
     };
-    let Planned { plan, choices, .. } = match planned {
+    let Planned {
+        plan,
+        choices,
+        offered,
+        ..
+    } = match planned {
         Ok(planned) => planned,
         Err(error) => return Ok(Err(Failure::Choices(error))),
     };
@@ -435,7 +450,9 @@ fn show_and_apply(
     let situation = apply::Situation {
         plan: &plan,
         choices: &choices,
+        offered: &offered,
         catalogue: &catalogue,
+        analysis: &analysis,
         is_resumed,
         desktop: analysis.desktop,
         brand: analysis.brand(),

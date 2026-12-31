@@ -59,6 +59,8 @@ impl SavedChoices {
 
     /// The plan for these choices, on the computer as it is now. Changes nothing.
     ///
+    /// It offers the updates that only the user can give: see [`Planned::offering_updates`].
+    ///
     /// Fails as [`plan`] does, if what cannot be followed is not one of these choices.
     pub fn resume<'a>(
         &self,
@@ -68,6 +70,7 @@ impl SavedChoices {
     ) -> Result<Resumed<'a>, ChoiceError> {
         let (choices, left_out) = still_valid(&self.choices, catalogue, analysis);
         let planned = plan(machine, catalogue, analysis, choices)?;
+        let planned = planned.offering_updates(catalogue, analysis);
         Ok(Resumed {
             changes: Changes::new(&self.remaining, &planned.plan),
             planned,

@@ -28,10 +28,10 @@ pub struct Preparation<'a> {
     file: String,
 }
 
-/// What the preparation leads to.
-pub enum Prepare<'a> {
+/// Whether the license is still to accept, once [`Preparation::run`] has read it.
+pub enum LicenseStatus<'a> {
     /// This text was not accepted yet, or it has changed since.
-    Ask(LicenseQuestion<'a>),
+    ToAccept(LicenseQuestion<'a>),
     /// The user has already accepted this very text: there is nothing to ask.
     AlreadyAccepted,
 }
@@ -89,7 +89,7 @@ impl<'a> Preparation<'a> {
         executor: &dyn SessionExecutor,
         files: &mut GivenFiles,
         on_line: &mut dyn FnMut(&str),
-    ) -> Result<Prepare<'a>, LicenseProblem> {
+    ) -> Result<LicenseStatus<'a>, LicenseProblem> {
         let (prepared, text) = match self.read(machine, executor, on_line) {
             Ok(read) => read,
             Err(problem) => return Err(not_shown(problem, self.modification, files)),
@@ -98,9 +98,9 @@ impl<'a> Preparation<'a> {
         let accepted = read_text(Path::new(&self.license.accepted.full(&home)));
         if accepted.is_ok_and(|accepted| accepted == text) {
             files.agree(&self.modification.id, Agreement::Accepted(prepared));
-            return Ok(Prepare::AlreadyAccepted);
+            return Ok(LicenseStatus::AlreadyAccepted);
         }
-        Ok(Prepare::Ask(LicenseQuestion {
+        Ok(LicenseStatus::ToAccept(LicenseQuestion {
             modification: self.modification,
             text,
             prepared,

@@ -251,6 +251,15 @@ impl GivenFiles {
         })
     }
 
+    /// Whether the user gave no file, or refused its license. Not if something else went wrong once
+    /// they had given it.
+    pub(crate) fn is_declined(&self, id: &str) -> bool {
+        matches!(
+            self.of(id).map(|given| &given.agreement),
+            None | Some(Agreement::Missing)
+        )
+    }
+
     /// Why this step cannot run: its file is not there, or the license of this file is not
     /// accepted. `None` if nothing is missing.
     pub(crate) fn why_not(&self, step: &Step) -> Option<Outcome> {

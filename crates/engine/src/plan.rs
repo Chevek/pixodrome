@@ -471,6 +471,9 @@ pub enum RetainedReason {
     RefusedKernels(RefusedKernels),
     /// The user added it.
     Chosen,
+    /// It is there, and the user has downloaded a more recent file: only its update comes, which they
+    /// can decline. Only [`crate::offer_updates`] gives this reason.
+    UpdateOffered,
     /// The user added a modification that needs it.
     RequiredBy {
         choice: String,

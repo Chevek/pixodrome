@@ -757,6 +757,7 @@ Nombre de résultats différents selon la carte, toutes situations comprises :
 | `preferred-with` | elle passe en premier à cause de ce qui a été trouvé |
 | `first-of-group` | elle est la première possible de son groupe |
 | `chosen` | l'utilisateur l'a demandée |
+| `update-offered` | déjà là, et l'utilisateur a téléchargé une version plus récente |
 | `required-by` | une demande de l'utilisateur en a besoin |
 | `needed-by` | une modification retenue en a besoin |
 | `selected-with` | un logiciel retenu l'apporte, tant que l'utilisateur ne la refuse pas |

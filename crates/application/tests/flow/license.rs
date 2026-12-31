@@ -1,7 +1,7 @@
 //! The license of a downloaded file, for an interface that forgets a part of the flow: nothing may
 //! be installed without an agreement. What a user sees is tried in `crates/cli/tests/license.rs`.
 
-use pixodrome_application::flow::{FileAnswer, LicenseAnswer, Prepare, file_questions, plan};
+use pixodrome_application::flow::{FileAnswer, LicenseAnswer, LicenseStatus, file_questions, plan};
 use pixodrome_application::session::{self, Ending};
 use pixodrome_application::{GivenFiles, InSession, Outcome};
 use pixodrome_engine::{analyse, load_catalogue};
@@ -57,7 +57,7 @@ fn apply(computer: &FakeComputer, forgets: Forgets) -> Outcome {
         let preparation = preparation.unwrap();
         if forgets != Forgets::ThePreparation {
             let license = preparation.run(&computer.machine, computer, &mut files, &mut |_| {});
-            let Ok(Prepare::Ask(license)) = license else {
+            let Ok(LicenseStatus::ToAccept(license)) = license else {
                 panic!("nothing to ask");
             };
             if forgets != Forgets::TheQuestion {

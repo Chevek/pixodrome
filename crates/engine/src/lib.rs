@@ -19,6 +19,8 @@
 //! [`desktop_open_elsewhere`] finds the one that the same user has open. [`is_remote_session`] tells
 //! whether the user is away from the computer.
 //!
+//! If the user is there to answer, [`offer_updates`] completes the plan of an application.
+//!
 //! Apart from the plan, [`uninstall_objections`] tells what prevents the uninstallation of
 //! software, for the interface then for the root helper, and [`check_eac`] tells what the startup in progress has of the
 //! conditions of Easy Anti-Cheat v2, from the first operation only.
@@ -53,6 +55,7 @@ mod kept_kernel;
 mod local_key_first;
 mod local_key_removal;
 mod machine;
+mod offered_update;
 mod open_desktop;
 mod plan;
 mod precautions;
@@ -111,6 +114,7 @@ pub use kept_kernel::{
 pub use local_key_first::{LOCAL_KEY_REQUEST, signs_what_waits};
 pub use local_key_removal::{LIST_ENROLLED_KEYS, LOCAL_KEY_REMOVAL};
 pub use machine::{CommandOutput, Machine, System};
+pub use offered_update::{offer_updates, plan_with_updates};
 pub use open_desktop::{OPEN_DESKTOP_CHECK, desktop_open_elsewhere};
 pub use plan::{
     ChoiceError, Choices, Excluded, ExcludedReason, FedoraDefault, LeftInPlaceReason,

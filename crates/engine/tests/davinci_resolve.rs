@@ -10,8 +10,9 @@ use std::time::{Duration, SystemTime};
 use fake_machine::{FakeMachine, unknown_mok};
 use pixodrome_engine::{
     Catalogue, ChoiceError, Choices, CommandOutput, ExcludedReason, GuidedStep, LeftInPlaceReason,
-    Leftover, LeftoverOutcome, Machine, Modification, Objection, Plan, State, Step, System,
-    analyse, compute_plan, load_catalogue, notices_here, uninstall_objections, user_data,
+    Leftover, LeftoverOutcome, Machine, Modification, Objection, Plan, RetainedReason, State, Step,
+    System, analyse, compute_plan, load_catalogue, notices_here, offer_updates,
+    uninstall_objections, user_data,
 };
 
 const RESOLVE: &str = "davinci-resolve";
@@ -333,6 +334,47 @@ fn an_uninstallation_says_how_the_one_of_its_installer_leaves() {
     assert_eq!(objections, [another]);
 }
 
+/// Whatever the card: its driver and all that it needs are there.
+#[test]
+fn an_application_offers_the_update_of_the_one_that_pixodrome_installed_and_no_other() {
+    let catalogue = catalogue();
+    let offered = |machine: &FakeMachine, refused: &[&str]| {
+        let mut analysis = analyse(machine).unwrap();
+        analysis.check_states(machine, &catalogue);
+        let choices = Choices {
+            added: Vec::new(),
+            refused: refused.iter().map(|id| id.to_string()).collect(),
+        };
+        let plan = compute_plan(&catalogue, &analysis, &choices).unwrap();
+        let before = format!("{plan:?}");
+        let (plan, offered) = offer_updates(&catalogue, &analysis, &choices, plan);
+        assert_eq!(offered.is_empty(), before == format!("{plan:?}"));
+        for id in &offered {
+            let mut retained = plan.retained.iter();
+            let found = retained.find(|r| r.modification.id == *id).unwrap();
+            assert_eq!(found.reason, RetainedReason::UpdateOffered);
+            assert!(plan.ids_to_run().contains(&RESOLVE));
+        }
+        offered
+    };
+    let form = &official(&catalogue).check;
+    for cards in [[RADEON], [RTX_5090], [ARC]] {
+        let there = |installed| {
+            machine(&cards)
+                .other_commands(0)
+                .command(&format!("{SCRIPT} installed"), installed, "")
+                .command(form, 1, "")
+        };
+        assert_eq!(offered(&there(10), &[]), [RESOLVE], "{cards:?}");
+        assert_eq!(offered(&there(10), &[RESOLVE]), [""; 0], "{cards:?}");
+        for installed in [0, 1] {
+            assert_eq!(offered(&there(installed), &[]), [""; 0], "{cards:?}");
+        }
+        let official = machine(&cards).command(form, 0, "");
+        assert_eq!(offered(&official, &[]), [""; 0], "{cards:?}");
+    }
+}
+
 #[test]
 fn only_a_missing_menu_entry_is_repaired_without_the_file() {
     let catalogue = catalogue();
@@ -340,7 +382,7 @@ fn only_a_missing_menu_entry_is_repaired_without_the_file() {
         (0, 0, (State::Done, false)),
         (1, 0, (State::ToDo, true)),
         (1, 1, (State::ToDo, false)),
-        // Its file is then asked for, even if the entry is missing too.
+        // Its file is then asked for: nothing else is missing.
         (10, 0, (State::UpdateAvailable, false)),
     ] {
         let machine = machine(&[RADEON])
@@ -425,6 +467,23 @@ fn it_says_where_the_copy_of_the_projects_is() {
         // One that the last version has saved was opened by the one before (31/12/2026).
         assert!(told.iter().all(|says| says.contains("may no longer open")));
     }
+}
+
+#[test]
+fn it_names_the_libraries_of_projects_that_are_not_copied() {
+    let catalogue = catalogue();
+    let left_out = "\"Big disk\" (not found)";
+    let machine = machine(&[RADEON]).printing_command(
+        &format!("{SCRIPT} not-copied"),
+        &format!("an earlier line\n{left_out}\n"),
+    );
+    let notices = notices_here(&resolve(&catalogue).applied_notices, &machine);
+    let said = format!("were not copied: {left_out}. Copy them yourself");
+    assert!(
+        notices.iter().any(|says| says.contains(&said)),
+        "{notices:?}"
+    );
+    assert!(!notices.iter().any(|says| says.contains("earlier line")));
 }
 
 /// A session with only these variables about the language, whose checks really run.
