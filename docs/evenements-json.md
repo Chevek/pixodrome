@@ -190,7 +190,7 @@ Les codes de `outcome`, dans `step-finished` et dans `report`.
 | `session-pending` | commandes root réussies ; restent celles de la session, puis la vérification. Dans le bilan final, elles n'ont pas été lancées |
 | `failed` (`reason`, `messages`) | échec. `messages` : les dix dernières lignes non vides de sa sortie, la plus ancienne d'abord ; vide si elle n'a rien écrit |
 | `skipped` (`failed`) | pas lancée, car ce qu'elle requiert a échoué, ou n'a pas eu son fichier ou l'accord à sa licence (les trois lignes suivantes). `failed` nomme les causes de départ, même si elles ont d'abord fait sauter une autre modification |
-| `file-not-given` | pas lancée : il lui faut un [fichier à télécharger](#fichier-à-télécharger), que l'utilisateur n'a pas donné. Ni un échec, ni une réussite. Seul `session::apply` le donne |
+| `file-not-given` | pas lancée : il lui faut un [fichier à télécharger](#fichier-à-télécharger), que l'utilisateur n'a pas donné. Pour une mise à jour, la version en place reste, et ce qui en dépend est appliqué. Ni un échec, ni une réussite. Seul `session::apply` le donne |
 | `license-not-accepted` | pas lancée : l'utilisateur a donné le fichier, mais n'a pas accepté la [licence](#licence-à-accepter) qui s'y trouve. Ni un échec, ni une réussite. Seul `session::apply` le donne |
 | `license-not-shown` (`reason`) | pas lancée : la licence n'a pas pu être montrée, donc personne n'a pu l'accepter. `reason.code` : `no-space`, avec `needed` et `free`, en octets ; `not-prepared`, le fichier n'a pas pu être préparé ; `unreadable`, sa licence manque, est vide ou n'est pas un texte. Seul `session::apply` le donne |
 | `not-needed` (`left_out`) | pas lancée : elle ne vient que [sur demande](../GLOSSARY.md), et tout ce qui la requiert est laissé de côté. `left_out` nomme les logiciels en cause : fichier non donné, licence non acceptée ou non montrée. Root ne l'a pas reçue. Ni un échec, ni une réussite. Seul `session::apply` le donne |
@@ -240,7 +240,7 @@ Une étape de session peut avoir besoin d'un fichier que seul l'utilisateur peut
 
 | Appel | Ce qu'il donne |
 |---|---|
-| `flow::file_questions(plan)` | une `FileQuestion` par étape à exécuter qui en a besoin, dans l'ordre. Aucune si l'étape est seulement `incomplete` dans le [plan](plan-json.md#une-modification) : son fichier est déjà à sa place |
+| `flow::file_questions(plan)` | une `FileQuestion` par étape à exécuter qui en a besoin, dans l'ordre. Aucune si l'étape est seulement `incomplete` dans le [plan](plan-json.md#une-modification) : son fichier est déjà à sa place. `is_update` : le logiciel est là, et un fichier plus récent aussi ; sans réponse, il reste tel quel |
 | `FileQuestion::look(machine)` | le fichier à proposer : le plus récent du dossier Téléchargements qui porte un tel nom, sauf s'il vient d'être refusé et n'a pas changé. À rappeler chaque fois que la question est montrée |
 | `FileQuestion::can_open_page(machine)`, puis `open_page(executor)` | si l'utilisateur a un navigateur devant lui (un bureau, et pas à distance), puis l'ouvre. `false` : la page n'a pas pu s'ouvrir. L'adresse, `file.page`, se montre toujours |
 | `FileQuestion::answer(machine, réponse, files)` | `FileAnswer::File`, un chemin complet, est jugé sans rien changer, et retenu dans `files`. `FileAnswer::Without`, la valeur par défaut, continue sans. Une erreur (`FileRefusal`) dit pourquoi le fichier ne va pas : la montrer, puis reposer la question |
@@ -253,6 +253,7 @@ Une étape de session peut avoir besoin d'un fichier que seul l'utilisateur peut
 |---|---|
 | `Absent`, `NotAFile`, `Unreadable` | rien à ce chemin, ou l'utilisateur ne peut pas le voir ; un dossier, par exemple ; pas le droit de le lire |
 | `Wrong` (`why`) | ce n'est pas le bon fichier. `why` : la raison du catalogue, en anglais, la fin d'une phrase ; parfois absente |
+| `SoftwareOpen` | le fichier n'a pas été regardé : il sert à mettre à jour un logiciel qui est ouvert. Dire de le fermer, puis de répondre de nouveau |
 | `NotChecked` (`reason`) | la vérification n'a pas répondu, comme [`state.reason`](plan-json.md#état-dune-modification). Le fichier n'est pas accepté |
 
 ### Licence à accepter

@@ -122,7 +122,7 @@ Conséquence : le JSON seul ne dit pas quels redémarrages sont sans danger, car
 |---|---|---|
 | `to-do` | à faire | `true` |
 | `done` | déjà faite | `false` |
-| `update-available` | appliquée, et une mise à jour existe | `true` |
+| `update-available` | appliquée, et une mise à jour existe. Avec un [fichier à télécharger](evenements-json.md#fichier-à-télécharger) : un fichier plus récent est dans le dossier Téléchargements, et sera demandé | `true` |
 | `parts-missing` (`parts`) | appliquée, mais il manque ces parties, comme un greffon : une liste de textes anglais du catalogue, jamais vide. Elle compte comme installée ; ses commandes réessaient ces parties | `true` |
 | `undetermined` (`reason`) | la vérification n'a pas répondu. Jamais à montrer comme un non | `true` |
 

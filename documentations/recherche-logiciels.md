@@ -152,6 +152,9 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 - Resolve annonce lui-même une nouvelle version à son ouverture. « Download » ouvre dans le navigateur le lien direct du `.zip`, sans formulaire (mesuré).
 - Installer par-dessus l'ancienne version garde ses anciennes bibliothèques (mesuré avec l'installeur, sans root) : déplier dans un nouveau dossier, puis y reprendre les `LUT` ajoutées, avec leurs sous-dossiers. Sans elles, un projet affiche « Missing LUT » et de fausses couleurs. `.license` n'existe pas dans la version gratuite.
 - La 21.2.2, mise à la place de la 21.0.4, retrouve les projets et les réglages (mesuré) : ils sont dans le dossier personnel.
+- **Mise à jour par Pixodrome, de la 21.0.4 à la 21.2.2** (vérifié le 31/12/2026 avec `tools/resolve.sh update`, conteneur Fedora 44, PC AMD) : refusée tant que Resolve est ouvert ; la licence, qui a changé, est redemandée. Les projets sont copiés, octet pour octet, dans `~/.local/share/pixodrome/davinci-resolve-projects`. Le projet fait avant s'ouvre et s'exporte, avec la langue et la table de couleurs de l'utilisateur.
+- Après une mise à jour, Resolve montre de nouveau son accueil, puis « Start », avec les réglages existants (mesuré).
+- La version se lit dans le titre de la page `ReadMe.html`, dans le dossier `docs`, du fichier comme de la copie en place. Celle d'un `.zip` se lit dans le nom du `.run` qu'il contient, puis se contrôle une fois ce `.run` sorti.
 - [P] Un projet ouvert en 21.2.2 ne s'ouvre plus en 20.3.2. Il s'est rouvert en 21.0.4 (mesuré) : dire « peut ne plus s'ouvrir ».
 - [P] Depuis la 21.1, la version gratuite n'accepte plus les scripts Python ([notes](https://www.blackmagicdesign.com/support/content/readme/59dd4eef1f4941c29fb8dc48b33f5c87)). Nos essais par script demandent donc la 21.0.4.
 

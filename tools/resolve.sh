@@ -5,8 +5,8 @@
 #
 #   tools/resolve.sh create 45 FILE.zip     a Fedora container where Pixodrome installs this version,
 #                                           with the packages of the catalogue alone, about 2 minutes
-#   tools/resolve.sh install 45 FILE.zip    gives another file to Pixodrome in this container, once
-#                                           Resolve is uninstalled there
+#   tools/resolve.sh install 45 FILE.zip    gives another file to Pixodrome in this container: a more
+#                                           recent version, or any of them once it is uninstalled
 #   tools/resolve.sh libraries 45           what Resolve misses in Fedora, without opening it
 #   tools/resolve.sh export 45 [OPTION...]  imports a clip, edits it, exports it, checks the result
 #   tools/resolve.sh reinstall 45 [OPTION...]    makes a project, has Resolve uninstalled then installed

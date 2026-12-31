@@ -194,14 +194,17 @@ lists_projects() {
 
 # By its entry in the menu, as a desktop does.
 start() {
+    local second
     # Its output would keep "podman exec" waiting for as long as Resolve is open.
     setsid gtk-launch pixodrome-davinci-resolve > "$results/resolve.log" 2>&1 < /dev/null ||
         { cat "$results/resolve.log"; echo "FAILED  the menu entry does not open"; exit 1; }
-    for _ in {1..60}; do
+    for second in {1..60}; do
         sleep 1
         "$script" open || { echo "FAILED  Resolve closed by itself"; tail -n 5 "$results/resolve.log"; exit 1; }
         if xdotool search --name "Welcome to DaVinci" > /dev/null 2>&1; then
             xdotool mousemove 1041 777 click 1 # Continue
+            # After an update, the last one is elsewhere: Start, "with your existing settings".
+            [[ -z ${is_updated:-} || $second -lt 8 ]] || { sleep 0.5; xdotool mousemove 960 640 click 1; }
         elif xdotool search --name "^DaVinci Resolve - |Project Manager" > /dev/null 2>&1 || lists_projects; then
             sleep 3
             return
@@ -329,7 +332,7 @@ update() {
     echo "ok      Pixodrome does not update it while it is open"
     close
     sed -i 's#<Language>[^<]*<#<Language>fr<#' "$settings"
-    mkdir "$resolve/LUT/Mine"
+    mkdir -p "$resolve/LUT/Mine"
     cp "$(find "$resolve/LUT" -name '*.cube' | head -n 1)" "$resolve/LUT/Mine/mine.cube"
     before="$(library)"
     # shellcheck disable=SC2046  # one word each
@@ -339,6 +342,7 @@ update() {
         { echo "FAILED  the projects or their copy are not those of before"; exit 1; }
     [[ -e $resolve/LUT/Mine/mine.cube ]] || { echo "FAILED  a color table is lost"; exit 1; }
     echo "ok      updated, and the projects are copied"
+    is_updated=yes
     check_project
     grep -q '<Language>fr<' "$settings" || { echo "FAILED  the settings are lost"; exit 1; }
     echo "ok      the project opens in the new version and is exported. In French: look at reopened.png"

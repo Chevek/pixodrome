@@ -21,7 +21,8 @@ Environ cinq minutes, et 15 Go sur le disque. Fedora 44 et 45 peuvent tourner en
 | `libraries` | aucune bibliothèque ni aucun symbole ne manque. **Un paquet oublié dans le catalogue échoue**, même si les outils de l'essai l'ont apporté ensuite | 1 s |
 | `export` | ouverture par l'entrée de menu, import, montage et export, à la souris ; l'image et le son du résultat sont mesurés. Ce que Resolve a chargé vient aussi du catalogue | 1 min |
 | `reinstall` | Resolve ouvert n'est pas désinstallé ; fermé, il part et le projet reste ; réinstallé, il ouvre ce projet et l'exporte | 1 min 50 |
-| `install` | donne un autre fichier à Pixodrome, dans le même conteneur, puis comme `libraries`. Resolve doit d'abord y être désinstallé : Pixodrome ne sait pas encore mettre à jour | 1 min |
+| `install` | donne un autre fichier à Pixodrome, dans le même conteneur, puis comme `libraries` : une version plus récente, ou n'importe laquelle si Resolve y est désinstallé | 1 min |
+| `update` | Resolve ouvert n'est pas mis à jour ; fermé, le fichier plus récent prend sa place, les projets sont copiés, et le projet fait avant s'ouvre et s'exporte, avec la langue et la table de couleurs de l'utilisateur. Deux fichiers de versions différentes sont nécessaires | 2 min |
 | `formats` | ce que Resolve lit et exporte, par un script ; `formats 45 v` ou `a` pour les images ou les sons seulement | 1 min 40 |
 | `titles` | un titre dans chaque langue de Pixodrome ; l'image `titles.png` est à regarder | 1 min |
 | `open`, puis `do` | rien : laisse Resolve ouvert, pour le piloter | 35 s |
@@ -50,6 +51,6 @@ tools/resolve.sh do 45 c:1112,1062 s:3 p:color
 - Avec deux puces graphiques, l'entrée de menu choisit la plus puissante. `--card 0` ou `--card 1`, dans l'ordre de ROCm, impose une autre carte, comme le ferait un utilisateur. La commande affiche celle qui dessine (« Draws with ») et celle qui calcule (« Computes with ») : ce doit être la même.
 - Resolve refuse d'exporter hors de `~/Videos`, et sa fenêtre d'erreur bloque un script.
 - Les clics visent des endroits fixes : après une nouvelle version, regarder les images avant de conclure à une panne.
-- `open`, `export`, `reinstall`, `formats` et `titles` commencent par effacer les projets de l'essai précédent.
+- `open`, `export`, `reinstall`, `update`, `formats` et `titles` commencent par effacer les projets de l'essai précédent.
 - La 21.2.2 cache ce qu'elle a chargé : `export` écrit alors « Not checked » au lieu de le contrôler.
 - Un conteneur ne prouve rien sur SELinux, une vraie session, ni un PC sans micro.

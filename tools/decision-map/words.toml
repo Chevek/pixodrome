@@ -814,7 +814,7 @@ caller = "le parcours, juste avant « Appliquer »"
 text = "dit où commencent les fichiers que contient une AppImage, sans la lancer, et si elle est entière"
 caller = "`pixodrome-epic-games`, `pixodrome-davinci-resolve`"
 [script."pixodrome-davinci-resolve"]
-text = "reconnaît le fichier de DaVinci Resolve sans le lancer, en sort la licence, le déplie dans le dossier personnel, avec son entrée de menu, et le retire sans toucher aux projets ; jamais en root"
+text = "reconnaît le fichier de DaVinci Resolve sans le lancer, en sort la licence, le déplie dans le dossier personnel, avec son entrée de menu, le met à jour une fois les projets copiés, et le retire sans toucher aux projets ; jamais en root"
 caller = "le catalogue"
 [script."pixodrome-davinci-resolve-launcher"]
 text = "ouvre DaVinci Resolve sur la carte graphique la plus puissante, pour l'affichage et pour le calcul ; copié à côté de lui, il marche sans Pixodrome ; jamais en root"
