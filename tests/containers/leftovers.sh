@@ -72,10 +72,11 @@ all_cases=(no_answer lact virtual_camera archive_formats mesa_freeworld kernel_h
 . "$here/tests/containers/leftovers/software.sh"
 
 # About how many minutes the long cases take, with 12 compilers for each, only to share the
-# work: a case that is not here counts as 1.
+# work: a case that is not here counts as 1. Those that weigh more on GitHub, with 4 slower ones,
+# count for that: series_signed took 65 minutes there.
 declare -A minutes=([nvidia_rpmfusion]=2 [nvidia_rpmfusion_580xx]=3 [signed_rpmfusion]=3 [signed_terra]=4
-    [signed_terra_580xx]=4 [signed_update]=3 [series_terra]=8 [series_signed]=8 [boot_states]=2
-    [default_kernel]=1 [default_kernel_nvidia]=8 [driver_default]=6 [driver_default_580xx]=5 [lts_580xx]=6 [small_tmp_580xx]=6 [kept_kernel_580xx]=6 [no_kernel_580xx]=8 [kept_kernel_dnf_580xx]=9 [kept_kernel_updates_580xx]=11 [kept_kernel_new_driver_580xx]=14 [refused_kernel]=3 [local_signing]=5 [cachyos_local_key]=3 [former_personal_key]=3 [former_personal_key_driver]=6 [driver_kernel]=3 [virtual_camera]=2 [cachyos_nvidia]=5 [cachyos_nvidia_580xx]=5)
+    [signed_terra_580xx]=4 [signed_update]=3 [series_terra]=8 [series_signed]=14 [boot_states]=2
+    [default_kernel]=1 [default_kernel_nvidia]=10 [driver_default]=6 [driver_default_580xx]=5 [lts_580xx]=6 [small_tmp_580xx]=8 [kept_kernel_580xx]=6 [no_kernel_580xx]=8 [kept_kernel_dnf_580xx]=9 [kept_kernel_updates_580xx]=11 [kept_kernel_new_driver_580xx]=14 [refused_kernel]=3 [local_signing]=5 [cachyos_local_key]=3 [former_personal_key]=3 [former_personal_key_driver]=8 [driver_kernel]=3 [virtual_camera]=2 [cachyos_nvidia]=5 [cachyos_nvidia_580xx]=5)
 
 # What a case does first and does not try, on this computer: find_beginning in container.sh. The parts
 # are the ones of first_commands, or a kernel: first or last, then its packages. Nothing of Pixodrome
