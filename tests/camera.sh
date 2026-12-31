@@ -291,6 +291,7 @@ expect "in one transaction: nothing is left behind if it is interrupted" '[[ $(a
 
 computer "${camera[@]}" "${builders[@]}" droidcam-2.1-1.fc44.x86_64
 mkdir -p "${settings[@]%/*}"; touch "${settings[@]}"
+run 0 needed
 run 3 remove
 expect "it stays for another package" '[[ -z $(asked "dnf remove") && -e ${settings[0]} && -e ${settings[1]} ]]'
 
@@ -309,6 +310,9 @@ rm "${settings[0]}"
 run 0 remove
 expect "what is left of it leaves" '[[ ! -e ${settings[1]} ]]'
 
+computer "${camera[@]}" "${builders[@]}"
+run 1 needed
 computer
+run 1 needed
 run 0 remove
 expect "without it, nothing is done" '[[ -z $(asked "dnf remove") ]]'

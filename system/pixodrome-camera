@@ -12,6 +12,7 @@
 #   pixodrome-camera lost      without root: whether a kernel or the key of this computer changed since
 #                              "install" looked at them. If not, trying again would change nothing by
 #                              itself: the user asks for it. 1 too if "install" never ran
+#   pixodrome-camera needed    without root: whether another package needs it, so "remove" would leave it
 #   pixodrome-camera remove    as root: removes it, then akmods if it came with it and serves nothing
 #                              else. 3: another package needs this camera, and nothing is changed
 #
@@ -193,16 +194,22 @@ missing() {
     esac
 }
 
+camera_packages() { rpm -qa "$module*" "akmod-$module" "kmod-$module*"; }
+needed() {
+    local packages
+    mapfile -t packages < <(camera_packages)
+    [[ ${#packages[@]} -gt 0 ]] && ! rpm -e --test "${packages[@]}"
+}
 # What it needed stays, except what would keep the next version of Fedora out: see
 # pixodrome-nvidia-signed. In one transaction: interrupted, all of it is there, or nothing.
 remove() {
     local packages unneeded
     wait_for_akmods
-    mapfile -t packages < <(rpm -qa "$module*" "akmod-$module" "kmod-$module*")
-    [[ ${#packages[@]} -eq 0 ]] || rpm -e --test "${packages[@]}" || {
+    ! needed || {
         echo "pixodrome-camera: another package needs this camera, which stays" >&2
         exit 3
     }
+    mapfile -t packages < <(camera_packages)
     [[ ${#packages[@]} -gt 0 || -e $loading || -e $options ]] || return 0
     rm -f "$loading" "$options" "$looked_at"
     if [[ ${#packages[@]} -gt 0 ]]; then
@@ -225,6 +232,6 @@ came_for() {
 }
 
 case "${1:-}" in
-    install | missing | lost | remove) "$1" ;;
-    *) die "usage: install, missing, lost, remove" ;;
+    install | missing | lost | needed | remove) "$1" ;;
+    *) die "usage: install, missing, lost, needed, remove" ;;
 esac

@@ -6398,6 +6398,27 @@ fn each_obs_studio_of_fedora_is_uninstalled_like_that_of_flathub() {
     }
 }
 
+/// The report never says that it left: `pixodrome-camera remove` leaves it for another package.
+#[test]
+fn the_uninstallation_of_obs_studio_says_when_its_virtual_camera_stays() {
+    let catalogue = catalogue();
+    let mut software = catalogue.modifications.iter();
+    let obs = software.find(|m| m.id == "obs-studio").unwrap();
+    let needed = "/usr/libexec/pixodrome/pixodrome-camera needed";
+    for (code, says) in [
+        (
+            0,
+            &["The virtual camera stays on this computer: another package needs it."][..],
+        ),
+        (1, &[]),
+    ] {
+        let machine = FakeMachine::fedora("45", "GNOME").other_commands(1);
+        let machine = machine.command(needed, code, "");
+        let notices = uninstall_notices(obs.uninstall.as_ref().unwrap(), &machine);
+        assert_eq!(notices, says);
+    }
+}
+
 /// The user sees it in the menu: it is never said to be not installed.
 #[test]
 fn an_uninstallation_says_how_the_obs_studio_of_the_user_alone_leaves() {

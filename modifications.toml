@@ -1662,7 +1662,7 @@ removes = [
     "obs-studio-plugin-vaapi", "obs-studio-plugin-vkcapture", "obs-studio-plugin-vlc-video",
     "obs-studio-plugin-webkitgtk", "obs-studio-plugin-x264",
 ]
-uninstall_summary = "Removes OBS Studio, what it needs to capture the image of a game, all its plugins, even those that you added yourself, and its virtual camera, even if another app also uses it."
+uninstall_summary = "Removes OBS Studio, what it needs to capture the image of a game, all its plugins, even those that you added yourself, and its virtual camera, even if another app also uses it, unless another package needs it."
 # D'où qu'il vienne : de Flathub, des paquets de Fedora ou de ses Flatpaks (uninstalled_as). Rien ne
 # part si l'un d'eux est illisible, ou si un autre paquet a besoin des siens (« rpm -e --test » ne
 # retire rien). 127 : Flatpak n'est pas installé.
@@ -1707,6 +1707,7 @@ user_data = [
     { holds = "scenes and settings", path = "~/.config/obs-studio" },
 ]
 uninstall_notices = [
+    { says = "The virtual camera stays on this computer: another package needs it.", check = "/usr/libexec/pixodrome/pixodrome-camera needed" },
     { says = "OBS Studio from the packages of Fedora keeps its scenes and settings in ~/.config/obs-studio. They stay, but the one of Flathub, that Pixodrome installs, does not read them.", check = "rpm -q obs-studio" },
     { says = "OBS Studio from the Flatpaks of Fedora keeps its scenes and settings in ~/.var/app/com.obsproject.Studio. They stay, and the one of Flathub, that Pixodrome installs, uses them.", check = "/usr/libexec/pixodrome/pixodrome-flatpak-from fedora com.obsproject.Studio" },
 ]

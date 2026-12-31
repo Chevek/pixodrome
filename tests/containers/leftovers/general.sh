@@ -121,10 +121,14 @@ case_virtual_camera() {
     # Another package needs the camera: OBS Studio leaves without it.
     make_package needs-the-camera 1 1 "Requires: v4l2loopback"
     prepare "dnf install -y /root/rpms/needs-the-camera-*.rpm; touch /root/obs"
+    local needed="runuser -u nobody -- /usr/libexec/pixodrome/pixodrome-camera needed"
+    expect "without root, it is said first that the camera stays" "$needed"
     uninstall $obs
     expect_removed $library.{x86_64,i686}
     expect_plan "state $camera" "done"
+    expect "and once OBS Studio has left" "$needed"
     prepare "rpm -e needs-the-camera; dnf install -y --setopt=install_weak_deps=False $library.{x86_64,i686}"
+    expect "then that it does not" "refute $needed"
     uninstall $obs
     expect_camera_removed "$kernel" "${builders[@]}" $library.{x86_64,i686}
     expect "OBS Studio left last" "tail -n 1 /root/flatpak | grep '^uninstall .*com.obsproject.Studio$'; rm /root/obs"
