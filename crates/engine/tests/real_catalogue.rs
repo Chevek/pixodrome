@@ -4932,6 +4932,23 @@ fn violations(
         let as_expected =
             reported.len() == rivals.len() && rivals.iter().all(|r| reported.contains(&&r.id));
         check(as_expected, id, "conflict of what is applied not reported");
+        // Nor is the one with a leftover, except for software: the user asked for both.
+        let is_silent = one.text("category") == Some("software") || is_retained(id);
+        let expected = simulated.leftovers_against(plan, id).into_iter();
+        let expected = expected.filter(|leftover| simulated.is_certain(leftover) && !is_silent);
+        let reported = plan.warnings.iter().filter_map(|warning| match warning {
+            Warning::AppliedIncompatibleLeftover { applied, leftovers } if applied == id => {
+                Some(leftovers.clone())
+            }
+            _ => None,
+        });
+        let is_right = Vec::from_iter(reported.flatten()) == Vec::from_iter(expected);
+        // The decision explains its own apart.
+        check(
+            is_right || one.has_role(),
+            id,
+            "conflict of what is applied with a leftover wrongly told",
+        );
     }
     // A kernel of CachyOS has no driver for the card next to the driver "Protected Games". Only what
     // keeps this kernel from starting is said in place of this.
