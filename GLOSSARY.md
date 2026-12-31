@@ -343,6 +343,11 @@ Tout ce qu'une interface montre et demande, de l'ouverture de Pixodrome au retou
 _En anglais_: flow
 _Avoid_: assistant, workflow, scénario
 
+**Fin**:
+Partie du **parcours** qui suit une application, ou un plan sans rien à appliquer : ce qui reste, puis le redémarrage à proposer. Sans rapport avec la **fin de vie** de Fedora.
+_En anglais_: end
+_Avoid_: conclusion, résumé, étapes suivantes
+
 **TUI**:
 Interface de Pixodrome en plein écran dans un terminal, avec les mêmes possibilités que celles de GNOME et de KDE. Prévue, pas encore écrite. La commande `pixodrome-cli`, qui répond sans écran interactif, n'en est pas une.
 _En anglais_: TUI

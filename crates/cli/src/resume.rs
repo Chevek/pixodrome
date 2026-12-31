@@ -3,13 +3,10 @@
 
 use std::io::{self, Write};
 
-use pixodrome_application::Report;
 use pixodrome_application::flow::{Kept, Resumed, SavedChoices};
-use pixodrome_engine::{Choices, Machine, Plan, State};
+use pixodrome_engine::{Choices, Machine};
 
 use crate::Exit;
-use crate::apply::Situation;
-use crate::driver_module::is_missing;
 use crate::style::{Style, Styles};
 use crate::text::choice_error;
 
@@ -61,54 +58,15 @@ pub fn forget(
         )?,
         Ok(false) => writeln!(output, "There were no saved choices. Nothing was changed.")?,
         Err(error) => {
-            write_not_forgotten(errors, styles, &error)?;
+            write_not_forgotten(errors, styles, &error.to_string())?;
             return Ok(Exit::NothingApplied);
         }
     }
     Ok(Exit::Success)
 }
 
-/// Forgets the saved choices once they have served, at the end of an application or
-/// without anything to apply. Those that this plan does not follow stay, unless all
-/// that remained of them is done.
-pub fn settle(situation: &Situation, report: &Report, output: &mut dyn Write) -> io::Result<()> {
-    // The repair of the NVIDIA driver leaves the rest for later.
-    if is_missing(situation.plan) {
-        return Ok(());
-    }
-    let Some(saved) = SavedChoices::read(situation.machine) else {
-        return Ok(());
-    };
-    let is_applied = |id: &String| {
-        let mut steps = report.steps.iter();
-        steps.any(|step| step.id == *id) || state(situation.plan, id) == Some(&State::Done)
-    };
-    if !situation.is_resumed && !saved.remaining.iter().all(is_applied) {
-        return Ok(());
-    }
-    match SavedChoices::forget(situation.machine) {
-        Ok(_) => Ok(()),
-        Err(error) => write_not_forgotten(output, situation.styles, &error),
-    }
-}
-
-/// `None` for a leftover, or for what the catalogue no longer has.
-fn state<'a>(plan: &'a Plan, id: &str) -> Option<&'a State> {
-    let mut retained = plan.retained.iter();
-    if let Some(retained) = retained.find(|retained| retained.modification.id == id) {
-        return Some(&retained.state);
-    }
-    let mut excluded = plan.excluded.iter();
-    let excluded = excluded.find(|excluded| excluded.modification.id == id)?;
-    excluded.state.as_ref()
-}
-
-fn write_not_forgotten(
-    output: &mut dyn Write,
-    styles: Styles,
-    error: &io::Error,
-) -> io::Result<()> {
-    let warning = format!("Your saved choices cannot be removed: {error}.");
+pub fn write_not_forgotten(output: &mut dyn Write, styles: Styles, reason: &str) -> io::Result<()> {
+    let warning = format!("Your saved choices cannot be removed: {reason}.");
     writeln!(output, "\n{}", styles.paint_label(Style::Warning, &warning))
 }
 

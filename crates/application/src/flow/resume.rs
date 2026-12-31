@@ -91,7 +91,7 @@ impl Changes {
 }
 
 /// `None` for a leftover, or for what the catalogue no longer has.
-fn state<'a>(plan: &'a Plan, id: &str) -> Option<&'a State> {
+pub(super) fn state<'a>(plan: &'a Plan, id: &str) -> Option<&'a State> {
     let mut retained = plan.retained.iter();
     if let Some(retained) = retained.find(|retained| retained.modification.id == id) {
         return Some(&retained.state);
