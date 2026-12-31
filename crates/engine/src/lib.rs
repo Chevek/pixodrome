@@ -67,6 +67,7 @@ mod suitability;
 mod unfinished_driver;
 mod uninstall;
 mod unknown_code;
+mod user_data;
 
 pub use analysis::{Analysis, Desktop, Refusal, SUPPORTED_FEDORA, analyse, analyse_as_root};
 pub use catalogue::{
@@ -125,3 +126,4 @@ pub use states::{RunCheck, State, UndeterminedReason};
 pub use unfinished_driver::{OutOfSpace, UNFINISHED_DRIVER_CHECK, UnfinishedDriver};
 pub use uninstall::uninstall_objections;
 pub use unknown_code::UnknownCode;
+pub use user_data::{DataFound, DataPath, UserData, Whereabouts, user_data};

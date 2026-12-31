@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
 use crate::role::check_roles;
-use crate::{Desktop, Detection, LeftoverRole, Role};
+use crate::{DataPath, Desktop, Detection, LeftoverRole, Role, UserData};
 
 /// The only version of the file format that is understood.
 const FORMAT: i64 = 1;
@@ -17,11 +17,13 @@ const FORMAT: i64 = 1;
 const SOFTWARE: &str = "software";
 
 /// The fields that only software has.
-const OF_UNINSTALLATION: [&str; 4] = [
+const OF_UNINSTALLATION: [&str; 6] = [
     "uninstall_summary",
     "uninstall_commands",
     "uninstall_removes",
+    "uninstall_erases",
     "check_open",
+    "user_data",
 ];
 
 /// They held the rules about the kernel, the driver and the key before `role` (docs/adr/0011):
@@ -242,8 +244,14 @@ pub struct Uninstall {
     /// The packages that leave. The same as [`Modification::removes`]: a package that needs one of
     /// them, and that is not here, blocks the transaction.
     pub removes: Vec<String>,
+    /// What its commands erase by themselves, with all that is inside: it is not uninstalled if data
+    /// of the user are there. Not what only DNF or Flatpak removes.
+    pub erases: Vec<DataPath>,
     /// Succeeds if it is open: it is not uninstalled then. Same rights as `check`.
     pub check_open: Option<String>,
+    /// What the user may have put in it, and that stays. To look for with
+    /// [`user_data`](crate::user_data).
+    pub user_data: Vec<UserData>,
 }
 
 impl Modification {
@@ -760,7 +768,9 @@ fn read_uninstall(is_software: bool, fields: &mut Fields) -> Option<Uninstall> {
         summary: fields.required("uninstall_summary").unwrap_or_default(),
         commands: fields.required("uninstall_commands").unwrap_or_default(),
         removes: fields.package_names("uninstall_removes"),
+        erases: fields.list("uninstall_erases"),
         check_open: fields.optional("check_open"),
+        user_data: fields.list("user_data"),
     })
 }
 

@@ -103,13 +103,13 @@ Une action à part, que l'utilisateur demande pour un seul logiciel, qu'il ait �
 
 | Étape | Ce qui est montré ou demandé |
 |---|---|
-| 1. Refus | avant toute question, avec sa raison : l'ordinateur n'est pas pris en charge ; ce n'est pas un logiciel ; il n'est pas installé ; il est ouvert, à quitter d'abord ; une mise à jour est programmée, à installer d'abord en redémarrant. Une vérification sans réponse refuse aussi |
+| 1. Refus | avant toute question, avec sa raison : l'ordinateur n'est pas pris en charge ; ce n'est pas un logiciel ; il n'est pas installé ; il est ouvert, à quitter d'abord ; une mise à jour est programmée, à installer d'abord en redémarrant ; ses commandes effaceraient des données de l'utilisateur, à déplacer d'abord. Une vérification sans réponse refuse aussi |
 | 2. Ce qui part | le titre, ce que font les commandes, ces commandes exactes, et les paquets qui partent |
-| 3. Ce qui reste | les fichiers et les réglages de l'utilisateur, et les autres paquets venus avec lui, comme les bibliothèques, même si rien n'en a plus besoin |
+| 3. Ce qui reste | les fichiers et les réglages de l'utilisateur, avec l'emplacement et la taille de ceux qui sont là. Une taille longue à calculer est dite inconnue : elle ne retarde pas la question. Ne jamais proposer de les supprimer. Et les autres paquets venus avec lui, comme les bibliothèques, même si rien n'en a plus besoin |
 | 4. Question | « Désinstaller X ? » Entrée, une fenêtre fermée ou une absence de réponse : non |
 | 5. Mot de passe | comme pour une application. L'assistant root juge de nouveau la demande. Il refuse aussi si une autre action est en cours |
 | 6. Progression | la sortie des commandes et la transaction DNF. Un autre paquet qui a besoin du logiciel bloque tout : le nommer, rien n'est retiré |
-| 7. Bilan | désinstallé ou non, pourquoi, ce qui reste encore, et où sont les journaux |
+| 7. Bilan | désinstallé ou non, pourquoi, ce qui reste encore, avec les mêmes emplacements et tailles, et où sont les journaux |
 
 ## À distance
 

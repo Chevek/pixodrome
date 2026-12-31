@@ -1,7 +1,9 @@
 //! The uninstallation of software: what leaves and what stays, one question, then its report. No
 //! update comes first, and no restart is proposed after it (docs/adr/0013).
 
-use pixodrome_engine::{Catalogue, Machine, Modification, Uninstall, uninstall_objections};
+use pixodrome_engine::{
+    Catalogue, DataFound, Machine, Modification, Uninstall, uninstall_objections, user_data,
+};
 
 use super::Answers;
 use crate::session::{self, Ending, Helper, LogCopy};
@@ -17,6 +19,8 @@ pub struct Uninstallation<'a> {
     pub uninstall: &'a Uninstall,
     /// What stays. To say again with the report.
     pub kept: Vec<Kept>,
+    /// Those of [`Kept::Data`] that Pixodrome knows of and that are there, with their size.
+    pub data: Vec<DataFound>,
 }
 
 /// What an uninstallation leaves on the computer.
@@ -49,6 +53,7 @@ pub fn uninstall<'a>(
             software,
             uninstall,
             kept: vec![Kept::Data, Kept::Libraries],
+            data: user_data(uninstall, machine),
         }),
         _ => Err(reasons),
     }

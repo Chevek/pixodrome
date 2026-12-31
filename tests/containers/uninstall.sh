@@ -1,6 +1,6 @@
 #!/usr/bin/bash
 # Installs then uninstalls each software of the real catalogue, in rootless containers of Fedora
-# 44 and 45, and compares the packages before and after. Needs the network.
+# 44 and 45, and compares the packages and the data of the user before and after. Needs the network.
 #
 #   tests/containers/uninstall.sh [44|45]...     default: both
 #
@@ -57,11 +57,28 @@ helper() {
 names() { podman exec "$container" rpm -qa --qf '%{name}.%{arch}\n' | sort -u; }
 whole() { podman exec "$container" rpm -qa --qf '%{nevra} %{installtime}\n' | sort; }
 
+# What the user made with the software, one folder of games being on another disk.
+create_data() {
+    inside 'install -d -o alice -g alice /srv/games' || fail "no other folder"
+    podman exec --user alice --workdir /home/alice "$container" bash -euo pipefail -c '
+        mkdir -p .local/share/Steam/steamapps .config/OpenRGB .config/fastfetch/closed /srv/games/steamapps
+        head -c 5M /dev/urandom > .local/share/Steam/steamapps/game
+        head -c 3M /dev/urandom > /srv/games/steamapps/game
+        head -c 2M /dev/urandom > .config/OpenRGB/test.orp
+        printf "\t\t\"path\"\t\t\"%s\"\n" /home/alice/.local/share/Steam /srv/games \
+            > .local/share/Steam/steamapps/libraryfolders.vdf
+        chmod 000 .config/fastfetch/closed' >> "$work/log" 2>&1 || fail "no data"
+}
+data() {
+    podman exec "$container" bash -c 'find /home/alice/.local/share/Steam /home/alice/.config /srv/games \
+        -printf "%p %m %u %T@ " \( -type f -exec sha256sum {} \; -o -printf "\n" \)' | sort
+}
+
 # Uninstalls this software: only these packages leave, and nothing else changes.
 leaves() {
-    local id="$1" before after left
+    local id="$1" before after left files
     shift
-    before="$(whole)"
+    before="$(whole)" files="$(data)"
     uninstall 0 "$id" --yes
     after="$(whole)"
     left="$(comm -23 <(echo "$before") <(echo "$after") | sed 's/-[0-9].*//' | sort -u | xargs)"
@@ -69,7 +86,22 @@ leaves() {
     [[ -z $(comm -13 <(echo "$before") <(echo "$after")) ]] || fail "$id: other packages changed"
     shown "): uninstalled"
     shown "Still on this computer: your own files and settings, and the other packages"
-    ok "$id is uninstalled, and only: $left"
+    [[ $(data) == "$files" ]] || fail "$id: the data of the user changed"
+    if podman exec "$container" grep -rF /home/alice /var/log/pixodrome >> "$work/log"; then
+        fail "root notes the home directory"
+    fi
+    ok "$id is uninstalled, and only: $left. The data of the user stay"
+}
+# This is said twice: before it leaves, and in the report.
+twice() {
+    [[ $(grep -cxF -- "   - $1" "$work/output") == 2 ]] || fail "not said twice: $1"
+}
+steam_leaves() {
+    leaves steam "$@"
+    twice "games, their saves and settings, 5.0 MiB: /home/alice/.local/share/Steam"
+    twice "games in another folder, 3.0 MiB: /srv/games/steamapps"
+    [[ $(grep -c '^   - .*: /' "$work/output") == 4 ]] || fail "other data are said"
+    ok "Steam: where the games stay, and their size"
 }
 
 # Tries to uninstall this software, by the interface then by root alone: nothing changes.
@@ -118,8 +150,8 @@ END" || fail "the container cannot be prepared"
 
 # alice runs a program of this name.
 open_program() {
-    inside 'cp /usr/bin/sleep "/home/alice/$1"
-        systemd-run --unit=program --uid=alice "/home/alice/$1" 1000; sleep 0.5; pgrep -x "$1"' "$1" ||
+    inside 'install -D /usr/bin/sleep "/home/alice/programs/$1"
+        systemd-run --unit=program --uid=alice "/home/alice/programs/$1" 1000; sleep 0.5; pgrep -x "$1"' "$1" ||
         fail "$1 cannot be open"
 }
 close_program() { inside 'systemctl stop program' || fail "the program stays open"; }
@@ -137,6 +169,7 @@ try_version() {
     [[ $(grep -o '"outcome":{"code":"applied"}}' "$work/output" | wc -l) -ge 4 ]] ||
         fail "the software is not installed"
     installed="$(names)"
+    create_data
 
     answer=""
     uninstall 7 steam
@@ -179,11 +212,14 @@ try_version() {
         install /usr/bin/sleep /usr/local/bin/openrgb
         systemctl daemon-reload; systemctl start openrgb; sleep 0.5; pgrep -x openrgb' ||
         fail "the service does not run"
-    leaves steam steam
+    steam_leaves steam
     leaves openrgb openrgb
+    twice "settings and lighting profiles, 2.0 MiB: /home/alice/.config/OpenRGB"
     inside 'refute pgrep -x openrgb' || fail "the service of OpenRGB still runs"
     ok "the service of OpenRGB does not prevent it, and stops"
     leaves fastfetch fastfetch
+    twice "settings, size unknown: /home/alice/.config/fastfetch"
+    ok "a size that cannot be read is unknown, and prevents nothing"
 
     libraries="$(comm -13 <(echo "$base") <(names))"
     [[ -n $libraries ]] || fail "nothing says that the libraries stay"
@@ -194,7 +230,8 @@ try_version() {
 
     # By the user, without Pixodrome, and with the package of the change of architecture.
     inside 'dnf install -y fastfetch steam steam-arch-transition' || fail "DNF does not install them"
-    leaves steam steam steam-arch-transition
+    # What the first uninstallation left is there again.
+    steam_leaves steam steam-arch-transition
     leaves fastfetch fastfetch
     podman rm --force --time 0 "$container" > /dev/null
 }
