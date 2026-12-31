@@ -355,8 +355,8 @@ fn a_list_that_no_longer_suits_the_machine_changes_nothing() {
     assert_eq!(computer.executed(), [""; 0]);
     assert_eq!(
         errors,
-        "The administrator program refused this list: fonts is made for another desktop: GNOME. \
-         Nothing was changed.\n"
+        "The administrator program refused this list: fonts is made only for GNOME, which is not \
+         installed. Nothing was changed.\n"
     );
 }
 

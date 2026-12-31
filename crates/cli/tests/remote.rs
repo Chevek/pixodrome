@@ -188,6 +188,40 @@ fn so_does_it_before_an_update_that_is_already_scheduled() {
     assert_eq!(computer.restarts(), [Restart::Normal]);
 }
 
+/// With `--yes`, Pixodrome does not restart for the updates: the user does.
+#[test]
+fn a_user_who_restarts_alone_knows_of_the_blue_screen() {
+    let certain = with_a_waiting_request;
+    let uncertain = || {
+        let computer = with_a_waiting_request().when_run("request key", Execution::fails(1));
+        apply(&computer, &["--yes"], "");
+        computer
+    };
+    let available = "\nWarning: system updates are waiting, and must be installed first.";
+    let scheduled = "\nNothing was changed. Restart this computer, then run this command again.\n";
+    for (computer, told) in [
+        (
+            certain().with_updates(updates()),
+            "install them with Software.\n",
+        ),
+        (
+            uncertain().with_updates(updates()),
+            "install them with Software.\n",
+        ),
+        (certain().with_an_update_of(Other::Discover), scheduled),
+        (uncertain().with_an_update_of(Other::Discover), scheduled),
+    ] {
+        let (exit, output) = apply(&computer, &["--yes"], "");
+        assert_eq!(exit, Exit::UpdatesFirst);
+        assert_in_order(&output, &[told, WAITS]);
+        assert!(!output.contains("[y/N]"), "{output}");
+    }
+    // Nothing waits for that screen.
+    let (_, output) = apply(&by_ssh().with_updates(updates()), &["--yes"], "");
+    assert!(output.contains(available), "{output}");
+    assert!(!output.contains(WAITS), "{output}");
+}
+
 #[test]
 fn the_question_about_secure_boot_leads_to_the_steps_but_not_to_the_firmware() {
     for is_on in [true, false] {

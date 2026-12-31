@@ -9,13 +9,14 @@ use pixodrome_application::update::scheduled::{Scheduled, scheduled};
 use pixodrome_engine::Machine;
 
 use crate::apply::Situation;
+use crate::code_before_updates::{check, code_before_updates};
 use crate::remote;
 use crate::requirement::Requirement;
 use crate::restart;
 use crate::style::Style;
 use crate::update::asks;
 use crate::update_conditions::warn_if_on_battery;
-use crate::{Exit, Session, code_before_updates};
+use crate::{Exit, Session};
 
 /// What the next restart installs.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -122,12 +123,13 @@ pub fn comes_first(
          Pixodrome leaves it as it is.",
         styles.paint(Style::Warning, "Warning")
     )?;
+    let code = code_before_updates(situation);
     if confirmed {
         writeln!(
             output,
             "Nothing was changed. Restart this computer, then run this command again."
         )?;
-        remote::warn_of_own_restart(situation, output)?;
+        remote::warn_of_own_restart(code.as_ref(), output, styles)?;
         return Ok(Requirement::Ends(Exit::UpdatesFirst));
     }
     // DNF refuses it then, without an error at the start.
@@ -142,7 +144,7 @@ pub fn comes_first(
          your work before{closing}. Then run this command again: Pixodrome looks at what remains."
     )?;
     warn_if_on_battery(situation.machine, styles, output)?;
-    if code_before_updates::check(situation, session, output)? != UpdatesNext::Updates {
+    if check(situation, code.as_ref(), session, output)? != UpdatesNext::Updates {
         return Ok(Requirement::Ends(Exit::NothingApplied));
     }
     // Before the question: this update comes first, even if the user restarts later.

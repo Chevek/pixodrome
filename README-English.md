@@ -2,7 +2,7 @@
 
 [Version française](./README.md)
 
-Pixodrome prepares Fedora 44 and 45, with GNOME or KDE Plasma, for gaming, multimedia and content creation: drivers, codecs, kernel, gaming tools, Easy Anti-Cheat v2. It analyses the computer, shows what it proposes with the reason and the exact commands, then applies it if you agree.
+Pixodrome prepares Fedora 44 and 45 for gaming, multimedia and content creation: drivers, codecs, kernel, gaming tools, Easy Anti-Cheat v2. It is tested with GNOME and KDE Plasma. Other desktops, the console and SSH are accepted too, but not tested. It analyses the computer, shows what it proposes with the reason and the exact commands, then applies it if you agree.
 
 **Where the project stands (December 2026)**: in development, with no public release. A terminal command, `pixodrome-cli`, already does all of this; it was tested in virtual machines. The interfaces for GNOME, KDE and the terminal are not started.
 

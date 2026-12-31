@@ -124,7 +124,8 @@ fn cases() -> Vec<Case> {
             own: &[],
             warning: Some((
                 "Warning: Pixodrome is not tested with your desktop, \"XFCE\", only with GNOME and \
-                 KDE Plasma. This plan has what suits every desktop, and you can apply it.\n",
+                 KDE Plasma. You can still use Pixodrome here: this plan has nothing made only for \
+                 GNOME or KDE Plasma.\n",
                 json!({ "code": "untested-desktop", "found": ["XFCE"], "installed": [] }),
             )),
         },
@@ -136,8 +137,8 @@ fn cases() -> Vec<Case> {
             own: &[],
             warning: Some((
                 "Warning: Pixodrome is not tested with your desktop, \"COSMIC\", only with GNOME \
-                 and KDE Plasma. This plan has what suits every desktop, and you can apply it. \
-                 GNOME is installed too: for what is made for it, log in to GNOME, then run \
+                 and KDE Plasma. You can still use Pixodrome here: this plan has nothing made only \
+                 for GNOME or KDE Plasma. GNOME is installed too: for what is made for it, log in to GNOME, then run \
                  Pixodrome there.\n",
                 json!({
                     "code": "untested-desktop",
@@ -186,8 +187,8 @@ fn cases() -> Vec<Case> {
             own: &[],
             warning: Some((
                 "Warning: GNOME and KDE Plasma are both installed, and this session does not tell \
-                 which one you use. This plan has what suits every desktop, and you can apply it. \
-                 For what is made for one of them, log in to it, then run Pixodrome there.\n",
+                 which one you use. You can still use Pixodrome here: this plan has nothing made \
+                 only for GNOME or KDE Plasma. For what is made for one of them, log in to it, then run Pixodrome there.\n",
                 json!({ "code": "no-desktop", "installed": ["gnome", "kde"] }),
             )),
         },
@@ -200,8 +201,8 @@ fn cases() -> Vec<Case> {
             own: &[],
             warning: Some((
                 "Warning: no desktop was found: this session has none, and neither GNOME nor KDE \
-                 Plasma is installed. This plan has what suits every computer, and you can apply \
-                 it.\n",
+                 Plasma is installed. You can still use Pixodrome here: this plan has nothing made \
+                 only for GNOME or KDE Plasma.\n",
                 json!({ "code": "no-desktop", "installed": [] }),
             )),
         },
@@ -219,6 +220,16 @@ fn every_session_has_its_plan() {
         match &case.warning {
             Some((warning, _)) => assert!(text.contains(warning), "{named}: {text}"),
             None => assert!(!text.contains("\nWarning: "), "{named}: {text}"),
+        }
+
+        // "Another" desktop would mean that the plan is for one.
+        for (id, name) in [("phone", "GNOME"), ("widget", "KDE Plasma")] {
+            let why = match (case.own.contains(&id), case.desktop.is_null()) {
+                (true, _) => continue,
+                (false, true) => format!("Why not: made only for {name}\n"),
+                (false, false) => format!("Why not: made for another desktop: {name}\n"),
+            };
+            assert_eq!(text.matches(&why).count(), 1, "{named}: {text}");
         }
 
         let plan = plan_json(&computer);

@@ -4,7 +4,7 @@
 use std::io::{self, BufRead, Write};
 
 use pixodrome_application::flow::{CodeBeforeUpdates, OnSite};
-use pixodrome_engine::{Machine, Plan};
+use pixodrome_engine::{EacCheck, Machine, Plan};
 
 use crate::apply::{Situation, is_yes, read_answer};
 use crate::style::{Style, Styles};
@@ -36,6 +36,19 @@ pub fn write_firmware_of_plan(
     plan: &Plan,
 ) -> io::Result<()> {
     if OnSite::new(machine, plan).firmware {
+        write_firmware(output, styles)?;
+    }
+    Ok(())
+}
+
+/// After the corrections of the EAC check, if some are in the settings of the firmware.
+pub fn write_firmware_of_eac(
+    output: &mut dyn Write,
+    styles: Styles,
+    machine: &dyn Machine,
+    check: &EacCheck,
+) -> io::Result<()> {
+    if OnSite::for_eac(machine, check).firmware {
         write_firmware(output, styles)?;
     }
     Ok(())
@@ -82,24 +95,22 @@ pub fn write_nobody_in_front(output: &mut dyn Write) -> io::Result<()> {
     )
 }
 
-fn needs_presence(situation: &Situation) -> bool {
-    let (machine, plan) = (situation.machine, situation.plan);
-    CodeBeforeUpdates::new(machine, plan, situation.before_secure_boot)
-        .is_some_and(|code| code.needs_presence)
-}
-
 /// To a user who has to restart without Pixodrome.
-pub fn warn_of_own_restart(situation: &Situation, output: &mut dyn Write) -> io::Result<()> {
-    if needs_presence(situation) {
-        write_screen_waits(output, situation.styles)?;
+pub fn warn_of_own_restart(
+    code: Option<&CodeBeforeUpdates>,
+    output: &mut dyn Write,
+    styles: Styles,
+) -> io::Result<()> {
+    if code.is_some_and(|code| code.needs_presence) {
+        write_screen_waits(output, styles)?;
     }
     Ok(())
 }
 
 /// Before the question about the restart that installs the updates: the user said to be there
 /// before they were prepared, which takes a while.
-pub fn recall_presence(situation: &Situation, output: &mut dyn Write) -> io::Result<()> {
-    if needs_presence(situation) {
+pub fn recall_presence(code: Option<&CodeBeforeUpdates>, output: &mut dyn Write) -> io::Result<()> {
+    if code.is_some_and(|code| code.needs_presence) {
         writeln!(
             output,
             "Be in front of this computer then: the blue screen comes first."

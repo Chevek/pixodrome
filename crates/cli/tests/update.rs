@@ -97,8 +97,13 @@ fn asks_not_to_log_out_when_the_end_of_the_session_would_end_the_preparation() {
     let computer = computer(updates()).staying_in_the_session();
     let (_, output, _) = apply(&computer, &[], "y\ny\n");
     let (before, _) = output.split_once(RESTART).unwrap();
-    let warning = "do not log out and do not close this session.";
+    // It ends with a question, without a report.
+    let warning = "\
+Warning: the system did not let Pixodrome run apart from your session (no systemd).
+Until this command ends, do not log out and do not close this session.
+";
     assert!(before.contains(warning), "{before}");
+    assert!(!before.contains("Until the report"), "{before}");
     assert!(computer.has_installed_the_updates());
 }
 

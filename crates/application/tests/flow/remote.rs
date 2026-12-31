@@ -217,6 +217,7 @@ fn a_screen_to_leave_needs_someone_in_front_too() {
     let code = before_updates(&computer, &driver).unwrap();
     assert_eq!(code.advice, CodeAdvice::LeaveScreen);
     assert!(code.needs_presence);
+    assert!(code.asks_presence(false));
     assert_eq!(code.next(Answers::default()), UpdatesNext::OnceInFront);
     assert_eq!(code.next(YES), UpdatesNext::Updates);
 
@@ -241,6 +242,11 @@ fn an_earlier_request_waits_for_the_user_before_the_updates_too() {
     assert!(matches!(&code.advice, CodeAdvice::Find { requests, .. }
         if *requests == [MokRequest::Enroll]));
     assert!(code.needs_presence);
+    // Without the code, the restart does not come next.
+    assert_eq!(
+        [true, false].map(|has| code.asks_presence(has)),
+        [true, false]
+    );
     let with_code = |is_in_front| Answers {
         code_is_noted: true,
         is_in_front,
@@ -257,6 +263,21 @@ fn an_earlier_request_waits_for_the_user_before_the_updates_too() {
     end(&computer, &all);
     let code = before_updates(&computer, &all).unwrap();
     assert!(!code.needs_presence);
+    assert!(!code.asks_presence(true));
+}
+
+/// No answer allows Pixodrome to restart, but the user may do it alone.
+#[test]
+fn an_uncertain_code_needs_someone_in_front_but_asks_nothing() {
+    let computer = by_ssh(code::computer("GNOME"));
+    let all = choices(&[], &[]);
+    end(&computer, &all);
+    make_uncertain(&computer);
+    let code = before_updates(&computer, &all).unwrap();
+    assert_eq!(code.advice, CodeAdvice::AskAgain { is_earlier: true });
+    assert!(code.needs_presence);
+    assert_eq!([true, false].map(|has| code.asks_presence(has)), [false; 2]);
+    assert_eq!(code.next(YES), UpdatesNext::ApplyFirst);
 }
 
 /// What an interface says before the application.

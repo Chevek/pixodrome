@@ -459,7 +459,7 @@ END
     install_desktops plasma gnome-classic
     # The interface announces GNOME.
     apply 7 --add gnome-only --yes
-    shown "gnome-only is made for another desktop: GNOME"
+    shown "gnome-only is made only for GNOME, which is not installed"
     expect "only an installed desktop counts, and a refusal runs nothing" "
         test -e /old-file; refute rpm -q tree; refute test -e /gnome-only; refute test -e /var/lib/pixodrome-test"
     # Without any, all that is for no desktop still comes.

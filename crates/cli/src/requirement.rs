@@ -11,7 +11,9 @@ use pixodrome_application::{
 use pixodrome_engine::Warning;
 
 use crate::apply::{Situation, printable};
+use crate::code_before_updates::code_before_updates;
 use crate::held_back::write_held_back;
+use crate::remote;
 use crate::restart;
 use crate::scheduled::{comes_first, waiting, waiting_that_blocks_an_update};
 use crate::style::Style;
@@ -110,6 +112,8 @@ pub fn check(
                      was changed. Run this command without --yes: Pixodrome can install them. Or \
                      install them with {tool}."
                 )?;
+                let code = code_before_updates(situation);
+                remote::warn_of_own_restart(code.as_ref(), output, styles)?;
                 return Ok(Requirement::Ends(Exit::UpdatesFirst));
             }
             SystemUpdates::Available => return Ok(Requirement::UpdatesFirst),

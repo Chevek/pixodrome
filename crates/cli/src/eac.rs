@@ -4,9 +4,10 @@ use std::io::{self, Write};
 
 use pixodrome_engine::{
     Analysis, Answer, ContraryOption, EacCheck, EacCondition, EacState, EacSubject, FaultyModule,
-    ModuleSignature, SecureBootState, Startup,
+    Machine, ModuleSignature, SecureBootState, Startup,
 };
 
+use crate::remote::write_firmware_of_eac;
 use crate::style::{Style, Styles};
 use crate::text::system;
 
@@ -19,6 +20,7 @@ pub const REMOVE_OPTIONS: &str = "sudo grubby --update-kernel=ALL --remove-args=
 pub fn write_check(
     output: &mut dyn Write,
     styles: Styles,
+    machine: &dyn Machine,
     analysis: &Analysis,
     check: &EacCheck,
 ) -> io::Result<()> {
@@ -54,6 +56,7 @@ pub fn write_check(
              start, this may be why."
         )?;
     }
+    write_firmware_of_eac(output, styles, machine, check)?;
     writeln!(output, "\n{}", result(check))
 }
 

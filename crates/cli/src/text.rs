@@ -121,15 +121,16 @@ pub fn write_plan(
         writeln!(output, "\n{}", heading(&title))?;
     }
     for excluded in later {
-        let mut entry = Entry::excluded(excluded, not_now);
-        entry.why = format!("Why later: {}", excluded_reason(&excluded.reason));
+        let mut entry = Entry::excluded(excluded, analysis.desktop, not_now);
+        let why = excluded_reason(&excluded.reason, analysis.desktop);
+        entry.why = format!("Why later: {why}");
         entry.write(output, styles)?;
     }
 
     let title = format!("Would not be applied ({}):", excluded.len());
     writeln!(output, "\n{}", heading(&title))?;
     for excluded in excluded {
-        Entry::excluded(excluded, not_now).write(output, styles)?;
+        Entry::excluded(excluded, analysis.desktop, not_now).write(output, styles)?;
     }
 
     if !plan.leftovers.is_empty() {
@@ -139,7 +140,7 @@ pub fn write_plan(
     }
     for planned in &plan.leftovers {
         let commands = commands.filter(|_| purpose == Purpose::Read || planned.to_run());
-        write_leftover(output, styles, planned, commands)?;
+        write_leftover(output, styles, planned, analysis.desktop, commands)?;
     }
 
     if commands.is_none() {
@@ -188,13 +189,18 @@ impl<'a> Entry<'a> {
         }
     }
 
-    fn excluded(excluded: &'a Excluded, commands: Option<&'a Display>) -> Self {
+    fn excluded(
+        excluded: &'a Excluded,
+        desktop: Option<Desktop>,
+        commands: Option<&'a Display>,
+    ) -> Self {
         let state = excluded.state.as_ref();
+        let reason = |reason| excluded_reason(reason, desktop);
         Self {
             bullet: "- ".into(),
             modification: excluded.modification,
-            why: format!("Why not: {}", excluded_reason(&excluded.reason)),
-            also: excluded.other_reasons.iter().map(excluded_reason).collect(),
+            why: format!("Why not: {}", reason(&excluded.reason)),
+            also: excluded.other_reasons.iter().map(reason).collect(),
             state,
             commands: commands.filter(|_| state.is_none_or(State::to_run)),
         }
@@ -255,6 +261,7 @@ fn write_leftover(
     output: &mut dyn Write,
     styles: Styles,
     planned: &PlannedLeftover,
+    desktop: Option<Desktop>,
     commands: Option<&Display>,
 ) -> io::Result<()> {
     let PlannedLeftover { leftover, outcome } = planned;
@@ -304,9 +311,10 @@ fn write_leftover(
                 format!("{absent}its own commands would {verb} it"),
             )
         }
-        LeftoverOutcome::LeftInPlace(reason) => {
-            ("left in place".into(), left_in_place_reason(reason))
-        }
+        LeftoverOutcome::LeftInPlace(reason) => (
+            "left in place".into(),
+            left_in_place_reason(reason, desktop),
+        ),
     };
     let outcome = style.map_or(outcome.clone(), |style| styles.paint(style, &outcome));
     let title = format!("- {}", leftover.title);
@@ -1234,11 +1242,15 @@ pub fn key_of(modification: &str) -> &'static str {
     }
 }
 
-fn excluded_reason(reason: &ExcludedReason) -> String {
+/// `plan_desktop`: the one that the plan is for, if there is one.
+fn excluded_reason(reason: &ExcludedReason, plan_desktop: Option<Desktop>) -> String {
     match reason {
         ExcludedReason::OtherDesktop { desktops } => {
             let names: Vec<_> = desktops.iter().copied().map(desktop).collect();
-            format!("made for another desktop: {}", names.join(", "))
+            match plan_desktop {
+                Some(_) => format!("made for another desktop: {}", names.join(", ")),
+                None => format!("made only for {}", names.join(" and ")),
+            }
         }
         ExcludedReason::NotDetected { detections } => {
             format!(
@@ -1327,12 +1339,12 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
     }
 }
 
-fn left_in_place_reason(reason: &LeftInPlaceReason) -> String {
+fn left_in_place_reason(reason: &LeftInPlaceReason, plan_desktop: Option<Desktop>) -> String {
     match reason {
         LeftInPlaceReason::OnlyReported => "found, and Pixodrome only reports it".into(),
         LeftInPlaceReason::ReplacementExcluded { by, reason } => format!(
             "only {by} replaces it, which is left out: {}",
-            excluded_reason(reason)
+            excluded_reason(reason, plan_desktop)
         ),
         LeftInPlaceReason::ReplacementDone { by } => {
             format!("only {by} replaces it, which is already done: its commands would not run")

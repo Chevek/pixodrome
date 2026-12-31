@@ -4,7 +4,7 @@ Chaque champ et chaque code de `pixodrome-cli eac --json`, avec ce qu'une interf
 
 - D'où viennent ces conditions, et comment l'entrée EAC est faite : [eac.md](../documentations/eac.md).
 - L'entrée EAC dans le plan (`eac-entry-blocked`, `eac-entry-later`) : [plan-json.md](plan-json.md#avertissements).
-- **Une interface écrite en Rust n'a pas besoin du JSON** : elle appelle `crates/engine/src/eac.rs`.
+- **Une interface écrite en Rust n'a pas besoin du JSON** : elle appelle `crates/engine/src/eac.rs`. À distance, `flow::OnSite::for_eac` dit si une correction est à faire dans les réglages du firmware : donner alors le conseil de la faire [sur place](../documentations/interface-parcours.md#à-distance).
 
 Le contrôle est dans `crates/engine/src/eac.rs`, son écriture dans `crates/cli/src/json.rs`, ses phrases en anglais dans `crates/cli/src/eac.rs`. `crates/cli/tests/eac.rs` fixe le format.
 

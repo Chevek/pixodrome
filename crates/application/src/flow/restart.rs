@@ -5,8 +5,8 @@ use pixodrome_engine::{
     Choices, Machine, desktop_open_elsewhere, is_remote_session, session_desktop,
 };
 
-pub use crate::desktop_restart::RestartingDesktop;
 use crate::desktop_restart::{NotRestarted, Restart, Restarter, restart};
+pub use crate::desktop_restart::{RestartingDesktop, Screen};
 use crate::saved_choices::{Awaited, SavedChoices};
 
 /// The desktop that restarts this computer: it lets the user save the documents, or cancel, and
@@ -18,12 +18,16 @@ use crate::saved_choices::{Awaited, SavedChoices};
 pub fn restarting_desktop(machine: &dyn Machine) -> Option<RestartingDesktop> {
     let of_session = session_desktop(machine).map(|desktop| RestartingDesktop {
         desktop,
-        is_elsewhere: false,
+        screen: Screen::OfThisSession,
     });
     of_session.or_else(|| {
         desktop_open_elsewhere(machine).map(|desktop| RestartingDesktop {
             desktop,
-            is_elsewhere: true,
+            screen: if is_remote_session(machine) {
+                Screen::Distant
+            } else {
+                Screen::OtherConsole
+            },
         })
     })
 }

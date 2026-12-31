@@ -278,7 +278,7 @@ fn run_unwrapped(
             if json {
                 json::write_eac(output, &check)?;
             } else {
-                eac::write_check(output, styles, &analysis, &check)?;
+                eac::write_check(output, styles, machine, &analysis, &check)?;
             }
             return Ok(match check.overall() {
                 Answer::Yes => Exit::Success,
