@@ -161,14 +161,14 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 - Retirer `v4l2loopback*`, `akmod-v4l2loopback` et `kmod-v4l2loopback*` ensemble, avec `clean_requirements_on_remove=False` : retirer l'akmod seul laisse le module et ses réglages. Restent les compilateurs, `help2man` et les en-têtes du noyau.
 - `akmods` part aussi s'il est venu avec la caméra, ce que DNF retient (raison « Dependency »), et si `rpm -e --test` ne trouve rien qui en ait besoin. **Piège** : `dnf install akmods` ne change pas cette raison s'il est déjà là ; seul `dnf mark user` le fait (Fedora 44).
 - **La clé locale** : la caméra ne la demande jamais, et s'en sert si Secure Boot l'accepte déjà. « Jamais créée pour la caméra » veut dire « jamais demandée ni enrôlée » : `akmods.service`, de Fedora, crée une paire de clés au premier démarrage, que rien n'enrôle. Le module peut donc être signé par une clé que Secure Boot refuse.
-- **Un module compilé avant la clé garde son ancienne signature, ou n'en a pas** : `akmods` ne le refait pas de lui-même. `akmods --force --rebuild --kernels NOYAU --akmod v4l2loopback` le recompile et le signe. `pixodrome-camera missing` nomme cette signature dès que la clé est enrôlée, même avec Secure Boot inactif : le passage suivant la refait d'office.
+- **Un module compilé avant la clé garde son ancienne signature, ou n'en a pas** : `akmods` ne le refait pas de lui-même. `akmods --force --rebuild --kernels NOYAU --akmod v4l2loopback` le recompile et le signe. `pixodrome-camera missing` nomme cette signature dès que la clé est enrôlée, même avec Secure Boot inactif : le passage suivant la refait d'office. Essayé sur Fedora 44 seulement, vrai module et vraie clé, faux `mokutil` et firmware simulé (cas `virtual_camera`, 31/12/2026).
 - Demandée dans le même plan que la clé locale (premier pilote « Performance » par exemple), la caméra attend le passage suivant. Si la clé locale part, le plan dit que la caméra ne servira plus avec Secure Boot. Rien ne la retire.
 - Pas encore vu : le module chargé après un vrai redémarrage, la caméra dans une autre application, et OBS sans mot de passe.
 
-**Avec un noyau CachyOS par défaut** (décision de la spec nº 214)
+**Avec un noyau CachyOS par défaut** (décision de la spec nº 214 ; réglages et désinstallation essayés en conteneur, Fedora 44, variante LTO, cas `cachyos_local_key`, 31/12/2026 ; module jamais chargé)
 
 - Rien n'est compilé ni installé : `system/pixodrome-camera` écrit seulement `/etc/modules-load.d/pixodrome-camera.conf` et `/etc/modprobe.d/pixodrome-camera.conf`, avec les mêmes réglages que Terra.
-- Ce noyau accepte le module qui vient avec lui, signé par sa clé de compilation, que ni le firmware ni `shim` n'ont.
+- [D] Ce noyau accepte le module qui vient avec lui, signé par sa clé de compilation, que ni le firmware ni `shim` n'ont.
 - Ces deux fichiers partent quand le module de Terra arrive. L'inverse n'est pas vrai : les paquets de Terra restent si le noyau de Fedora est revenu puis reparti, et leurs réglages servent aux deux noyaux.
 - Un changement de noyau par défaut, dans un sens ou dans l'autre, peut donc laisser la caméra sans module ou sans réglages : l'état est `parts-missing`, et le passage suivant la rend, sans que l'utilisateur la redemande.
 
