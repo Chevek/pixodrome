@@ -43,6 +43,13 @@ sed -n 's/.*trial: nvidia-update, fedora: \([0-9]*\), case: \([^ ]*\) .*/\1 \2/p
     diff <("$trials/nvidia-update.sh" --list | sort) - || fail "GitHub does not try each case of nvidia-update.sh"
 ok "GitHub tries each case of leftovers.sh and of nvidia-update.sh"
 
+# GitHub calls a job that reaches its own limit cancelled, and .claude/hooks/failed-runs.sh is silent
+# about that: the trial has to stop first, and fail.
+job="$(sed -n 's/^ *timeout-minutes: \([0-9]*\)$/\1/p' "$workflow")"
+trial="$(sed -n 's/.*run: timeout --kill-after=2m \([0-9]*\)m tests.*/\1/p' "$workflow")"
+[[ -n $job && -n $trial && $((trial + 5)) -le $job ]] || fail "GitHub would cancel a trial that is too long, and nobody would know"
+ok "a trial that is too long fails on GitHub, before the job is cancelled"
+
 # Without a version there: a version that Pixodrome accepts later is tried without a change.
 written="$(sed -n 's/^case_\([a-z0-9_]*\)().*/\1/p' "$trials/release-upgrade.sh" | sort)"
 "$trials/release-upgrade.sh" --list | cut -d ' ' -f 2 | sort -u | diff <(echo "$written") - ||

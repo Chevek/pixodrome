@@ -210,7 +210,7 @@ Une version est retirée à sa fin de vie officielle (décision du mainteneur, 2
     PIXODROME_SEEDS=1-24 cargo test --locked --release -p pixodrome-engine --test real_catalogue respects_every_rule
     ```
 
-    À la fin, la liste des graines en échec ; `PIXODROME_SEEDS=7` en refait une seule. Chercher qui a tort, le code ou le modèle du test, avant de changer l'un ou l'autre, puis ajouter un test fixe, qui ne dépend d'aucune graine.
+    À la fin, la liste des cas en échec, comme `7:1934:3` (graine, machine, choix). `PIXODROME_SEEDS=7:1934:3` n'en refait qu'un, en moins d'une seconde une fois compilé ; `PIXODROME_SEEDS=7`, toute la graine. `usual:…` est un cas du tirage de `tools/check.sh`. Chercher qui a tort, le code ou le modèle du test, avant de changer l'un ou l'autre, puis ajouter un test fixe, qui ne dépend d'aucune graine.
 - Application et commande : `crates/application/tests/` et `crates/cli/tests/`, avec `fake_computer`, qui simule aussi les commandes. `crates/cli/tests/harness` lance `apply` de bout en bout avec le vrai assistant.
 - Un script de `system/` : `tests/*.sh`.
 - Vraies commandes : `tests/containers/README.md`. Vraie session et vrai démarrage : `tests/vm/`.
