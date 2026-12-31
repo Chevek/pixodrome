@@ -7,7 +7,7 @@ use fake_computer::fake_machine::FakeMachine;
 use fake_computer::{Execution, FakeComputer};
 use pixodrome_application::session::{self, Ending, LogCopy};
 use pixodrome_application::{Event, MokRequest, MokScreen, Outcome, Report};
-use pixodrome_engine::INSTALLED_CATALOGUE;
+use pixodrome_engine::{EXPECTED_RESTART, ExpectedRestart, INSTALLED_CATALOGUE, Machine};
 
 const CATALOGUE: &str = r#"
 format = 1
@@ -181,4 +181,39 @@ fn the_report_says_what_waits_for_the_mok_screen_and_if_the_code_is_the_right_on
     let one = failed("request key", computer());
     assert!(screen(&one).code_is_certain);
     assert!(!screen(&failed("install driver", one)).code_is_certain);
+}
+
+/// Nothing else waits for the restart, and the next application still has to know of it.
+#[test]
+fn a_request_is_remembered_even_if_its_step_fails() {
+    let failing = |computer: FakeComputer| {
+        let failed = || Execution::fails(1);
+        let computer = computer.when_run("request key", failed());
+        computer.when_run("install driver", failed())
+    };
+    let computer = failing(computer());
+    apply(&computer);
+    let expected = ExpectedRestart::read(&computer.machine).unwrap();
+    assert!(!expected.is_wanted());
+    let screen = MokScreen {
+        requests: vec![MokRequest::Enroll],
+        code_is_certain: false,
+    };
+    assert_eq!(expected.mok_screen, Some(screen));
+
+    // Then a step cancels it, and fails before asking again: nothing waits any more.
+    let computer = computer.listing_mok_requests("", "");
+    apply(&computer);
+    assert!(computer.machine.read_file(EXPECTED_RESTART).is_ok());
+    assert_eq!(ExpectedRestart::read(&computer.machine), None);
+}
+
+#[test]
+fn nothing_is_remembered_without_a_request_nor_a_restart() {
+    let failed = || Execution::fails(1);
+    let computer = computer().when_run("request key", failed());
+    let computer = computer.when_run("install driver", failed());
+    let computer = computer.listing_mok_requests("", "");
+    apply(&computer);
+    assert!(computer.machine.read_file(EXPECTED_RESTART).is_err());
 }

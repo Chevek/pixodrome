@@ -13,7 +13,7 @@ pub const EXPECTED_RESTART: &str = "/run/pixodrome-restart.json";
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ExpectedRestart {
     /// The modifications that only take effect then, in the order in which they were
-    /// applied.
+    /// applied. Empty if only the MOK screen waits, for a step that failed after its request.
     pub modifications: Vec<String>,
     /// Those that this start needs, but that did not succeed.
     #[serde(default)]
@@ -24,11 +24,21 @@ pub struct ExpectedRestart {
 }
 
 impl ExpectedRestart {
-    /// `None` if no restart is expected, or if nothing can tell.
+    /// `None` if nothing waits for a restart, or if nothing can tell.
     pub fn read(machine: &dyn Machine) -> Option<Self> {
         let text = machine.read_file(EXPECTED_RESTART).ok()?;
         let expected: Self = serde_json::from_str(&text).ok()?;
-        (!expected.modifications.is_empty()).then_some(expected)
+        expected.has_something().then_some(expected)
+    }
+
+    /// Whether something waits for the next start, wanted or not.
+    pub fn has_something(&self) -> bool {
+        self.is_wanted() || self.mok_screen.is_some()
+    }
+
+    /// Whether something that was applied needs this restart.
+    pub fn is_wanted(&self) -> bool {
+        !self.modifications.is_empty()
     }
 }
 

@@ -32,7 +32,10 @@ impl Facts {
             older_kernel: source.older_kernel(),
             eac_entry: source.eac_entry(),
             menu_follows_default: analysis.detection(Detection::DefaultKernelFollowed),
-            awaits_restart: analysis.expected_restart.is_some(),
+            awaits_restart: analysis
+                .expected_restart
+                .as_ref()
+                .is_some_and(|expected| expected.is_wanted()),
         }
     }
 }

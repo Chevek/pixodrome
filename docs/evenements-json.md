@@ -463,7 +463,7 @@ Les redémarrages qu'elle sert à demander :
 
 ### Redémarrage refusé
 
-Après chaque étape, l'assistant note ce qui attend le redémarrage dans `/run/pixodrome-restart.json` : écrit par root, lisible par tous, sans le code MOK. Tout démarrage vide `/run`, donc le rappel disparaît de lui-même, même après une coupure de courant. Seul `systemctl soft-reboot` garde ce dossier, mais il ne change pas de noyau non plus : le redémarrage reste attendu.
+Après chaque étape, l'assistant note ce qui attend le redémarrage, ou seulement l'écran MOK, dans `/run/pixodrome-restart.json` : écrit par root, lisible par tous, sans le code MOK. Tout démarrage vide `/run`, donc le rappel disparaît de lui-même, même après une coupure de courant. Seul `systemctl soft-reboot` garde ce dossier, mais il ne change pas de noyau non plus : le redémarrage reste attendu.
 
 Le plan le lit et donne l'avertissement [`restart-expected`](plan-json.md#avant-tout). [La fin](#après-le-bilan) en tient compte : `RestartExpected` et `Unfinished` contiennent aussi ce qui vient des applications précédentes.
 

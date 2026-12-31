@@ -227,7 +227,7 @@ fn forget_if_served(machine: &dyn Machine, inputs: &EndInputs, report: &Report) 
 fn what_remains(steps: &NextSteps, report: &Report) -> Vec<Remaining> {
     let owned = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect();
     let mut remaining = Vec::new();
-    if steps.expected.is_some() {
+    if steps.expected.is_some_and(|expected| expected.is_wanted()) {
         let ids = owned(&steps.after_restart);
         remaining.push(Remaining::RestartExpected { ids });
     }

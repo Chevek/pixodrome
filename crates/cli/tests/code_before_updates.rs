@@ -50,6 +50,11 @@ fn apply(computer: &FakeComputer, options: &[&str], answers: &str) -> (Exit, Str
 
 /// A key was asked for, and the user did not restart.
 fn waiting_for_the_screen() -> FakeComputer {
+    after_the_request(Execution::succeeds())
+}
+
+/// `request`: how the step that asks for the key ends, once its request is recorded.
+fn after_the_request(request: Execution) -> FakeComputer {
     let machine = FakeMachine::fedora("45", "GNOME")
         .secure_boot(true, None)
         .file(INSTALLED_CATALOGUE, CATALOGUE)
@@ -58,10 +63,7 @@ fn waiting_for_the_screen() -> FakeComputer {
         .command("check request", 1, "")
         .command("check fonts", 1, "");
     let computer = FakeComputer::new(machine)
-        .when_run(
-            "request key",
-            Execution::succeeds().changing("check request", 0),
-        )
+        .when_run("request key", request.changing("check request", 0))
         .when_run("install fonts", Execution::fails(1))
         .listing_mok_requests("[key 1]", "");
     apply(&computer, &["--yes"], "");
@@ -177,4 +179,23 @@ fn yes_still_stops_before_the_updates() {
     let (exit, output) = apply(&computer, &["--yes"], "y\ny\n");
     assert!(!output.contains(HAS_CODE), "{output}");
     assert_eq!((exit, computer.restarts()), (Exit::UpdatesFirst, vec![]));
+}
+
+/// Nothing else waits for a restart: the request is all that there is to remember.
+#[test]
+fn the_request_of_a_step_that_failed_is_not_forgotten() {
+    let computer = after_the_request(Execution::fails(1)).with_updates(updates());
+    let (_, output) = apply(&computer, &[], "k\ny\n");
+    // Nothing waits for the restart: the question about Secure Boot stays.
+    assert!(
+        output.contains("Keep Secure Boot on, or turn it off?"),
+        "{output}"
+    );
+    let screen = "Warning: a blue screen in English may come at the next start";
+    assert!(output.contains(screen), "{output}");
+    assert!(output.contains(NEW_CODE), "{output}");
+    for wrong in [FIRST, "restart is still expected", "Restart expected"] {
+        assert!(!output.contains(wrong), "{output}");
+    }
+    assert_eq!(computer.restarts(), []);
 }

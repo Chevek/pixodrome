@@ -249,7 +249,7 @@ Les tableaux suivent l'ordre de la liste, à garder à l'affichage. *Information
 | Code | Champs | Sens et conduite |
 |---|---|---|
 | `driver-module-missing` | `kernels`, `repair`, `drivers` | **Toujours en premier.** Le pilote NVIDIA est installé, mais le noyau en cours n'a pas son module. Voir [Module NVIDIA manquant](#module-nvidia-manquant) |
-| `restart-expected` | `modifications`, `unfinished`, `mok_screen` | Des applications précédentes attendent un redémarrage. Voir le détail ci-dessous |
+| `restart-expected` | `modifications`, `unfinished`, `mok_screen` | Des applications précédentes attendent un redémarrage, ou une demande attend l'écran MOK. Voir le détail ci-dessous |
 | `end-of-life` | `fedora`, `end`, `ended`, `last_day` | La fin de vie de cette version de Fedora est proche, ou passée : conseiller la montée de version. Voir le détail ci-dessous |
 | `kernel-of-former-fedora` | `kernel`, `kernel_fedora`, `fedora`, `replacement` | Après une [montée de version](../GLOSSARY.md), « Protected Games » garde le noyau de l'ancienne version de Fedora, qui n'a plus de mises à jour. Un avertissement, pas une information. Voir le détail ci-dessous |
 | `default-kernel-ignored` | `driver`, `kernel_choice`, `command` | Le menu de démarrage démarre toujours la même ligne : `GRUB_DEFAULT` n'est pas `saved` dans `/etc/default/grub`. Ce que les autres avertissements disent du noyau par défaut est sans effet tant que l'utilisateur ne l'a pas corrigé. Voir le détail ci-dessous |
@@ -275,7 +275,7 @@ Les tableaux suivent l'ordre de la liste, à garder à l'affichage. *Information
 
 `restart-expected` :
 
-- `modifications` : celles qui l'attendent.
+- `modifications` : celles qui l'attendent. Vide si seul l'écran MOK attend, pour une étape qui a échoué après sa demande : ne pas dire alors qu'un redémarrage est attendu, mais le déconseiller avant une nouvelle application.
 - `unfinished` : celles dont le démarrage a besoin et qui n'ont pas abouti. Si la liste n'est pas vide, déconseiller de redémarrer et dire d'appliquer de nouveau.
 - `mok_screen` : ce qui attend l'écran MOK, avec les champs du [bilan](evenements-json.md#le-code-mok), ou `null`. Le code n'est plus connu.
 - Ne pas proposer le redémarrage d'après ce seul code : la fin du parcours vérifie aussi les pilotes en cours de compilation.
@@ -561,7 +561,7 @@ Autour de ces codes, l'interface dit de choisir avant d'appliquer, sans recomman
 
 Absent du JSON : une interface en Rust pose elle-même la question « garder ou changer », puis appelle `precautions` (`crates/engine/src/precautions.rs`). Exemple : `crates/cli/src/change.rs`.
 
-- **Quand poser la question** : `state` vaut `on` ou `off`, et aucun redémarrage n'est attendu. Une exception : Secure Boot inactif et `unfinished` de `restart-expected` non vide, car la question sert alors à reprendre la préparation. Pas avec `driver-module-missing`.
+- **Quand poser la question** : `state` vaut `on` ou `off`, et aucun redémarrage n'est attendu (`restart-expected` absent, ou `modifications` vide). Une exception : Secure Boot inactif et `unfinished` de `restart-expected` non vide, car la question sert alors à reprendre la préparation. Pas avec `driver-module-missing`.
 - **D'abord, dans les deux sens** : si `background::now` (`crates/application/src/background.rs`) dit qu'un pilote se compile encore, ou que sa compilation a échoué, ne rien proposer.
 - **Désactiver** : rien à préparer, montrer les étapes.
 - **Activer** : `precautions` rend `Precautions` ou `Obstacle`.
