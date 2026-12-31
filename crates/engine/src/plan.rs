@@ -454,7 +454,7 @@ pub enum RetainedReason {
     UsefulToEveryone,
     SelectedByDefault,
     /// Already applied, it stays the first of its group of exclusive choices. Or it is an
-    /// installed CachyOS kernel.
+    /// installed CachyOS kernel, or software whose module is to come back.
     AlreadyApplied,
     /// These detections make it the first of its group.
     PreferredWith {
@@ -840,6 +840,7 @@ pub(crate) fn tell<'a>(
                         software: software.into(),
                     }
                 }
+                _ if resolution.comes_back(modification) => RetainedReason::AlreadyApplied,
                 _ if modification.on_demand
                     || !resolution.is_preselected(modification)
                         && modification.choice.is_none() =>

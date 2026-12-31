@@ -867,7 +867,7 @@ pub fn warning(warning: &Warning, desktop: Option<Desktop>) -> String {
             starts_on,
         } => {
             let until_then = if kept.is_empty() {
-                let refused = "Secure Boot would refuse a CachyOS kernel that only this key signs";
+                let refused = "Secure Boot would refuse what only this key signs";
                 match starts_with(*starts_on) {
                     Some(start) if *starts_on == Some(StartingKernel::Fedora) => {
                         format!("{refused}, so {start}")
@@ -1069,6 +1069,11 @@ pub fn warning(warning: &Warning, desktop: Option<Desktop>) -> String {
             SoftwareLoss::SecureBoot => format!(
                 "{id} does not work with Secure Boot, which refuses its module. The rest works as \
                  before. To remove it: pixodrome-cli uninstall {id}"
+            ),
+            SoftwareLoss::KeyRemoved => format!(
+                "{id} no longer works with Secure Boot once the key of this computer is removed: this \
+                 key signs its module, or would have to. The rest works as before. To remove it: \
+                 pixodrome-cli uninstall {id}"
             ),
         },
     }

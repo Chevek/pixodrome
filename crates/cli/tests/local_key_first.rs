@@ -178,7 +178,7 @@ fn a_kernel_that_the_former_key_signs_goes_on_starting() {
     const CACHYOS: &str = "the computer starts with the CachyOS kernel that is installed and that \
                            Secure Boot already accepts";
     const FEDORA: &str = "the computer starts with the kernel of Fedora";
-    const REFUSED: &str = "Secure Boot would refuse a CachyOS kernel that only this key signs";
+    const REFUSED: &str = "Secure Boot would refuse what only this key signs";
     for (default, plan_says, report_says) in [
         (0, CACHYOS.into(), CACHYOS),
         (1, format!("{REFUSED}, so it waits"), "nothing else changes"),
@@ -449,8 +449,7 @@ fn the_cachyos_kernel_only_comes_once_the_local_key_is_confirmed() {
         let told = format!(
             "\nInformation: {LTO}, {DEFAULT} are to come later, once Secure Boot accepts the key \
              made on this computer. {KEY} asks for this key, which you confirm on a blue screen at \
-             the next start. Until then, Secure Boot would refuse a CachyOS kernel that only this \
-             key signs, so the computer starts with the kernel of Fedora, even if you miss that \
+             the next start. Until then, Secure Boot would refuse what only this key signs, so the computer starts with the kernel of Fedora, even if you miss that \
              screen. After that start, run pixodrome-cli apply again with the same options. If \
              Secure Boot already accepts this key, no blue screen comes: run it again at once.\n"
         );

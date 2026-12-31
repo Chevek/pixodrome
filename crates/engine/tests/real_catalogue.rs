@@ -3449,6 +3449,11 @@ impl Entry {
         self.text("category") == Some("software")
     }
 
+    /// Software that does nothing without a module of the kernel.
+    fn needs_module(&self) -> bool {
+        self.flag("needs_module")
+    }
+
     /// Optional, and not to retain unless the user asks for it.
     fn only_on_request(&self) -> bool {
         self.text("mode") == Some("optional")
@@ -3582,10 +3587,46 @@ impl Simulated {
         !self.drivers_besides(one, catalogue).is_empty() && self.driver_accepted != Some(false)
     }
 
+    /// Whether this module is accepted next to what comes, with the keys that the plan or root knows.
+    fn module(&self, comes: impl Fn(&str) -> bool, by_root: bool) -> Module {
+        let secure_boot = self.facts["secure-boot"];
+        let cachyos = comes(CACHYOS_DEFAULT) || self.applied.contains(CACHYOS_DEFAULT);
+        // Where nothing tells the state of Secure Boot, root does not look for the key either.
+        let is_known_to_root = secure_boot.is_some() && self.known_to_root.contains(MOK);
+        let has_key = self.done.contains(MOK) || by_root && is_known_to_root;
+        if cachyos && !comes(FEDORA) || secure_boot == Some(false) {
+            Module::Accepted
+        } else if comes(REMOVAL) {
+            Module::Refused
+        } else if has_key {
+            Module::Accepted
+        } else if comes(MOK) {
+            Module::AwaitsKey
+        } else if secure_boot.is_none() {
+            Module::Unknown
+        } else {
+            Module::Refused
+        }
+    }
+
+    /// Whether it is there without its module: it comes back by itself.
+    fn lacks_its_module(&self, one: &Entry) -> bool {
+        one.needs_module() && self.applied.contains(&one.id) && !self.done.contains(&one.id)
+    }
+
     fn is_certain(&self, leftover: &str) -> bool {
         let mut leftovers = self.leftovers.iter();
         leftovers.any(|(id, undetermined)| id == leftover && undetermined.is_none())
     }
+}
+
+/// Of software, for the kernel that starts by default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Module {
+    Accepted,
+    AwaitsKey,
+    Refused,
+    Unknown,
 }
 
 const CARDS: [&str; 7] = [
@@ -4204,7 +4245,10 @@ fn is_acceptable(
                     && is_checked(other, catalogue, simulated)
                     && !is_replaced(other)
             });
+        let comes = |id: &str| listed(id).is_some();
+        let is_accepted = simulated.module(comes, true) == Module::Accepted;
         is_free
+            && (!one.needs_module() || is_accepted)
             && lift.map_or(suits(one, simulated), lift_comes)
             && needed.iter().all(|candidates| candidates.iter().any(ready))
             && !earlier.contains(id)
@@ -4392,7 +4436,9 @@ fn violations(
         check(is_key && comes, key, "does not come first");
         // The interfaces then speak of the kernel of Fedora, which starts until then.
         let is_kernel = |id: &String| id.starts_with("kernel-cachyos");
-        let is_said = !kept.is_empty() || waiting.iter().any(is_kernel);
+        // Or software waits, next to what comes at once.
+        let is_software = |id: &String| entry(id).needs_module();
+        let is_said = !kept.is_empty() || waiting.iter().any(|id| is_kernel(id) || is_software(id));
         check(is_said, key, "nothing says what stays until then");
     }
     for one in &planned {
@@ -4431,7 +4477,8 @@ fn violations(
         .filter(|one| {
             let is_signature = one.id == LOCAL_SIGNING && first_key == Some(MOK);
             let keys = one.keys();
-            is_signature || first_key.is_some_and(|key| keys.contains(&key))
+            let has_module = one.needs_module() && first_key == Some(MOK);
+            is_signature || has_module || first_key.is_some_and(|key| keys.contains(&key))
         })
         .collect();
     // The rest of what waits needs it, or can only follow the driver.
@@ -4583,7 +4630,11 @@ fn violations(
         for candidates in prerequisites(one, simulated, false) {
             let waits = |id: &&str| after_key.iter().any(|one| one.id == **id);
             let is_there = !plan.retained[index].to_run();
-            let satisfied = is_there || candidates.iter().any(|id| before(id) || waits(id));
+            // Software whose module comes back stays with the one that it completes.
+            let stays =
+                |id: &&str| simulated.lacks_its_module(one) && simulated.applied.contains(*id);
+            let mut candidates = candidates.iter();
+            let satisfied = is_there || candidates.any(|id| before(id) || waits(id) || stays(id));
             check(satisfied, id, "no prerequisite before it");
         }
         // What rules it out is only lifted on request, and by what comes with it.
@@ -4613,6 +4664,7 @@ fn violations(
                 && after_key.iter().any(|one| is_completed(one));
             let kept = id == MOK && (simulated.done.contains(MOK) || completes)
                 || id == FEDORA && !refused_kernels.is_empty()
+                || simulated.lacks_its_module(one)
                 || one.text("selected_with").is_some_and(is_retained);
             let asked =
                 kept || added(id) || !choices.added.is_empty() && planned.iter().any(|o| needs(o));
@@ -4622,6 +4674,12 @@ fn violations(
             check(planned.iter().any(|o| needs(o)), id, "useless on demand");
         }
         let to_run = plan.retained[index].to_run();
+        let is_accepted = simulated.module(is_retained, false) == Module::Accepted;
+        check(
+            !one.needs_module() || !to_run || is_accepted,
+            id,
+            "its module is refused",
+        );
         check(to_run != simulated.done.contains(id), id, "wrong state");
     }
 
@@ -4701,20 +4759,29 @@ fn violations(
                 let lift = one
                     .lift()
                     .filter(|lift| !refused(lift) && !lifted(one, catalogue, simulated).is_empty());
-                answered(detections, &["when_none"], Some(true)) && lifted_by.as_deref() == lift
+                let is_module = one.needs_module()
+                    && *detections == [Detection::SecureBoot]
+                    && simulated.module(is_planned, false) == Module::Refused;
+                (is_module || answered(detections, &["when_none"], Some(true)))
+                    && lifted_by.as_deref() == lift
             }
             ExcludedReason::Undetermined { detections } => {
                 let on_secure_boot = !one.keys().is_empty() || id == EAC;
-                detections.iter().all(|detection| {
-                    let cards = [Detection::GpuNvidiaCurrent, Detection::GpuNvidia580xx];
-                    answered(&[*detection], &["when", "when_any", "when_none"], None)
-                        || (one.is_cachyos() || id == REMOVAL)
-                            && cards.contains(detection)
-                            && simulated.facts[name_of(*detection).as_str()].is_none()
-                        || on_secure_boot
-                            && [Detection::SecureBoot, Detection::PersonalKey].contains(detection)
-                            && simulated.facts[name_of(*detection).as_str()].is_none()
-                })
+                let is_module = one.needs_module()
+                    && *detections == [Detection::SecureBoot]
+                    && simulated.module(is_planned, false) == Module::Unknown;
+                is_module
+                    || detections.iter().all(|detection| {
+                        let cards = [Detection::GpuNvidiaCurrent, Detection::GpuNvidia580xx];
+                        answered(&[*detection], &["when", "when_any", "when_none"], None)
+                            || (one.is_cachyos() || id == REMOVAL)
+                                && cards.contains(detection)
+                                && simulated.facts[name_of(*detection).as_str()].is_none()
+                            || on_secure_boot
+                                && [Detection::SecureBoot, Detection::PersonalKey]
+                                    .contains(detection)
+                                && simulated.facts[name_of(*detection).as_str()].is_none()
+                    })
             }
             // Which ones wait is checked above. There is no kernel to sign yet.
             ExcludedReason::AwaitingLocalKey { key } => {
@@ -4723,6 +4790,8 @@ fn violations(
                         || suits(one, simulated)
                         || !lifted(one, catalogue, simulated).is_empty())
                     && !refused(id)
+                    && (!one.needs_module()
+                        || simulated.module(is_retained, false) == Module::AwaitsKey)
                     && excluded.other_reasons.is_empty()
             }
             ExcludedReason::KeyOnRequest { key } => {
@@ -4776,6 +4845,7 @@ fn violations(
                     || leaves_its_place)
                     && !added(id)
                     && !refused(id)
+                    && !simulated.lacks_its_module(one)
             }
             ExcludedReason::OtherApplied { applied } => {
                 let other = entry(applied);
@@ -4972,8 +5042,11 @@ fn violations(
                     };
             // What is there stays, and the reasons above name it.
             let gives_way = one.is_software() && catalogue.iter().any(|other| rival(&other.id));
+            let has_no_module =
+                one.needs_module() && simulated.module(is_planned, false) != Module::Accepted;
             let excused = excused
                 || key_is_refused
+                || has_no_module
                 || gives_way
                 || key_leaves
                 || [EAC, REMOVAL, MOK].contains(&id) && is_about_driver(&excluded.reason);
@@ -5019,13 +5092,22 @@ fn violations(
                 && rival.is_for_protected_games()
                 && plan.ids_to_run().contains(&rival.id.as_str())
         });
-        let is_stopped = one.list("when_none").contains(&"secure-boot")
-            && simulated.facts["secure-boot"] == Some(true);
+        // Another key that is enrolled perhaps signed it, and the one that comes will.
+        let has_module = one.needs_module() && simulated.applied.contains(id);
+        let without_key = simulated.facts["unknown-mok"] == Some(false) && !is_retained(MOK);
+        let is_stopped = simulated.facts["secure-boot"] == Some(true)
+            && simulated.module(is_retained, false) == Module::Refused
+            && without_key
+            && (simulated.lacks_its_module(one) || simulated.facts["setup-mode"] == Some(true));
+        let starts_cachyos = !is_retained(FEDORA)
+            && (is_retained(CACHYOS_DEFAULT) || simulated.applied.contains(CACHYOS_DEFAULT));
+        let loses_key = is_retained(REMOVAL) && !starts_cachyos;
         let expected = match leaves_with {
             Some(driver) => Some(SoftwareLoss::RemovedBy {
                 by: driver.id.clone(),
             }),
-            None => (one.is_software() && is_stopped).then_some(SoftwareLoss::SecureBoot),
+            None if has_module && loses_key => Some(SoftwareLoss::KeyRemoved),
+            None => (has_module && is_stopped).then_some(SoftwareLoss::SecureBoot),
         };
         let told = plan.warnings.iter().filter_map(|warning| match warning {
             Warning::SoftwareLost { id: lost, cause } if lost == id => Some(cause.clone()),
@@ -5621,7 +5703,10 @@ fn respects_every_rule(seed: Option<u64>, threads: usize) {
     ];
     let kernels = CACHYOS.iter().chain(&kernels);
     let others = &[FEDORA, REMOVAL, EAC];
-    let expected = drivers.chain(kernels).chain(others);
+    let expected = drivers
+        .chain(kernels)
+        .chain(others)
+        .chain(&["obs-virtual-camera"]);
     let expected = expected.map(|id| id.to_string());
     assert_eq!(after_key, expected.collect(), "never after a key");
     // The removal with each signed driver, and the refusals that forbid both.

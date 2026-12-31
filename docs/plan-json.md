@@ -111,7 +111,7 @@ Extrait, sans tous les champs :
 
 ### Champs du catalogue absents du JSON
 
-Ils servent au moteur ou à l'assistant, qui les appliquent eux-mêmes : `default`, `desktops`, `when`, `when_any`, `when_none`, `role`, `needed_to_start`, `mok_request`, `check` et tous les `check_…`. Leur sens est en tête de `modifications.toml`.
+Ils servent au moteur ou à l'assistant, qui les appliquent eux-mêmes : `default`, `desktops`, `when`, `when_any`, `when_none`, `needs_module`, `role`, `needed_to_start`, `mok_request`, `check` et tous les `check_…`. Leur sens est en tête de `modifications.toml`.
 
 Conséquence : le JSON seul ne dit pas quels redémarrages sont sans danger, car il faut `needed_to_start`. C'est le parcours, en Rust, qui le décide : voir [Après le bilan](evenements-json.md#après-le-bilan).
 

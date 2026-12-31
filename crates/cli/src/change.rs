@@ -301,8 +301,8 @@ fn write_stopped_software(
         return Ok(());
     }
     let warning = format!(
-        "Warning: Secure Boot would stop this: {}. No key of this computer signs its module. The \
-         rest works as before.",
+        "Warning: Secure Boot would stop this: {}. No key that it accepts signs its module. The rest \
+         works as before.",
         stopped.join(", ")
     );
     let warning = situation.styles.paint_label(Style::Warning, &warning);

@@ -184,6 +184,9 @@ pub struct Modification {
     /// With an NVIDIA card that has a driver, or perhaps one, at least one of these must be
     /// applied before.
     pub requires_if_nvidia: Vec<String>,
+    /// Software that does nothing without a module of the kernel, which Secure Boot may refuse:
+    /// `software_module.rs`.
+    pub needs_module: bool,
     /// Modifications that cannot be applied with it.
     pub conflicts: Vec<String>,
     pub title: String,
@@ -480,6 +483,8 @@ pub enum Rule {
     SelectedWithoutNeed {
         id: String,
     },
+    /// The rules about the module are only for software: a driver has its role.
+    ModuleOutsideSoftware,
     /// Pixodrome uninstalls each software that it installs.
     SoftwareWithoutUninstallation,
     /// Only software is uninstalled.
@@ -611,6 +616,12 @@ impl fmt::Display for Rule {
                 "`selected_with` names {id}, but only software comes with other software, that \
                  its `requires` must name too"
             ),
+            Self::ModuleOutsideSoftware => {
+                write!(
+                    f,
+                    "`needs_module` is only for software: a driver has its `role`"
+                )
+            }
             Self::SoftwareWithoutUninstallation => write!(
                 f,
                 "missing `uninstall_commands` or `uninstall_user_commands`: software must say how \
@@ -791,6 +802,7 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         // Once every role is known.
         signed_by: None,
         requires_if_nvidia: fields.list("requires_if_nvidia"),
+        needs_module: fields.optional("needs_module").unwrap_or_default(),
         conflicts: fields.list("conflicts"),
         title: fields.required("title").unwrap_or_default(),
         windows: fields.required("windows").unwrap_or_default(),
@@ -822,6 +834,9 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
     {
         let id = id.clone();
         fields.refuse(Rule::SelectedWithoutNeed { id });
+    }
+    if modification.needs_module && !modification.is_software() {
+        fields.refuse(Rule::ModuleOutsideSoftware);
     }
     if modification.is_software() {
         if mode.is_some_and(|mode| mode != Mode::Optional) {

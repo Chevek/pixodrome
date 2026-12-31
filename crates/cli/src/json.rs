@@ -385,6 +385,7 @@ fn violation(violation: &Violation) -> Value {
         Rule::SelectedWithoutNeed { id } => {
             json!({ "code": "selected-without-need", "id": id })
         }
+        Rule::ModuleOutsideSoftware => json!({ "code": "module-outside-software" }),
         Rule::SoftwareWithoutUninstallation => {
             json!({ "code": "software-without-uninstallation" })
         }
@@ -521,6 +522,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         when: _,
         when_any: _,
         when_none: _,
+        needs_module: _,
         role: _,
         needed_to_start: _,
         check: _,
