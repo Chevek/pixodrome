@@ -75,7 +75,7 @@ mod user_data;
 pub use analysis::{Analysis, Desktop, Refusal, SUPPORTED_FEDORA, analyse, analyse_as_root};
 pub use catalogue::{
     ActionKind, Afterwards, Catalogue, CatalogueError, Disposition, Leftover, Mode, Modification,
-    OwnAction, Place, Rule, Step, TakesEffect, Uninstall, Violation, load_catalogue,
+    NoticeIfOnly, OwnAction, Place, Rule, Step, TakesEffect, Uninstall, Violation, load_catalogue,
 };
 pub use date::Date;
 pub use default_kernel::{

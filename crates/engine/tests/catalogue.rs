@@ -312,6 +312,26 @@ fn software_says_how_to_uninstall_it_and_nothing_else_can() {
 }
 
 #[test]
+fn a_notice_is_only_about_one_of_the_alternatives() {
+    let with = |id: &str| {
+        let fields = format!(
+            "requires_any = [\"card\"]\nnotice_if_only = {{ id = \"{id}\", says = \"Slow.\" }}"
+        );
+        violations(&catalogue(&[
+            ("card", "auto", ""),
+            ("tool", "auto", &fields),
+        ]))
+    };
+    assert_eq!(with("card"), []);
+    let field = "notice_if_only".into();
+    let message = "`requires_any` does not name `other`".into();
+    assert_eq!(
+        with("other"),
+        [of("tool", Rule::InvalidValue { field, message })]
+    );
+}
+
+#[test]
 fn software_says_exactly_where_the_data_of_the_user_are() {
     let with = |field: &str| {
         let fields = format!("category = \"software\"\ndefault = false\n{UNINSTALL}\n{field}");

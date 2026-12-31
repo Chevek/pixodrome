@@ -172,6 +172,7 @@ Secure Boot: undetermined. Pixodrome could not read it in the firmware, and assu
 
 Detected on this computer:
    AMD graphics card: undetermined
+   AMD graphics card that ROCm can use: undetermined
    Intel graphics card: undetermined
    recent Intel graphics card: undetermined
    Intel graphics card with OpenCL support: undetermined
@@ -1664,6 +1665,52 @@ found or undetermined (1):
 Add --commands to see the exact commands.
 "
     );
+}
+
+/// The user reads all this before they choose it.
+#[test]
+fn says_what_davinci_resolve_does_not_do_on_this_computer() {
+    let plan = |card, official| {
+        let machine = FakeMachine::fedora("45", "GNOME")
+            .file(INSTALLED, include_str!("../../../modifications.toml"))
+            .pci(&[card])
+            .other_commands(1);
+        let check = "[[ ! -e /opt/resolve || -x /opt/resolve ]] || exit 126\n\
+                     [[ -e /opt/resolve/bin/resolve ]]";
+        let machine = machine.command(check, official, "");
+        let (_, output, _) = command(&["plan"], &machine);
+        output
+    };
+    let codecs = "   Warning: It needs a graphics card that can compute, with its driver. This is the free \
+                  version.";
+    let only_intel = "   Warning: On this computer, DaVinci Resolve could only use the Intel";
+    let intel = plan(("0x8086", "0xe20b", "0x030000"), 1);
+    assert!(
+        intel.contains(codecs) && intel.contains(only_intel),
+        "{intel}"
+    );
+    let amd = plan(("0x1002", "0x744c", "0x030000"), 1);
+    assert!(amd.contains(codecs) && !amd.contains(only_intel), "{amd}");
+
+    let too_old = plan(("0x1002", "0x67b0", "0x030000"), 1);
+    let why = "   Why not: it needs one of rocm, cuda,";
+    assert!(too_old.contains(why) && !amd.contains(why), "{too_old}");
+    // Only what the user can add is in the group of the software.
+    let is_offered = |plan: &str| {
+        let (_, software) = plan
+            .split_once("\nSoftware, only applied if you add it")
+            .unwrap();
+        let (software, _) = software.split_once("\nWould not be applied").unwrap();
+        software.contains("- DaVinci Resolve\n") || software.contains("-  DaVinci Resolve\n")
+    };
+    assert!(is_offered(&amd) && is_offered(&intel), "{amd}");
+    assert!(!is_offered(&too_old), "{too_old}");
+    let why = "   Why not: not found on this computer: AMD graphics card that ROCm can use";
+    assert!(too_old.contains(why), "{too_old}");
+
+    let removal = "remove it with \"sudo /opt/resolve/installer -u\"";
+    let there = plan(("0x1002", "0x744c", "0x030000"), 0);
+    assert!(there.contains(removal) && !amd.contains(removal), "{there}");
 }
 
 #[test]

@@ -56,6 +56,7 @@ Tout ce qui reste à y voir :
 ## Vrai matériel Intel
 
 - Détection de la carte : `gpu-intel`, `gpu-intel-recent`, `gpu-intel-opencl`. Accélération vidéo.
+- DaVinci Resolve avec une carte Intel seule : s'ouvre-t-il, et calcule-t-il ? Pixodrome le propose avec un avertissement.
 - IOMMU et contrôle EAC ; l'IOMMU d'Intel n'est pas essayée non plus en machine virtuelle.
 
 ## Vrai PC AMD
@@ -63,6 +64,7 @@ Tout ce qui reste à y voir :
 - L'application complète, sur le PC du mainteneur, avec son accord ce jour-là.
 - Un jeu protégé après une mise à jour du noyau (essai E de `recherche-eac-v2.md`), et avec une ancienne clé personnelle dans « db ». En machine virtuelle, les 15 conditions sont remplies avec cette clé ; ce qu'en pense EAC n'est pas connu.
 - Accélération vidéo, Steam.
+- DaVinci Resolve avec une ancienne carte que ROCm accepte (R9 285 à RX 5000) : seule une carte récente l'a fait calculer. La détection `gpu-amd-rocm` elle-même n'a été lue que sur un PC AMD, Fedora 45 GNOME.
 - `ntsync` : module chargé dès l'application, puis au démarrage suivant, avec les noyaux Fedora et CachyOS.
 
 ## Vrai firmware et vrai clavier

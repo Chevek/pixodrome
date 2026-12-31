@@ -31,6 +31,9 @@ pub(crate) use security::active_iommu;
 pub enum Detection {
     #[serde(rename = "gpu-amd")]
     GpuAmd,
+    /// ROCm can compute on it: this version of ROCm accepts its chip.
+    #[serde(rename = "gpu-amd-rocm")]
+    GpuAmdRocm,
     /// Any Intel card, whatever its age.
     #[serde(rename = "gpu-intel")]
     GpuIntel,
@@ -99,6 +102,7 @@ impl Detection {
     /// variant, so that a forgotten one does not compile.
     pub const ALL: [Self; Self::RemovableMok as usize + 1] = [
         Self::GpuAmd,
+        Self::GpuAmdRocm,
         Self::GpuIntel,
         Self::GpuIntelRecent,
         Self::GpuIntelOpencl,

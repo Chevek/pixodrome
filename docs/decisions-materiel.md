@@ -11,7 +11,7 @@ Ce que Pixodrome décide selon la carte graphique, le noyau et l'état de Secure
 | Voir ce qu'une décision changerait, avant de la coder | copier `modifications.toml`, changer la copie, puis `tools/decision-map.py --compare COPIE` |
 | Voir quels plans un changement déjà fait modifie, et sur quels ordinateurs | `tools/decision-map.py --compare main`, ou une autre version de Git, sans toucher aux fichiers |
 
-`tools/check.sh` échoue si un seul des 48 941 plans simulés change, même sans effet sur un dessin (empreinte : `f0941b5a24d2`), ou si un nom du code n'a pas de définition. Il ne vérifie pas le sens des phrases écrites à la main : les relire alors. Pourquoi ces choix, et ce qui a été écarté : [`recherche-decisions-materiel.md`](../documentations/recherche-decisions-materiel.md).
+`tools/check.sh` échoue si un seul des 48 941 plans simulés change, même sans effet sur un dessin (empreinte : `5ef36a0f125f`), ou si un nom du code n'a pas de définition. Il ne vérifie pas le sens des phrases écrites à la main : les relire alors. Pourquoi ces choix, et ce qui a été écarté : [`recherche-decisions-materiel.md`](../documentations/recherche-decisions-materiel.md).
 
 ## L'idée en une minute
 
@@ -613,7 +613,8 @@ Nombre de résultats différents selon la carte, toutes situations comprises :
 
 | Détection | Oui si | Ce qu'elle change |
 | --- | --- | --- |
-| `gpu-amd` | une carte AMD est là, quel que soit son âge | Mesa de Terra, ROCm, LACT. Aucune règle de noyau ni de clé |
+| `gpu-amd` | une carte AMD est là, quel que soit son âge | Mesa de Terra, LACT. Aucune règle de noyau ni de clé |
+| `gpu-amd-rocm` | le moteur de calcul d'AMD accepte sa puce (depuis 2014 environ) : c'est son pilote qui le dit, une fois chargé | ROCm, dont DaVinci Resolve a besoin |
 | `gpu-intel` | une carte Intel est là, quel que soit son âge | garde les pilotes vidéo Intel déjà installés, retirés sans carte Intel |
 | `gpu-intel-recent` | le pilote vidéo d'Intel la connaît (depuis 2014 environ) | décodage vidéo |
 | `gpu-intel-opencl` | le moteur de calcul d'Intel la connaît (depuis 2020 environ) | calcul OpenCL |
@@ -653,7 +654,7 @@ Nombre de résultats différents selon la carte, toutes situations comprises :
 | `cuda` | calcul sur carte NVIDIA (OpenCL, outils CUDA) | avec « Performance » | « Protected Games », qui l'inclut déjà |
 | `cuda-580xx` | le même, pour la série 580 | avec « Performance » | « Protected Games », qui l'inclut déjà |
 | `amd-codecs` | Mesa de Terra : décodage vidéo complet et Vulkan | avec une carte AMD | — |
-| `rocm` | calcul sur carte AMD (ROCm, HIP, OpenCL) | avec une carte AMD | — |
+| `rocm` | calcul sur carte AMD (ROCm, HIP, OpenCL) | avec une carte AMD que ROCm accepte | — |
 | `intel-codecs` | décodage vidéo sur carte Intel | avec une carte Intel depuis 2014 | — |
 | `intel-opencl` | calcul sur carte Intel (OpenCL) | avec une carte Intel depuis 2020 | — |
 | `lact` | réglage des ventilateurs et de la puissance | avec une carte AMD ou NVIDIA | — |
@@ -683,6 +684,7 @@ Nombre de résultats différents selon la carte, toutes situations comprises :
 | `source` | page officielle qui documente ce qui est fait |
 | `windows` | équivalent dans Windows |
 | `notice` | avertissement affiché avant le choix |
+| `notice_if_only` | un second avertissement, si le plan ne retient que celle-ci de `requires_any` |
 | `mode` | `essential` : toujours ; `auto` : d'office, refusable ; `optional` : au choix |
 | `default` | si elle est optionnelle : cochée au départ ou non |
 | `desktops` | bureaux concernés |

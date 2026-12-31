@@ -345,20 +345,24 @@ try_davinci_resolve() {
 
     only_have davinci-resolve
     # This computer may have no graphics card: crates/engine/tests/davinci_resolve.rs tries each one.
-    sed -i '/^requires_any = /d' "$work/catalogue.toml"
+    sed -i '/^requires_any = /d; /^notice_if_only = /d' "$work/catalogue.toml"
     podman cp "$work/catalogue.toml" "$container:/usr/share/pixodrome/modifications.toml"
     as_alice 'mkdir -p ~/Downloads ~/.config ~/Films ~/.local/share/DaVinciResolve/"Resolve Project Library"
         echo "XDG_VIDEOS_DIR=\"\$HOME/Films\"" > ~/.config/user-dirs.dirs
         /tmp/repository/tests/fake-resolve ~/Downloads/DaVinci_Resolve_21.0.4_Linux.zip' || fail "no false file"
     before="$(home)" packages="$(names)"
-    podman exec --interactive --user alice "$container" pixodrome-cli apply --add davinci-resolve \
+    podman exec --interactive --user alice --env LANG=ja_JP.UTF-8 "$container" \
+        pixodrome-cli apply --add davinci-resolve \
         > "$work/output" 2>&1 <<< $'y\ny\ny' || { cat "$work/output" >> "$work/log"; fail "it is not applied"; }
     cat "$work/output" >> "$work/log"
     for text in "It reads neither H.264 nor H.265 video, nor AAC sound" "1. You may use this software." \
         "(davinci-resolve-packages): applied" "- DaVinci Resolve (davinci-resolve): applied" \
-        "DaVinci Resolve no longer needs the file that you downloaded: you can delete it."; do
+        "DaVinci Resolve no longer needs the file that you downloaded: you can delete it." \
+        'For a title in Japanese, choose the font "Noto Sans CJK JP" in DaVinci Resolve'; do
         shown "$text"
     done
+    if grep -qF "For a title in Chinese" "$work/output"; then fail "another language is advised"; fi
+    [[ -n $(podman exec "$container" fc-list "Noto Sans CJK JP") ]] || fail "this font is not there"
     inside 'desktop-file-validate "$1"
         rpm -q default-fonts-cjk-sans libxcrypt-compat
         [[ $(stat -c "%U %a" "$2") == "alice 700" ]]
@@ -403,6 +407,18 @@ try_davinci_resolve() {
     [[ $(podman exec "$container" ls /var/log/pixodrome) == "$logs" ]] || fail "root did something"
     is_kept davinci-resolve "davinci-resolve is not installed" not-installed
     ok "DaVinci Resolve leaves without root. The projects, their backups and the color tables of alice stay"
+
+    # The one of its own installer: another program takes its place.
+    inside 'install -D /usr/bin/true /opt/resolve/bin/resolve' || fail "no official installation"
+    before="$(home)" packages="$(whole)"
+    as_alice 'pixodrome-cli apply --add davinci-resolve --yes < /dev/null' || true
+    same_home "$before" "$(home)" || fail "a second one is there"
+    [[ $(whole) == "$packages" ]] || fail "its packages came"
+    is_kept davinci-resolve "davinci-resolve is there in another form" another-form
+    uninstall 7 davinci-resolve --yes
+    shown 'To remove it yourself, run "sudo /opt/resolve/installer -u"'
+    inside '[[ -e /opt/resolve/bin/resolve ]]; rm -r /opt/resolve' || fail "it did not stay"
+    ok "the one of its installer stays, alone, and the command that removes it is said"
 }
 
 try_version() {

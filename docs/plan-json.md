@@ -39,7 +39,7 @@ Une ligne de commande mal écrite donne le code 2 et un texte sur la sortie d'er
 - Un code qui peut avoir des paramètres est dans `code`, avec eux à côté. Les autres sont de simples textes : `mode`, `takes_effect`, `brand`, `secure_boot.state`, `fedora_default`. Piège : `reason` est un objet partout, **sauf** dans les éléments de `not-ready-for-secure-boot`, où c'est un texte.
 - Les clés d'un objet n'ont pas d'ordre. Celui des listes compte.
 - Un champ sans valeur vaut `null`. Deux champs sont absents au lieu d'être `null` : `lifted_by` et `leftover`.
-- `title`, `windows`, `notice`, `summary` et `explanation` sont en anglais, langue source des traductions. Les codes sont à traduire par l'interface.
+- `title`, `windows`, `notice`, `notice_here`, `summary` et `explanation` sont en anglais, langue source des traductions. Les codes sont à traduire par l'interface.
 
 ## Le plan
 
@@ -73,6 +73,7 @@ Les mêmes champs dans `retained` et dans `excluded`.
 | `title`, `windows` | textes | le terme Linux, et son équivalent Windows |
 | `summary` | texte | une phrase qui dit ce que font toutes ses commandes |
 | `notice` | texte ou `null` | avertissement à montrer avant le choix |
+| `notice_here` | texte ou `null` | un second avertissement, propre à cet ordinateur, comme une seule carte Intel pour DaVinci Resolve. À montrer juste après `notice`, et comme lui : même si elle n'est pas retenue |
 | `source` | texte ou `null` | page de documentation |
 | `guided` | booléen | demandera une action de l'utilisateur : `guided_step` dit laquelle |
 | `guided_step` | objet ou `null` | l'[étape guidée](../GLOSSARY.md). `mok-screen` : confirmer une clé à l'écran MOK, au démarrage suivant. `downloaded-file` : donner un fichier que seul l'utilisateur peut télécharger, demandé juste avant l'application ([règles](evenements-json.md#fichier-à-télécharger)) ; `page`, son adresse officielle, à montrer ; `names`, les motifs de son nom ; `license`, `null` ou un objet : la licence à accepter, qui est dans ce fichier ([règles](evenements-json.md#licence-à-accepter)), et `prepare_file`, le script de session qui la sort, avant l'application. Pas lancé si l'entrée est `incomplete` |
@@ -662,6 +663,7 @@ Les suivants ont aussi `modification` : son `id`, `#N` si elle n'en a pas, ou `n
 | Code | Oui si |
 |---|---|
 | `gpu-amd`, `gpu-intel` | une carte de cette marque est là, quel que soit son âge |
+| `gpu-amd-rocm` | ROCm accepte la puce de la carte AMD. `undetermined` aussi sans pilote chargé, comme avec `nomodeset`, ou si la puce est plus récente que la liste |
 | `gpu-intel-recent` | le pilote vidéo d'Intel la prend en charge |
 | `gpu-intel-opencl` | le moteur OpenCL d'Intel la prend en charge ; il commence plus tard que le pilote vidéo |
 | `gpu-nvidia-current`, `gpu-nvidia-580xx` | une carte NVIDIA de la série actuelle, ou limitée à la série 580 |

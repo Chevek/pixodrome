@@ -193,6 +193,8 @@ struct Entry<'a> {
     /// Absent if it was not checked.
     state: Option<&'a State>,
     is_incomplete: bool,
+    /// What else to read before choosing it, on this computer.
+    notice_here: Option<&'a str>,
     /// How to show the commands, if they are to show.
     commands: Option<&'a Display>,
 }
@@ -206,6 +208,7 @@ impl<'a> Entry<'a> {
             also: Vec::new(),
             state: Some(&retained.state),
             is_incomplete: retained.is_incomplete,
+            notice_here: retained.notice_here,
             commands: commands.filter(|_| retained.to_run()),
         }
     }
@@ -224,6 +227,7 @@ impl<'a> Entry<'a> {
             also: excluded.other_reasons.iter().map(reason).collect(),
             state,
             is_incomplete: excluded.is_incomplete,
+            notice_here: excluded.notice_here,
             commands: commands.filter(|_| state.is_none_or(State::to_run)),
         }
     }
@@ -264,7 +268,8 @@ impl<'a> Entry<'a> {
             let candidates = modification.requires_if_nvidia.join(", ");
             writeln!(output, "   With an NVIDIA card, after one of: {candidates}")?;
         }
-        if let Some(notice) = &modification.notice {
+        let notices = [modification.notice.as_deref(), self.notice_here];
+        for notice in notices.into_iter().flatten() {
             let warning = styles.paint(Style::Warning, "Warning");
             writeln!(output, "   {warning}: {notice}")?;
         }
@@ -1557,6 +1562,7 @@ pub fn detection_names(detections: &[Detection]) -> String {
 fn detection(detection: Detection) -> &'static str {
     match detection {
         Detection::GpuAmd => "AMD graphics card",
+        Detection::GpuAmdRocm => "AMD graphics card that ROCm can use",
         Detection::GpuIntel => "Intel graphics card",
         Detection::GpuIntelRecent => "recent Intel graphics card",
         Detection::GpuIntelOpencl => "Intel graphics card with OpenCL support",
