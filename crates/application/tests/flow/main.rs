@@ -1,0 +1,8 @@
+//! The flow, called as a window calls it: what the interface receives, what is kept on the
+//! disk and what is asked of the desktop. On a simulated computer, whose state directory is
+//! a real one. One module for each part of `crates/application/src/flow/`.
+
+#[path = "../fake_computer/mod.rs"]
+mod fake_computer;
+mod restart;
+mod support;

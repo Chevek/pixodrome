@@ -10,7 +10,7 @@ use std::process::{Command, Stdio};
 use pixodrome_engine::Machine;
 use rustix::process::Signal;
 
-pub use crate::desktop_restart::{NotRestarted, Restart, Restarter, SessionRestarter, restart};
+pub use crate::desktop_restart::{NotRestarted, Restart, Restarter, SessionRestarter};
 use crate::in_session::{InSession, Told};
 use crate::{Event, Log, LogFile, RefusalReason, Report, Stop};
 

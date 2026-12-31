@@ -372,10 +372,29 @@ En Setup Mode, si quelque chose attend le redémarrage, seul le redémarrage nor
 
 ### Demander le redémarrage
 
-Toujours demander à l'utilisateur, puis appeler `session::restart(restarter, bureau, redémarrage)` : c'est la seule façon de redémarrer, vers le firmware comprise. Elle s'adresse à GNOME ou à KDE, qui laissent enregistrer les documents, et à `systemctl reboot` seulement si le bureau ne peut pas recevoir la demande. Un refus du bureau n'est jamais contourné.
+`flow::RestartRequest` (`crates/application/src/flow/restart.rs`) est la seule façon de redémarrer, vers le firmware comprise. Elle va en deux temps, car le bureau peut fermer l'interface aussitôt :
 
-- Elle ne rend la main qu'une fois le résultat connu, parfois après plusieurs minutes : l'appeler hors du fil de l'interface. Le bureau peut fermer l'interface avant.
-- `NotRestarted::Cancelled` : annulé dans le bureau, ou empêché par une application. Ce n'est pas un échec : le dire comme tel. `NotRestarted::Failed` donne la raison, non traduite.
+1. `RestartRequest::new` retient les [choix](#choix-retenus) et rend ce qu'il faut montrer. L'appeler avant de poser la question. Exception, `ChangedPackages` : après le oui, car sans ce redémarrage l'application continue. S'arrêter là ne redémarre rien, et les choix restent retenus.
+2. `send`, seulement après un oui, demande le redémarrage.
+
+| `reason` | Situation |
+|---|---|
+| `Application` | après une application, ou sans rien à appliquer : le `restart` de `NextSteps` |
+| `SecureBoot` | vers les réglages du firmware, pour changer Secure Boot |
+| `PreparedUpdates` | nos mises à jour viennent d'être programmées |
+| `ScheduledUpdate` | une mise à jour l'était déjà, par Pixodrome (`is_ours`) ou par un autre programme |
+| `ChangedPackages` | des paquets ont changé depuis le démarrage |
+
+| Champ | Ce que l'interface en fait |
+|---|---|
+| `desktop` | dire ce que fait ce bureau, où l'utilisateur peut encore annuler le redémarrage |
+| `during` | `Nothing` : rien de particulier. `OpensFirmware` : les réglages du firmware s'ouvrent ; sans ce redémarrage, le suivant ne les ouvre pas. `InstallsUpdates` : dire de ne pas éteindre ; sans ce redémarrage, les mises à jour restent programmées et le suivant les installe. `can_be_cancelled` : dire comment y renoncer |
+| `kept` | `Saved` : dire ce qui reste (`remaining`), que les choix sont retenus et comment y renoncer. `NotSaved` : dire pourquoi, sans rien empêcher. `NotNeeded` : rien ne reste après ce redémarrage |
+
+`send` s'adresse à GNOME ou à KDE, qui laissent enregistrer les documents, et à `systemctl reboot` seulement si le bureau ne peut pas recevoir la demande. Un refus du bureau n'est jamais contourné.
+
+- `send` ne rend la main qu'une fois le résultat connu, parfois après plusieurs minutes : l'appeler hors du fil de l'interface, avec une copie (`clone`) de la demande. Le bureau peut fermer l'interface avant.
+- `Ok` : le redémarrage est accepté. `NotRestarted::Cancelled` : annulé dans le bureau, ou empêché par une application. Ce n'est pas un échec : le dire comme tel. `NotRestarted::Failed` donne la raison, non traduite.
 - Prévenir avant l'appel : sans réponse, GNOME redémarre après 60 secondes et KDE après 2 minutes, même avec un document non enregistré. Ce que fait chaque bureau : [mises-a-jour.md](../documentations/mises-a-jour.md#demander-le-redémarrage).
 - Un redémarrage normal annule une demande de redémarrage vers le firmware, même faite par un autre programme.
 - Vers le firmware, la demande est faite à logind avant de s'adresser au bureau, puis retirée si le bureau refuse. Une interface que l'utilisateur interrompt pendant l'attente (Ctrl+C) appelle donc `SessionRestarter::give_up` avant de finir, et dit que le bureau peut encore redémarrer. Pas quand le terminal ou la fenêtre se ferme : le bureau ferme les applications pendant un redémarrage voulu, et le firmware doit alors s'ouvrir.
@@ -397,9 +416,9 @@ Les choix de l'utilisateur, gardés avant un redémarrage pour les reprendre apr
 
 | Fonction | Usage |
 |---|---|
-| `saved_choices::remaining` | d'après `NextSteps` et le bilan, ce qui reste à faire ou à confirmer. `None` : ne rien retenir. Avant une application, donner `Plan::ids_to_run` |
-| `SavedChoices::save` | remplace les choix précédents. L'appeler avant les questions sur le code MOK et sur le redémarrage, sans demander l'accord, et dire à l'utilisateur comment les reprendre ou les abandonner. Un échec est à dire, sans rien empêcher |
-| `SavedChoices::read` | rend aussi `date`, le jour en UTC, et `has_restarted`, `None` si c'est inconnu. Rend `None` si le fichier manque, a plus de 30 jours, ou n'est pas exactement ce que `save` écrit. Refaire l'analyse : ce fichier ne prouve rien |
+| `saved_choices::remaining` | d'après `NextSteps` et le bilan, ce qui reste à faire ou à confirmer, à donner à `RestartRequest::new`. `None` : ne rien retenir. Avant une application, donner `Plan::ids_to_run` |
+| `flow::RestartRequest::new` | retient les choix, à la place des précédents : aucune interface ne les écrit elle-même. L'appeler aussi avant la question sur le code MOK, sans demander l'accord. Voir [Demander le redémarrage](#demander-le-redémarrage) |
+| `SavedChoices::read` | rend aussi `date`, le jour en UTC, et `has_restarted`, `None` si c'est inconnu. Rend `None` si le fichier manque, a plus de 30 jours, ou n'est pas exactement ce que Pixodrome écrit. Refaire l'analyse : ce fichier ne prouve rien |
 | `SavedChoices::forget` | à l'abandon, ou quand la reprise n'a plus rien à faire. Les garder si l'utilisateur refuse le plan, si l'application échoue, ou après la seule réparation du pilote NVIDIA |
 
 | Champ de `resume.json` | Contenu |

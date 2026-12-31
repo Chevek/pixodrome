@@ -4,12 +4,13 @@
 use std::io::{self, BufRead, Write};
 use std::path::Path;
 
-use pixodrome_application::session::{self, Ending, LogCopy, Restart};
+use pixodrome_application::flow::{During, RestartReason, RestartRequest};
+use pixodrome_application::session::{self, Ending, LogCopy};
 use pixodrome_application::transaction::{
     Package, RemovalCause, Removed, Transaction, UpdateChange,
 };
 use pixodrome_application::{
-    Awaited, DriverBuild, Event, FailureReason, InSession, LOGS, MokRequest, MokScreen, NextPass,
+    DriverBuild, Event, FailureReason, InSession, LOGS, MokRequest, MokScreen, NextPass,
     NextPassStart, NextSteps, Outcome, RefusalReason, Report, Secret, kernel_choice, saved_choices,
     without_application,
 };
@@ -20,7 +21,7 @@ use pixodrome_engine::{
 use crate::driver_module::{is_missing, write_nothing_allowed, write_rest};
 use crate::end_of_life;
 use crate::flatpaks::Flatpaks;
-use crate::restart::{self, Notes};
+use crate::restart;
 use crate::resume;
 use crate::scheduled::{is_unchanged, waiting, warn_of_loss};
 use crate::style::{Style, Styles};
@@ -569,13 +570,13 @@ pub fn finish(
         )?;
     }
     // Before any question: no answer can lose them.
-    if let (Some(restart), Some(remaining)) = (steps.restart, &remaining) {
-        let awaited = match restart {
-            Restart::FirmwareSettings => Awaited::Firmware,
-            Restart::Normal => Awaited::Restart,
-        };
-        resume::keep(situation, awaited, remaining, output)?;
-    }
+    let request = match steps.restart {
+        Some(restart) => {
+            let reason = RestartReason::Application(restart);
+            Some(restart::prepare(situation, reason, remaining, output)?)
+        }
+        None => None,
+    };
     let lost = if situation.before_secure_boot {
         LostCode::KeyBeforeSecureBoot
     } else if steps.gives_new_mok_code {
@@ -593,9 +594,7 @@ pub fn finish(
             )?,
             Some(screen) if screen.code_is_certain => {
                 write_mok_screen(output, styles, Some(code), screen, lost)?;
-                if steps.restart.is_some()
-                    && !confirm_code(Some(code), session.input, output, styles)?
-                {
+                if request.is_some() && !confirm_code(Some(code), session.input, output, styles)? {
                     return Ok(());
                 }
             }
@@ -615,14 +614,14 @@ pub fn finish(
                 options_again(situation.plan, "the options that you used then")
             )?;
         }
-        if steps.restart.is_some() && !confirm_code(None, session.input, output, styles)? {
+        if request.is_some() && !confirm_code(None, session.input, output, styles)? {
             return Ok(());
         }
     }
-    let Some(restart) = steps.restart else {
-        return Ok(());
-    };
-    propose_restart(situation, restart, session, output)
+    match request {
+        Some(request) => propose_restart(situation, &request, session, output),
+        None => Ok(()),
+    }
 }
 
 /// How to come to what waits for the local key.
@@ -874,17 +873,17 @@ pub fn is_yes(answer: &str) -> bool {
 /// Asks, even with `--yes`: that only answers the question before the application.
 pub fn propose_restart(
     situation: &Situation,
-    restart: Restart,
+    request: &RestartRequest,
     session: Session,
     output: &mut dyn Write,
 ) -> io::Result<()> {
     let styles = situation.styles;
-    let (question, effect) = match restart {
-        Restart::Normal => (
+    let (question, effect) = match request.during {
+        During::Nothing | During::InstallsUpdates { .. } => (
             "Restart now?",
             "restart normally, without opening the firmware settings",
         ),
-        Restart::FirmwareSettings => (
+        During::OpensFirmware => (
             "Restart now into the firmware settings?",
             "restart into the firmware settings, for what is above",
         ),
@@ -900,8 +899,7 @@ pub fn propose_restart(
     if !is_yes(&read_answer(session.input)?) {
         return writeln!(output, "\nNot restarted: do it when you are ready.");
     }
-    let notes = Notes::default();
-    restart::restart(situation, session.restarter, restart, &notes, output)
+    restart::restart(situation, session.restarter, request, output)
 }
 
 /// Its first words tell the outcome, and the rest explains it.
