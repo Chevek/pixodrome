@@ -13,7 +13,9 @@ use serde::{Deserialize, Serialize};
 use crate::driver_module::is_driver;
 use crate::suitability::{is_relevant, may_have_its_hardware};
 use crate::user_data::remains;
-use crate::{Analysis, Catalogue, CommandOutput, Leftover, Machine, Modification, UnknownCode};
+use crate::{
+    Analysis, Catalogue, CommandOutput, Leftover, Machine, Modification, Uninstall, UnknownCode,
+};
 
 /// Enough for a check that asks a registry over a slow network.
 pub(crate) const LIMIT: Duration = Duration::from_secs(15);
@@ -250,7 +252,8 @@ impl Modification {
     }
 
     /// The same for its uninstallation: what is only incomplete is there too, like what its commands
-    /// erase, even if nothing else recognises it any more. Its missing parts do not matter.
+    /// erase, even if nothing else recognises it any more, and like another form of it that they
+    /// remove. Its missing parts do not matter.
     pub fn verify_presence(&self, run: &RunCheck) -> Option<State> {
         let mut state = self.verify_alone(run)?;
         if let (State::ToDo, Some(script)) = (&state, &self.check_in_place) {
@@ -258,6 +261,9 @@ impl Modification {
         }
         if let (State::ToDo, Some(uninstall)) = (&state, &self.uninstall) {
             state = remains(uninstall, run);
+        }
+        if let (State::ToDo, Some(uninstall)) = (&state, &self.uninstall) {
+            state = other_form(uninstall, run);
         }
         Some(state)
     }
@@ -298,6 +304,21 @@ impl Leftover {
     pub fn verify(&self, run: &RunCheck) -> State {
         interpret(run(&self.check, LIMIT), false)
     }
+}
+
+/// [`State::Done`] if one of the other forms that these commands remove is there. Without the answer
+/// of one of them, nothing is known: they would remove them all.
+fn other_form(uninstall: &Uninstall, run: &RunCheck) -> State {
+    let forms = uninstall.other_forms.iter();
+    let mut state = State::ToDo;
+    for form in forms.map(|check| interpret(run(check, LIMIT), false)) {
+        match form {
+            State::ToDo => {}
+            State::Undetermined { .. } => return form,
+            _ => state = form,
+        }
+    }
+    state
 }
 
 /// What a check needs to give its answer.

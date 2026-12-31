@@ -1,6 +1,6 @@
 #!/usr/bin/bash
 # Tests what tells where a Flatpak comes from, and what the catalogue makes of it for OBS Studio and
-# its plugins, and how the one of Fedora leaves, with a fake Flatpak, a fake RPM and a fake DNF.
+# its plugins, and how each OBS Studio leaves, with a fake Flatpak, a fake RPM and a fake DNF.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"
@@ -18,6 +18,7 @@ is() {
 # refuses what another repository brought, and may say that it succeeds without replacing anything.
 cat > "$work/bin/flatpak" <<'END'
 #!/usr/bin/bash
+[[ ! -e $FAKES/without-flatpak ]] || exit 127
 root="$PIXODROME_ROOT/var/lib/flatpak"
 kind=app
 [[ ${*: -1} != *.Plugin.* ]] || kind=runtime
@@ -45,6 +46,8 @@ case "$*" in
     "uninstall --system --noninteractive "*)
         echo "flatpak uninstall ${*:4}" >> "$FAKES/changes"
         rm -r "$here"
+        # Its plugins leave with it.
+        [[ $4 != --app ]] || rm -rf "$root/runtime/$5".Plugin.*
         ;;
     *) exit 99 ;;
 esac
@@ -73,9 +76,7 @@ echo "dnf $1 ${*:3}" >> "$FAKES/changes"
 case "$1" in
     install) printf '%s\n' "${@:4}" >> "$FAKES/packages" ;;
     remove)
-        printf '%s\n' "${@:3}" > "$FAKES/leaving"
-        kept="$(grep -vxFf "$FAKES/leaving" "$FAKES/packages")"
-        echo "$kept" > "$FAKES/packages"
+        for package in "${@:3}"; do sed -i "/^$package\(\.x86_64\|\.i686\)\?$/d" "$FAKES/packages"; done
         ;;
 esac
 END
@@ -83,6 +84,10 @@ cat > "$work/bin/pgrep" <<'END'
 #!/usr/bin/bash
 [[ $* == "-x obs" ]] || exit 99
 exit "$(cat "$FAKES/open" 2> /dev/null || echo 1)"
+END
+cat > "$work/bin/modprobe" <<'END'
+#!/usr/bin/bash
+echo "modprobe $*" >> "$FAKES/changes"
 END
 chmod +x "$work"/bin/*
 library="obs-studio-plugin-vkcapture-hook-libs"
@@ -120,7 +125,7 @@ print(next(entry for entry in entries if entry["id"] == sys.argv[3])[sys.argv[2]
 ' "$here/modifications.toml" "$1" "${2:-obs-studio}" |
         sed "s#/usr/libexec/pixodrome/#$here/system/#g" > "$work/field"
     local options=-p
-    [[ $1 != commands ]] || options=-ep
+    [[ $1 != *commands ]] || options=-ep
     /usr/bin/bash "$options" "$work/field" 2> /dev/null || echo "fails: $?"
 }
 plugins=(OBSVkCapture PipeWireAudioCapture BackgroundRemoval MoveTransition WaylandHotkeys GStreamerVaapi
@@ -143,7 +148,7 @@ is "RPM cannot read its packages: the library is not said to be missing" $'plugi
 
 # The computer as at first, with this OBS Studio of Fedora, or none.
 start() {
-    rm -rf "$installation"/{app,runtime}/* "$work"/{changes,needed,unreachable,too-old,open}
+    rm -rf "$installation"/{app,runtime}/* "$work"/{changes,needed,unreachable,too-old,open,without-flatpak}
     echo rpm > "$work/packages"
     case "$1" in
         package) printf '%s\n' rpm obs-studio obs-studio-libs obs-studio-plugin-vkcapture > "$work/packages" ;;
@@ -154,7 +159,7 @@ start() {
             ;;
     esac
 }
-applied() { field commands > /dev/null; if [[ -s $work/changes ]]; then cat "$work/changes"; fi; }
+applied() { field "${1:-commands}" > /dev/null; if [[ -s $work/changes ]]; then cat "$work/changes"; fi; }
 found() {
     local leftover
     for leftover in obs-studio-package obs-studio-fedora-flatpak; do
@@ -245,3 +250,52 @@ for kind in package flatpak; do
     is "nothing tells where the Flatpak comes from ($kind)" "fails: 126" "$(field check)"
     is "nothing is replaced on a guess ($kind)" "" "$(applied)"
 done
+
+field check > /dev/null
+is "without Flatpak, the one of Flathub is not there" 1 "$(code=0; PATH=/nowhere /usr/bin/bash -p "$work/field" || code=$?; echo $code)"
+
+# Wherever it comes from. The library that captures games is there, and the virtual camera with the
+# kernel of CachyOS.
+with_all() {
+    start "$1"
+    printf '%s\n' "$library.x86_64" "$library.i686" >> "$work/packages"
+    mkdir -p "$PIXODROME_ROOT/etc/modules-load.d"
+    echo v4l2loopback > "$PIXODROME_ROOT/etc/modules-load.d/pixodrome-camera.conf"
+    if [[ $1 != flathub ]]; then return; fi
+    bring app $obs flathub
+    bring runtime "$obs.Plugin.SceneSwitcher" flathub
+}
+# What is left of it, whoever installed it.
+remains() {
+    grep obs-studio "$work/packages" || true
+    find "$installation" "$PIXODROME_ROOT/etc/modules-load.d" -name "$obs*" -o -name '*camera*'
+}
+for kind in flathub package flatpak; do
+    with_all "$kind"
+    case $kind in
+        package) last="dnf remove $library obs-studio obs-studio-libs obs-studio-plugin-vkcapture" ;;
+        *) last=$'dnf remove '"$library"$'\nflatpak uninstall --app '"$obs" ;;
+    esac
+    is "its camera leaves first, then it does ($kind)" $'modprobe -r v4l2loopback\n'"$last" "$(applied uninstall_commands)"
+    is "nothing of it is left ($kind)" "" "$(remains)"
+done
+with_all flathub
+printf '%s\n' "${of_fedora[@]}" >> "$work/packages"
+is "both leave" "" "$(applied uninstall_commands > /dev/null; remains)"
+with_all package
+is "without Flatpak, the packages leave" "" "$(: > "$work/without-flatpak"; applied uninstall_commands > /dev/null; remains)"
+
+with_all package
+: > "$work/needed"
+before="$(remains)"
+is "nothing leaves if another package needs it" "$before" "$(applied uninstall_commands > /dev/null; remains)"
+for kind in flathub package; do
+    with_all "$kind"
+    mkdir -p "$installation/app/$obs"
+    : > "$installation/app/$obs/origin"
+    before="$(remains)"
+    is "nothing leaves if nothing tells where the Flatpak comes from ($kind)" "$before" "$(applied uninstall_commands > /dev/null; remains)"
+done
+with_all flathub
+echo other > "$installation/app/$obs/origin"
+is "the Flatpak of an unknown repository stays" $obs "$(applied uninstall_commands > /dev/null; ls "$installation/app")"

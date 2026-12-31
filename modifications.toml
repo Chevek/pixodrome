@@ -183,9 +183,13 @@
 #              autre paquet : rpm -e, jamais dnf remove
 # when_none    avec commands : aucune de ces détections ne doit être présente ;
 #              indéterminée, elle laisse aussi le reste en place
-# removed_with  seulement pour une autre forme d'un logiciel, que replaced_on_request_by, conflicts ou
-#              counts_as nomme : la commande que l'utilisateur lance lui-même pour la retirer.
-#              Désinstaller ce logiciel la donne, au lieu de dire qu'il n'est pas installé
+# uninstalled_as  seulement pour une autre forme d'un logiciel : ce logiciel, dont les commandes de
+#              désinstallation retirent aussi cette forme. Elles ne retirent rien si sa présence
+#              est indéterminée
+# removed_with  à la place du précédent, si Pixodrome ne désinstalle pas cette forme, que
+#              replaced_on_request_by, conflicts ou counts_as nomme : la commande que l'utilisateur
+#              lance lui-même pour la retirer. Désinstaller ce logiciel la donne, au lieu de dire
+#              qu'il n'est pas installé
 # Un reste a au plus un de ces champs : replaced_by, replaced_on_request_by, counts_as,
 # keeps_whole, commands. Sans aucun, il est seulement signalé.
 #
@@ -1589,6 +1593,7 @@ windows = "OBS Studio"
 summary = "Installs OBS Studio, an app to record the screen or stream it live, with eight plugins and what it needs to capture the image of a game."
 source = "https://flathub.org/apps/com.obsproject.Studio"
 check = '''
+command -v flatpak > /dev/null || exit 1
 /usr/libexec/pixodrome/pixodrome-flatpak-from flathub com.obsproject.Studio
 '''
 check_parts = '''
@@ -1655,19 +1660,40 @@ removes = [
     "obs-studio-plugin-webkitgtk", "obs-studio-plugin-x264",
 ]
 uninstall_summary = "Removes OBS Studio, what it needs to capture the image of a game, all its plugins, even those that you added yourself, and its virtual camera, even if another app also uses it."
+# D'où qu'il vienne : de Flathub, des paquets de Fedora ou de ses Flatpaks (uninstalled_as). Rien ne
+# part si l'un d'eux est illisible, ou si un autre paquet a besoin des siens (« rpm -e --test » ne
+# retire rien). 127 : Flatpak n'est pas installé.
 # OBS Studio en dernier : si la caméra ou la bibliothèque ne part pas, il est encore là, et la
 # désinstallation peut être relancée. Flatpak retire ses greffons avec lui. 3 : un autre paquet a
 # besoin de la caméra, qui reste.
-# La bibliothèque reste avec le greffon de Fedora, qui l'emploie sans l'exiger.
 uninstall_commands = '''
-/usr/libexec/pixodrome/pixodrome-camera remove || [ $? = 3 ]
-if ! rpm -q obs-studio-plugin-vkcapture; then
-    dnf remove -y obs-studio-plugin-vkcapture-hook-libs
+rpm -q rpm || exit 126
+flatpak=0
+for repository in flathub fedora; do
+    code=0
+    /usr/libexec/pixodrome/pixodrome-flatpak-from $repository com.obsproject.Studio || code=$?
+    case $code in
+        0) flatpak=1 ;;
+        1 | 127) ;;
+        *) exit 126 ;;
+    esac
+done
+old=
+if rpm -q obs-studio; then
+    old="$(rpm -qa --qf '%{name}\n' obs-studio obs-studio-{devel,libs} obs-studio-plugin-{browser,distroav,droidcam,pwvideo,vaapi,vkcapture,vlc-video,webkitgtk,x264})"
+    rpm -e --test $old
 fi
-flatpak uninstall --system --noninteractive --app com.obsproject.Studio
+/usr/libexec/pixodrome/pixodrome-camera remove || [ $? = 3 ]
+dnf remove -y obs-studio-plugin-vkcapture-hook-libs $old
+if [ $flatpak = 1 ]; then
+    flatpak uninstall --system --noninteractive --app com.obsproject.Studio
+fi
 '''
 uninstall_removes = [
-    "obs-studio-plugin-vkcapture-hook-libs",
+    "obs-studio", "obs-studio-devel", "obs-studio-libs", "obs-studio-plugin-browser",
+    "obs-studio-plugin-distroav", "obs-studio-plugin-droidcam", "obs-studio-plugin-pwvideo",
+    "obs-studio-plugin-vaapi", "obs-studio-plugin-vkcapture", "obs-studio-plugin-vlc-video",
+    "obs-studio-plugin-webkitgtk", "obs-studio-plugin-x264", "obs-studio-plugin-vkcapture-hook-libs",
     "v4l2loopback*", "akmod-v4l2loopback", "kmod-v4l2loopback*", "akmods", "kernel-devel-matched",
 ]
 check_open = '''
@@ -1675,6 +1701,11 @@ pgrep -x obs
 '''
 user_data = [
     { holds = "scenes and settings", path = "~/.var/app/com.obsproject.Studio" },
+    { holds = "scenes and settings", path = "~/.config/obs-studio" },
+]
+uninstall_notices = [
+    { says = "OBS Studio from the packages of Fedora keeps its scenes and settings in ~/.config/obs-studio. They stay, but the one of Flathub, that Pixodrome installs, does not read them.", check = "rpm -q obs-studio" },
+    { says = "OBS Studio from the Flatpaks of Fedora keeps its scenes and settings in ~/.var/app/com.obsproject.Studio. They stay, and the one of Flathub, that Pixodrome installs, uses them.", check = "/usr/libexec/pixodrome/pixodrome-flatpak-from fedora com.obsproject.Studio" },
 ]
 
 [modification.afterwards]
@@ -2006,7 +2037,8 @@ check = '''
 /usr/libexec/pixodrome/pixodrome-personal-key
 '''
 
-# Les deux premiers : remplacés par OBS Studio de Flathub, seulement si l'utilisateur l'ajoute.
+# Les deux premiers : remplacés par OBS Studio de Flathub, seulement si l'utilisateur l'ajoute, et
+# désinstallés comme lui.
 [[leftover]]
 id = "obs-studio-package"
 title = "OBS Studio from the Packages of Fedora"
@@ -2016,7 +2048,7 @@ rpm -q rpm || exit 126
 rpm -q obs-studio
 '''
 replaced_on_request_by = ["obs-studio"]
-removed_with = "sudo dnf remove obs-studio"
+uninstalled_as = "obs-studio"
 
 # Il a le même identifiant que celui de Flathub, donc le même dossier de réglages. Sans Flatpak, il
 # ne peut pas être là.
@@ -2029,7 +2061,7 @@ command -v flatpak || exit 1
 /usr/libexec/pixodrome/pixodrome-flatpak-from fedora com.obsproject.Studio
 '''
 replaced_on_request_by = ["obs-studio"]
-removed_with = "flatpak uninstall --system com.obsproject.Studio"
+uninstalled_as = "obs-studio"
 
 # Celui d'un seul utilisateur, d'où qu'il vienne : root ne le voit pas, et n'y touche pas. Regarder
 # d'abord le dossier, car Flatpak le crée en lisant.

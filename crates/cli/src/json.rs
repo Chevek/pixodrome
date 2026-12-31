@@ -599,6 +599,7 @@ pub fn leftover(planned: &PlannedLeftover) -> Value {
         conflicts: _,
         // The refusal of an uninstallation gives it.
         removed_with: _,
+        uninstalled_as: _,
     } = leftover;
     let (outcome, reason) = match outcome {
         LeftoverOutcome::Replaced { by } => (

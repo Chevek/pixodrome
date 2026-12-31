@@ -18,7 +18,8 @@ use pixodrome_engine::{
     LeftoverRole, Machine, Modification, Objection, Obstacle, OlderKernelPossible, Plan,
     REBUILD_DRIVER, RefusedKernels, RetainedReason, Role, SecureBootEffect, SecureBootState,
     SoftwareLoss, StartingKernel, State, TakesEffect, UndeterminedReason, Warning, WayOut, analyse,
-    compute_plan, load_catalogue, objections, precautions, uninstall_objections, user_data,
+    compute_plan, load_catalogue, objections, precautions, uninstall_notices, uninstall_objections,
+    user_data,
 };
 
 const V2_FLAGS: &str = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3";
@@ -90,8 +91,23 @@ fn the_catalogue_carries_out_every_step_of_the_decision() {
     );
 }
 
-/// Whoever installed it: its package or its Flatpak alone tells it, and the user can see whether it is open.
-/// What the virtual camera needs to come from this computer.
+/// Those of Fedora and of RPM Fusion that need it, whatever the version of Fedora.
+const OBS_OF_FEDORA: [&str; 12] = [
+    "obs-studio",
+    "obs-studio-devel",
+    "obs-studio-libs",
+    "obs-studio-plugin-browser",
+    "obs-studio-plugin-distroav",
+    "obs-studio-plugin-droidcam",
+    "obs-studio-plugin-pwvideo",
+    "obs-studio-plugin-vaapi",
+    "obs-studio-plugin-vkcapture",
+    "obs-studio-plugin-vlc-video",
+    "obs-studio-plugin-webkitgtk",
+    "obs-studio-plugin-x264",
+];
+
+/// What the virtual camera brings to be built on this computer, and that leaves with it.
 const CAMERA_REMOVES: [&str; 5] = [
     "v4l2loopback*",
     "akmod-v4l2loopback",
@@ -100,6 +116,7 @@ const CAMERA_REMOVES: [&str; 5] = [
     "kernel-devel-matched",
 ];
 
+/// Whoever installed it: its package or its Flatpak alone tells it, and the user can see whether it is open.
 #[test]
 fn each_software_is_uninstalled_only_once_installed_and_closed() {
     let catalogue = catalogue();
@@ -126,9 +143,11 @@ fn each_software_is_uninstalled_only_once_installed_and_closed() {
         ),
         (
             "obs-studio",
-            "/usr/libexec/pixodrome/pixodrome-flatpak-from flathub com.obsproject.Studio",
+            "command -v flatpak > /dev/null || exit 1\n\
+             /usr/libexec/pixodrome/pixodrome-flatpak-from flathub com.obsproject.Studio",
             "pgrep -x obs",
             &[
+                &OBS_OF_FEDORA[..],
                 &["obs-studio-plugin-vkcapture-hook-libs"],
                 &CAMERA_REMOVES[..],
             ]
@@ -169,14 +188,16 @@ fn each_software_is_uninstalled_only_once_installed_and_closed() {
             );
         }
     }
-    // Nothing says whether an app uses the virtual camera. It leaves before OBS Studio, whose check
-    // tells whether its removal has to be tried again.
+    // Nothing says whether an app uses the virtual camera. That it leaves before OBS Studio:
+    // `tests/obs-studio.sh`.
     let camera = catalogue.uninstall_step("obs-virtual-camera").unwrap();
     let command = "/usr/libexec/pixodrome/pixodrome-camera remove";
     assert_eq!(camera.commands().map(str::trim), Some(command));
     assert_eq!(camera.removes(), CAMERA_REMOVES);
-    let obs = catalogue.uninstall_step("obs-studio").unwrap();
-    assert!(obs.commands().unwrap().trim().starts_with(command));
+    // What replaces the OBS Studio of Fedora removes the same packages.
+    let mut software = catalogue.modifications.iter();
+    let obs = software.find(|m| m.id == "obs-studio").unwrap();
+    assert_eq!(obs.removes, OBS_OF_FEDORA);
     for other in catalogue.modifications.iter().filter(|m| !m.is_software()) {
         assert!(catalogue.uninstall_step(&other.id).is_none());
     }
@@ -192,7 +213,7 @@ fn each_software_says_where_the_data_of_the_user_are() {
         let places: &[&str] = match id {
             "steam" => &["~/.local/share/Steam", "~/.steam"],
             "epic-games" => &["~/Games", "~/.local/share/com.epicgames.eglv2"],
-            "obs-studio" => &["~/.var/app/com.obsproject.Studio"],
+            "obs-studio" => &["~/.var/app/com.obsproject.Studio", "~/.config/obs-studio"],
             "openrgb" => &["~/.config/OpenRGB", "/etc/openrgb"],
             "fastfetch" => &[
                 "~/.config/fastfetch",
@@ -6316,39 +6337,69 @@ fn the_obs_studio_of_the_user_alone_counts_as_installed() {
     assert_eq!(*outcome(&plan, "obs-studio-user"), reported);
 }
 
-/// The user sees them in the menu: they are never said to be not installed.
+/// The user does not have to know where it comes from. `tests/obs-studio.sh` tries the commands.
 #[test]
-fn an_uninstallation_says_how_each_other_form_of_obs_studio_leaves() {
+fn each_obs_studio_of_fedora_is_uninstalled_like_that_of_flathub() {
     let catalogue = catalogue();
-    for (form, command, is_replaced) in [
-        ("obs-studio-package", "sudo dnf remove obs-studio", true),
+    let mut software = catalogue.modifications.iter();
+    let obs = software.find(|m| m.id == "obs-studio").unwrap();
+    let uninstall = obs.uninstall.as_ref().unwrap();
+    for (form, settings) in [
         (
-            "obs-studio-fedora-flatpak",
-            "flatpak uninstall --system com.obsproject.Studio",
-            true,
+            "obs-studio-package",
+            "~/.config/obs-studio. They stay, but the one of Flathub, that Pixodrome installs, does \
+             not read them.",
         ),
         (
-            "obs-studio-user",
-            "flatpak uninstall --user com.obsproject.Studio",
-            false,
+            "obs-studio-fedora-flatpak",
+            "~/.var/app/com.obsproject.Studio. They stay, and the one of Flathub, that Pixodrome \
+             installs, uses them.",
         ),
     ] {
         let mut leftovers = catalogue.leftovers.iter();
         let form = leftovers.find(|leftover| leftover.id == form).unwrap();
-        let there = FakeMachine::fedora("45", "GNOME")
-            .other_commands(1)
-            .command(&form.check, 0, "");
-        let run = |script: &str, limit| there.run(script, limit);
-        let another = Objection::AnotherForm {
-            id: "obs-studio".into(),
-            leftover: form.id.clone(),
-            title: form.title.clone(),
-            removed_with: command.into(),
-            replaceable: is_replaced,
+        let there = |code| {
+            let machine = FakeMachine::fedora("45", "GNOME").other_commands(1);
+            let last = form.check.trim().lines().last().unwrap().to_owned();
+            machine.command(&form.check, code, "").command(&last, 0, "")
         };
-        let objections = uninstall_objections(&["obs-studio"], &catalogue, &run);
-        assert_eq!(objections, [another]);
+        let objections = |machine: &FakeMachine| {
+            let run = |script: &str, limit| machine.run(script, limit);
+            uninstall_objections(&["obs-studio"], &catalogue, &run)
+        };
+        assert_eq!(objections(&there(0)), [], "{}", form.id);
+        let notices = uninstall_notices(uninstall, &there(0));
+        assert_eq!(notices.len(), 1, "{notices:?}");
+        assert!(notices[0].ends_with(settings), "{notices:?}");
+        // Nothing tells where it comes from.
+        assert!(matches!(
+            objections(&there(126))[..],
+            [Objection::InstalledUndetermined { .. }]
+        ));
+        let open = there(0).command("pgrep -x obs", 0, "");
+        let id = "obs-studio".to_owned();
+        assert_eq!(objections(&open), [Objection::SoftwareOpen { id }]);
     }
+}
+
+/// The user sees it in the menu: it is never said to be not installed.
+#[test]
+fn an_uninstallation_says_how_the_obs_studio_of_the_user_alone_leaves() {
+    let catalogue = catalogue();
+    let mut leftovers = catalogue.leftovers.iter();
+    let form = leftovers.find(|l| l.id == "obs-studio-user").unwrap();
+    let there = FakeMachine::fedora("45", "GNOME")
+        .other_commands(1)
+        .command(&form.check, 0, "");
+    let run = |script: &str, limit| there.run(script, limit);
+    let another = Objection::AnotherForm {
+        id: "obs-studio".into(),
+        leftover: form.id.clone(),
+        title: form.title.clone(),
+        removed_with: "flatpak uninstall --user com.obsproject.Studio".into(),
+    };
+    let objections = uninstall_objections(&["obs-studio"], &catalogue, &run);
+    assert_eq!(objections, [another]);
 }
 
 /// The one of Flathub does not read the settings of the packages, and uses those of the other Flatpak.
@@ -6397,9 +6448,13 @@ fn replaces_the_obs_studio_of_fedora_only_on_request() {
         assert!(explanation.contains(settings), "{explanation}");
     }
     // Flatpak cannot tell where it comes from.
+    let flathub = format!(
+        "command -v flatpak > /dev/null || exit 1\n{}",
+        from("flathub")
+    );
     let unknown = machine(RADEON_RX_7900, V3_FLAGS, false)
         .command(&flatpak, 126, "")
-        .command(&from("flathub"), 126, "");
+        .command(&flathub, 126, "");
     let plan = plan_with(&catalogue, &unknown, &[], &[]);
     let reason = UndeterminedReason::CheckNotRun;
     assert_eq!(

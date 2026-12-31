@@ -103,7 +103,6 @@ fn another_form(id: String, catalogue: &Catalogue, run: &RunCheck) -> Objection 
                     leftover: form.id.clone(),
                     title: form.title.clone(),
                     removed_with: form.removed_with.clone().unwrap_or_default(),
-                    replaceable: form.replacements().contains(&id),
                     id,
                 };
             }

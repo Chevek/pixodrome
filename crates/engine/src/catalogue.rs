@@ -81,6 +81,8 @@ pub struct Leftover {
     /// Only for another form of the software that it names: the command with which the user removes
     /// it. Pixodrome never runs it.
     pub removed_with: Option<String>,
+    /// The software whose uninstallation removes this other form of it too.
+    pub uninstalled_as: Option<String>,
 }
 
 /// What the catalogue provides for a leftover: one thing only.
@@ -126,7 +128,8 @@ impl Leftover {
         }
     }
 
-    /// Whether it is this software, in another form than the one of the catalogue.
+    /// Whether it is this software, in another form than the one of the catalogue, that only the user
+    /// removes.
     pub(crate) fn is_form_of(&self, software: &str) -> bool {
         let is_named = |ids: &[String]| ids.iter().any(|id| id == software);
         self.removed_with.is_some()
@@ -300,6 +303,9 @@ pub struct Uninstall {
     /// What the user may have put in it, and that stays. To look for with
     /// [`user_data`](crate::user_data).
     pub user_data: Vec<UserData>,
+    /// The checks of its other forms that its commands remove too: each succeeds if that form is
+    /// there. Not a field of the file: it follows from the leftovers.
+    pub other_forms: Vec<String>,
 }
 
 impl Modification {
@@ -746,6 +752,7 @@ pub fn load_catalogue(source: &str) -> Result<Catalogue, CatalogueError> {
     check_leftovers(&leftovers, &modifications, &mut violations);
     check_roles(&modifications, &leftovers, &mut violations);
     sign(&mut modifications);
+    find_other_forms(&mut modifications, &leftovers);
     if violations.is_empty() {
         Ok(Catalogue {
             modifications,
@@ -767,6 +774,18 @@ fn sign(modifications: &mut [Modification]) {
         let mut ids = ids.iter();
         let found = key.and_then(|key| ids.find(|(role, _)| *role == key));
         modification.signed_by = found.map(|(_, id)| id.clone());
+    }
+}
+
+/// Fills [`Uninstall::other_forms`].
+fn find_other_forms(modifications: &mut [Modification], leftovers: &[Leftover]) {
+    for modification in modifications {
+        let id = modification.id.as_str();
+        let forms = leftovers.iter();
+        let forms = forms.filter(|form| form.uninstalled_as.as_deref() == Some(id));
+        if let Some(uninstall) = &mut modification.uninstall {
+            uninstall.other_forms = forms.map(|form| form.check.clone()).collect();
+        }
     }
 }
 
@@ -990,6 +1009,7 @@ fn read_uninstall(is_software: bool, fields: &mut Fields) -> Option<Uninstall> {
         notices: fields.list("uninstall_notices"),
         check_open: fields.optional("check_open"),
         user_data: fields.list("user_data"),
+        other_forms: Vec::new(),
     };
     if uninstall.commands.is_none() && !uninstall.removes.is_empty() {
         let field = "uninstall_removes".into();
@@ -1014,7 +1034,14 @@ fn read_leftover(index: usize, table: Table, violations: &mut Vec<Violation>) ->
         check: fields.required("check").unwrap_or_default(),
         disposition,
         removed_with: fields.optional("removed_with"),
+        uninstalled_as: fields.optional("uninstalled_as"),
     };
+    if leftover.removed_with.is_some() && leftover.uninstalled_as.is_some() {
+        let fields_there = ["removed_with", "uninstalled_as"];
+        fields.refuse(Rule::SeveralOutcomes {
+            fields: fields_there.map(str::to_owned).to_vec(),
+        });
+    }
     fields.finish();
     leftover
 }
@@ -1135,6 +1162,12 @@ fn check_leftovers(
                 refuse(Rule::OtherFormOutsideSoftware { field });
             }
             _ => {}
+        }
+        if let Some(id) = &leftover.uninstalled_as
+            && !is_software(id)
+        {
+            let field = "uninstalled_as".into();
+            refuse(Rule::OtherFormOutsideSoftware { field });
         }
         let mut software = modifications.iter().filter(|m| m.is_software());
         if leftover.removed_with.is_some() && !software.any(|m| leftover.is_form_of(&m.id)) {

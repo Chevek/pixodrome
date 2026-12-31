@@ -634,7 +634,7 @@ Les suivants ont aussi `modification` : son `id`, `#N` si elle n'en a pas, ou `n
 | `prerequisite-below` | `field`, `id` | ce prérequis vient après elle dans le fichier |
 | `essential-needs-refusable` | `field`, `id` | une indispensable dépend d'une modification qui peut être refusée |
 | `outside-group` | `field`, `id` | un reste nomme, dans `replaced_on_request_by`, une modification d'un autre groupe `choice`, qui n'est pas un logiciel |
-| `other-form-outside-software` | `field` | un reste a `counts_as` ou `removed_with`, réservés à une autre forme d'un logiciel, sans en nommer un |
+| `other-form-outside-software` | `field` | un reste a `counts_as`, `uninstalled_as` ou `removed_with`, réservés à une autre forme d'un logiciel, sans en nommer un |
 | `missing-role` | `role` | des entrées ont un `role`, mais aucune n'a celui-ci |
 | `duplicate-role` | `role` | une entrée plus haut dans le fichier a déjà ce `role` |
 | `one-sided-conflict` | `id` | le conflit n'est déclaré que d'un côté |
