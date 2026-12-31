@@ -86,6 +86,7 @@ Les mêmes champs dans `retained` et dans `excluded`.
 | `removes` | liste | paquets que `commands` peut retirer. Une `*` finale remplace la fin du nom |
 | `takes_effect` | code ou `null` | `restart` : l'effet attend le redémarrage. `new-session` : la prochaine session. `null` : tout de suite, ou à la prochaine ouverture de l'application concernée |
 | `state` | objet ou `null` | [son état](#état-dune-modification) |
+| `incomplete` | booléen | à faire, mais là quand même : il en manque une partie, que ses commandes remettent. Son fichier à télécharger est alors déjà à sa place, et n'est pas redemandé, quoi que dise `guided` |
 | `to_run` | booléen | ses commandes seraient exécutées. Toujours `false` dans `excluded` |
 | `reason` | objet | pourquoi elle est retenue ou écartée ; la raison principale si elle est écartée |
 | `other_reasons` | liste | **dans `excluded` seulement** : toutes les autres raisons, avec les mêmes codes. À montrer aussi, car corriger la première ne suffirait pas |

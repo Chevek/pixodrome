@@ -173,7 +173,7 @@ try_epic_games() {
     ok "the script of the launcher, with the tools of this Fedora"
 
     # Only this software: the rest of the plan is not the subject.
-    { echo 'format = 1'; echo; awk '/^\[\[/ { entry = $0; kept = 0; next }
+    { echo 'format = 1'; echo; awk '/^\[\[(modification|leftover)\]\]/ { entry = $0; kept = 0; next }
         entry != "" { kept = /^id = "epic-games/; if (kept) print entry; entry = "" } kept' "$here/modifications.toml"
     } > "$work/catalogue.toml"
     inside 'cp /usr/share/pixodrome/modifications.toml /root/catalogue.toml'
@@ -235,6 +235,8 @@ try_version() {
     version="$1"
     : > "$work/log"
     start_computer
+    # First: it needs neither Terra nor the network.
+    try_epic_games
     is_kept steam "steam is not installed" not-installed
     base="$(names)"
 
@@ -307,8 +309,6 @@ try_version() {
     # What the first uninstallation left is there again.
     steam_leaves steam steam-arch-transition
     leaves fastfetch fastfetch
-
-    try_epic_games
     podman rm --force --time 0 "$container" > /dev/null
 }
 

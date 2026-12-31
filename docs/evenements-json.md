@@ -235,13 +235,13 @@ Une étape de session peut avoir besoin d'un fichier que seul l'utilisateur peut
 
 | Appel | Ce qu'il donne |
 |---|---|
-| `flow::file_questions(plan)` | une `FileQuestion` par étape à exécuter qui en a besoin, dans l'ordre |
+| `flow::file_questions(plan)` | une `FileQuestion` par étape à exécuter qui en a besoin, dans l'ordre. Aucune si l'étape est seulement `incomplete` dans le [plan](plan-json.md#une-modification) : son fichier est déjà à sa place |
 | `FileQuestion::look(machine)` | le fichier à proposer : le plus récent du dossier Téléchargements qui porte un tel nom, sauf s'il vient d'être refusé et n'a pas changé. À rappeler chaque fois que la question est montrée |
 | `FileQuestion::can_open_page(machine)`, puis `open_page(executor)` | si l'utilisateur a un navigateur devant lui (un bureau, et pas à distance), puis l'ouvre. `false` : la page n'a pas pu s'ouvrir. L'adresse, `file.page`, se montre toujours |
 | `FileQuestion::answer(machine, réponse, files)` | `FileAnswer::File`, un chemin complet, est jugé sans rien changer, et retenu dans `files`. `FileAnswer::Without`, la valeur par défaut, continue sans. Une erreur (`FileRefusal`) dit pourquoi le fichier ne va pas : la montrer, puis reposer la question |
 | `flow::left_out(plan, files)` | ce qui ne sera pas exécuté : sans fichier, et ce qui en dépend |
 
-`files` (`GivenFiles`) va ensuite dans `InSession`. Vide, comme avec `--yes`, ces étapes finissent en `file-not-given`, et le reste continue. Le chemin n'est donné qu'aux commandes de session de cette étape, dans `$DOWNLOADED_FILE` : ni l'assistant root, ni un événement, ni les choix retenus ne l'ont, et Pixodrome ne l'écrit dans aucun journal. Après un redémarrage, la question revient donc.
+`files` commence par `GivenFiles::for_plan(plan)`, qui sait quels fichiers sont déjà à leur place, puis va dans `InSession`. Sans aucune réponse, comme avec `--yes`, ces étapes finissent en `file-not-given`, et le reste continue. Le chemin n'est donné qu'aux commandes de session de cette étape, dans `$DOWNLOADED_FILE` : ni l'assistant root, ni un événement, ni les choix retenus ne l'ont, et Pixodrome ne l'écrit dans aucun journal. Après un redémarrage, la question revient donc.
 
 | `FileRefusal` | Sens |
 |---|---|
@@ -257,7 +257,7 @@ L'utilisateur désinstalle un **logiciel** (`GLOSSARY.md`) par une action à par
 
 | Appel | Ce qu'il donne |
 |---|---|
-| `flow::uninstall(machine, catalogue, id)` | `Uninstallation` : `software`, `uninstall` (ses commandes et les paquets qui partent), `kept`, ce qui reste, et `data`, où sont les données de l'utilisateur. Dure quelques secondes au plus : une taille trop longue à calculer est inconnue. Ou les raisons du refus, avec les codes de [Refus](#refus), avant toute question et tout mot de passe |
+| `flow::uninstall(machine, catalogue, id)` | `Uninstallation` : `software`, `uninstall` (ses commandes et les paquets qui partent), `kept`, ce qui reste, et `data`, où sont les données de l'utilisateur, et `notices`, ce qu'il doit savoir de plus. Dure quelques secondes au plus : une taille trop longue à calculer est inconnue. Ou les raisons du refus, avec les codes de [Refus](#refus), avant toute question et tout mot de passe |
 | `Uninstallation::request(answers)` | la demande, si `Answers::uninstall` vaut `true`. Sinon `None` : la touche Entrée, une fenêtre fermée ou une absence de réponse ne désinstallent rien |
 | `UninstallRequest::send(…)` | lance l'assistant s'il y a quelque chose à faire en root, donne chaque événement, puis une fin (`Ending`), comme `session::apply` |
 
@@ -273,7 +273,7 @@ Un seul objet, écrit à la fin. Sans `--yes`, rien n'est demandé et rien n'est
 |---|---|
 | `format` | 1. Augmente dans les mêmes cas que celui des événements |
 | `result` | voir le tableau suivant |
-| `software` | `null` si rien n'est à proposer. Sinon `id`, `title`, `summary` (ce que font les commandes), `commands` (en root) et `user_commands` (dans la session), l'un des deux pouvant valoir `null`, `removes` (les paquets qui partent s'ils sont là) et `kept` : `data`, les fichiers et réglages de l'utilisateur ; `libraries`, les autres paquets venus avec lui, même si rien n'en a plus besoin. Et `data`, tableau suivant |
+| `software` | `null` si rien n'est à proposer. Sinon `id`, `title`, `summary` (ce que font les commandes), `commands` (en root) et `user_commands` (dans la session), l'un des deux pouvant valoir `null`, `removes` (les paquets qui partent s'ils sont là) et `kept` : `data`, les fichiers et réglages de l'utilisateur ; `libraries`, les autres paquets venus avec lui, même si rien n'en a plus besoin. `data`, tableau suivant. Et `notices`, des phrases en anglais, à montrer avant la question puis au bilan : ce que l'utilisateur ne devinerait pas, comme des raccourcis qui ne marcheront plus. Seulement celles qui concernent cet ordinateur |
 | `reasons` | avec `refused` seulement : les codes de [Refus](#refus) |
 | `report` | avec `finished` seulement : le `report` des événements |
 | `detail` | avec `not-launched` seulement : le message du système |
