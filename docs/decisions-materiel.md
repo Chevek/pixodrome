@@ -650,6 +650,9 @@ Nombre de résultats différents selon la carte, toutes situations comprises :
 | `needed_to_start` | si elle échoue, aucun redémarrage n'est proposé |
 | `takes_effect` | effet au redémarrage, ou à la prochaine session |
 | `guided` | ce que seul l'utilisateur peut faire : confirmer une clé à l'écran MOK, ou télécharger un fichier |
+| `file_page` | page officielle du fichier que seul l'utilisateur peut télécharger |
+| `file_names` | noms que ce fichier peut avoir |
+| `check_file` | réussit si le fichier donné est le bon, sans le lancer |
 | `commands` | commandes exécutées en root |
 | `check_parts` | nomme les parties qui manquent, comme un greffon, à ce qui est installé |
 | `afterwards` | une ligne à coller ailleurs, montrée après le bilan, et ce qu'elle fait |
@@ -662,12 +665,15 @@ Nombre de résultats différents selon la carte, toutes situations comprises :
 | `check_reports_updates` | elle sait aussi dire si une mise à jour existe |
 | `check_pending` | réussit si la demande n'attend plus que le redémarrage |
 | `check_signer` | échoue si le firmware refuse la clé qui l'a signée |
-| `check_in_place` | réussit si elle est là, mais incomplète : un pilote sans son module |
+| `check_in_place` | réussit si elle est là, mais incomplète : un pilote sans son module, un logiciel sans son entrée de menu |
 | `check_older_kernel` | dit si elle apporte un noyau plus ancien que ceux de l'ordinateur |
 | `check_extensions_off` | réussit si l'utilisateur a désactivé les extensions de GNOME |
 | `uninstall_summary` | logiciel : ce que fait sa désinstallation |
 | `uninstall_commands` | logiciel : commandes de sa désinstallation, exécutées en root |
+| `uninstall_user_commands` | logiciel : commandes de sa désinstallation, exécutées dans la session |
 | `uninstall_removes` | logiciel : paquets qui partent avec lui ; tout autre retrait bloque |
+| `uninstall_erases` | logiciel : ce que ces commandes effacent elles-mêmes ; refusées si une donnée de l'utilisateur s'y trouve |
+| `uninstall_notices` | logiciel : ce que l'utilisateur doit savoir de plus, dit avant la question et au bilan |
 | `check_open` | logiciel : réussit s'il est ouvert, et il n'est alors pas désinstallé |
 | `user_data` | logiciel : où sont les données de l'utilisateur, qui restent |
 | `explanation` | reste : ce que c'est |
@@ -805,6 +811,7 @@ Champs et conduite à tenir : [`plan-json.md`](plan-json.md).
 | `pixodrome-local-key` | laisse à tous une copie du certificat de la clé locale, jamais de sa partie secrète | l'assistant root, le catalogue |
 | `pixodrome-local-key-removal` | demande la suppression de la clé locale, une fois que rien n'a plus besoin d'elle | le catalogue |
 | `pixodrome-downloaded-file` | cherche dans le dossier Téléchargements le fichier que seul l'utilisateur peut télécharger, sans jamais le lancer | le parcours, juste avant « Appliquer » |
+| `pixodrome-epic-games` | reconnaît le lanceur d'Epic Games sans le lancer, le range dans le dossier personnel, avec son entrée de menu, et le retire ; jamais en root | le catalogue |
 | `pixodrome-flatpak-from` | dit si un Flatpak est installé pour tous les utilisateurs, et vient de ce dépôt | les vérifications d'OBS Studio et de ses greffons |
 | `pixodrome-user-data` | dit où sont les données de l'utilisateur pour un logiciel, et leur taille | le moteur, avant une désinstallation |
 

@@ -629,7 +629,8 @@ impl<'a, 'i> Resolution<'a, 'i> {
             let leftovers =
                 leftovers.filter(|l| self.is_found(l) && !(is_told && l.role.is_some()));
             let leftovers: Vec<_> = leftovers.map(|leftover| leftover.id.clone()).collect();
-            if !leftovers.is_empty() {
+            // The user alone asked for software, and was told then: both stay as long as they want.
+            if !leftovers.is_empty() && !left_out.is_software() {
                 let applied = id.clone();
                 warnings.push(Warning::AppliedIncompatibleLeftover { applied, leftovers });
             }

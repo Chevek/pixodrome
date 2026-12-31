@@ -96,7 +96,11 @@ fn each_software_is_uninstalled_only_once_installed_and_closed() {
     let catalogue = catalogue();
     let software = catalogue.modifications.iter().filter(|m| m.is_software());
     let software: Vec<_> = software.map(|m| m.id.as_str()).collect();
-    assert_eq!(software, ["steam", "obs-studio", "openrgb", "fastfetch"]);
+    // epic_games.rs tests the second.
+    assert_eq!(
+        software,
+        ["steam", "epic-games", "obs-studio", "openrgb", "fastfetch"]
+    );
     for (id, is_installed, is_open, removes) in [
         (
             "steam",
@@ -157,6 +161,7 @@ fn each_software_says_where_the_data_of_the_user_are() {
     for (id, uninstall) in software {
         let places: &[&str] = match id {
             "steam" => &["~/.local/share/Steam", "~/.steam"],
+            "epic-games" => &["~/Games", "~/.local/share/com.epicgames.eglv2"],
             "obs-studio" => &["~/.var/app/com.obsproject.Studio"],
             "openrgb" => &["~/.config/OpenRGB", "/etc/openrgb"],
             "fastfetch" => &[
@@ -5384,7 +5389,8 @@ fn processors() -> usize {
     std::thread::available_parallelism().map_or(1, |n| n.get())
 }
 
-const MACHINES: usize = 1_500;
+/// With 1,500, one draw in five misses a kernel compiled with GCC that comes after a key.
+const MACHINES: usize = 2_000;
 const CHOICES: usize = 12;
 
 /// What the machines showed, to know that they are varied enough.
@@ -5961,6 +5967,7 @@ fn reports_the_leftovers_and_nothing_on_a_new_machine() {
             ("libva-intel-driver", &without_intel),
             (RPM_FUSION, &reported),
             ("rpmfusion-free-packages", &whole),
+            ("epic-games-flathub", &reported),
             ("system-wide-extensions", &reported),
             ("font-downloader", &reported),
             ("davinci-helper", &reported),

@@ -212,7 +212,11 @@ impl States {
 
     /// Whether the machine has it, even in an older version or incomplete.
     pub(crate) fn is_applied(&self, id: &str) -> bool {
-        self.get(id).is_applied() || self.incomplete.contains(id)
+        self.get(id).is_applied() || self.is_incomplete(id)
+    }
+
+    pub(crate) fn is_incomplete(&self, id: &str) -> bool {
+        self.incomplete.contains(id)
     }
 }
 
@@ -223,12 +227,21 @@ impl Modification {
     /// Its state now, or `None` without a check. For the application, which can
     /// also run the checks that need root.
     pub fn verify(&self, run: &RunCheck) -> Option<State> {
-        let state = self.verify_presence(run)?;
+        let state = self.verify_alone(run)?;
         Some(look_for_parts(state, self.check_parts.as_deref(), run))
     }
 
-    /// The same, without looking for its missing parts: to uninstall it, they do not matter.
+    /// The same for its uninstallation: what is only incomplete is there too, and its missing parts
+    /// do not matter.
     pub fn verify_presence(&self, run: &RunCheck) -> Option<State> {
+        let state = self.verify_alone(run)?;
+        let in_place = self.check_in_place.as_deref();
+        let in_place = in_place.filter(|_| state == State::ToDo);
+        Some(in_place.map_or(state, |script| interpret(run(script, LIMIT), false)))
+    }
+
+    /// What its `check` alone answers.
+    fn verify_alone(&self, run: &RunCheck) -> Option<State> {
         let script = self.check.as_deref()?;
         Some(interpret(run(script, LIMIT), self.check_reports_updates))
     }

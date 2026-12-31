@@ -15,7 +15,7 @@ use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use pixodrome_engine::{GuidedStep, Machine, Modification, State, Step, UndeterminedReason};
+use pixodrome_engine::{GuidedStep, Machine, Modification, Plan, State, Step, UndeterminedReason};
 
 use crate::apply::{not_run, outcome_of, run_script, uninstalled};
 use crate::control::Problem;
@@ -130,16 +130,30 @@ fn execute(
 /// paths stay in the session: neither root nor any log receives them. Only
 /// [`crate::flow::FileQuestion::answer`] adds one, once it is judged.
 #[derive(Default)]
-pub struct GivenFiles(Vec<(String, String)>);
+pub struct GivenFiles {
+    /// By identifier.
+    paths: Vec<(String, String)>,
+    /// Those whose file is there since an earlier application.
+    in_place: Vec<String>,
+}
 
 impl GivenFiles {
+    /// None is given yet. What is only incomplete needs none: its commands repair it.
+    pub fn for_plan(plan: &Plan) -> Self {
+        let incomplete = plan.retained.iter().filter(|r| r.is_incomplete);
+        Self {
+            paths: Vec::new(),
+            in_place: incomplete.map(|r| r.modification.id.clone()).collect(),
+        }
+    }
+
     pub(crate) fn give(&mut self, id: &str, path: String) {
-        self.0.retain(|(known, _)| known != id);
-        self.0.push((id.to_owned(), path));
+        self.paths.retain(|(known, _)| known != id);
+        self.paths.push((id.to_owned(), path));
     }
 
     fn of(&self, id: &str) -> Option<&str> {
-        let mut files = self.0.iter();
+        let mut files = self.paths.iter();
         files
             .find(|(known, _)| known == id)
             .map(|(_, path)| &**path)
@@ -152,6 +166,7 @@ impl GivenFiles {
         };
         matches!(modification.guided, Some(GuidedStep::DownloadedFile(_)))
             && self.of(&modification.id).is_none()
+            && !self.in_place.contains(&modification.id)
     }
 }
 
@@ -229,13 +244,10 @@ impl<'a> InSession<'a> {
     }
 
     fn verify(&self, step: &Step) -> Result<Outcome, FailureReason> {
+        let run = |script: &str, limit| self.machine.run(script, limit);
         match step {
-            Step::Uninstall(software, _) => {
-                let run = |script: &str, limit| self.machine.run(script, limit);
-                uninstalled(software.verify_presence(&run))
-            }
+            Step::Uninstall(software, _) => uninstalled(software.verify_presence(&run)),
             Step::Modification(modification) => {
-                let run = |script: &str, limit| self.machine.run(script, limit);
                 let outcome = outcome_of(self.state(modification))?;
                 if outcome == Outcome::Applied && modification.extensions_are_off(&run) {
                     return Ok(Outcome::ExtensionsOff);

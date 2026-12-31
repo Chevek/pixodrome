@@ -2,7 +2,8 @@
 //! update comes first, and no restart is proposed after it (docs/adr/0013).
 
 use pixodrome_engine::{
-    Catalogue, DataFound, Machine, Modification, Step, Uninstall, uninstall_objections, user_data,
+    Catalogue, DataFound, Machine, Modification, Step, Uninstall, uninstall_notices,
+    uninstall_objections, user_data,
 };
 
 use super::Answers;
@@ -21,6 +22,8 @@ pub struct Uninstallation<'a> {
     pub kept: Vec<Kept>,
     /// Those of [`Kept::Data`] that Pixodrome knows of and that are there, with their size.
     pub data: Vec<DataFound>,
+    /// What else the user must know. To say again with the report.
+    pub notices: Vec<String>,
     catalogue: &'a Catalogue,
 }
 
@@ -57,6 +60,7 @@ pub fn uninstall<'a>(
                 vec![Kept::Data]
             },
             data: user_data(uninstall, machine),
+            notices: uninstall_notices(uninstall, machine),
             catalogue,
         }),
         _ => Err(reasons),
