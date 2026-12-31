@@ -212,7 +212,7 @@ fn lines(text: &[char], first: usize, columns: usize, next_columns: usize) -> Ve
 /// Where the commands to keep whole are.
 fn whole(text: &[char]) -> Vec<Range<usize>> {
     if text.iter().take_while(|c| **c == ' ').count() == TO_COPY.len() {
-        return vec![0..text.len()];
+        return std::iter::once(0..text.len()).collect();
     }
     let mut found: Vec<_> = WHOLE
         .iter()
