@@ -4,6 +4,8 @@
 #
 #   tests/containers/uninstall.sh [44|45]...     default: both
 #
+# The launcher of Epic Games is a false AppImage: tests/fake-appimage makes it.
+#
 # The local RPM, its helper started by the real pkexec, the real DNF and the real packages. As in
 # apply.sh, a polkit rule of the container answers for the administrator. The software is never
 # started: other programs take its name.
@@ -156,6 +158,78 @@ open_program() {
 }
 close_program() { inside 'systemctl stop program' || fail "the program stays open"; }
 
+# What alice has, but not the list of the links that the system makes from the menu entries.
+home() { podman exec "$container" find /home/alice -not -name mimeinfo.cache -not -path '*/.local/state/*' -type f | sort; }
+as_alice() { inside 'runuser -u alice -- bash -euo pipefail -c "$1"' "$1"; }
+
+# Without root: its file, given by alice, then the links that it opens, then nothing of it is left.
+try_epic_games() {
+    local before after packages logs folder=/home/alice/.local/share/pixodrome/epic-games
+    podman cp "$here/tests/fake-appimage" "$container:/usr/local/bin/"
+    inside 'install -d /tmp/repository' || fail "no folder"
+    podman cp "$here/tests" "$container:/tmp/repository/"
+    podman cp "$here/system" "$container:/tmp/repository/"
+    as_alice '/tmp/repository/tests/epic-games.sh' || fail "tests/epic-games.sh fails with the tools of this Fedora"
+    ok "the script of the launcher, with the tools of this Fedora"
+
+    # Only this software: the rest of the plan is not the subject.
+    { echo 'format = 1'; echo; awk '/^\[\[/ { entry = $0; kept = 0; next }
+        entry != "" { kept = /^id = "epic-games/; if (kept) print entry; entry = "" } kept' "$here/modifications.toml"
+    } > "$work/catalogue.toml"
+    inside 'cp /usr/share/pixodrome/modifications.toml /root/catalogue.toml'
+    podman cp "$work/catalogue.toml" "$container:/usr/share/pixodrome/modifications.toml"
+    as_alice 'mkdir -p ~/Downloads ~/.local/share/com.epicgames.eglv2 ~/Games/One
+        echo settings > ~/.local/share/com.epicgames.eglv2/settings; echo game > ~/Games/One/game' || fail "no data"
+    before="$(home)" packages="$(whole)" logs="$(podman exec "$container" ls /var/log/pixodrome)"
+    as_alice 'fake-appimage ~/Downloads/EpicGamesLauncher-x86_64.AppImage
+        cp ~/Downloads/EpicGamesLauncher-x86_64.AppImage ~/Mine.AppImage' || fail "no AppImage"
+    podman exec --interactive --user alice "$container" pixodrome-cli apply --add epic-games \
+        > "$work/output" 2>&1 <<< $'y\ny' || { cat "$work/output" >> "$work/log"; fail "it is not applied"; }
+    cat "$work/output" >> "$work/log"
+    shown "Nothing proves where a file comes from"
+    shown "- Epic Games Launcher (epic-games): applied"
+    inside 'desktop-file-validate /home/alice/.local/share/applications/pixodrome-epic-games.desktop
+        [[ ! -e /home/alice/Downloads/EpicGamesLauncher-x86_64.AppImage ]]' || fail "the entry or the file is wrong"
+    # bash, which the false one is, first runs this.
+    inside 'echo "tr \"\\0\" \" \" < /proc/\$\$/cmdline > /tmp/opened" > /tmp/note
+        runuser -u alice -- env BASH_ENV=/tmp/note gio open com.epicgames.launcher://apps/one
+        for _ in {1..50}; do [[ -s /tmp/opened ]] && break; sleep 0.1; done
+        [[ $(cat /tmp/opened) == "$1/EpicGamesLauncher-x86_64.AppImage com.epicgames.launcher://apps/one " ]]
+        [[ $(runuser -u alice -- xdg-mime query default x-scheme-handler/com.epicgames.launcher) == pixodrome-epic-games.desktop ]]' \
+        "$folder" || fail "a link does not open the launcher"
+    ok "the launcher of Epic Games is in the menu, and opens its links"
+
+    inside 'mv /home/alice/.local/share/applications/pixodrome-epic-games.desktop /root/' || fail "no entry"
+    podman exec --user alice "$container" pixodrome-cli apply --add epic-games --yes > "$work/output" 2>&1 ||
+        fail "it is not repaired"
+    shown "- Epic Games Launcher (epic-games): applied"
+    inside 'cmp /root/pixodrome-epic-games.desktop /home/alice/.local/share/applications/pixodrome-epic-games.desktop' ||
+        fail "the entry is not the same"
+    ok "a missing entry is repaired without the file"
+
+    inside 'cp /root/catalogue.toml /usr/share/pixodrome/modifications.toml
+        systemd-run --unit=program --uid=alice "$1/EpicGamesLauncher-x86_64.AppImage" -c "sleep 1000; true"
+        sleep 0.5' "$folder" || fail "it cannot be open"
+    is_kept epic-games "epic-games is open" software-open
+    close_program
+    uninstall 7 epic-games
+    ! grep -F "Easy Anti-Cheat" "$work/output" || fail "a service that is not there is told"
+    inside 'printf "[Service]\nExecStart=/usr/bin/true\n" > /etc/systemd/system/easyanticheat_eos.service'
+    uninstall 0 epic-games --yes
+    for text in "The Easy Anti-Cheat service stays on this computer" "The shortcuts that the launcher made"; do
+        [[ $(grep -cF -- "$text" "$work/output") == 2 ]] || fail "not said twice: $text"
+    done
+    twice "games, perhaps with those of other launchers, 4.0 KiB: /home/alice/Games"
+    after="$(home)"
+    [[ $after == "$(sort <<< "$before"$'\n'/home/alice/Mine.AppImage)" ]] || { diff <(echo "$before") <(echo "$after") >> "$work/log" || true; fail "something of it stays, or something else left"; }
+    inside '[[ ! -e /home/alice/.local/share/pixodrome ]]
+        [[ -z $(runuser -u alice -- xdg-mime query default x-scheme-handler/com.epicgames.launcher) ]]' ||
+        fail "a link still leads to it"
+    [[ $(whole) == "$packages" ]] || fail "the packages changed"
+    [[ $(podman exec "$container" ls /var/log/pixodrome) == "$logs" ]] || fail "root did something"
+    ok "the launcher of Epic Games leaves without root. The games, the settings and another AppImage stay"
+}
+
 try_version() {
     local id base installed libraries
     version="$1"
@@ -233,6 +307,8 @@ try_version() {
     # What the first uninstallation left is there again.
     steam_leaves steam steam-arch-transition
     leaves fastfetch fastfetch
+
+    try_epic_games
     podman rm --force --time 0 "$container" > /dev/null
 }
 

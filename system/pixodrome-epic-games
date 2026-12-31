@@ -127,7 +127,7 @@ END
 
 # GNOME finds what opens a link in this list. KDE makes its own.
 list_links() {
-    [[ ! -d $menu ]] || ! command -v update-desktop-database > /dev/null || update-desktop-database -q "$menu" || true
+    [[ ! -d $menu ]] || update-desktop-database -q "$menu" || true
 }
 
 install() {

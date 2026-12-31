@@ -21,22 +21,8 @@ answer() {
     [[ $code == 0 ]] || echo "fails: $code"
 }
 
-# Makes a whole AppImage: a program, here bash, marked as one, then the image of its files. $2 is
-# the class of its window, $3 the links that it opens, $4 its version.
-appimage() {
-    local files="$work/files"
-    rm -rf "$files" "$work/image"
-    mkdir -p "$files"/usr/share/{applications,icons/hicolor/256x256/apps}
-    printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Anything' 'Exec=EpicGamesLauncher %u' \
-        "StartupWMClass=$2" "MimeType=$3" > "$files/usr/share/applications/launcher.desktop"
-    ln -s usr/share/applications/launcher.desktop "$files/launcher.desktop"
-    printf '\x89PNG\r\n\x1a\nicon %s' "$4" > "$files/usr/share/icons/hicolor/256x256/apps/EpicGamesLauncher.png"
-    head -c 200K /dev/urandom > "$files/program"
-    mksquashfs "$files" "$work/image" -comp zstd -quiet -no-progress > /dev/null
-    install -m 644 /usr/bin/bash "$1"
-    printf 'AI\x02' | dd of="$1" bs=1 seek=8 conv=notrunc status=none
-    cat "$work/image" >> "$1"
-}
+# FILE, class of its window, links that it opens, version.
+appimage() { "$here/tests/fake-appimage" "$@"; }
 links='x-scheme-handler/com.epicgames.launcher;'
 good="$downloads/it's \$(the) launcher.AppImage"
 appimage "$good" EpicGamesLauncher "$links" 1

@@ -1,0 +1,21 @@
+#!/usr/bin/bash
+# Makes a false but whole AppImage, for the tests of the launcher of Epic Games: a program, here
+# bash, marked as an AppImage, then the image of its files. Nothing comes from Epic Games.
+#
+#   fake-appimage FILE [CLASS [LINKS [VERSION]]]
+#
+# CLASS is the one of its window, LINKS those that it opens, and VERSION is written in its icon.
+set -euo pipefail
+file="$1" class="${2:-EpicGamesLauncher}" links="${3:-x-scheme-handler/com.epicgames.launcher;}" version="${4:-1}"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work"/files/usr/share/{applications,icons/hicolor/256x256/apps}
+printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Anything' 'Exec=EpicGamesLauncher %u' \
+    "StartupWMClass=$class" "MimeType=$links" > "$work/files/usr/share/applications/launcher.desktop"
+ln -s usr/share/applications/launcher.desktop "$work/files/launcher.desktop"
+printf '\x89PNG\r\n\x1a\nicon %s' "$version" > "$work/files/usr/share/icons/hicolor/256x256/apps/EpicGamesLauncher.png"
+head -c 200K /dev/urandom > "$work/files/program"
+mksquashfs "$work/files" "$work/image" -comp zstd -quiet -no-progress > /dev/null
+install -m 644 /usr/bin/bash "$file"
+printf 'AI\x02' | dd of="$file" bs=1 seek=8 conv=notrunc status=none
+cat "$work/image" >> "$file"

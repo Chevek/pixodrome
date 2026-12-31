@@ -54,14 +54,15 @@ if [[ $EUID != 0 ]]; then
 fi
 is "no home directory" "fails: 126" "$(HOME='' places '~/games')"
 
-# The other folders of the games of Steam, as it writes them.
+# The folders of the games that this software writes down, here the one of $software.
+software=steam
 find_folders() {
     python3 -I -c '
 import sys, tomllib
 catalogue = tomllib.load(open(sys.argv[1], "rb"))
-steam = next(m for m in catalogue["modification"] if m["id"] == "steam")
-print(next(data["find"] for data in steam["user_data"] if "find" in data))
-' "$here/modifications.toml" > "$work/find"
+software = next(m for m in catalogue["modification"] if m["id"] == sys.argv[2])
+print(next(data["find"] for data in software["user_data"] if "find" in data))
+' "$here/modifications.toml" "$software" > "$work/find"
     /usr/bin/bash -p "$work/find" || echo "fails: $?"
 }
 steam="$HOME/.local/share/Steam"
@@ -96,3 +97,17 @@ if [[ $EUID != 0 ]]; then
     [[ $(find_folders 2> /dev/null) == *"fails: 1" ]] || { echo "FAIL an unreadable list is not told"; exit 1; }
     echo "ok   a list that cannot be read is told"
 fi
+
+# The same for the launcher of Epic Games: a line for each change, the last one for a game that left.
+software=epic-games list="$HOME/.local/share/com.epicgames.eglv2/installations.jsonl"
+is "Epic Games never started" "" "$(find_folders)"
+mkdir -p "${list%/*}"
+cat > "$list" <<'END'
+{"version":1,"writtenAt":"2026-12-31T10:00:00Z","entries":2}
+{"installationId":"A1","complete":false,"dir":"/home/alice/Games/One","platform":"Windows","version":"1.0"}
+{"installationId":"A1","complete":true,"dir":"/home/alice/Games/One","platform":"Windows","version":"1.0"}
+{"installationId":"B2","complete":true,"dir":"/mnt/Big \"disk\"/Été","launchCommand":"-a \"b\"","version":"1.0"}
+{"installationId":"C3","writtenAt":"2026-12-31T11:00:00Z","deleted":true}
+END
+is "the folders of the games of Epic Games" "/home/alice/Games/One
+/mnt/Big \"disk\"/Été" "$(LC_ALL=C.UTF-8 find_folders)"
