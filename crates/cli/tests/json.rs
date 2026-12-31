@@ -71,6 +71,7 @@ fn session(terminal: Option<Terminal>, input: &mut std::io::Empty) -> Session<'_
         terminal,
         errors_in_terminal: false,
         input,
+        forget_typed: &|| (),
         helper: &NoHelper,
         executor: &NoHelper,
         restarter: &NoHelper,

@@ -182,9 +182,9 @@ const ALL: [&str; 3] = ["editor", "effects", "wallpaper"];
 #[test]
 fn shows_the_whole_license_after_the_file_and_installs_once_it_is_accepted() {
     let computer = computer();
-    let (exit, output) = apply(&computer, &["editor"], "y\naccept\ny\n");
+    let (exit, output) = apply(&computer, &["editor"], "y\ny\ny\n");
     let (_, asked) = output.split_once("Enter: go on without").expect(&output);
-    let (asked, _) = asked.split_once("[y/N] ").unwrap();
+    let (asked, _) = asked.rsplit_once("[y/N] ").unwrap();
     assert_eq!(
         asked,
         " Video Editor
@@ -192,19 +192,13 @@ Your answer: \nVideo Editor has a license, to accept before it is installed.
    To read it, Pixodrome first prepares the file, which can take several minutes on a slow disk.
    Space needed for this and to install Video Editor: 13.0 GiB. Free: 100.0 GiB.
 
-License of Video Editor
+License Agreement
 
 1. You may use this editor.
 
 2. You may not sell it.
 
-End of the license of Video Editor.
-
-Do you accept the license of Video Editor?
-  accept: type this whole word to accept it
-  r: read it again
-  Enter: refuse it, and go on without Video Editor
-Your answer: \nApply 2 changes to this computer? "
+Do you agree to the terms and conditions of this license? [y/N] \nApply 2 changes to this computer? "
     );
     assert_eq!(exit, Exit::Success, "{output}");
     assert_eq!(computer.executed(), ["install libraries"]);
@@ -218,7 +212,7 @@ Your answer: \nApply 2 changes to this computer? "
 #[test]
 fn root_and_the_logs_never_have_the_file() {
     let computer = computer();
-    apply(&computer, &["editor"], "y\naccept\ny\n");
+    apply(&computer, &["editor"], "y\ny\ny\n");
     let logs = [computer.root_logs(), computer.copies()].concat();
     assert_eq!(logs.len(), 2);
     for log in logs {
@@ -228,10 +222,10 @@ fn root_and_the_logs_never_have_the_file() {
     }
 }
 
-/// Enter, "no", or nobody to answer any more.
+/// Enter, "no", anything else than a clear yes, or nobody to answer any more.
 #[test]
 fn without_an_agreement_it_is_left_out_with_what_only_comes_for_it() {
-    for answer in ["\n", "   \n", "n\n", "No\n"] {
+    for answer in ["\n", "   \n", "n\n", "No\n", "maybe\n", "yy\n"] {
         let computer = computer();
         let (exit, output) = apply(&computer, &ALL, &format!("y\n{answer}y\n"));
         assert_eq!(exit, Exit::Incomplete, "{answer:?}");
@@ -245,14 +239,11 @@ fn without_an_agreement_it_is_left_out_with_what_only_comes_for_it() {
     nothing_is_left(&computer);
 }
 
-/// Some were typed before the question was there.
 #[test]
-fn another_answer_accepts_nothing_and_the_question_comes_again() {
+fn yes_can_be_written_whole() {
     let computer = computer();
-    let (_, output) = apply(&computer, &["editor"], "y\ny\nyes\nr\n\n");
-    assert_eq!(output.matches("Do you accept the license").count(), 4);
-    assert_eq!(output.matches("2. You may not sell it.").count(), 2);
-    assert!(report(&output).contains(NOT_ACCEPTED), "{output}");
+    let (exit, output) = apply(&computer, &["editor"], "y\nYes\ny\n");
+    assert_eq!(exit, Exit::Success, "{output}");
 }
 
 /// Even with a file and a text that was already accepted.
@@ -261,9 +252,9 @@ fn yes_accepts_no_license() {
     let computer = computer();
     accepted(&computer, TEXT);
     let options = ["--add", "editor", "--yes"];
-    let (exit, output, _) = run_apply(None, &computer, &options, "y\naccept\n");
+    let (exit, output, _) = run_apply(None, &computer, &options, "y\ny\n");
     assert_eq!(exit, Exit::Incomplete, "{output}");
-    assert!(!output.contains("Do you accept"), "{output}");
+    assert!(!output.contains("Do you agree"), "{output}");
     assert_eq!(computer.executed_in_session(), [""; 0]);
     assert_eq!(computer.executed(), [""; 0]);
 }
@@ -293,7 +284,7 @@ fn an_accepted_license_is_only_asked_about_again_once_it_has_changed() {
     let changed = computer();
     accepted(&changed, "1. You may use this editor.\n");
     let (_, output) = apply(&changed, &["editor"], "y\ny\n");
-    assert!(output.contains("Do you accept the license"), "{output}");
+    assert!(output.contains("Do you agree"), "{output}");
     assert_eq!(changed.executed_in_session(), [PREPARE]);
 }
 
@@ -342,7 +333,7 @@ fn a_license_that_cannot_be_shown_is_never_accepted() {
     ] {
         let (exit, output) = apply(&computer, &ALL, "y\ny\n");
         assert_eq!(exit, Exit::Incomplete);
-        assert!(!output.contains("Do you accept"), "{output}");
+        assert!(!output.contains("Do you agree"), "{output}");
         let why = format!("its license cannot be shown, so you could not accept it: {why}");
         is_left_out(&output, &computer, &why);
     }
@@ -363,14 +354,14 @@ fn what_the_preparation_says_is_shown_and_kept_nowhere() {
 #[test]
 fn nothing_is_left_if_the_application_does_not_start() {
     let declined = computer();
-    let (exit, _) = apply(&declined, &["editor"], "y\naccept\nn\n");
+    let (exit, _) = apply(&declined, &["editor"], "y\ny\nn\n");
     assert_eq!(exit, Exit::NothingApplied);
     assert_eq!(declined.executed_in_session(), [PREPARE]);
     nothing_is_left(&declined);
 
     let without_password = computer().not_authorised(126);
     let options = ["--add", "editor"];
-    let (exit, ..) = run_apply(None, &without_password, &options, "y\naccept\ny\n");
+    let (exit, ..) = run_apply(None, &without_password, &options, "y\ny\ny\n");
     assert_eq!(exit, Exit::NothingApplied);
     nothing_is_left(&without_password);
 }
@@ -495,7 +486,7 @@ fn a_terminal_shows_the_license_page_by_page() {
         let (exit, output, _) = run_apply(Some(terminal), &computer, &options, answers);
         assert_eq!(exit, Exit::Incomplete);
         let (_, text) = output.split_once("1. Rule\n").expect(&output);
-        let (text, _) = text.split_once("End of the license").expect(&output);
+        let (text, _) = text.split_once("Do you agree").expect(&output);
         assert_eq!(text.matches(page).count(), pages, "{output}");
         for line in 2..=30 {
             assert!(text.contains(&format!("{line}. Rule\n")), "{line}: {text}");

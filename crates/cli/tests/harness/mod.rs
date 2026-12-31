@@ -37,6 +37,7 @@ pub fn run_command(
             computer,
             left: answers.as_bytes(),
         },
+        forget_typed: &|| (),
         helper: computer,
         executor: computer,
         restarter: computer,

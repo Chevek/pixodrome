@@ -1,20 +1,17 @@
 //! The license that comes in a downloaded file: the space and the time that reading it takes, its
-//! whole text, page by page in a terminal, then the question. The flow decides when it is asked
-//! and what a refusal leaves out.
+//! whole text, page by page in a terminal, then the question: those of the installer of DaVinci
+//! Resolve, which this replaces. The flow decides when it is asked and what a refusal leaves out.
 
 use std::io::{self, BufRead, Write};
 
 use pixodrome_application::flow::{FileQuestion, LicenseAnswer, Prepare};
 use pixodrome_application::{GivenFiles, LicenseProblem};
 
-use crate::apply::{Situation, printable, read_line};
+use crate::apply::{Situation, is_yes, printable, read_line};
 use crate::style::{Style, Styles};
 use crate::update_conditions::size;
 use crate::wrap::cut;
 use crate::{Session, Terminal};
-
-/// To type whole: what was typed before the text is shown never accepts it by accident.
-const ACCEPT: &str = "accept";
 
 /// Shows the license of the file that was just given, if it has one, and asks for an agreement.
 pub fn ask(
@@ -63,21 +60,17 @@ pub fn ask(
         }
         Ok(Prepare::Ask(license)) => license,
     };
-    write_text(title, &license.text, styles, session, output)?;
-    let answer = loop {
-        let prompt = styles.paint(Style::Question, "Your answer:");
-        write!(
-            output,
-            "\nDo you accept the license of {title}?\n  {ACCEPT}: type this whole word to accept \
-             it\n  r: read it again\n  Enter: refuse it, and go on without {title}\n{prompt} "
-        )?;
-        output.flush()?;
-        match read_line(session.input)?.to_lowercase().as_str() {
-            ACCEPT => break LicenseAnswer::Accepted,
-            "" | "n" | "no" => break LicenseAnswer::Refused,
-            "r" | "read" => write_text(title, &license.text, styles, session, output)?,
-            _ => {}
-        }
+    // What was typed during the preparation, or to turn the pages, neither hides the text nor
+    // accepts it.
+    (session.forget_typed)();
+    write_text(&license.text, styles, session, output)?;
+    let asked = "Do you agree to the terms and conditions of this license? [y/N]";
+    write!(output, "\n{} ", styles.paint(Style::Question, asked))?;
+    output.flush()?;
+    (session.forget_typed)();
+    let answer = match is_yes(&read_line(session.input)?.to_lowercase()) {
+        true => LicenseAnswer::Accepted,
+        false => LicenseAnswer::Refused,
     };
     license.answer(answer, files);
     Ok(())
@@ -85,26 +78,23 @@ pub fn ask(
 
 /// The whole text, one screen at a time: a console keeps nothing of what has scrolled away.
 fn write_text(
-    title: &str,
     text: &str,
     styles: Styles,
     session: &mut Session,
     output: &mut dyn Write,
 ) -> io::Result<()> {
-    let heading = format!("License of {title}");
-    writeln!(output, "\n{}\n", styles.paint(Style::Heading, &heading))?;
+    let heading = styles.paint(Style::Heading, "License Agreement");
+    writeln!(output, "\n{heading}\n")?;
     // The end of a line, as other systems write it.
     let text = text.replace("\r\n", "\n").replace('\r', "\n");
     let lines = text.trim_end().lines();
     let lines = lines.map(|line| printable(line).replace('\t', "    "));
     match session.terminal {
-        Some(terminal) => write_pages(lines, terminal, styles, session.input, output)?,
+        Some(terminal) => write_pages(lines, terminal, styles, session.input, output),
         None => lines
             .into_iter()
-            .try_for_each(|line| writeln!(output, "{line}"))?,
+            .try_for_each(|line| writeln!(output, "{line}")),
     }
-    let end = format!("End of the license of {title}.");
-    writeln!(output, "\n{}", styles.paint(Style::Heading, &end))
 }
 
 fn write_pages(

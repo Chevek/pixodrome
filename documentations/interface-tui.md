@@ -25,7 +25,7 @@ Ce document a la même autorité que `interface-gnome.md` et `interface-kde.md`,
 - **Retour à la ligne** aux mots, à la largeur du terminal (`wrap.rs`). Une commande à recopier, ou une ligne à coller ailleurs, n'est jamais coupée.
 - **Sorties des commandes** sans caractère de contrôle, avec le dernier état d'une barre de progression (`printable`, dans `apply.rs`).
 - **Transactions DNF** : un mot et un symbole par paquet, `- remove`, `+ install`, `^ update`, `! blocked`.
-- **Licence d'un logiciel** : page par page, à la hauteur du terminal, car une console ne garde rien de ce qui a défilé. Entrée passe à la page suivante, `e` va à la fin. Accepter demande le mot `accept` en entier ; `r` relit (`license.rs`).
+- **Licence d'un logiciel** : page par page, à la hauteur du terminal, car une console ne garde rien de ce qui a défilé. Entrée passe à la page suivante, `e` va à la fin. La question est celle de l'installeur de DaVinci Resolve, `y` accepte (`license.rs`).
 - **Ctrl+C et fermeture du terminal** demandent l'arrêt pendant l'application ou la désinstallation, et l'écho du terminal est rétabli après `pkexec` (`main.rs`).
 
 ## Règles
@@ -68,7 +68,7 @@ En mode brut, Ctrl+C et Ctrl+Z n'envoient plus de signal ([termios](https://man7
 |---|---|
 | Même contenu que les autres interfaces | P, [parcours commun](interface-parcours.md) |
 | Résumé puis confirmation avant d'appliquer ou de désinstaller ; le focus initial n'est ni sur « Appliquer », ni sur « Désinstaller » | N pour la confirmation, WCAG 3.3.4 par analogie ; P pour le focus |
-| Une licence défile dans son cadre, avec les flèches et Page suivante ; le focus initial est sur « Refuser », Échap refuse, et rien de ce qui est tapé pendant la préparation n'y répond | P, [parcours commun](interface-parcours.md#la-licence) |
+| Une licence défile dans son cadre, avec les flèches et Page suivante ; dessous, la case de l'accord est décochée, et « Suivant » désactivé sans elle. Échap refuse, et rien de ce qui est tapé pendant la préparation ne coche la case | P, [parcours commun](interface-parcours.md#la-licence) |
 | Mode **lignes simples**, sans plein écran ni réécriture, au même contenu : option et variable d'environnement, annoncés dans l'aide | C naissante, `huh` et simpleline |
 | Sans terminal en entrée et en sortie, ou avec `TERM=dumb` : ne pas ouvrir le plein écran, indiquer `pixodrome-cli` | P |
 | Rétablir le terminal à la sortie, après un panic et après SIGTERM | C ; [Ratatui](https://github.com/ratatui/ratatui/blob/main/ratatui/src/init.rs) ne le fait que pour la sortie normale et le panic |
