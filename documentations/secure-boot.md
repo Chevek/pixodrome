@@ -119,6 +119,8 @@ Le plan et l'assistant root suivent la même règle. L'assistant refuse une list
 
 Testé sur machine simulée, série actuelle et série 580, depuis « Protected Games » et depuis RPM Fusion, écran manqué compris (28/12/2026). En conteneurs Fedora 44 et 45, avec un faux `mokutil`, depuis le vrai pilote de RPM Fusion des deux séries : la demande de clé ne change pas ce pilote, et il est remplacé une fois la clé dans la liste de `shim` (cas `nvidia_rpmfusion` et `nvidia_rpmfusion_580xx`, 28/12/2026). Le passage unique, quand Secure Boot refuse le pilote en place, est aussi essayé en conteneurs, Fedora 44 et 45, série actuelle, avec les mêmes faux outils (cas `nvidia_rpmfusion`, 29/12/2026) : le vrai pilote de Terra remplace celui de RPM Fusion, et sa clé est demandée. Pas encore essayé avec un vrai écran MOK, ni avec une vraie carte.
 
+**La caméra virtuelle d'OBS Studio** suit une règle plus simple : elle ne demande jamais la clé, et attend le passage suivant si le même plan la demande pour autre chose. Détails et pièges : [`recherche-logiciels.md`](recherche-logiciels.md).
+
 ### Revenir aux jeux protégés
 
 La clé locale n'est pas un choix définitif. Dès qu'elle est enrôlée, avec Secure Boot actif, le plan dit comment revenir aux jeux protégés, avec toutes les cartes (`protected-games-on-request`). Rien ne change sans demande.
@@ -137,6 +139,8 @@ L'assistant root refuse toute liste dans un autre ordre. `pixodrome-local-key-re
 Avec deux cartes NVIDIA de séries différentes, refuser l'un des deux pilotes signés n'amène jamais l'autre : la suppression est alors impossible, sauf si l'utilisateur ajoute lui-même cet autre pilote.
 
 **CachyOS** reste installé. Dès la demande, le plan l'annonce comme refusé (`loses-key`) et montre la commande qui le retire. L'ajouter de nouveau aux choix avant le redémarrage annule la suppression.
+
+**La caméra virtuelle d'OBS Studio** reste installée aussi, mais Secure Boot refuse ensuite son module : le plan le dit avant l'accord (`software-lost`, `key-removed`), même avec Secure Boot inactif. Avec une carte NVIDIA, « Protected Games » la retire.
 
 **CachyOS et « Performance »**, tous deux signés par cette clé : le même chemin, dans le même ordre. Réactiver Secure Boot ne les retire pas et ne supprime pas la clé : seul l'utilisateur demande ce retour.
 

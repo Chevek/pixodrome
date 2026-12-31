@@ -10,7 +10,7 @@ Ce que Pixodrome décide selon la carte graphique, le noyau et l'état de Secure
 | Explorer un ordinateur précis, dans un navigateur | `tools/decision-map.py --page DOSSIER`, puis ouvrir `index.html` (demande Graphviz) |
 | Voir ce qu'une décision changerait, avant de la coder | copier `modifications.toml`, changer la copie, puis `tools/decision-map.py --compare COPIE` |
 
-`tools/check.sh` échoue si un seul des 48 941 plans simulés change, même sans effet sur un dessin (empreinte : `f2978dd9f6d7`), ou si un nom du code n'a pas de définition. Il ne vérifie pas le sens des phrases écrites à la main : les relire alors. Pourquoi ces choix, et ce qui a été écarté : [`recherche-decisions-materiel.md`](../documentations/recherche-decisions-materiel.md).
+`tools/check.sh` échoue si un seul des 48 941 plans simulés change, même sans effet sur un dessin (empreinte : `73feec0751a1`), ou si un nom du code n'a pas de définition. Il ne vérifie pas le sens des phrases écrites à la main : les relire alors. Pourquoi ces choix, et ce qui a été écarté : [`recherche-decisions-materiel.md`](../documentations/recherche-decisions-materiel.md).
 
 ## L'idée en une minute
 
@@ -169,30 +169,48 @@ flowchart LR
 
 ### OBS Studio est demandé : sa caméra virtuelle vient-elle ?
 
-C'est un module, compilé sur l'ordinateur et que rien ne signe encore ([`recherche-logiciels.md`](../documentations/recherche-logiciels.md)). Avec le même pilote ou le même noyau demandé au lieu d'être déjà là, la réponse est la même.
+C'est un module ([`recherche-logiciels.md`](../documentations/recherche-logiciels.md)). Un noyau CachyOS l'a déjà. Pour celui de Fedora, il est compilé sur l'ordinateur, et la clé locale le signe si Secure Boot l'accepte déjà : la caméra ne la demande jamais. Avec le même pilote ou le même noyau demandé au lieu d'être déjà là, la réponse est la même.
 
 ```mermaid
 flowchart LR
   n0{{"Quel firmware ?"}}
   n1{{"Quel pilote est déjà là ?"}}
-  n2{{"Quel noyau est déjà là ?"}}
-  n3(["OBS Studio et sa caméra virtuelle"])
-  n4(["OBS Studio seul"])
-  n5{{"Quel noyau est déjà là ?"}}
-  n6{{"Quel pilote est déjà là ?"}}
-  n2 -->|"Fedora seul"| n3
-  n2 -->|"CachyOS, celui du catalogue<br>autre variante de CachyOS"| n4
-  n1 -->|"aucun<br>« Protected Games »<br>celui de RPM Fusion"| n2
-  n5 -->|"Fedora seul<br>un noyau Fedora gardé, plus ancien<br>un noyau plus récent attend, son module NVIDIA est inachevé"| n3
-  n5 -->|"CachyOS, celui du catalogue<br>autre variante de CachyOS"| n4
-  n1 -->|"« Performance », avec son module"| n5
-  n1 -->|"« Performance » sans son module"| n4
+  n2(["OBS Studio et sa caméra virtuelle"])
+  n3(["OBS Studio seul"])
+  n4{{"Quel pilote est déjà là ?"}}
+  n5{{"Quel pilote est déjà là ?"}}
+  n6{{"Quelle clé MOK est déjà là ?"}}
+  n7{{"Quel noyau est déjà là ?"}}
+  n8{{"Quelle clé MOK est déjà là ?"}}
+  n9(["OBS Studio, et sa caméra virtuelle au passage suivant"])
+  n10{{"Quel pilote est déjà là ?"}}
+  n11{{"Quel noyau est déjà là ?"}}
+  n12{{"Quelle carte ?"}}
+  n1 -->|"aucun<br>« Performance », avec son module<br>« Protected Games »<br>celui de RPM Fusion"| n2
+  n1 -->|"« Performance » sans son module"| n3
   n0 -->|"BIOS ancien, ou UEFI sans Secure Boot"| n1
-  n6 -->|"aucun<br>celui de RPM Fusion"| n2
-  n6 -->|"« Performance », avec son module"| n5
-  n6 -->|"« Performance » sans son module<br>« Protected Games »<br>« Protected Games », clé pas encore acceptée"| n4
-  n0 -->|"Secure Boot inactif<br>Ancienne clé personnelle, Secure Boot inactif"| n6
-  n0 -->|"Secure Boot actif<br>Setup Mode<br>Ancienne clé personnelle, Secure Boot actif"| n4
+  n4 -->|"aucun<br>« Performance », avec son module<br>celui de RPM Fusion"| n2
+  n4 -->|"« Performance » sans son module<br>« Protected Games »<br>« Protected Games », clé pas encore acceptée"| n3
+  n0 -->|"Secure Boot inactif<br>Ancienne clé personnelle, Secure Boot inactif"| n4
+  n6 -->|"aucune<br>une inconnue"| n3
+  n6 -->|"la clé locale"| n2
+  n5 -->|"aucun<br>celui de RPM Fusion"| n6
+  n7 -->|"Fedora seul<br>un noyau Fedora gardé, plus ancien<br>CachyOS, celui du catalogue<br>autre variante de CachyOS"| n6
+  n8 -->|"aucune"| n3
+  n8 -->|"une inconnue"| n9
+  n8 -->|"la clé locale"| n2
+  n7 -->|"un noyau plus récent attend, son module NVIDIA est inachevé"| n8
+  n5 -->|"« Performance », avec son module"| n7
+  n5 -->|"« Performance » sans son module<br>« Protected Games »<br>« Protected Games », clé pas encore acceptée"| n3
+  n0 -->|"Secure Boot actif<br>Setup Mode"| n5
+  n11 -->|"Fedora seul<br>autre variante de CachyOS"| n6
+  n12 -->|"AMD, Intel ou NVIDIA trop ancienne"| n2
+  n12 -->|"NVIDIA série 580<br>NVIDIA actuelle (GTX 16, RTX)<br>NVIDIA absente des listes"| n6
+  n11 -->|"CachyOS, celui du catalogue"| n12
+  n10 -->|"aucun"| n11
+  n10 -->|"« Performance », avec son module<br>celui de RPM Fusion"| n6
+  n10 -->|"« Performance » sans son module<br>« Protected Games »<br>« Protected Games », clé pas encore acceptée"| n3
+  n0 -->|"Ancienne clé personnelle, Secure Boot actif"| n10
 ```
 
 ## Ce qui est déjà là change la réponse
@@ -531,8 +549,8 @@ Nombre de résultats différents selon la carte, toutes situations comprises :
 | --- | --- | --- |
 | AMD | 35 | 19 |
 | Intel depuis 2020 (Tiger Lake, Arc) | 35 | 19 |
-| NVIDIA série 580 (GTX 750 à 10) | 89 | 115 |
-| NVIDIA actuelle (GTX 16, RTX) | 93 | 115 |
+| NVIDIA série 580 (GTX 750 à 10) | 90 | 115 |
+| NVIDIA actuelle (GTX 16, RTX) | 94 | 115 |
 
 ## Tous les paramètres
 
@@ -630,7 +648,7 @@ Nombre de résultats différents selon la carte, toutes situations comprises :
 | `akmods-key-removal` | retire la clé locale, qu'Easy Anti-Cheat v2 refuse | si l'utilisateur demande les jeux protégés alors qu'elle est enrôlée, ou peut-être | sans le noyau Fedora par défaut ni, avec NVIDIA, le pilote signé, elle ne vient pas |
 | `secure-boot-mok` | la clé locale : créée par akmods, enrôlée par l'écran MOK | Secure Boot actif ou à réactiver, et « Performance » ou CachyOS demandé ; gardée si elle est déjà là | « Protected Games », entrée EAC, suppression de cette clé |
 | `obs-studio` | OBS Studio, pour filmer ou diffuser l'écran | seulement sur demande | rien |
-| `obs-virtual-camera` | caméra virtuelle d'OBS Studio : un module du noyau, compilé sur l'ordinateur et que rien ne signe | avec OBS Studio, sauf refus | Secure Boot actif, en Setup Mode ou inconnu ; « Protected Games » en place ou demandé ; un noyau CachyOS. OBS Studio vient quand même |
+| `obs-virtual-camera` | caméra virtuelle d'OBS Studio : un module du noyau, que CachyOS a déjà ; pour Fedora, compilé sur l'ordinateur et signé par la clé locale si elle est là | avec OBS Studio, sauf refus | « Protected Games » en place ou demandé ; avec le noyau de Fedora, Secure Boot actif, en Setup Mode ou inconnu, sans la clé locale. OBS Studio vient quand même |
 | `cuda` | calcul sur carte NVIDIA (OpenCL, outils CUDA) | avec « Performance » | « Protected Games », qui l'inclut déjà |
 | `cuda-580xx` | le même, pour la série 580 | avec « Performance » | « Protected Games », qui l'inclut déjà |
 | `amd-codecs` | Mesa de Terra : décodage vidéo complet et Vulkan | avec une carte AMD | — |
@@ -677,6 +695,7 @@ Nombre de résultats différents selon la carte, toutes situations comprises :
 | `conflicts` | modifications incompatibles |
 | `choice` | groupe dont une seule peut être retenue : les pilotes NVIDIA |
 | `on_demand` | ne vient que si une autre en a besoin |
+| `needs_module` | logiciel qui ne sert à rien sans un module du noyau, que Secure Boot peut refuser |
 | `selected_with` | vient d'office avec ce logiciel, sauf refus |
 | `needed_to_start` | si elle échoue, aucun redémarrage n'est proposé |
 | `takes_effect` | effet au redémarrage, ou à la prochaine session |
@@ -798,7 +817,7 @@ Champs et conduite à tenir : [`plan-json.md`](plan-json.md).
 | `nvidia-key-missing` | Secure Boot refuse le pilote en place ; voici les solutions |
 | `applied-incompatible` | une modification déjà là est incompatible avec le plan, et reste. Jamais pour un noyau, un pilote ou une clé |
 | `applied-kept` | une modification déjà là ne convient plus, et reste. Même exception |
-| `software-lost` | un logiciel installé part avec un pilote demandé, ou ne sert plus avec Secure Boot |
+| `software-lost` | un logiciel installé part avec un pilote demandé, ou ne sert plus avec Secure Boot, ou sans la clé locale |
 | `applied-refused` | l'utilisateur refuse une modification déjà là : elle reste |
 | `leftover-incompatible` | une demande est incompatible avec quelque chose de déjà installé |
 | `unsupported-replacement` | ce remplacement n'est pas encore pris en charge |
@@ -823,7 +842,7 @@ Champs et conduite à tenir : [`plan-json.md`](plan-json.md).
 | `pixodrome-module-build` | compile le module d'avance, avant une mise à jour ; fait attendre ce qui échoue | la mise à jour préalable, `pixodrome-driver-kernel`, `pixodrome-check-updates`, `pixodrome-update-needs` |
 | `pixodrome-nvidia-signed` | télécharge, vérifie, installe, verrouille et quitte « Protected Games » | le catalogue |
 | `pixodrome-default-kernel` | met par défaut un noyau qui a son module et que Secure Boot accepte | DNF, l'installation de chaque noyau, le catalogue, `pixodrome-driver-kernel`, `pixodrome-nvidia-signed` |
-| `pixodrome-camera` | installe la caméra virtuelle d'OBS Studio, compile son module, dit ce qui lui manque, et la retire | le catalogue, `pixodrome-nvidia-signed` |
+| `pixodrome-camera` | installe la caméra virtuelle d'OBS Studio, compile son module et le fait signer, ou règle celui de CachyOS, dit ce qui lui manque, et la retire | le catalogue, `pixodrome-nvidia-signed` |
 | `pixodrome-nouveau` | au démarrage, lance nouveau si le module NVIDIA n'est pas chargé | le démarrage de l'ordinateur |
 | `pixodrome-driver-key` | dit si Secure Boot accepte la clé du module, ou si la clé locale l'a signé ; `rebuild` le recompile | le catalogue, le moteur ; `rebuild`, l'utilisateur |
 | `pixodrome-akmods-key` | crée la clé qui signe les modules compilés ici | le catalogue, `pixodrome-module-build` |
