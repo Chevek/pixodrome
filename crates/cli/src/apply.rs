@@ -1238,5 +1238,16 @@ fn objection(objection: &Objection) -> String {
             let reason = undetermined_reason(reason);
             format!("whether {id} is open is undetermined, {reason}")
         }
+        Objection::WouldEraseData { id: _, path } => format!(
+            "this would erase your own files in {}. Move them elsewhere, then run this command \
+             again",
+            printable(path)
+        ),
+        Objection::ErasedDataUndetermined { id, reason } => {
+            let reason = undetermined_reason(reason);
+            format!(
+                "whether uninstalling {id} would erase your own files is undetermined, {reason}"
+            )
+        }
     }
 }

@@ -1,0 +1,37 @@
+#!/usr/bin/bash
+# Where the data of the user are and how much space they take, before software is uninstalled:
+# nothing changes. Always with the rights of the user, never those of root.
+#
+#   pixodrome-user-data places PATH...   those that are there: for each one, its full path, then
+#                                        where it really is, its links followed. Both end with a
+#                                        null character. PATH is absolute or starts with ~/
+#   pixodrome-user-data size PATH        the bytes that it takes on the disk
+#
+# An empty directory holds no data: it is left out. 126: this user cannot tell whether it is there.
+# The size fails if a part of it cannot be read.
+set -euo pipefail
+
+places() {
+    local path parent
+    for path in "$@"; do
+        # shellcheck disable=SC2088  # the engine sends it as the catalogue writes it
+        if [[ $path == '~/'* ]]; then
+            [[ ${HOME:-} == /* ]] || exit 126
+            path="${HOME%/}/${path:2}"
+        fi
+        if [[ ! -e $path && ! -L $path ]]; then
+            parent="$path"
+            while [[ -n $parent && ! -e $parent ]]; do parent="${parent%/*}"; done
+            [[ ! -d ${parent:-/} || -x ${parent:-/} ]] || exit 126
+        elif [[ ! -d $path || ! -r $path || -n $(find -H "$path" -maxdepth 0 -not -empty) ]]; then
+            printf '%s\0' "$path" "$(realpath -m -- "$path")"
+        fi
+    done
+}
+
+case "$1" in
+    places) places "${@:2}" ;;
+    # All of it, whatever the file system, as the games may be on another disk.
+    size) du --summarize --dereference-args --block-size=1 -- "$2" | cut -f 1 ;;
+    *) exit 2 ;;
+esac

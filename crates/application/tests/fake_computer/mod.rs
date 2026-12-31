@@ -87,6 +87,8 @@ pub struct FakeComputer {
     offline: Mutex<offline::Offline>,
     module_build: module::ModuleBuild,
     published_key: Option<PublishedKey>,
+    /// What this check answers once the user is asked something.
+    before_answer: Option<(String, i32)>,
     /// The logs of root and the state directory of alice.
     files: TestDirectory,
 }
@@ -399,6 +401,7 @@ impl FakeComputer {
             offline: Mutex::default(),
             module_build: module::ModuleBuild::default(),
             published_key: None,
+            before_answer: None,
             files,
         }
     }
@@ -531,6 +534,12 @@ impl FakeComputer {
     /// lines, of which it may make several.
     pub fn writing_instead(mut self, known: &str, newer: &str) -> Self {
         self.newer.push((known.to_owned(), newer.to_owned()));
+        self
+    }
+
+    /// This check answers this once the user is asked something.
+    pub fn changing_before_an_answer(mut self, check: &str, code: i32) -> Self {
+        self.before_answer = Some((check.into(), code));
         self
     }
 

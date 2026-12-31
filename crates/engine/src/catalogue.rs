@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
 use crate::role::check_roles;
-use crate::{Desktop, Detection, LeftoverRole, Role};
+use crate::{DataPath, Desktop, Detection, LeftoverRole, Role, UserData};
 
 /// The only version of the file format that is understood.
 const FORMAT: i64 = 1;
@@ -17,12 +17,14 @@ const FORMAT: i64 = 1;
 const SOFTWARE: &str = "software";
 
 /// The fields that only software has.
-const OF_UNINSTALLATION: [&str; 5] = [
+const OF_UNINSTALLATION: [&str; 7] = [
     "uninstall_summary",
     "uninstall_commands",
     "uninstall_user_commands",
     "uninstall_removes",
+    "uninstall_erases",
     "check_open",
+    "user_data",
 ];
 
 /// They held the rules about the kernel, the driver and the key before `role` (docs/adr/0011):
@@ -245,8 +247,14 @@ pub struct Uninstall {
     pub removes: Vec<String>,
     /// Run in the session of the user, without root, once those of root have succeeded.
     pub user_commands: Option<String>,
+    /// What its commands erase by themselves, with all that is inside: it is not uninstalled if data
+    /// of the user are there. Not what only DNF or Flatpak removes.
+    pub erases: Vec<DataPath>,
     /// Succeeds if it is open: it is not uninstalled then. Same rights as `check`.
     pub check_open: Option<String>,
+    /// What the user may have put in it, and that stays. To look for with
+    /// [`user_data`](crate::user_data).
+    pub user_data: Vec<UserData>,
 }
 
 impl Modification {
@@ -815,7 +823,9 @@ fn read_uninstall(is_software: bool, fields: &mut Fields) -> Option<Uninstall> {
         commands: fields.commands("uninstall_commands", "uninstall_user_commands"),
         removes: fields.package_names("uninstall_removes"),
         user_commands: fields.optional("uninstall_user_commands"),
+        erases: fields.list("uninstall_erases"),
         check_open: fields.optional("check_open"),
+        user_data: fields.list("user_data"),
     };
     if uninstall.commands.is_none() && !uninstall.removes.is_empty() {
         let field = "uninstall_removes".into();

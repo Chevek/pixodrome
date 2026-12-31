@@ -667,6 +667,7 @@ Nombre de résultats différents selon la carte, toutes situations comprises :
 | `uninstall_commands` | logiciel : commandes de sa désinstallation, exécutées en root |
 | `uninstall_removes` | logiciel : paquets qui partent avec lui ; tout autre retrait bloque |
 | `check_open` | logiciel : réussit s'il est ouvert, et il n'est alors pas désinstallé |
+| `user_data` | logiciel : où sont les données de l'utilisateur, qui restent |
 | `explanation` | reste : ce que c'est |
 | `action` | reste : ce que font ses commandes, remplacer ou retirer |
 | `replaced_by` | reste : la modification qui le remplace d'office |
@@ -800,6 +801,7 @@ Champs et conduite à tenir : [`plan-json.md`](plan-json.md).
 | `pixodrome-build-place` | dit où compiler le module, et la place qu'il faut | `pixodrome-driver-kernel`, `pixodrome-driver-module`, `pixodrome-module-build` |
 | `pixodrome-local-key` | laisse à tous une copie du certificat de la clé locale, jamais de sa partie secrète | l'assistant root, le catalogue |
 | `pixodrome-local-key-removal` | demande la suppression de la clé locale, une fois que rien n'a plus besoin d'elle | le catalogue |
+| `pixodrome-user-data` | dit où sont les données de l'utilisateur pour un logiciel, et leur taille | le moteur, avant une désinstallation |
 
 ## Ce que cette carte ne montre pas
 

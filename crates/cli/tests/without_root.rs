@@ -372,6 +372,7 @@ fn says_the_uninstallation_without_root_in_json() {
                 "removes": [],
                 "user_commands": "remove launcher",
                 "kept": ["data"],
+                "data": [],
             },
             "report": { "steps": [{ "id": "launcher", "outcome": { "code": "uninstalled" } }] },
         })
@@ -389,6 +390,21 @@ fn never_takes_the_success_of_the_session_for_an_uninstallation() {
         "- Game Launcher (launcher): not uninstalled: its commands succeeded, but it is still on \
          this computer\n"
     );
+}
+
+/// Root would judge it again. Without it, the interface does.
+#[test]
+fn does_not_uninstall_what_was_opened_during_the_question() {
+    let computer =
+        installed(computer_without_root()).changing_before_an_answer("is launcher open", 0);
+    let (exit, _, errors) = uninstall(&computer, &[]);
+    assert_eq!(exit, Exit::NothingApplied);
+    assert_eq!(
+        errors,
+        "Not uninstalled: launcher is open, perhaps without a window or by another user. Quit it, \
+         then run this command again. Nothing was changed.\n"
+    );
+    assert_eq!(computer.executed_in_session(), [""; 0]);
 }
 
 /// Root removes the packages, then the session what belongs to the user, after one password.

@@ -13,14 +13,15 @@ use pixodrome_application::RefusalReason;
 use pixodrome_application::flow::{Kept, Uninstallation};
 use pixodrome_application::session::Ending;
 use pixodrome_engine::{
-    ActionKind, Analysis, Answer, CatalogueError, ChoiceError, ContraryOption, Detection, EacCheck,
-    EacCondition, EacState, EacSubject, EndOfLife, Excluded, ExcludedReason, ExpectedRestart,
-    FOLLOW_DEFAULT_KERNEL, FaultyModule, FormerFedoraKernel, KeptKernel, KernelReplacement,
-    LIST_ENROLLED_KEYS, LeftInPlaceReason, Leftover, LeftoverOutcome, Modification,
-    ModuleSignature, NotReadyReason, OLDER_KERNEL_ROOM, OlderKernelPossible, OutOfSpace, Place,
-    Plan, PlannedLeftover, REBUILD_OTHER_MODULES, REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL,
-    Refusal, RefusedKernels, Retained, RetainedReason, Rule, SHOW_DEFAULT_ENTRY, SUPPORTED_FEDORA,
-    SecureBoot, State, UndeterminedReason, UnfinishedDriver, Violation, Warning,
+    ActionKind, Analysis, Answer, CatalogueError, ChoiceError, ContraryOption, DataFound,
+    Detection, EacCheck, EacCondition, EacState, EacSubject, EndOfLife, Excluded, ExcludedReason,
+    ExpectedRestart, FOLLOW_DEFAULT_KERNEL, FaultyModule, FormerFedoraKernel, KeptKernel,
+    KernelReplacement, LIST_ENROLLED_KEYS, LeftInPlaceReason, Leftover, LeftoverOutcome,
+    Modification, ModuleSignature, NotReadyReason, OLDER_KERNEL_ROOM, OlderKernelPossible,
+    OutOfSpace, Place, Plan, PlannedLeftover, REBUILD_OTHER_MODULES, REMOVE_REFUSED_KERNELS,
+    REMOVE_SUPERSEDED_KERNEL, Refusal, RefusedKernels, Retained, RetainedReason, Rule,
+    SHOW_DEFAULT_ENTRY, SUPPORTED_FEDORA, SecureBoot, State, UndeterminedReason, UnfinishedDriver,
+    Violation, Warning,
 };
 use serde_json::{Map, Value, json};
 
@@ -213,7 +214,12 @@ pub fn write_uninstallation(
             software,
             uninstall,
             kept,
+            data,
+            ..
         } = uninstallation;
+        let data = data.iter().map(|DataFound { holds, path, bytes }| {
+            json!({ "holds": holds, "path": path, "bytes": bytes })
+        });
         let kept: Vec<_> = kept
             .iter()
             .map(|kept| match kept {
@@ -229,6 +235,7 @@ pub fn write_uninstallation(
             "removes": uninstall.removes,
             "user_commands": uninstall.user_commands,
             "kept": kept,
+            "data": data.collect::<Vec<_>>(),
         })
     });
     let refused = |reasons| ("refused", Some(("reasons", json!(reasons))));

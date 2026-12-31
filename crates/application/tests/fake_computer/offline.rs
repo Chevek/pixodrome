@@ -116,6 +116,9 @@ impl FakeComputer {
     }
 
     pub fn wait_for_an_answer(&self) {
+        if let Some((check, code)) = &self.before_answer {
+            self.machine.change_command(check, *code, "");
+        }
         let mut offline = self.offline.lock().unwrap();
         if let Some(other) = offline.before_answer.take() {
             self.arm_other(&mut offline, other);

@@ -12,7 +12,7 @@ use pixodrome_application::session::{self, Ending};
 use pixodrome_application::update::last::STATE;
 use pixodrome_application::update::scheduled::SCHEDULED;
 use pixodrome_application::{Outcome, RefusalReason};
-use pixodrome_engine::{DRIVER_MODULE_CHECK, INSTALLED_CATALOGUE};
+use pixodrome_engine::{DRIVER_MODULE_CHECK, INSTALLED_CATALOGUE, Machine};
 use serde_json::{Value, json};
 
 const CATALOGUE: &str = r#"
@@ -373,6 +373,19 @@ fn every_reason_is_read_as_it_was_written() {
 fn with_software() -> FakeMachine {
     let software = r#"
 [[modification]]
+id = "launcher"
+mode = "optional"
+default = false
+category = "software"
+title = "Launcher"
+windows = "Launcher"
+summary = "Puts a launcher in the home directory."
+check = "check launcher"
+user_commands = "install launcher"
+uninstall_summary = "Removes the launcher."
+uninstall_user_commands = "remove launcher"
+
+[[modification]]
 id = "game"
 mode = "optional"
 default = false
@@ -386,19 +399,6 @@ uninstall_summary = "Removes the game."
 uninstall_commands = "remove game"
 uninstall_removes = ["game"]
 check_open = "is game open"
-
-[[modification]]
-id = "launcher"
-mode = "optional"
-default = false
-category = "software"
-title = "Launcher"
-windows = "Launcher"
-summary = "Puts a launcher in the home directory."
-check = "check launcher"
-user_commands = "install launcher"
-uninstall_summary = "Removes the launcher."
-uninstall_user_commands = "remove launcher"
 "#;
     machine()
         .file(INSTALLED_CATALOGUE, &format!("{CATALOGUE}{software}"))
@@ -476,6 +476,42 @@ fn an_uninstallation_that_root_does_not_allow() {
         game("is game open", 126),
         json!([{
             "code": "software-open-undetermined",
+            "id": "game",
+            "reason": { "code": "check-not-run" },
+        }])
+    );
+}
+
+/// The interface said nothing of it, or the user put them there since. The home directory is in no
+/// log of root: a refusal leaves none.
+#[test]
+fn an_uninstallation_that_would_erase_data() {
+    let places = |path: &str| format!("/usr/libexec/pixodrome/pixodrome-user-data places '{path}'");
+    let software = |saves: &str| {
+        let catalogue = with_software().read_file(INSTALLED_CATALOGUE).unwrap();
+        let declared = "uninstall_erases = [\"~/.game\"]\n\
+                        user_data = [{ holds = \"saves\", path = \"~/.game/saves\" }]\n";
+        with_software()
+            .file(INSTALLED_CATALOGUE, &format!("{catalogue}{declared}"))
+            .printing_command(&places("~/.game"), "/home/alice/.game\0/home/alice/.game\0")
+            .printing_command(&places("~/.game/saves"), saves)
+    };
+    let there = "/home/alice/.game/saves\0/home/alice/.game/saves\0";
+    let refused = |machine| {
+        let computer = FakeComputer::new(machine);
+        let reasons = refused(&computer, &["--uninstall", "game"]);
+        assert_eq!(computer.root_logs(), [""; 0]);
+        reasons
+    };
+    assert_eq!(
+        refused(software(there)),
+        json!([{ "code": "would-erase-data", "id": "game", "path": "/home/alice/.game/saves" }])
+    );
+    let unknown = software("").command(&places("~/.game/saves"), 126, "");
+    assert_eq!(
+        refused(unknown),
+        json!([{
+            "code": "erased-data-undetermined",
             "id": "game",
             "reason": { "code": "check-not-run" },
         }])

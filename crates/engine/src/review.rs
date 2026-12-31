@@ -128,6 +128,16 @@ pub enum Objection {
         id: String,
         reason: UndeterminedReason,
     },
+    /// Its commands would erase these data of the user.
+    WouldEraseData {
+        id: String,
+        path: String,
+    },
+    /// Nothing tells whether they would erase some.
+    ErasedDataUndetermined {
+        id: String,
+        reason: UndeterminedReason,
+    },
 }
 
 /// All that is wrong with this list on this machine: empty for every
@@ -246,7 +256,9 @@ impl Objection {
             | Self::NotInstalled { id }
             | Self::InstalledUndetermined { id, .. }
             | Self::SoftwareOpen { id }
-            | Self::SoftwareOpenUndetermined { id, .. } => id == wanted,
+            | Self::SoftwareOpenUndetermined { id, .. }
+            | Self::WouldEraseData { id, .. }
+            | Self::ErasedDataUndetermined { id, .. } => id == wanted,
         }
     }
 }

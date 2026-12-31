@@ -255,7 +255,9 @@ fn software_says_how_to_uninstall_it_and_nothing_else_can() {
         "uninstall_summary = \"\"",
         "uninstall_commands = \"\"",
         "uninstall_removes = []",
+        "uninstall_erases = []",
         "check_open = \"\"",
+        "user_data = []",
     ] {
         let name = field.split(' ').next().unwrap().to_owned();
         assert_eq!(
@@ -264,6 +266,50 @@ fn software_says_how_to_uninstall_it_and_nothing_else_can() {
                 "steam",
                 Rule::UninstallationOutsideSoftware { field: name }
             )]
+        );
+    }
+}
+
+#[test]
+fn software_says_exactly_where_the_data_of_the_user_are() {
+    let with = |field: &str| {
+        let fields = format!("category = \"software\"\ndefault = false\n{UNINSTALL}\n{field}");
+        violations(&catalogue(&[("steam", "optional", &fields)]))
+    };
+    let invalid = |field: &str, message: &str| {
+        let (field, message) = (field.into(), message.into());
+        [of("steam", Rule::InvalidValue { field, message })]
+    };
+    let found =
+        r#"user_data = [{ holds = "games", path = "~/Games" }, { holds = "games", find = "" }]"#;
+    assert_eq!(with(found), []);
+    assert_eq!(with(r#"uninstall_erases = ["/opt/steam", "~/.steam"]"#), []);
+    for path in [
+        "",
+        "/",
+        "~",
+        "~/",
+        "Games",
+        "$HOME/Games",
+        "~/Games/",
+        "~//Games",
+        "~/../bob",
+        "/opt/.",
+    ] {
+        let why = format!("{path:?} is not a full path, nor one that starts with `~/`");
+        let erases = format!("uninstall_erases = [\"{path}\"]");
+        assert_eq!(with(&erases), invalid("uninstall_erases", &why));
+        let data = format!("user_data = [{{ holds = \"games\", path = \"{path}\" }}]");
+        assert_eq!(with(&data), invalid("user_data", &why));
+    }
+    let one = "either `path` or `find` is needed, and not both";
+    for data in [
+        r#"{ holds = "games" }"#,
+        r#"{ holds = "games", path = "/opt/steam", find = "" }"#,
+    ] {
+        assert_eq!(
+            with(&format!("user_data = [{data}]")),
+            invalid("user_data", one)
         );
     }
 }

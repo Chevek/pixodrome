@@ -18,7 +18,7 @@ use pixodrome_engine::{
     LeftoverRole, Machine, Modification, Objection, Obstacle, OlderKernelPossible, Plan,
     REBUILD_DRIVER, RefusedKernels, RetainedReason, Role, SecureBootEffect, SecureBootState,
     StartingKernel, State, TakesEffect, UndeterminedReason, Warning, WayOut, analyse, compute_plan,
-    load_catalogue, objections, precautions, uninstall_objections,
+    load_catalogue, objections, precautions, uninstall_objections, user_data,
 };
 
 const V2_FLAGS: &str = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3";
@@ -137,6 +137,45 @@ fn each_software_is_uninstalled_only_once_installed_and_closed() {
     }
     for other in catalogue.modifications.iter().filter(|m| !m.is_software()) {
         assert!(catalogue.uninstall_step(&other.id).is_none());
+    }
+}
+
+/// `tests/user-data.sh` tries what finds the folders of Steam.
+#[test]
+fn each_software_says_where_the_data_of_the_user_are() {
+    let catalogue = catalogue();
+    let software = catalogue.modifications.iter().filter(|m| m.is_software());
+    let software = software.map(|m| (m.id.as_str(), m.uninstall.as_ref().unwrap()));
+    for (id, uninstall) in software {
+        let places: &[&str] = match id {
+            "steam" => &["~/.local/share/Steam", "~/.steam"],
+            "openrgb" => &["~/.config/OpenRGB", "/etc/openrgb"],
+            "fastfetch" => &[
+                "~/.config/fastfetch",
+                "~/fastfetch",
+                "~/.local/share/fastfetch",
+            ],
+            _ => panic!("{id}: where are its data?"),
+        };
+        // All of them are there, in the home directory of alice.
+        let machine = places.iter().fold(
+            FakeMachine::fedora("45", "GNOME").other_commands(0),
+            |machine, place| {
+                let script = "/usr/libexec/pixodrome/pixodrome-user-data";
+                let real = place.replace('~', "/home/alice");
+                machine
+                    .printing_command(
+                        &format!("{script} places '{place}'"),
+                        &format!("{real}\0{real}\0"),
+                    )
+                    .printing_command(&format!("{script} size '{real}'"), "1\n")
+            },
+        );
+        let data = user_data(uninstall, &machine);
+        let found: Vec<_> = data.iter().map(|d| d.path.clone().unwrap()).collect();
+        let expected = places.iter().map(|place| place.replace('~', "/home/alice"));
+        assert_eq!(found, Vec::from_iter(expected), "{id}");
+        assert!(data.iter().all(|data| data.bytes == Some(1)), "{id}");
     }
 }
 

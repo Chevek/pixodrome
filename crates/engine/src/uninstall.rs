@@ -2,6 +2,7 @@
 //! root helper again, which trusts nobody (docs/adr/0013).
 
 use crate::states::{LIMIT, interpret};
+use crate::user_data::erased_data;
 use crate::{Catalogue, Modification, Objection, RunCheck, State, Step, UndeterminedReason};
 
 impl Catalogue {
@@ -47,10 +48,18 @@ fn objection(software: &Modification, run: &RunCheck) -> Option<Objection> {
         }
         _ => return Some(Objection::NotInstalled { id }),
     }
-    let is_open = software.uninstall.as_ref()?.check_open.as_deref()?;
-    match interpret(run(is_open, LIMIT), false) {
-        State::ToDo => None,
-        State::Undetermined { reason } => Some(Objection::SoftwareOpenUndetermined { id, reason }),
-        _ => Some(Objection::SoftwareOpen { id }),
+    let uninstall = software.uninstall.as_ref()?;
+    if let Some(is_open) = &uninstall.check_open {
+        match interpret(run(is_open, LIMIT), false) {
+            State::ToDo => {}
+            State::Undetermined { reason } => {
+                return Some(Objection::SoftwareOpenUndetermined { id, reason });
+            }
+            _ => return Some(Objection::SoftwareOpen { id }),
+        }
+    }
+    match erased_data(uninstall, run) {
+        Ok(path) => path.map(|path| Objection::WouldEraseData { id, path }),
+        Err(reason) => Some(Objection::ErasedDataUndetermined { id, reason }),
     }
 }

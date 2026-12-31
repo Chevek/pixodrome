@@ -585,6 +585,7 @@ uninstall_summary = "logiciel : ce que fait sa désinstallation"
 uninstall_commands = "logiciel : commandes de sa désinstallation, exécutées en root"
 uninstall_removes = "logiciel : paquets qui partent avec lui ; tout autre retrait bloque"
 check_open = "logiciel : réussit s'il est ouvert, et il n'est alors pas désinstallé"
+user_data = "logiciel : où sont les données de l'utilisateur, qui restent"
 explanation = "reste : ce que c'est"
 action = "reste : ce que font ses commandes, remplacer ou retirer"
 replaced_by = "reste : la modification qui le remplace d'office"
@@ -758,6 +759,9 @@ caller = "l'assistant root, le catalogue"
 [script."pixodrome-local-key-removal"]
 text = "demande la suppression de la clé locale, une fois que rien n'a plus besoin d'elle"
 caller = "le catalogue"
+[script."pixodrome-user-data"]
+text = "dit où sont les données de l'utilisateur pour un logiciel, et leur taille"
+caller = "le moteur, avant une désinstallation"
 
 # ──────────────────────────── Cycles de vie ─────────────────────────
 #

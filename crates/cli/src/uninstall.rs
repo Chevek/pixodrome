@@ -5,7 +5,7 @@ use std::io::{self, Write};
 use pixodrome_application::flow::{self, Answers, Kept, Uninstallation};
 use pixodrome_application::session::Ending;
 use pixodrome_application::{Event, FailureReason, Outcome, RefusalReason, Report};
-use pixodrome_engine::{Catalogue, INSTALLED_CATALOGUE, Machine, Objection, analyse};
+use pixodrome_engine::{Catalogue, DataFound, INSTALLED_CATALOGUE, Machine, Objection, analyse};
 
 use crate::apply::{
     create_copy, exit_after, failure, is_yes, no_report, printable, read_answer, refusal,
@@ -14,6 +14,7 @@ use crate::apply::{
 use crate::commands::{Display, Steps, write_text};
 use crate::json::{UninstallResult, write_uninstallation};
 use crate::style::{Style, Styles};
+use crate::update_conditions::size;
 use crate::{Exit, Failure, Session, read_catalogue};
 
 const UNCHANGED: &str = "Nothing was changed.";
@@ -72,8 +73,8 @@ pub fn run(
             return Ok(Ok(exit_of(&reasons)));
         }
         Err(reasons) => {
-            let why = format!("Not uninstalled: {}. {UNCHANGED}", sentences(&reasons));
-            writeln!(errors, "{}", error_styles.paint_label(Style::Failed, &why))?;
+            let why = error_styles.paint_label(Style::Failed, &not_uninstalled(&reasons));
+            writeln!(errors, "{why}")?;
             return Ok(Ok(exit_of(&reasons)));
         }
     };
@@ -132,7 +133,14 @@ pub fn run(
     // The exit code matters more than an output that cannot be written.
     let _ = written.and_then(|()| match &ending {
         Ending::Finished(report) => {
-            write_report(output, styles, &catalogue, &uninstallation, report)?;
+            write_report(
+                output,
+                styles,
+                &display,
+                &catalogue,
+                &uninstallation,
+                report,
+            )?;
             write_logs(
                 output,
                 copy_path.as_deref(),
@@ -145,7 +153,7 @@ pub fn run(
                 Ending::Dismissed => Style::Warning,
                 _ => Style::Failed,
             };
-            let why = error_styles.paint_label(style, &without_report(other, title));
+            let why = error_styles.paint_label(style, &without_report(other, &uninstallation));
             writeln!(errors, "{why}")?;
             match other {
                 Ending::Interrupted => write_logs(
@@ -219,6 +227,8 @@ fn write_before(
         software,
         uninstall,
         kept,
+        data,
+        ..
     } = uninstallation;
     let title = styles.paint(Style::Entry, &software.title);
     writeln!(output, "{title} ({})", software.id)?;
@@ -232,7 +242,21 @@ fn write_before(
         write_text(output, display, &packages)?;
     }
     let stays = format!("What stays: {}.", self::kept(kept));
-    write_text(output, display, &stays)
+    write_text(output, display, &stays)?;
+    write_data(output, display, data)
+}
+
+/// Where they are, one on each line.
+fn write_data(output: &mut dyn Write, display: &Display, data: &[DataFound]) -> io::Result<()> {
+    for DataFound { holds, path, bytes } in data {
+        let size = bytes.map_or("size unknown".into(), size);
+        let line = match path {
+            Some(path) => format!("- {holds}, {size}: {}", printable(path)),
+            None => format!("- perhaps {holds}: Pixodrome could not look for them"),
+        };
+        write_text(output, display, &line)?;
+    }
+    Ok(())
 }
 
 fn kept(kept: &[Kept]) -> String {
@@ -249,6 +273,7 @@ fn kept(kept: &[Kept]) -> String {
 fn write_report(
     output: &mut dyn Write,
     styles: Styles,
+    display: &Display,
     catalogue: &Catalogue,
     uninstallation: &Uninstallation,
     report: &Report,
@@ -262,6 +287,7 @@ fn write_report(
             Outcome::Uninstalled => {
                 let kept = kept(&uninstallation.kept);
                 writeln!(output, "  Still on this computer: {kept}.")?;
+                write_data(output, display, &uninstallation.data)?;
             }
             Outcome::Failed { messages, .. } if !messages.is_empty() => {
                 writeln!(output, "  Its last messages:")?;
@@ -293,9 +319,16 @@ fn outcome_of(styles: Styles, catalogue: &Catalogue, id: &str, outcome: &Outcome
     styles.paint_label(Style::Failed, &format!("not uninstalled: {why}"))
 }
 
+/// Why nothing even asked for the password.
+fn not_uninstalled(reasons: &[RefusalReason]) -> String {
+    format!("Not uninstalled: {}. {UNCHANGED}", sentences(reasons))
+}
+
 /// Why there is no report.
-fn without_report(ending: &Ending, title: &str) -> String {
+fn without_report(ending: &Ending, uninstallation: &Uninstallation) -> String {
+    let title = &uninstallation.software.title;
     match ending {
+        Ending::Refused(reasons) if !uninstallation.needs_root() => not_uninstalled(reasons),
         Ending::Refused(reasons) => format!(
             "The administrator program refused to uninstall {title}: {}. {UNCHANGED}",
             sentences(reasons)
