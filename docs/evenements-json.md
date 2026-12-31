@@ -39,6 +39,7 @@ L'assistant ne reçoit rien d'autre : l'utilisateur vient de `pkexec`, son burea
 
 - Garder l'entrée ouverte jusqu'au bilan. Lancé avec `< /dev/null`, l'assistant n'applique rien. La fin de l'interface, même tuée, demande donc l'arrêt. En Rust, `Pkexec::stop` s'en charge.
 - L'assistant quitte la session du terminal : ni Ctrl+C ni la fermeture du terminal ne l'atteignent, ni ses commandes. L'interface transmet Ctrl+C elle-même.
+- Il quitte aussi la session de l'utilisateur, pour sa propre unité systemd : même fermée de force, elle ne tue ni l'assistant ni ses commandes. L'interface, elle, est tuée, ce qui demande l'arrêt.
 
 **Comment il se termine**. Le code de sortie ne dit rien du résultat : l'assistant rend 0 dès qu'il a pu démarrer, même après un refus ou un échec. Seul le dernier événement compte.
 
@@ -68,7 +69,7 @@ Pour la mise à jour préalable, `UpdateEnding` est `Finished`, avec `update-rep
 ## Déroulement d'une application
 
 1. `started`, ou `refused`, et rien ne suit.
-2. `sleep-not-blocked`, si la veille n'a pas pu être bloquée.
+2. `session-not-left`, si l'assistant n'a pas pu quitter la session de l'utilisateur, puis `sleep-not-blocked`, si la veille n'a pas pu être bloquée.
 3. Pour chaque étape : `step-started`, puis `mok-code` la première fois qu'il en faut un, puis des `output` et des `transaction`, puis `step-finished`, puis parfois `restart-not-remembered`.
 4. `waiting-for-build`, si un pilote se compile encore.
 5. Avec `session::apply` : pour chaque commande de session, `session-step-started`, des `output`, puis un second `step-finished`.
@@ -82,6 +83,7 @@ Pour la mise à jour préalable, `UpdateEnding` est `Finished`, avec `update-rep
 |---|---|---|
 | `refused` | `format`, `reasons` | toute la liste est refusée, aucune commande n'a été lancée. Voir [Refus](#refus) |
 | `started` | `format`, `steps` : identifiants | la liste est acceptée |
+| `session-not-left` | `detail` : message du système | l'assistant n'a pas pu se placer dans sa propre unité systemd : fermer la session de force pourrait le tuer pendant une transaction. L'application continue : demander à l'utilisateur de ne pas fermer sa session avant le bilan |
 | `sleep-not-blocked` | `detail` : message du système | la veille et l'extinction n'ont pas pu être bloquées. L'application continue : demander à l'utilisateur d'y veiller jusqu'au bilan |
 | `step-started` | `id`, `position` à partir de 1, `total` | le tour de cette modification, ou de ce reste, commence : ses commandes, ou d'abord sa vérification si seul root peut la faire |
 | `mok-code` | `code` | **secret** : le code à taper à l'écran MOK. Une seule fois par application, avant la première demande. À montrer aussitôt sans rien bloquer, puis de nouveau avec le bilan, qui ne le contient pas. Jamais à écrire dans un fichier. Voir [Le code MOK](#le-code-mok) |
@@ -264,7 +266,7 @@ Déroulement :
 | `update-changed` | aucun | l'utilisateur a accepté, mais ce qui est préparé n'est plus ce qui lui a été montré. Rien n'est armé : tout est supprimé puis refait, avec un nouveau `transaction`, et `update-ready` revient si tout va bien. Poser de nouveau la question |
 | `update-report` | `outcome`, `left_behind`, `module_left_behind` | le bilan. Les deux derniers sont absents s'ils sont faux |
 
-`sleep-not-blocked`, `stop-requested` et `log-incomplete` gardent leur sens.
+`session-not-left`, juste après `update-started`, `sleep-not-blocked`, `stop-requested` et `log-incomplete` gardent leur sens.
 
 | `phase` | Ce qui commence |
 |---|---|

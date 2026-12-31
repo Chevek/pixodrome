@@ -32,6 +32,7 @@ pub(crate) fn run(
     let answers = Arc::new(Answers::default());
     let listener = Arc::clone(&answers);
     serve(
+        executor,
         output,
         // It ends with the process.
         |channel| {
