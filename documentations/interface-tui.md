@@ -108,7 +108,7 @@ Lu dans [`pkexec.c`](https://github.com/polkit-org/polkit/blob/127/src/programs/
 
 - **Paquet et commande** : `pixodrome-tui`, à part. `pixodrome` l'ouvre aussi quand il n'y a ni GNOME ni KDE (ADR 0001).
 - **Lignes simples** : option `--plain` de la TUI, une question à la fois, même contenu. `pixodrome-cli` reste réservé aux scripts et au diagnostic.
-- **Sans GNOME ni KDE** : la TUI prévient que ce bureau n'est pas testé et n'affiche que les modifications sans lien avec un bureau. Aujourd'hui, l'analyse et l'assistant root refusent ce cas (`unsupported-desktop`) : le moteur doit changer d'abord, à l'étape 4 de la feuille de route.
+- **Sans GNOME ni KDE** : la TUI prévient que ce bureau n'est pas testé et n'affiche que les modifications sans lien avec un bureau. Aujourd'hui, l'analyse refuse encore ce cas (`unsupported-desktop`), mais plus l'assistant root : le moteur doit changer d'abord, à l'étape 4 de la feuille de route.
 - **`tui-a11y`** est écarté tant qu'il reste expérimental.
 
 ## À essayer, en machine virtuelle

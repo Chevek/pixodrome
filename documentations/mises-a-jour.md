@@ -249,7 +249,7 @@ Les fichiers de Pixodrome et leur auteur : `docs/architecture.md`, « Fichiers �
 
 ## Limites
 
-- Sans session GNOME ou KDE, en console ou par SSH, l'assistant refuse (`unsupported-desktop`) : étape 4 de la feuille de route.
+- Sans session GNOME ou KDE, en console ou par SSH, `pixodrome-cli` refuse avant de lancer l'assistant : étape 4 de la feuille de route.
 - Coupure de courant pendant l'installation : l'état reste `transaction-incomplete`, donc un échec [code].
 
 Ce qui n'est pas essayé, sur une vraie carte NVIDIA ou ailleurs : `reste-a-verifier.md`.
