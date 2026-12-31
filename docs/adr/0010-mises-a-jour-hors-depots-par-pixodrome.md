@@ -6,6 +6,8 @@ Au 28/12/2026, cette vérification n'est pas encore écrite : étape 6 de la [fe
 
 **Étendue le 30/12/2026 (décision du mainteneur)** : la vérification quotidienne tourne chez tous les utilisateurs, et prévient aussi de la fin de vie de leur version de Fedora et de ce qu'une montée de version demande. Elle ne lance ni ne bloque aucune montée.
 
+**Étendue le 31/12/2026 (décision du mainteneur)** aux logiciels : Pixodrome met à jour ceux dont personne d'autre ne s'occupe, et répare un réglage que leur propre mise à jour casse. L'annonce se fait à l'ouverture, puis par cette vérification quotidienne ([ADR 0013](0013-seuls-les-logiciels-se-desinstallent.md)).
+
 GNOME Software et Discover gardent tout le reste, noyaux CachyOS compris : ils les proposent correctement, car ils viennent d'un dépôt activé.
 
 ## Considered Options
