@@ -424,7 +424,7 @@ En Setup Mode, si quelque chose attend le redémarrage, seul le redémarrage nor
 
 Installer des mises à jour redémarre l'ordinateur : si une demande de clé d'une application précédente attend encore, l'écran MOK vient à ce moment. `flow::CodeBeforeUpdates::new` (`crates/application/src/flow/before_updates.rs`) le dit. L'appeler chaque fois que des mises à jour passent avant le plan, à installer ou déjà programmées, et avant tout téléchargement. `None` : rien n'attend.
 
-`advice` est `Find` : montrer les étapes, puis demander si l'utilisateur a encore le code. `AskAgain` : ne rien demander, car aucune réponse ne permet ce redémarrage. `LeaveScreen` : le montrer, puis continuer. Si `needs_presence`, la session est à distance : demander aussi si l'utilisateur sera devant l'ordinateur, sauf s'il n'a pas le code. `next` reçoit les réponses, dans `Answers` comme à la fin (sans réponse, c'est non), et dit la suite :
+`advice` est `Find` : montrer les étapes, puis demander si l'utilisateur a encore le code. `AskAgain` : ne rien demander, car aucune réponse ne permet ce redémarrage. `LeaveScreen` : le montrer, puis continuer. `asks_presence`, à appeler avec la réponse sur le code, dit s'il faut demander aussi si l'utilisateur sera devant l'ordinateur. `needs_presence` : la session est à distance et le prochain démarrage peut s'arrêter sur cet écran, même avec `AskAgain` ; le dire à quelqu'un qui devra redémarrer sans Pixodrome. `next` reçoit les réponses, dans `Answers` comme à la fin (sans réponse, c'est non), et dit la suite :
 
 | `UpdatesNext` | Quand | Ce que fait l'interface |
 |---|---|---|

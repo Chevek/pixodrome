@@ -102,9 +102,9 @@ Deux moments, avant le démarrage de Fedora, demandent d'être devant l'ordinate
 
 | | Ce qui change |
 |---|---|
-| Firmware | ce redémarrage n'est jamais proposé, ni à la fin, ni après la question sur Secure Boot, et le parcours le refuse. Les étapes restent montrées, avec le conseil de les faire sur place, et les choix sont retenus. Le plan qui nomme ces étapes donne le même conseil |
+| Firmware | ce redémarrage n'est jamais proposé, ni à la fin, ni après la question sur Secure Boot, et le parcours le refuse. Les étapes restent montrées, avec le conseil de les faire sur place, et les choix sont retenus. Le plan qui nomme ces étapes donne le même conseil, et le contrôle EAC aussi, pour ce qui se corrige dans le firmware (TPM, IOMMU) |
 | Clé que ce plan peut demander | un avertissement avant « Appliquer », puis une question avant le redémarrage |
-| Clé qu'une application précédente a demandée | la même question avant des mises à jour, à installer ou déjà programmées, avant tout téléchargement ; un rappel juste avant de redémarrer. Sans oui, rien n'est changé : relancer plus tard. Avec `--yes`, si une mise à jour est déjà programmée, un avertissement, car l'utilisateur redémarrera sans Pixodrome |
+| Clé qu'une application précédente a demandée | la même question avant des mises à jour, à installer ou déjà programmées, avant tout téléchargement ; un rappel juste avant de redémarrer. Sans oui, rien n'est changé : relancer plus tard. Avec `--yes`, un avertissement à la place, que la mise à jour soit à installer ou déjà programmée, et même si le code n'est pas sûr : l'utilisateur redémarrera sans Pixodrome |
 | Demande de firmware restée en attente, faite par quelqu'un d'autre | un redémarrage normal l'annule. À distance, logind peut le refuser : l'ordinateur ne redémarre alors pas, et la commande qui l'annule est donnée |
 
 - L'avertissement avant « Appliquer » dit « peut demander » : seul root sait si Secure Boot accepte déjà la clé. La question avant le redémarrage, elle, ne vient que si une demande attend.

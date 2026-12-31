@@ -4,7 +4,7 @@
 use std::io::{self, BufRead, Write};
 
 use pixodrome_application::flow::{CodeBeforeUpdates, OnSite};
-use pixodrome_engine::{Machine, Plan};
+use pixodrome_engine::{EacCheck, Machine, Plan};
 
 use crate::apply::{Situation, is_yes, read_answer};
 use crate::style::{Style, Styles};
@@ -36,6 +36,19 @@ pub fn write_firmware_of_plan(
     plan: &Plan,
 ) -> io::Result<()> {
     if OnSite::new(machine, plan).firmware {
+        write_firmware(output, styles)?;
+    }
+    Ok(())
+}
+
+/// After the corrections of the EAC check, if some are in the settings of the firmware.
+pub fn write_firmware_of_eac(
+    output: &mut dyn Write,
+    styles: Styles,
+    machine: &dyn Machine,
+    check: &EacCheck,
+) -> io::Result<()> {
+    if OnSite::for_eac(machine, check).firmware {
         write_firmware(output, styles)?;
     }
     Ok(())
