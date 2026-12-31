@@ -994,3 +994,76 @@ fn a_role_is_of_its_kind_of_entry() {
 fn a_catalogue_without_any_role_is_accepted() {
     assert_eq!(violations(&catalogue(&[("some", "auto", "")])), []);
 }
+
+/// A modification that only runs in the session, with these fields.
+fn with_a_file(fields: &str) -> String {
+    format!(
+        "format = 1\n[[modification]]\nid = \"launcher\"\nmode = \"auto\"\ntitle = \"\"\n\
+         windows = \"\"\nsummary = \"\"\nuser_commands = \"\"\n{fields}\n"
+    )
+}
+
+const FILE: &str = "guided = \"downloaded-file\"\nfile_page = \"https://launcher.example/\"\n\
+                    file_names = [\"Launcher*.AppImage\"]\ncheck_file = \"\"\n";
+
+#[test]
+fn a_downloaded_file_has_its_page_its_names_and_its_check() {
+    assert_eq!(violations(&with_a_file(FILE)), []);
+    let missing = |field: &str| {
+        let field = field.into();
+        of("launcher", Rule::MissingField { field })
+    };
+    assert_eq!(
+        violations(&with_a_file("guided = \"downloaded-file\"")),
+        ["file_page", "file_names", "check_file"].map(missing)
+    );
+}
+
+#[test]
+fn only_a_downloaded_file_has_these_fields() {
+    for guided in ["guided = \"mok-screen\"", ""] {
+        let field = "file_page".into();
+        assert_eq!(
+            violations(&with_a_file(&format!(
+                "{guided}\nfile_page = \"https://a.example/\""
+            ))),
+            [of("launcher", Rule::FileFieldOutsideGuidedStep { field })]
+        );
+    }
+}
+
+/// docs/adr/0013: nothing proves where it comes from.
+#[test]
+fn root_never_receives_a_downloaded_file() {
+    let source = with_a_file(&format!("{FILE}commands = \"\""));
+    assert_eq!(
+        violations(&source),
+        [of("launcher", Rule::DownloadedFileForRoot)]
+    );
+}
+
+#[test]
+fn refuses_a_page_that_a_browser_cannot_trust_and_names_that_find_nothing() {
+    for (field, right, wrong) in [
+        (
+            "file_page",
+            "https://launcher.example/",
+            "http://launcher.example/",
+        ),
+        (
+            "file_page",
+            "https://launcher.example/",
+            "https://launcher.example/ --help",
+        ),
+        ("file_page", "https://launcher.example/", "https://"),
+        ("file_names", "Launcher*.AppImage", "Downloads/Launcher"),
+        ("file_names", "[\"Launcher*.AppImage\"]", "[]"),
+    ] {
+        let source = with_a_file(&FILE.replace(right, wrong));
+        let found = violations(&source);
+        assert!(
+            matches!(&found[..], [(_, Rule::InvalidValue { field: found, .. })] if found == field),
+            "{wrong}: {found:?}"
+        );
+    }
+}

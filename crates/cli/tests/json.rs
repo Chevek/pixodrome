@@ -80,7 +80,7 @@ format = 1
 [[modification]]
 id = "key"
 mode = "essential"
-guided = true
+guided = "mok-screen"
 title = "Local Key"
 notice = "Have your recovery keys at hand."
 windows = "Driver signature enforcement"
@@ -185,6 +185,7 @@ fn gives_the_whole_plan() {
                     "notice": "Have your recovery keys at hand.",
                     "source": null,
                     "guided": true,
+                    "guided_step": { "code": "mok-screen" },
                     "requires": [],
                     "requires_any": [],
                     "requires_if_secure_boot": [],
@@ -210,6 +211,7 @@ fn gives_the_whole_plan() {
                     "notice": null,
                     "source": "https://example.org/phone",
                     "guided": false,
+                    "guided_step": null,
                     "requires": ["key"],
                     "requires_any": [],
                     "requires_if_secure_boot": [],
@@ -237,6 +239,7 @@ fn gives_the_whole_plan() {
                     "notice": null,
                     "source": null,
                     "guided": false,
+                    "guided_step": null,
                     "requires": [],
                     "requires_any": [],
                     "requires_if_secure_boot": [],
@@ -427,6 +430,8 @@ modification = [
     { id = "base", mode = "essential", title = "", windows = "", summary = "", commands = "", requires = ["last"] },
     { id = "menu", mode = "auto", title = "", windows = "", summary = "", user_commands = "", removes = ["menu"] },
     { id = "theme", mode = "auto", title = "", windows = "", summary = "", commands = "", requires = ["menu"] },
+    { id = "disc", mode = "auto", title = "", windows = "", summary = "", commands = "", guided = "downloaded-file", file_page = "https://a.example/", file_names = ["a"], check_file = "" },
+    { id = "book", mode = "auto", title = "", windows = "", summary = "", commands = "", check_file = "" },
 ]
 leftover = [
     { id = "low", title = "", explanation = "", check = "", windows = "" },
@@ -472,6 +477,8 @@ leftover = [
                 { "modification": "base", "code": "essential-needs-refusable", "field": "requires", "id": "last" },
                 { "modification": "menu", "code": "root-field-without-commands", "field": "removes" },
                 { "modification": "theme", "code": "root-needs-session", "field": "requires", "id": "menu" },
+                { "modification": "disc", "code": "downloaded-file-for-root" },
+                { "modification": "book", "code": "file-field-outside-guided-step", "field": "check_file" },
                 { "modification": "low", "code": "prerequisite-below", "field": "requires", "id": "high" },
                 { "modification": "low", "code": "one-sided-conflict", "id": "high" },
                 { "modification": "high", "code": "unknown-reference", "field": "requires", "id": "none" },

@@ -82,7 +82,7 @@ format = 1
 [[modification]]
 id = "key"
 mode = "essential"
-guided = true
+guided = "mok-screen"
 title = "Personal Key"
 notice = "Have your recovery keys at hand."
 windows = "Driver signature enforcement"
@@ -393,7 +393,11 @@ fn tells_titles_states_and_warnings_apart_at_a_glance() {
     let catalogue = [
         "format = 1\n".to_owned(),
         modification("overlay", "auto", ""),
-        modification("fonts", "auto", "guided = true\nnotice = \"Takes: time.\""),
+        modification(
+            "fonts",
+            "auto",
+            "guided = \"mok-screen\"\nnotice = \"Takes: time.\"",
+        ),
         modification("codecs", "auto", "check_reports_updates = true"),
         modification("entry", "auto", "check_needs_root = true"),
     ]

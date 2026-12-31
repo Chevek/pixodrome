@@ -18,7 +18,7 @@ use crate::unfinished_driver;
 
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, ChoiceError, Desktop, Detection, Excluded, ExcludedReason,
-    FedoraDefault, FormerKeyStep, KernelRefusal, LIST_ENROLLED_KEYS, LOCAL_KEY_REMOVAL,
+    FedoraDefault, FormerKeyStep, GuidedStep, KernelRefusal, LIST_ENROLLED_KEYS, LOCAL_KEY_REMOVAL,
     LOCAL_KEY_REQUEST, LeftInPlaceReason, LeftoverOutcome, Mode, Modification, NotReady,
     NotReadyReason, Plan, PlannedLeftover, REBUILD_DRIVER, REBUILD_OTHER_MODULES,
     REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL, Refusal, RefusedKernels, Retained,
@@ -258,9 +258,17 @@ impl<'a> Entry<'a> {
             let warning = styles.paint(Style::Warning, "Warning");
             writeln!(output, "   {warning}: {notice}")?;
         }
-        if modification.guided {
+        if let Some(step) = &modification.guided {
             let guided = styles.paint(Style::Action, "Guided step");
-            writeln!(output, "   {guided}: this one will need an action from you")?;
+            let action = match step {
+                GuidedStep::MokScreen => "this one will need an action from you".into(),
+                GuidedStep::DownloadedFile(file) => format!(
+                    "you download its file yourself, and Pixodrome asks for it just before \
+                     applying. Official page: {}",
+                    file.page
+                ),
+            };
+            writeln!(output, "   {guided}: {action}")?;
         }
         if let Some(display) = self.commands {
             Steps::from(modification).write(output, display)?;

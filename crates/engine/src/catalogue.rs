@@ -7,8 +7,11 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
+use crate::downloaded_file::{is_file_name, is_official_page};
 use crate::role::check_roles;
-use crate::{DataPath, Desktop, Detection, LeftoverRole, Role, UserData};
+use crate::{
+    DataPath, Desktop, Detection, DownloadedFile, GuidedStep, LeftoverRole, Role, UserData,
+};
 
 /// The only version of the file format that is understood.
 const FORMAT: i64 = 1;
@@ -26,6 +29,9 @@ const OF_UNINSTALLATION: [&str; 7] = [
     "check_open",
     "user_data",
 ];
+
+/// The fields of `guided = "downloaded-file"`.
+const OF_DOWNLOADED_FILE: [&str; 3] = ["file_page", "file_names", "check_file"];
 
 /// They held the rules about the kernel, the driver and the key before `role` (docs/adr/0011):
 /// refused like any unknown field, but whoever still writes one learns where its meaning went.
@@ -183,8 +189,8 @@ pub struct Modification {
     pub notice: Option<String>,
     /// The page that documents it.
     pub source: Option<String>,
-    /// Whether a part of it needs an action from the user.
-    pub guided: bool,
+    /// The part of it that only the user can do.
+    pub guided: Option<GuidedStep>,
     /// Succeeds if the modification is already applied; changes nothing.
     pub check: Option<String>,
     /// The check reads what only root can read.
@@ -464,6 +470,12 @@ pub enum Rule {
         field: String,
         id: String,
     },
+    /// Only the commands of the session can have the file that the user downloads.
+    DownloadedFileForRoot,
+    /// This field describes the file of `guided = "downloaded-file"`.
+    FileFieldOutsideGuidedStep {
+        field: String,
+    },
     /// Only what takes effect at the restart can wait for it.
     CheckPendingWithoutRestart,
     /// Only what the next start uses can prevent it.
@@ -588,6 +600,14 @@ impl fmt::Display for Rule {
                 f,
                 "`{field}` names `{id}`, which only runs in the session, after the commands of root"
             ),
+            Self::DownloadedFileForRoot => write!(
+                f,
+                "a downloaded file is only for `user_commands`: root never receives it, so there \
+                 can be no `commands`"
+            ),
+            Self::FileFieldOutsideGuidedStep { field } => {
+                write!(f, "`{field}` is only for `guided = \"downloaded-file\"`")
+            }
             Self::CheckPendingWithoutRestart => {
                 write!(
                     f,
@@ -722,6 +742,7 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
     }
     let category: Option<String> = fields.optional("category");
     let uninstall = read_uninstall(category.as_deref() == Some(SOFTWARE), &mut fields);
+    let guided = read_guided(&mut fields);
     let modification = Modification {
         id: name,
         role: fields.optional("role"),
@@ -744,7 +765,7 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         windows: fields.required("windows").unwrap_or_default(),
         notice: fields.optional("notice"),
         source: fields.optional("source"),
-        guided: fields.optional("guided").unwrap_or_default(),
+        guided,
         check: fields.optional("check"),
         check_needs_root: fields.optional("check_needs_root").unwrap_or_default(),
         check_without_root: fields.optional("check_without_root"),
@@ -794,6 +815,61 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
     }
     fields.finish();
     modification
+}
+
+/// The value of `guided`.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum Guided {
+    MokScreen,
+    DownloadedFile,
+}
+
+/// Reads all the fields of the file, even where they are refused, as [`read_uninstall`].
+fn read_guided(fields: &mut Fields) -> Option<GuidedStep> {
+    let guided = fields.optional("guided");
+    if guided != Some(Guided::DownloadedFile) {
+        for field in OF_DOWNLOADED_FILE {
+            if fields.table.remove(field).is_some() {
+                let field = field.into();
+                fields.refuse(Rule::FileFieldOutsideGuidedStep { field });
+            }
+        }
+        return guided.map(|_| GuidedStep::MokScreen);
+    }
+    if fields.table.contains_key("commands") {
+        fields.refuse(Rule::DownloadedFileForRoot);
+    }
+    let page: Option<String> = fields.required("file_page");
+    let names: Option<Vec<String>> = fields.required("file_names");
+    let check = fields.required("check_file");
+    let mut invalid = |field: &str, message: &str| {
+        fields.refuse(Rule::InvalidValue {
+            field: field.into(),
+            message: message.into(),
+        });
+    };
+    if page.as_deref().is_some_and(|page| !is_official_page(page)) {
+        invalid(
+            "file_page",
+            "it must be an address that starts with `https://`",
+        );
+    }
+    let find_nothing = |names: &Vec<String>| !names.iter().all(|n| is_file_name(n));
+    if names
+        .as_ref()
+        .is_some_and(|n| n.is_empty() || find_nothing(n))
+    {
+        invalid(
+            "file_names",
+            "it must be names of files, without their directory",
+        );
+    }
+    Some(GuidedStep::DownloadedFile(DownloadedFile {
+        page: page.unwrap_or_default(),
+        names: names.unwrap_or_default(),
+        check: check.unwrap_or_default(),
+    }))
 }
 
 /// Reads all the fields of the uninstallation, even where they are refused: they would be unknown
