@@ -14,6 +14,9 @@
 //! The root helper calls [`analyse_as_root`] instead of the first, then [`objections`] on the
 //! list that it receives, which may not come from [`compute_plan`].
 //!
+//! [`session_desktop`] tells whether the session is one of a desktop that can restart the
+//! computer: the one of the analysis may only be installed.
+//!
 //! Apart from the plan, [`check_eac`] tells what the startup in progress has of the
 //! conditions of Easy Anti-Cheat v2, from the first operation only.
 //!
@@ -52,6 +55,7 @@ mod resolution;
 mod review;
 mod role;
 mod secure_boot;
+mod session_desktop;
 mod setup_mode;
 mod states;
 mod suitability;
@@ -107,6 +111,7 @@ pub use secure_boot::{
     KernelRefusal, REMOVE_REFUSED_KERNELS, RefusedKernels, SecureBoot, SecureBootEffect,
     SecureBootState, refused_kernels,
 };
+pub use session_desktop::session_desktop;
 pub use setup_mode::{KERNEL_IN_USE_CHECK, OTHER_KERNELS_CHECK};
 pub use states::{RunCheck, State, UndeterminedReason};
 pub use unfinished_driver::{OutOfSpace, UNFINISHED_DRIVER_CHECK, UnfinishedDriver};
