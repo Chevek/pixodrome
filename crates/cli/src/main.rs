@@ -13,7 +13,10 @@ use pixodrome_cli::{Exit, Session, Terminal, interrupted_restart, run};
 use pixodrome_engine::System;
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::io::Errno;
-use rustix::termios::{LocalModes, OptionalActions, Termios, tcgetattr, tcgetwinsize, tcsetattr};
+use rustix::termios::{
+    LocalModes, OptionalActions, QueueSelector, Termios, tcflush, tcgetattr, tcgetwinsize,
+    tcsetattr,
+};
 use signal_hook::consts::SIGINT;
 use signal_hook::iterator::Signals;
 use signal_hook::low_level::emulate_default_handler;
@@ -42,6 +45,10 @@ fn main() -> ExitCode {
         terminal: terminal(),
         errors_in_terminal: io::stderr().is_terminal(),
         input: &mut io::stdin().lock(),
+        // Fails if it is not a terminal: the answers then come from a file or a program.
+        forget_typed: &|| {
+            let _ = tcflush(io::stdin(), QueueSelector::IFlush);
+        },
         helper: &Pkexec { stop },
         executor: &UserSession,
         restarter: &restarter,

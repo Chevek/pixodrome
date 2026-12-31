@@ -98,7 +98,7 @@ Seulement pour un logiciel qui en déclare une, une fois son fichier accepté. P
 
 1. **Dire la place nécessaire et la place libre avant de commencer.** Si elle manque, rien n'est préparé.
 2. Annoncer la préparation : la licence peut être au fond du fichier, et l'en sortir prend de quelques secondes à plusieurs minutes. Aucune limite de temps ; l'utilisateur peut l'interrompre.
-3. Montrer le texte entier, sans caractère de contrôle, puis demander l'accord. Accepter est un geste explicite, qu'une touche frappée d'avance ne fait pas : `pixodrome-cli` demande le mot `accept` en entier.
+3. Montrer et demander **comme l'installeur de DaVinci Resolve** (décision du mainteneur, 31/12/2026 ; [ce qu'il fait](recherche-logiciels.md#davinci-resolve)) : le titre « License Agreement », le texte entier, sans caractère de contrôle, puis l'accord. Dans une fenêtre et dans la TUI : le texte défile dans un cadre, avec dessous une case **décochée**, « I agree to the terms and conditions of the license » ; « Suivant » reste désactivé tant qu'elle n'est pas cochée. Dans `pixodrome-cli` : « Do you agree to the terms and conditions of this license? [y/N] » ; tout ce qui n'est pas un oui refuse. Ce qui a été tapé avant que la question soit là est oublié.
 4. Ne rien demander si l'utilisateur a déjà accepté exactement ce texte, gardé avec le logiciel : le dire. Ni pour une réparation, qui n'a pas besoin du fichier.
 5. Une licence que rien ne permet de montrer n'est jamais acceptée d'office : dire pourquoi, et sauter le logiciel.
 

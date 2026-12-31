@@ -71,6 +71,7 @@ fn eac_in(
         errors_in_terminal: terminal.is_some(),
         terminal,
         input: &mut std::io::empty(),
+        forget_typed: &|| (),
         helper: &NoHelper,
         executor: &NoHelper,
         restarter: &NoHelper,

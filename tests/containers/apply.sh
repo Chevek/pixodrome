@@ -80,24 +80,29 @@ try_license() {
     inside 'runuser -u alice -- bash -c "echo editor > ~/Téléchargements/Editor.zip"' ||
         fail "no file with a license"
     expect "Ctrl+C at the license, or while the file is prepared, leaves nothing and says nothing more" '
-        python3 /root/in-terminal.py "accept: type" interrupt > /root/output
+        python3 /root/in-terminal.py "of this license?" interrupt > /root/output
         cat /root/output; grep -x "ended by 2" /root/output; bash /root/nothing-left
         grep -F "2. You may not sell it." /root/output
-        touch /tmp/slow
+        echo 60 > /tmp/slow
         python3 /root/in-terminal.py "| gigabytes" interrupt > /root/output
         cat /root/output; grep -x "ended by 2" /root/output; bash /root/nothing-left
         refute grep -F "cannot be shown" /root/output; refute pgrep -x sleep; rm /tmp/slow'
     expect "so does a terminal that closes, and an interface that is killed" '
-        python3 /root/in-terminal.py "accept: type" close; bash /root/nothing-left
-        python3 /root/in-terminal.py "accept: type" kill; bash /root/nothing-left
-        touch /tmp/slow
+        python3 /root/in-terminal.py "of this license?" close; bash /root/nothing-left
+        python3 /root/in-terminal.py "of this license?" kill; bash /root/nothing-left
+        echo 60 > /tmp/slow
         python3 /root/in-terminal.py "| gigabytes" close; bash /root/nothing-left
         refute pgrep -x sleep; rm /tmp/slow
         refute test -e /home/alice/.local/share/pixodrome'
+    expect "what is typed before the license is shown does not accept it" '
+        echo 2 > /tmp/slow
+        python3 /root/in-terminal.py "| gigabytes" type-yes > /root/output
+        cat /root/output; rm /tmp/slow
+        grep -F "Left out: Editor" /root/output'
     answer=$'y\n\ny'
     apply 8 --add editor
     shown "- Editor (editor): skipped: you did not accept its license"
-    answer=$'y\naccept\ny'
+    answer=$'y\ny\ny'
     apply 0 --add editor
     shown "Space needed for this and to install Editor: 1.0 MiB. Free: "
     shown "- Editor (editor): applied"
@@ -318,7 +323,7 @@ prepare_file = '''
 cp "$DOWNLOADED_FILE" "$PREPARED_FOLDER/editor.run"
 printf '%s\n' '1. You may use it.' '2. You may not sell it.' > "$PREPARED_FOLDER/license.txt"
 echo gigabytes
-[[ ! -e /tmp/slow ]] || sleep 60
+[[ ! -e /tmp/slow ]] || sleep "$(< /tmp/slow)"
 '''
 accepted_license = "~/.local/share/pixodrome/editor/license.txt"
 check = "test -s ~/.local/share/pixodrome/editor/editor.run"
@@ -461,6 +466,7 @@ if child == 0:
     os.environ.update(XDG_CURRENT_DESKTOP="GNOME", HOME="/home/alice", USER="alice")
     os.execvp("pixodrome-cli", ["pixodrome-cli", "apply", "--add", "editor"])
 output, given, done = b"", False, False
+signal.alarm(60)  # a question that nobody expects would wait for ever
 while True:
     try:
         output += os.read(terminal, 4096)
@@ -476,6 +482,14 @@ while True:
             os.write(terminal, b"\x03")
         elif what == "kill":
             os.kill(child, signal.SIGKILL)
+        elif what == "type-yes":
+            os.write(terminal, b"y\ny\n")
+            awaited, what, done = b"of this license?", "refuse", False
+        elif what == "refuse":
+            os.write(terminal, b"\n")
+            awaited, what, done = b"to this computer?", "decline", False
+        elif what == "decline":
+            os.write(terminal, b"\n")
         else:
             os.close(terminal)
             break

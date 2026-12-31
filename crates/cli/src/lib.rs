@@ -147,6 +147,9 @@ pub struct Session<'a> {
     pub errors_in_terminal: bool,
     /// The answers of the user.
     pub input: &'a mut dyn BufRead,
+    /// Forgets what was typed but not read yet, if they come from a terminal: it does not answer a
+    /// question that nobody had seen.
+    pub forget_typed: &'a dyn Fn(),
     /// Starts the root helper.
     pub helper: &'a dyn Helper,
     /// Runs the commands that need no root, once the helper has ended.
