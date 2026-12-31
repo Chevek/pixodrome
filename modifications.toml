@@ -97,8 +97,17 @@
 #              Réussi si check échoue ensuite
 # uninstall_removes  les paquets qui partent, mêmes règles que removes. Un autre paquet qui en a
 #              besoin n'y est pas : il bloque alors la désinstallation, exprès
+# uninstall_erases  fichiers et dossiers que uninstall_commands efface lui-même, avec tout leur
+#              contenu : si une donnée de user_data s'y trouve, ou si rien ne permet de le
+#              savoir, le logiciel n'est pas désinstallé. Pas ce que DNF ou Flatpak retire.
+#              Chemins complets, ou qui commencent par ~/, le dossier personnel
 # check_open   mêmes règles et mêmes droits que check, mais réussit si le logiciel est ouvert,
 #              même par un autre utilisateur : il n'est alors pas désinstallé
+# user_data    où sont les données de l'utilisateur, qui restent toujours : une liste de
+#              { holds = "ce que c'est, en anglais", path = "~/…" }. Montrées, avec leur
+#              taille, si elles sont là. Un endroit que l'utilisateur choisit dans le logiciel :
+#              find à la place de path, du bash avec les mêmes règles que check, qui écrit un
+#              chemin complet par ligne, ou rien
 #
 # [[leftover]] décrit un reste (voir GLOSSARY.md), sans affirmer son origine :
 # id           jamais celui d'une modification ni d'un autre reste
@@ -1189,6 +1198,17 @@ uninstall_removes = ["steam", "steam-arch-transition"]
 check_open = '''
 pgrep -x steam
 '''
+user_data = [
+    { holds = "games, their saves and settings", path = "~/.local/share/Steam" },
+    { holds = "other settings", path = "~/.steam" },
+    # Celui du premier dossier est déjà dans le précédent : il n'est dit qu'une fois.
+    { holds = "games in another folder", find = '''
+set -o pipefail
+for list in ~/.local/share/Steam/{steamapps,config}/libraryfolders.vdf; do
+    [[ ! -e $list ]] || sed -nE 's#^\s*"path"\s+"(/.*)"\s*$#\1/steamapps#p' "$list" || exit 1
+done | sort -u
+''' },
+]
 
 # ───────────────────────────── Polices ────────────────────────────
 
@@ -1478,6 +1498,10 @@ uninstall_removes = ["openrgb"]
 check_open = '''
 ps -C openrgb -o unit= | grep -qvE '^ *openrgb\.service *$'
 '''
+user_data = [
+    { holds = "settings and lighting profiles", path = "~/.config/OpenRGB" },
+    { holds = "settings of its service, for all the users", path = "/etc/openrgb" },
+]
 
 [[modification]]
 id = "fastfetch"
@@ -1501,6 +1525,12 @@ uninstall_removes = ["fastfetch"]
 check_open = '''
 pgrep -x fastfetch
 '''
+# Le deuxième sert quand ~/.config n'existe pas encore.
+user_data = [
+    { holds = "settings", path = "~/.config/fastfetch" },
+    { holds = "settings", path = "~/fastfetch" },
+    { holds = "presets and logos", path = "~/.local/share/fastfetch" },
+]
 
 [[modification]]
 id = "xwayland-video-bridge"

@@ -2,7 +2,18 @@
 
 Comment chaque logiciel que Fedora ne gère pas seule s'installe, se met à jour et se désinstalle. À lire avant d'écrire ou de changer un **logiciel** du catalogue. Ce que le mainteneur a décidé est dans la [feuille de route](../docs/feuille-de-route.md#5-infrastructure-des-logiciels), étape 5.
 
-Recherche du 31/12/2026. **Rien n'a été installé ni lancé** : aucune commande d'ici n'est vérifiée. [P] : source primaire. [T] : rapporté par un tiers. [D] : déduction.
+Recherche du 31/12/2026. **Rien n'a été installé ni lancé**, sauf ce qui porte la mention d'un conteneur : aucune autre commande d'ici n'est vérifiée. [P] : source primaire. [T] : rapporté par un tiers. [D] : déduction.
+
+## Données de Steam, d'OpenRGB et de Fastfetch
+
+Ce que `user_data` déclare dans `modifications.toml`. Aucune désinstallation ne les touche : elles n'appartiennent à aucun paquet.
+
+| Logiciel | Où | Source |
+|---|---|---|
+| Steam | `~/.local/share/Steam`, sauf si `XDG_DATA_HOME` est défini, cas non pris en compte ; `~/.steam`, avec un lien vers ce dossier | [P] `/usr/bin/steam` du paquet de Terra, lu dans un conteneur Fedora 44, 31/12/2026 |
+| Steam | autres dossiers de jeux, sur d'autres disques : listés dans `libraryfolders.vdf`, en deux copies, dans `steamapps/` et `config/` de ce dossier | [T] [ticket nº 8353](https://github.com/ValveSoftware/steam-for-linux/issues/8353) ; pas vu sur un vrai Steam |
+| OpenRGB | `~/.config/OpenRGB` : réglages, profils, journaux ; `/etc/openrgb` pour son service, vide tant qu'il n'a pas tourné | lancé dans un conteneur Fedora 44, 31/12/2026 |
+| Fastfetch | `~/.config/fastfetch`, ou `~/fastfetch` si `~/.config` n'existe pas ; `~/.local/share/fastfetch` ; cache dans `~/.cache/fastfetch`, non déclaré | `--list-config-paths`, `--list-data-paths` et `--gen-config`, même conteneur |
 
 ## Lanceur d'Epic Games
 

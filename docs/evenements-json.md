@@ -164,6 +164,8 @@ Ce qui ne va pas dans la liste. `unknown` et `duplicate` cachent les autres.
 | `installed-undetermined` | `id`, `reason` | désinstallation : rien ne dit s'il est installé. `reason` : comme `leftover-undetermined` |
 | `software-open` | `id` | désinstallation : il est ouvert, peut-être sans fenêtre ou par un autre utilisateur. Dire de le quitter |
 | `software-open-undetermined` | `id`, `reason` | désinstallation : rien ne dit s'il est ouvert |
+| `would-erase-data` | `id`, `path` | désinstallation : ses commandes effaceraient ces données de l'utilisateur. Donner le chemin, et dire de les déplacer |
+| `erased-data-undetermined` | `id`, `reason` | désinstallation : rien ne dit si elles en effaceraient |
 | `driver-module-missing` | `ids` | le noyau en cours n'a pas le module du pilote NVIDIA installé, et ceci ne sert pas à le réparer. Voir [Module NVIDIA manquant](plan-json.md#module-nvidia-manquant) |
 
 Code retiré : `unsupported-desktop`, le 31/12/2026 ([ticket nº 202](https://github.com/Chevek/pixodrome/issues/202)). L'assistant ne refuse plus un ordinateur sans GNOME ni KDE : seule une modification faite pour eux l'est, par `other-desktop`.
@@ -218,7 +220,7 @@ L'utilisateur désinstalle un **logiciel** (`GLOSSARY.md`) par une action à par
 
 | Appel | Ce qu'il donne |
 |---|---|
-| `flow::uninstall(machine, catalogue, id)` | `Uninstallation` : `software`, `uninstall` (ses commandes et les paquets qui partent) et `kept`, ce qui reste. Ou les raisons du refus, avec les codes de [Refus](#refus), avant toute question et tout mot de passe |
+| `flow::uninstall(machine, catalogue, id)` | `Uninstallation` : `software`, `uninstall` (ses commandes et les paquets qui partent), `kept`, ce qui reste, et `data`, où sont les données de l'utilisateur. Dure quelques secondes au plus : une taille trop longue à calculer est inconnue. Ou les raisons du refus, avec les codes de [Refus](#refus), avant toute question et tout mot de passe |
 | `Uninstallation::request(answers)` | la demande, si `Answers::uninstall` vaut `true`. Sinon `None` : la touche Entrée, une fenêtre fermée ou une absence de réponse ne désinstallent rien |
 | `UninstallRequest::send(…)` | lance l'assistant, donne chaque événement, puis une fin (`Ending`), comme `session::apply` |
 
@@ -234,10 +236,18 @@ Un seul objet, écrit à la fin. Sans `--yes`, rien n'est demandé et rien n'est
 |---|---|
 | `format` | 1. Augmente dans les mêmes cas que celui des événements |
 | `result` | voir le tableau suivant |
-| `software` | `null` si rien n'est à proposer. Sinon `id`, `title`, `summary` (ce que font les commandes), `commands`, `removes` (les paquets qui partent s'ils sont là) et `kept` : `data`, les fichiers et réglages de l'utilisateur ; `libraries`, les autres paquets venus avec lui, même si rien n'en a plus besoin |
+| `software` | `null` si rien n'est à proposer. Sinon `id`, `title`, `summary` (ce que font les commandes), `commands`, `removes` (les paquets qui partent s'ils sont là) et `kept` : `data`, les fichiers et réglages de l'utilisateur ; `libraries`, les autres paquets venus avec lui, même si rien n'en a plus besoin. Et `data`, tableau suivant |
 | `reasons` | avec `refused` seulement : les codes de [Refus](#refus) |
 | `report` | avec `finished` seulement : le `report` des événements |
 | `detail` | avec `not-launched` seulement : le message du système |
+
+`software.data` liste les données de l'utilisateur que le catalogue connaît et qui sont là, lues avant la désinstallation avec ses droits. Vide, il ne promet pas qu'il n'y en a aucune. Un dossier vide n'y est pas, ni un endroit contenu dans un autre.
+
+| Champ | Sens |
+|---|---|
+| `holds` | ce que c'est, en anglais : « games, their saves and settings » |
+| `path` | chemin complet, à montrer tel quel. `null` si rien n'a pu dire s'il y en a, ni où : le dire, car se taire ferait croire qu'il n'y en a pas |
+| `bytes` | place prise sur le disque, en octets. `null` si elle est inconnue : trop longue à calculer, ou une partie est illisible |
 
 | `result` | Sens | Code de sortie |
 |---|---|---|
@@ -598,4 +608,4 @@ L'assistant écrit un fichier par application, **par mise à jour préalable et 
 
 ## Données personnelles
 
-`line` et `messages` sont la sortie brute des commandes : elle peut contenir le nom de l'utilisateur ou des détails du matériel. Les journaux aussi. Prévenir l'utilisateur avant de les envoyer où que ce soit.
+`line` et `messages` sont la sortie brute des commandes : elle peut contenir le nom de l'utilisateur ou des détails du matériel. Les journaux aussi, et `path`, dans le document et les refus d'une désinstallation : root ne reçoit pas ce document, et un refus ne laisse pas de journal. Prévenir l'utilisateur avant de les envoyer où que ce soit.

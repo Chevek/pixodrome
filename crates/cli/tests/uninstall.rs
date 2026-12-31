@@ -311,6 +311,7 @@ fn says_the_same_in_json() {
             "commands": "remove game",
             "removes": ["game", "game-menu"],
             "kept": ["data", "libraries"],
+            "data": [],
         });
         result["format"] = json!(1);
         result["software"] = software;
