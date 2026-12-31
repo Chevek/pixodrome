@@ -363,6 +363,15 @@ try_davinci_resolve() {
         rpm -q default-fonts-cjk-sans libxcrypt-compat
         [[ $(stat -c "%U %a" "$2") == "alice 700" ]]
         refute grep -rF /home/alice /var/log/pixodrome' "$entry" "$folder" || fail "it is not well installed"
+    # The libraries that the real one asks for, which the false one does not. A desktop hides a
+    # package that is missing here: tools/resolve.sh finds what a new version asks for.
+    inside 'for library in EGL.so.1 GL.so.1 GLU.so.1 GLX.so.0 ICE.so.6 OpenCL.so.1 OpenGL.so.0 SM.so.6 X11.so.6 \
+            X11-xcb.so.1 Xext.so.6 Xi.so.6 Xrender.so.1 Xt.so.6 Xtst.so.6 Xxf86vm.so.1 asound.so.2 crypt.so.1 \
+            dbus-1.so.3 expat.so.1 fontconfig.so.1 freetype.so.6 gomp.so.1 gthread-2.0.so.0 mtdev.so.1 pulse.so.0 \
+            uuid.so.1 xcb-glx.so.0 xcb-icccm.so.4 xcb-image.so.0 xcb-keysyms.so.1 xcb-render-util.so.0 \
+            xcb-util.so.1 xcb-xkb.so.1 xkbcommon-x11.so.0 xkbcommon.so.0; do
+            rpm -q --whatprovides "lib$library()(64bit)"
+        done' || fail "a library of DaVinci Resolve is missing"
     [[ -z $(comm -23 <(echo "$packages") <(names)) ]] || fail "a package left"
     same_home "$before" "$(home | grep -vF -e "$folder/" -e "$entry")" || fail "something else is there"
     ok "DaVinci Resolve is there, in its menu entry, and its file stays"

@@ -12,7 +12,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d)"
 trap 'chmod -R u+w "$work"; rm -rf "$work"' EXIT
 files="$work/files"
-mkdir -p "$files"/{bin,docs,graphics,libs,LUT/ACES,Onboarding}
+mkdir -p "$files"/{bin,docs,graphics,libs,LUT/ACES,Onboarding,CentOSUpdate/dbus,"DaVinci Control Panels Setup"}
 {
     cat /usr/bin/bash
     printf '\n%s.0005%s\n' "$version" "$([[ -n $edition ]] || echo _lite)"
@@ -47,8 +47,11 @@ ln -s graphics/DV_Resolve.png "$files/.DirIcon"
 echo "a table of the publisher" | tee "$files/LUT/Film Looks.cube" > "$files/LUT/ACES/one.cube"
 seq 40000 > "$files/libs/library.so"
 chmod 444 "$files/libs/library.so"
-# All of them, the folders too, as in the real one.
-(cd "$files" && find . | sed 's#^\./##' | sort > "$work/list")
+ln -s library.so "$files/libs/library.so.1"
+cp "$files/bin/resolve" "$files/DaVinci Control Panels Setup/DaVinci Control Panels Setup"
+echo package > "$files/CentOSUpdate/dbus/dbus.rpm"
+# The folders too, but not all of the archive, as in the real one.
+(cd "$files" && find . -not -path './CentOSUpdate*' -not -name .DirIcon | sed 's#^\./##' | sort > "$work/list")
 mv "$work/list" "$files/filelist.txt"
 if [[ $file != *.zip ]]; then
     "$here/fake-appimage" --of "$files" "$file"

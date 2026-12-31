@@ -1353,10 +1353,10 @@ title = "Libraries and Font for DaVinci Resolve"
 windows = "Visual C++ Redistributable"
 summary = "Installs the libraries that DaVinci Resolve needs, and a font for its titles in Chinese, Japanese and Korean."
 check = '''
-rpm -q alsa-lib apr apr-util at-spi2-atk cups-libs default-fonts-cjk-sans fontconfig libglvnd-opengl libXcursor libXi libXinerama libXrandr libXt libXtst libXxf86vm libxcrypt-compat libxkbcommon-x11 mesa-libGLU mtdev nss pulseaudio-libs xcb-util xcb-util-cursor xcb-util-image xcb-util-keysyms xcb-util-renderutil xcb-util-wm && rpm -q --whatprovides 'libOpenCL.so.1()(64bit)'
+rpm -q alsa-lib apr apr-util at-spi2-atk cups-libs default-fonts-cjk-sans fontconfig libglvnd-egl libglvnd-glx libglvnd-opengl libX11-xcb libXcursor libXi libXinerama libXrandr libXt libXtst libXxf86vm libxcrypt-compat libxkbcommon-x11 mesa-libGLU mtdev nss pulseaudio-libs xcb-util xcb-util-cursor xcb-util-image xcb-util-keysyms xcb-util-renderutil xcb-util-wm && rpm -q --whatprovides 'libOpenCL.so.1()(64bit)'
 '''
 commands = '''
-dnf install -y alsa-lib apr apr-util at-spi2-atk cups-libs default-fonts-cjk-sans fontconfig libglvnd-opengl libXcursor libXi libXinerama libXrandr libXt libXtst libXxf86vm libxcrypt-compat libxkbcommon-x11 mesa-libGLU mtdev nss pulseaudio-libs xcb-util xcb-util-cursor xcb-util-image xcb-util-keysyms xcb-util-renderutil xcb-util-wm 'libOpenCL.so.1()(64bit)'
+dnf install -y alsa-lib apr apr-util at-spi2-atk cups-libs default-fonts-cjk-sans fontconfig libglvnd-egl libglvnd-glx libglvnd-opengl libX11-xcb libXcursor libXi libXinerama libXrandr libXt libXtst libXxf86vm libxcrypt-compat libxkbcommon-x11 mesa-libGLU mtdev nss pulseaudio-libs xcb-util xcb-util-cursor xcb-util-image xcb-util-keysyms xcb-util-renderutil xcb-util-wm 'libOpenCL.so.1()(64bit)'
 '''
 
 # Déplié dans le dossier personnel, sans lancer l'installeur de l'éditeur, qui exige root. Tout est

@@ -5,34 +5,80 @@ set -euo pipefail
 [[ -e /run/.containerenv ]] || { echo "Only in a container" >&2; exit 1; }
 export HOME=/home/tester XDG_RUNTIME_DIR=/tmp/run1000 DISPLAY=:9
 export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
-resolve="$HOME/resolve" results=/tmp/results data="$HOME/.local/share/DaVinciResolve"
+script=/usr/libexec/pixodrome/pixodrome-davinci-resolve
+# Where Pixodrome puts it.
+resolve="$HOME/.local/share/pixodrome/davinci-resolve/resolve" results=/tmp/results data="$HOME/.local/share/DaVinciResolve"
+# The packages that Pixodrome brought, and those of a Fedora without anything: the only ones where
+# Resolve may find its libraries, whatever the tools of the trials bring afterwards.
+packages=/var/lib/resolve-trial
+# What Pixodrome was asked to leave out.
+options="$HOME/.others"
 
-packages() {
-    local list=(
-        # What Resolve asks for.
-        alsa-lib apr apr-util fontconfig libglvnd-opengl libXcursor libXi libXinerama libXrandr libXtst
-        libXxf86vm libxcrypt-compat libxkbcommon-x11 mesa-libGLU mtdev pulseaudio-libs rocm-opencl
-        xcb-util xcb-util-cursor xcb-util-image xcb-util-keysyms xcb-util-renderutil xcb-util-wm
-        # What a desktop has, and what could conflict with the libraries of Resolve.
-        alsa-plugins-pulseaudio at-spi2-core default-fonts-cjk-sans gtk3 ibus ibus-gtk3 librsvg2
-        pipewire pipewire-alsa pipewire-pulseaudio wireplumber
-        # What the trials use.
-        ImageMagick binutils dbus-daemon mesa-dri-drivers openbox procps-ng pulseaudio-utils unzip
-        weston which xdotool xorg-x11-server-Xwayland
-    )
+# Root: Pixodrome and what it needs, a user, and an answer in place of the password.
+computer() {
+    # shellcheck disable=SC2015  # both failures end here
+    { dnf upgrade -y -q --refresh && dnf install -y -q /root/pixodrome.rpm; } > /tmp/dnf.log 2>&1 ||
+        { tail -n 20 /tmp/dnf.log; exit 1; }
     id 1000 > /dev/null 2>&1 || useradd --create-home --uid 1000 tester
-    dnf install -y -q "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$1.noarch.rpm" > /tmp/dnf.log 2>&1
-    dnf install -y -q --allowerasing "${list[@]}" ffmpeg >> /tmp/dnf.log 2>&1 || { tail -n 20 /tmp/dnf.log; exit 1; }
+    usermod -aG wheel "$(id -un 1000)"
+    # It asks for more isolation than this container can give.
+    ln -s /dev/null /etc/systemd/system/polkit.service
+    cat > /etc/polkit-1/rules.d/00-trial.rules <<END
+polkit.addRule(function(action, subject) {
+    if (action.id == "io.github.chevek.pixodrome.apply" && subject.isInGroup("wheel")) return "yes";
+});
+END
+    touch /ready
+    system
+}
+# At each start of the container.
+system() {
+    for _ in {1..100}; do ! busctl status org.freedesktop.login1 > /dev/null 2>&1 || break; sleep 0.2; done
+    systemd-run --quiet --unit=polkitd-trial /usr/lib/polkit-1/polkitd --no-debug
+    for _ in {1..50}; do
+        ! pkaction --action-id io.github.chevek.pixodrome.apply > /dev/null 2>&1 || return 0
+        sleep 0.2
+    done
+    echo "FAILED  polkit does not start"
+    exit 1
 }
 
-unpack() {
-    cd "$HOME"
-    unzip -p /resolve.zip '*.run' > resolve.run
-    chmod +x resolve.run
-    ./resolve.run --appimage-extract > /tmp/unpack.log 2>&1
-    mv squashfs-root "$resolve"
-    rm resolve.run
-    echo "Unpacked: $(du -sh "$resolve" | cut -f1)"
+# Root: all that is there "before" the first application, then what each one adds.
+remember() {
+    rpm -qa --qf '%{name}\n' | sort -u > "$packages.$1"
+    if [[ $1 == before ]]; then
+        [[ -e $packages ]] || cp "$packages.before" "$packages"
+    else
+        comm -13 "$packages.before" "$packages.after" | sort -u - "$packages" -o "$packages"
+    fi
+}
+
+plan() { pixodrome-cli plan --json --add davinci-resolve; }
+# The user uses the file found among the downloads, agrees to the license, then applies.
+apply() {
+    mkdir -p "$results"
+    echo "$@" > "$options"
+    if ! pixodrome-cli apply --add davinci-resolve "$@" > "$results/apply.txt" 2>&1 <<< $'y\ny\ny' ||
+        ! grep -qF "(davinci-resolve): applied" "$results/apply.txt" || ! "$script" installed; then
+        tail -n 40 "$results/apply.txt"
+        echo "FAILED  Pixodrome did not install DaVinci Resolve"
+        exit 1
+    fi
+    echo "ok      installed by Pixodrome: $(du -sh "$resolve" | cut -f1)"
+}
+
+# Root: what the trials use. After the libraries were checked.
+tools() {
+    local list=(
+        # What every desktop has.
+        at-spi2-core gtk3 ibus ibus-gtk3 librsvg2 mesa-dri-drivers
+        pipewire pipewire-alsa pipewire-pulseaudio wireplumber
+        # What the trials use.
+        ImageMagick binutils dbus-daemon openbox procps-ng pulseaudio-utils weston which xdotool
+        xorg-x11-server-Xwayland
+    )
+    dnf install -y -q "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$1.noarch.rpm" > /tmp/dnf.log 2>&1
+    dnf install -y -q --allowerasing "${list[@]}" ffmpeg >> /tmp/dnf.log 2>&1 || { tail -n 20 /tmp/dnf.log; exit 1; }
 }
 
 # The screen is drawn by the card: with a software renderer, Resolve stays at "Loading color page".
@@ -42,9 +88,9 @@ session() {
     dbus-daemon --session --address="$DBUS_SESSION_BUS_ADDRESS" --fork
     pipewire & sleep 1
     wireplumber & pipewire-pulse &
-    DRI_PRIME=1 weston --backend=headless --renderer=gl --socket=wl-trial --width=1920 --height=1080 > /tmp/weston.log 2>&1 &
+    weston --backend=headless --renderer=gl --socket=wl-trial --width=1920 --height=1080 > /tmp/weston.log 2>&1 &
     sleep 2
-    WAYLAND_DISPLAY=wl-trial DRI_PRIME=1 Xwayland :9 -geometry 1920x1080 -retro > /tmp/xwayland.log 2>&1 &
+    WAYLAND_DISPLAY=wl-trial Xwayland :9 -geometry 1920x1080 -retro > /tmp/xwayland.log 2>&1 &
     sleep 1
     exec openbox
 }
@@ -76,34 +122,64 @@ steps() {
     picture last
 }
 
-# Opens a new project with the settings of a first start.
-open() {
-    local mic=yes language="" script="" pid
-    export DRI_PRIME=1
+# Makes the AMD card of this rank, as ROCm counts them from 0, the only one that draws and computes.
+# With two of them, Resolve does not open, or computes on the small one, if nothing says which.
+use_card() {
+    local node rank=-1 name value
+    for node in $(printf '%s\n' /sys/class/kfd/kfd/topology/nodes/* | sort -V); do
+        local -A of=()
+        while read -r name value; do of[$name]="$value"; done < "$node/properties"
+        ((${of[simd_count]:-0} > 0)) || continue
+        rank=$((rank + 1))
+        [[ $rank == "$1" ]] || continue
+        printf -v DRI_PRIME 'pci-%04x_%02x_%02x_%x' "${of[domain]}" $((of[location_id] >> 8)) \
+            $((of[location_id] >> 3 & 31)) $((of[location_id] & 7))
+        export DRI_PRIME ROCR_VISIBLE_DEVICES="$rank"
+        return
+    done
+    [[ $1 == 0 ]] || { echo "No AMD card $1 can compute" >&2; exit 2; }
+}
+
+# Reads the options, and has the screen and the microphone ready.
+get_ready() {
+    local mic=yes card=0
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --no-microphone) mic=no ;;
-            --card) export ROCR_VISIBLE_DEVICES="$2" CUDA_VISIBLE_DEVICES="$2"; shift ;;
+            --card) card="$2"; shift ;;
             --language) language="$2"; shift ;;
-            --script) script="$2"; shift ;;
+            --script) used="$2"; shift ;;
             *) echo "Unknown option: $1" >&2; exit 2 ;;
         esac
         shift
     done
-    rm -rf "$results" "$data" "$HOME/Videos"
-    mkdir -p "$results" "$HOME/Videos" "$data/configs" "$data/Fusion/Scripts/Utility"
-    [[ -z $script ]] || cp "/tool/$script" "$data/Fusion/Scripts/Utility/"
+    [[ $card == none ]] || use_card "$card"
+    mkdir -p "$results"
     for _ in {1..20}; do ! xdotool getdisplaygeometry > /dev/null 2>&1 || break; sleep 0.5; done
     [[ $mic == no ]] || microphone
+}
+
+# Opens a new project with the settings of a first start.
+open() {
+    local language="" used=""
+    rm -rf "$results" "$data" "$HOME/Videos"
+    get_ready "$@"
+    mkdir -p "$HOME/Videos" "$data/configs" "$data/Fusion/Scripts/Utility"
+    [[ -z $used ]] || cp "/tool/$used" "$data/Fusion/Scripts/Utility/"
     start
     if [[ -n $language ]]; then
         # The file only exists after a first start.
-        kill -9 "$pid"
-        wait "$pid" 2> /dev/null || true
-        sleep 1
+        stop
         sed -i "s#<Language>[^<]*<#<Language>$language<#" "$data/configs/config.user.xml"
         start
     fi
+    # New Project, with the name proposed.
+    ! lists_projects || steps d:440,332 s:1.5 k:Return
+    sleep 5
+    xdotool mousemove 1075 637 click 1 # closes the news of a more recent version
+    sleep 1
+    picture open
+    grep -aA 3 "Automatic GPU Selection" "$data/logs/ResolveDebug.txt" | grep -ao '"[^"]*"' | sed 's/^/Computes with /' || true
 }
 
 # The window that lists the projects, from the second start on: its title follows the language.
@@ -115,28 +191,43 @@ lists_projects() {
     return 1
 }
 
+# By its entry in the menu, as a desktop does.
 start() {
     # Its output would keep "podman exec" waiting for as long as Resolve is open.
-    setsid "$resolve/bin/resolve" > "$results/resolve.log" 2>&1 < /dev/null &
-    pid=$!
+    setsid gtk-launch pixodrome-davinci-resolve > "$results/resolve.log" 2>&1 < /dev/null ||
+        { cat "$results/resolve.log"; echo "FAILED  the menu entry does not open"; exit 1; }
     for _ in {1..60}; do
         sleep 1
-        kill -0 "$pid" 2> /dev/null || { echo "Resolve closed by itself"; tail -n 5 "$results/resolve.log"; exit 1; }
+        "$script" open || { echo "FAILED  Resolve closed by itself"; tail -n 5 "$results/resolve.log"; exit 1; }
         if xdotool search --name "Welcome to DaVinci" > /dev/null 2>&1; then
             xdotool mousemove 1041 777 click 1 # Continue
         elif xdotool search --name "^DaVinci Resolve - |Project Manager" > /dev/null 2>&1 || lists_projects; then
             sleep 3
-            ! lists_projects || steps d:440,332 s:1.5 k:Return # New Project, with the name proposed
-            sleep 5
-            xdotool mousemove 1075 637 click 1 # closes the news of a more recent version
-            sleep 1
-            picture open
-            grep -aA 3 "Automatic GPU Selection" "$data/logs/ResolveDebug.txt" | grep -ao '"[^"]*"' | sed 's/^/Computes with /' || true
             return
         fi
     done
     picture open
-    echo "Resolve did not open a project in 60 s"
+    echo "FAILED  Resolve did not open a project in 60 s"
+    exit 1
+}
+# Its processes, and those of its first screen: recent versions only show their command.
+opened() {
+    local file command
+    for file in /proc/[0-9]*/cmdline; do
+        command=""
+        { IFS= read -r -d '' command < "$file"; } 2> /dev/null || true
+        [[ $command != "$resolve"/* ]] || cut -d / -f 3 <<< "$file"
+    done
+}
+stop() {
+    opened | xargs --no-run-if-empty kill -9 2> /dev/null || true
+    sleep 1
+}
+# As the user does.
+close() {
+    steps k:ctrl+q
+    for _ in {1..15}; do "$script" open || return 0; sleep 1; done
+    echo "FAILED  Resolve does not close"
     exit 1
 }
 
@@ -149,37 +240,120 @@ measure() {
     echo "${like:-0} ${volume:--91}"
 }
 
-export_trial() {
-    local size="" last like volume
-    open "$@"
+# In the project that was just opened: a clip, whose frame rate becomes its own, and a timeline with it.
+edit() {
     ffmpeg -v error -y -f lavfi -i testsrc2=s=1280x720:r=25:d=4 -f lavfi -i sine=r=48000:d=4 \
         -c:v dnxhd -profile:v dnxhr_hq -pix_fmt yuv422p -c:a pcm_s16le "$HOME/Videos/clip.mov"
-    # The Cut page; the clip, whose frame rate becomes the one of the project; a timeline with it.
+    # The Cut page.
     steps c:806,1062 s:1.5 c:480,300 k:ctrl+i s:2.5 "t:$HOME/Videos/clip.mov" k:Return s:3 p:import \
         c:1132,618 s:2.5 c:60,150 s:1 k:ctrl+a k:ctrl+n s:2 c:898,554 c:1138,628 s:2.5 p:timeline
+}
+# Exports the timeline that is open under this name, and measures the result.
+render() {
+    local size="" last like volume file="$HOME/Videos/$1.mov"
     # The Deliver page: name, folder, queue, render.
-    steps c:1316,1062 s:3 d:225,168 k:ctrl+a t:export k:Tab c:225,197 k:ctrl+a "t:$HOME/Videos" k:Tab s:1 \
+    steps c:1316,1062 s:3 d:225,168 k:ctrl+a "t:$1" k:Tab c:225,197 k:ctrl+a "t:$HOME/Videos" k:Tab s:1 \
         c:342,1006 s:4 p:queue c:1836,518
     for _ in {1..25}; do
         sleep 1
-        last="$size" size="$(stat -c %s "$HOME/Videos/export.mov" 2> /dev/null || true)"
+        last="$size" size="$(stat -c %s "$file" 2> /dev/null || true)"
         [[ -z $size || $size != "$last" ]] || break
     done
-    picture export
+    picture "$1"
     [[ -n $size ]] || { echo "FAILED  no exported file after 25 s"; exit 1; }
-    read -r like volume <<< "$(measure "$HOME/Videos/export.mov" 25 4)"
+    read -r like volume <<< "$(measure "$file" 25 4)"
     echo "Exported: $((size / 1000000)) MB, image $like, sound $volume dB"
     awk -v l="$like" -v v="$volume" 'BEGIN { exit !(l > 0.9 && v > -60) }' || { echo "FAILED  wrong image or no sound"; exit 1; }
+}
+export_trial() {
+    open "$@"
+    edit
+    render export
+    loaded
     echo "ok      import, timeline and export"
 }
 
+# Fails unless Pixodrome does this with this exit code, and says this.
+uninstall() {
+    local code=0
+    pixodrome-cli uninstall davinci-resolve --yes > "$results/uninstall.txt" 2>&1 || code=$?
+    [[ $code == "$1" ]] && grep -qF "$2" "$results/uninstall.txt" && return
+    cat "$results/uninstall.txt"
+    echo "FAILED  uninstall ends with $code instead of $1"
+    exit 1
+}
+# The projects of the user, and what they hold.
+library() { (cd "$data/Resolve Project Library" && find . -type f -exec sha256sum {} + | sort); }
+# A new project, with a timeline, saved as "Trial".
+make_project() {
+    open "$@"
+    edit
+    steps k:ctrl+s s:2 t:Trial k:Return s:3 p:saved
+}
+# It is the one after "New Project" in the list.
+check_project() {
+    start
+    steps p:projects d:699,332 s:8 p:reopened
+    xdotool search --name "^DaVinci Resolve - Trial$" > /dev/null || { echo "FAILED  the project does not open"; exit 1; }
+    render again
+}
+reinstall() {
+    local before
+    make_project "$@"
+    uninstall 7 "davinci-resolve is open"
+    echo "ok      Pixodrome does not uninstall it while it is open"
+    close
+    before="$(library)"
+    uninstall 0 "(davinci-resolve): uninstalled"
+    [[ ! -e $resolve && ! -e $HOME/.local/share/applications/pixodrome-davinci-resolve.desktop ]] ||
+        { echo "FAILED  something of Resolve is left"; exit 1; }
+    [[ -n $before && $(library) == "$before" ]] || { echo "FAILED  the projects changed"; exit 1; }
+    echo "ok      uninstalled, and the projects stay"
+    # shellcheck disable=SC2046  # one word each
+    apply $(cat "$options")
+    check_project
+    echo "ok      installed again, the project opens and is exported"
+}
+
+# What Resolve has opened by itself, plugins included, comes from Pixodrome too. The sound goes through
+# PipeWire, which every desktop has.
+loaded() {
+    local maps others
+    maps="/proc/$(opened | head -n 1)/maps"
+    # Recent versions hide it.
+    grep -q . "$maps" 2> /dev/null || { echo "Not checked: this version hides what it has opened"; return 0; }
+    others="$(awk '$6 ~ "^/usr/lib64/" { print $6 }' "$maps" | sort -u | xargs rpm -qf --qf '%{name}\n' | sort -u |
+        grep -vxFf "$packages" -e pipewire-alsa -e pipewire-libs || true)"
+    [[ -z $others ]] || { echo "FAILED  packages that Pixodrome did not install: ${others//$'\n'/ }"; exit 1; }
+}
+
+# Each library that Resolve asks for, by itself or by what it opens later: in its own files, or in a
+# package that Pixodrome brought. Those of the trials do not count.
 libraries() {
-    local missing
-    missing="$(ldd -r "$resolve/bin/resolve" 2>&1 | grep -E 'not found|undefined symbol' || true)"
-    basename "$resolve"/libs/libglib-2.0.so.0.*
-    echo "From Fedora, and related to glib: $(ldd "$resolve/bin/resolve" | grep -v "$resolve" | grep -oE 'lib(g(lib|object|io|module|thread)|pango|cairo|rsvg|gdk)[^ ]*' | sort -u | tr '\n' ' ')"
-    [[ -z $missing ]] || { echo "$missing"; echo "FAILED  missing libraries or symbols"; exit 1; }
+    local own symbols library path missing=()
+    # Those that no Fedora has: the driver of NVIDIA, which comes with the choice of its card, and what
+    # the publisher forgot to add for its tool sqlite3 and for its first screen.
+    local known='^lib(cuda|nvidia-ml|ncurses|readline|tinfo|Qt5(VirtualKeyboard|RemoteObjects|QuickShapes|QuickParticles|Bodymovin))\.so'
+    own="$(find "$resolve" \( -type f -o -type l \) -printf '%f\n' | sort -u)"
+    while read -r library path; do
+        [[ ! $library =~ $known ]] || continue
+        [[ -n $path ]] && rpm -qf --qf '%{name}\n' "$path" | grep -qxFf "$packages" ||
+            missing+=("$library${path:+ ($(rpm -qf --qf '%{name}' "$path"), which Pixodrome did not install)}")
+    done < <(needed | awk 'NR == FNR { own[$1]; next } !($1 in own)' <(echo "$own") -)
+    symbols="$(ldd -r "$resolve/bin/resolve" 2>&1 | grep 'undefined symbol' || true)"
+    if [[ -n ${missing[*]}$symbols ]]; then
+        printf '%s\n' "${missing[@]}" "$symbols"
+        echo "FAILED  missing libraries or symbols"
+        exit 1
+    fi
     echo "ok      no missing library, no missing symbol"
+}
+# "NAME PATH", or "NAME" if it is not there. The other programs of the archive do not count: the player
+# of Blackmagic RAW, and the settings of the control surfaces, which need root anyway.
+needed() {
+    find "$resolve" \( -name 'BlackmagicRAW*' -o -name 'DaVinci Control Panels Setup' -o -name 'Fairlight Studio Utility' \) -prune -o \
+        -type f \( -name '*.so*' -o -perm -100 \) -print0 | xargs -0 -P 8 -n 20 env LD_LIBRARY_PATH="$resolve/libs" ldd 2> /dev/null |
+        awk '$2 == "=>" && $3 !~ "^/home/" { print $1, ($3 ~ "^/" ? $3 : "") }' | sort -u
 }
 
 # Runs a script from the menu Workspace > Scripts. The free version refuses scripts since 21.1.
@@ -233,6 +407,7 @@ titles() {
 }
 
 case "$1" in
-    packages | unpack | session | steps | open | libraries | formats | titles) "$@" ;;
+    computer | system | remember | plan | apply | tools | session | steps | open | libraries | formats | titles) "$@" ;;
     export) export_trial "${@:2}" ;;
+    reinstall) reinstall "${@:2}" ;;
 esac

@@ -1,10 +1,15 @@
 #!/usr/bin/bash
-# Opens DaVinci Resolve in a container, drives it with a mouse and a keyboard, and checks what
-# it does. Nothing is installed on this computer, and Resolve never enters the repository.
+# Installs DaVinci Resolve in a container as Pixodrome does on a computer, drives it with a mouse and
+# a keyboard, and checks what it does. Nothing is installed on this computer, and Resolve never enters
+# the repository.
 #
-#   tools/resolve.sh create 45 FILE.zip     a Fedora container with this version, about a minute
+#   tools/resolve.sh create 45 FILE.zip     a Fedora container where Pixodrome installs this version,
+#                                           with the packages of the catalogue alone, about 2 minutes
+#   tools/resolve.sh install 45 FILE.zip    gives another file to Pixodrome in this container
 #   tools/resolve.sh libraries 45           what Resolve misses in Fedora, without opening it
 #   tools/resolve.sh export 45 [OPTION...]  imports a clip, edits it, exports it, checks the result
+#   tools/resolve.sh reinstall 45 [OPTION...]    makes a project, has Resolve uninstalled then installed
+#                                           again by Pixodrome, and opens the project
 #   tools/resolve.sh open 45 [OPTION...]    opens a new project, and leaves it open
 #   tools/resolve.sh do 45 STEP...          clicks and types in it, then takes a picture
 #   tools/resolve.sh formats 45 [v|a]       which formats it reads and writes (21.0 at most);
@@ -12,49 +17,89 @@
 #   tools/resolve.sh titles 45              a title in each language of Pixodrome (21.0 at most)
 #   tools/resolve.sh remove 45              deletes the container
 #
-# Options: --no-microphone, --card N (the only card that computes, from 0), --language ja_JP.
+# Options: --no-microphone, --language ja_JP, --card N: the AMD card that draws and computes, as ROCm
+# counts them, 0 unless said otherwise; "--card none" lets Resolve and its menu entry choose.
 # Pictures and results go to target/resolve/45. How to use it: tools/resolve/README.md.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-usage() { sed -n '5,17s/^# \{0,3\}//p' "$0" >&2; exit 2; }
+usage() { sed -n '6,23s/^# \{0,3\}//p' "$0" >&2; exit 2; }
 [[ $# -ge 2 && $2 =~ ^[0-9]+$ ]] || usage
 action="$1" fedora="$2" name="pixodrome-resolve-$2" results="target/resolve/$2"
 shift 2
 
-inside() { podman exec --user 1000 "$name" bash /tool/inside.sh "$@"; }
+# Nothing here waits for ever: Resolve can hang without a word.
+inside() { timeout --foreground "${limit:-300}" podman exec --user 1000 "$name" bash /tool/inside.sh "$@"; }
+as_root() { timeout --foreground 900 podman exec --user 0 "$name" bash /tool/inside.sh "$@"; }
 # A container that starts again has no session and no Resolve left from the last trial. Nor are
 # its pictures kept.
 fresh() {
     rm -rf "$results"
     podman restart --time 0 "$name" > /dev/null
+    as_root system
     podman exec --detach --user 1000 "$name" bash /tool/inside.sh session > /dev/null
 }
 # What the trial left in the container, whether it succeeded or not.
 collect() {
     local code=$?
+    [[ $code != 124 ]] || echo "FAILED  nothing more happened: stopped after ${limit:-300} s"
     mkdir -p "$results"
-    podman cp "$name:/tmp/results/." "$results" > /dev/null 2>&1 || true
+    podman exec "$name" tar --create --directory /tmp/results . 2> /dev/null | tar --extract --directory "$results" 2> /dev/null || true
     echo "Pictures and results: $results"
     return "$code"
+}
+
+# Pixodrome finds it among the downloads of the user, under the name that its publisher gives it.
+give() {
+    podman exec --user 1000 "$name" bash -c 'mkdir -p ~/Downloads; rm -f ~/Downloads/DaVinci_Resolve_*'
+    podman cp "$1" "$name:/home/tester/Downloads/$(basename "$1")"
+}
+# With the whole catalogue, but without what Resolve does not need: a package that comes with another
+# modification would hide one that the catalogue forgets.
+install() {
+    local others
+    others="$(inside plan | python3 -I tools/resolve/others.py)" || { echo "FAILED  no plan"; exit 1; }
+    as_root remember before
+    # shellcheck disable=SC2086  # one word each
+    inside apply $others
+    as_root remember after
 }
 
 case "$action" in
     create)
         [[ $# -eq 1 && -f $1 ]] || usage
+        ! podman container exists "$name" || { echo "Already there: tools/resolve.sh remove $fedora" >&2; exit 1; }
+        # shellcheck disable=SC2034  # for common.sh
+        here="$PWD" container="$name" work="$(mktemp -d)"
+        trap 'rm -rf "$work"' EXIT
+        # shellcheck source=tests/containers/common.sh
+        . tests/containers/common.sh
+        find_shortcuts
+        packaging/build-rpm.sh "$work/rpm" > "$work/log" 2>&1 || { tail -n 20 "$work/log"; exit 1; }
+        wait_for_memory "Fedora $fedora"
+        # The group core: Pixodrome upgrades it, and every Fedora has it, but not this image.
+        prepare_image "$fedora" "dnf upgrade -y --refresh
+            dnf install -y --setopt=install_weak_deps=False @core $(requirements) systemd" ||
+            { tail -n 20 "$work/log"; exit 1; }
         devices=()
         for device in /dev/dri /dev/kfd; do [[ ! -e $device ]] || devices+=(--device "$device"); done
         [[ ! -d /dev/dri/by-path ]] || devices+=(-v /dev/dri/by-path:/dev/dri/by-path:ro)
+        # shellcheck disable=SC2154  # image: prepare_image
         # 2,048 processes, the limit of podman, are not enough for Resolve and FFmpeg together.
-        podman run --detach --name "$name" --userns=keep-id:uid=1000,gid=1000 --user root \
+        podman run --detach --name "$name" --systemd=always --userns=keep-id:uid=1000,gid=1000 --user root \
             --security-opt label=disable --shm-size 2g --pids-limit=-1 "${devices[@]}" \
-            -v "$PWD/tools/resolve:/tool:ro" -v "$(realpath "$1"):/resolve.zip:ro" \
-            "registry.fedoraproject.org/fedora:$fedora" sleep infinity > /dev/null
-        podman exec --user 0 "$name" bash /tool/inside.sh packages "$fedora"
-        inside unpack
+            -v "$PWD/tools/resolve:/tool:ro" "$image" \
+            bash -c 'until [[ -e /ready ]]; do sleep 0.1; done; exec /sbin/init' > /dev/null
+        podman cp "$work"/rpm/pixodrome-*.x86_64.rpm "$name:/root/pixodrome.rpm"
+        as_root computer
+        give "$1"
+        install
+        inside libraries
+        as_root tools "$fedora"
         ;;
+    install) [[ $# -eq 1 && -f $1 ]] || usage; fresh; give "$1"; install; inside libraries ;;
     libraries) podman start "$name" > /dev/null; inside libraries ;;
-    open | export | formats | titles) fresh; trap collect EXIT; inside "$action" "$@" ;;
+    open | export | reinstall | formats | titles) fresh; trap collect EXIT; inside "$action" "$@" ;;
     do) [[ $# -ge 1 ]] || usage; trap collect EXIT; inside steps "$@" ;;
     remove) podman rm --force --time 0 "$name" ;;
     *) usage ;;
