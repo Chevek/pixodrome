@@ -1,28 +1,43 @@
-//! What only the session of the user can do, once the helper has ended: some
-//! settings belong to the user, and the helper has no access to the session.
+//! What runs in the session of the user, without root: some settings and some software belong to
+//! the user, and the helper has no access to the session. After the helper, if root has something
+//! to do.
 //!
 //! Nothing remembers what remains. If the interface or the helper stops before
 //! this, the check of the modification still says that it is to do: applying
 //! again runs its root commands, which find everything there, then these ones.
 
 use std::io;
+use std::os::unix::process::CommandExt;
+use std::panic::resume_unwind;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::mpsc::{self, Sender};
+use std::thread;
 
 use pixodrome_engine::{Machine, Modification, State, Step, UndeterminedReason};
 
-use crate::apply::{outcome_of, run_script, uninstalled};
+use crate::apply::{not_run, outcome_of, run_script, uninstalled};
 use crate::control::Problem;
 use crate::executor::follow;
-use crate::{Event, FailureReason, Outcome, Output, Report};
+use crate::helper::SaysTheEnd;
+use crate::in_order::{Performer, run_in_order};
+use crate::{Event, FORMAT, FailureReason, Outcome, Output, Report, Stop, StopRequest};
 
-/// Changes the settings of the user, without root.
-pub trait SessionExecutor {
+/// Changes what belongs to the user, without root. An application has its own thread, hence
+/// `Sync`.
+pub trait SessionExecutor: Sync {
     /// Like [`crate::Executor::execute`], with the rights of the session.
     fn execute_in_session(
         &self,
         script: &str,
         on_line: &mut dyn FnMut(&str),
     ) -> io::Result<Option<i32>>;
+
+    /// The same for a step of an application, that Ctrl+C does not interrupt: the interface
+    /// receives it, and lets the step end.
+    fn execute_step(&self, script: &str, on_line: &mut dyn FnMut(&str)) -> io::Result<Option<i32>> {
+        self.execute_in_session(script, on_line)
+    }
 }
 
 /// The real session. The commands need its environment, where its message bus is.
@@ -34,74 +49,115 @@ impl SessionExecutor for UserSession {
         script: &str,
         on_line: &mut dyn FnMut(&str),
     ) -> io::Result<Option<i32>> {
-        let (reader, writer) = io::pipe()?;
-        let child = Command::new("/usr/bin/bash")
-            // -p: ignore the functions and the startup file of the environment.
-            .args(["-p", "-e", "-c", script])
-            .env("PATH", "/usr/bin:/usr/sbin")
-            .env("LC_ALL", "C.UTF-8")
-            .current_dir("/")
-            .stdin(Stdio::null())
-            .stdout(writer.try_clone()?)
-            .stderr(writer)
-            .spawn()?;
-        follow(child, reader, &mut Vec::new, &mut |output| {
-            if let Output::Line(line) = output {
-                on_line(line);
-            }
-        })
+        execute(&mut Command::new("/usr/bin/bash"), script, on_line)
+    }
+
+    fn execute_step(&self, script: &str, on_line: &mut dyn FnMut(&str)) -> io::Result<Option<i32>> {
+        let mut bash = Command::new("/usr/bin/bash");
+        // The terminal sends Ctrl+C to its own group only.
+        execute(bash.process_group(0), script, on_line)
     }
 }
 
-/// What [`crate::session::apply`] needs to finish in the session.
+fn execute(
+    bash: &mut Command,
+    script: &str,
+    on_line: &mut dyn FnMut(&str),
+) -> io::Result<Option<i32>> {
+    let (reader, writer) = io::pipe()?;
+    let child = bash
+        // -p: ignore the functions and the startup file of the environment.
+        .args(["-p", "-e", "-c", script])
+        .env("PATH", "/usr/bin:/usr/sbin")
+        .env("LC_ALL", "C.UTF-8")
+        .current_dir("/")
+        .stdin(Stdio::null())
+        .stdout(writer.try_clone()?)
+        .stderr(writer)
+        .spawn()?;
+    follow(child, reader, &mut Vec::new, &mut |output| {
+        if let Output::Line(line) = output {
+            on_line(line);
+        }
+    })
+}
+
+/// What [`crate::session::apply`] needs to work in the session.
 pub struct InSession<'a> {
     /// Those of the application, from the installed catalogue:
     /// [`pixodrome_engine::Plan::steps_to_run`].
     pub steps: Vec<Step<'a>>,
+    /// All those of the catalogue: the computer may already have one that is not to run.
+    pub modifications: &'a [Modification],
     /// Read with the rights of the user.
     pub machine: &'a dyn Machine,
     pub executor: &'a dyn SessionExecutor,
 }
 
-impl InSession<'_> {
-    /// Runs the commands that remain in this report and writes there what became
-    /// of them.
-    pub(crate) fn finish(&self, report: &mut Report, listener: &mut dyn FnMut(Told)) {
-        for step in &mut report.steps {
-            // Its root commands did not succeed, or it has nothing to do here.
-            if step.outcome != Outcome::SessionPending {
-                continue;
+/// What root did before the session.
+pub(crate) struct AfterRoot {
+    pub(crate) report: Report,
+    /// Whether it told [`Event::StopRequested`].
+    pub(crate) stop_is_told: bool,
+}
+
+impl<'a> InSession<'a> {
+    /// The step of this identifier, if root has nothing to do of it.
+    pub(crate) fn without_root(&self, id: &str) -> Option<Step<'a>> {
+        let mut steps = self.steps.iter();
+        steps.find(|s| s.id() == id && !s.needs_root()).copied()
+    }
+
+    /// Finishes what root began, which a request to stop does not prevent, then runs `alone`: the
+    /// steps where root has nothing to do. Returns the report of the whole, without root if it did
+    /// nothing. The listener receives everything in the thread of the caller.
+    pub(crate) fn run(
+        &self,
+        alone: &[Step],
+        root: Option<AfterRoot>,
+        stop: &Stop,
+        listener: &mut dyn FnMut(&Told),
+    ) -> Report {
+        let (sender, told) = mpsc::channel();
+        let end = SaysTheEnd(sender.clone());
+        let received = Arc::new(StopRequest::default());
+        let announce = {
+            let sender = sender.clone();
+            move || {
+                let _ = sender.send(Some(Told::Event(Event::StopRequested)));
             }
-            let mut steps = self.steps.iter();
-            let known = steps.find(|known| known.id() == step.id);
-            let Some((known, script)) = known.and_then(|k| Some((k, k.user_commands()?))) else {
-                continue;
-            };
-            let id = || step.id.clone();
-            listener(Told::Event(&Event::SessionStepStarted { id: id() }));
-            listener(Told::Commands(script));
-            step.outcome = run_script(
-                &step.id,
-                |on_output| {
-                    let mut on_line = |line: &str| on_output(Output::Line(line));
-                    let result = self.executor.execute_in_session(script, &mut on_line);
-                    result.map_err(|_| Problem::NotRun)
-                },
-                || self.verify(known),
-                &mut |event| listener(Told::Event(event)),
-            );
-            listener(Told::Event(&Event::StepFinished {
-                id: id(),
-                outcome: step.outcome.clone(),
-            }));
+        };
+        if let Some(root) = &root {
+            if root.stop_is_told {
+                received.receive(|| ());
+            } else if stop.was_requested() {
+                received.receive(&announce);
+            }
         }
+        stop.follow_session(Arc::clone(&received), announce);
+        let work = Work {
+            session: self,
+            sender,
+        };
+        let report = thread::scope(|scope| {
+            let work = scope.spawn(move || {
+                let _end = end;
+                work.run(alone, root, &received)
+            });
+            told.iter()
+                .map_while(|told| told)
+                .for_each(|t| listener(&t));
+            work.join().unwrap_or_else(|panic| resume_unwind(panic))
+        });
+        stop.forget();
+        report
     }
 
     fn verify(&self, step: &Step) -> Result<Outcome, FailureReason> {
-        let run = |script: &str, limit| self.machine.run(script, limit);
         match step {
             Step::Uninstall(software, _) => uninstalled(self.state(software)),
             Step::Modification(modification) => {
+                let run = |script: &str, limit| self.machine.run(script, limit);
                 let outcome = outcome_of(self.state(modification))?;
                 if outcome == Outcome::Applied && modification.extensions_are_off(&run) {
                     return Ok(Outcome::ExtensionsOff);
@@ -123,9 +179,92 @@ impl InSession<'_> {
     }
 }
 
-/// What the listener of [`InSession::finish`] receives.
-pub(crate) enum Told<'a> {
-    Event(&'a Event),
+/// The side that runs the commands, in its own thread: a request to stop is told at once, even
+/// if they print nothing.
+struct Work<'a> {
+    session: &'a InSession<'a>,
+    sender: Sender<Option<Told>>,
+}
+
+impl Work<'_> {
+    fn run(mut self, alone: &[Step], root: Option<AfterRoot>, stop: &StopRequest) -> Report {
+        let mut report = root.map(|root| root.report).unwrap_or_else(|| {
+            self.tell(&Event::Started {
+                format: FORMAT,
+                steps: alone.iter().map(|step| step.id().to_owned()).collect(),
+            });
+            Report::default()
+        });
+        let (mut steps, mut reports, mut others) = (Vec::new(), Vec::new(), Vec::new());
+        for mut done in report.steps {
+            let mut known = self.session.steps.iter();
+            let Some(step) = known.find(|step| step.id() == done.id) else {
+                // The interface did not describe it: nothing here can depend on it.
+                others.push(done);
+                continue;
+            };
+            // Otherwise its root commands did not succeed, or it has nothing to do here.
+            if done.outcome == Outcome::SessionPending {
+                let id = || done.id.clone();
+                self.tell(&Event::SessionStepStarted { id: id() });
+                done.outcome = self.execute(step);
+                self.tell(&Event::StepFinished {
+                    id: id(),
+                    outcome: done.outcome.clone(),
+                });
+            }
+            steps.push(*step);
+            reports.push(done);
+        }
+        steps.extend(alone);
+        let sender = self.sender.clone();
+        let listener = &mut |event: &Event| {
+            let _ = sender.send(Some(Told::Event(event.clone())));
+        };
+        report.steps = run_in_order(&steps, reports, stop, &mut self, listener);
+        report.steps.extend(others);
+        report
+    }
+
+    /// Runs the commands of this step for the session, then its check.
+    fn execute(&self, step: &Step) -> Outcome {
+        let Some(script) = step.user_commands() else {
+            return not_run();
+        };
+        let _ = self.sender.send(Some(Told::Commands(script.to_owned())));
+        run_script(
+            step.id(),
+            |on_output| {
+                let mut on_line = |line: &str| on_output(Output::Line(line));
+                let result = self.session.executor.execute_step(script, &mut on_line);
+                result.map_err(|_| Problem::NotRun)
+            },
+            || self.session.verify(step),
+            &mut |event| self.tell(event),
+        )
+    }
+
+    fn tell(&self, event: &Event) {
+        let _ = self.sender.send(Some(Told::Event(event.clone())));
+    }
+}
+
+impl Performer for Work<'_> {
+    fn has(&self, id: &str) -> bool {
+        let mut modifications = self.session.modifications.iter();
+        let modification = modifications.find(|modification| modification.id == id);
+        let state = modification.and_then(|m| self.session.state(m));
+        state.is_some_and(|state| state.is_applied())
+    }
+
+    fn run(&mut self, step: &Step, _: &mut dyn FnMut(&Event)) -> Outcome {
+        self.execute(step)
+    }
+}
+
+/// What the listener of [`InSession::run`] receives.
+pub(crate) enum Told {
+    Event(Event),
     /// Those that are about to run, for the copy of the log.
-    Commands(&'a str),
+    Commands(String),
 }

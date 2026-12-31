@@ -428,6 +428,7 @@ impl FakeComputer {
     pub fn in_session<'a>(&'a self, steps: &[Step<'a>]) -> InSession<'a> {
         InSession {
             steps: steps.to_vec(),
+            modifications: &[],
             machine: &self.machine,
             executor: self,
         }
@@ -695,6 +696,9 @@ impl SessionExecutor for FakeComputer {
         let Some(execution) = self.session_executions.get(script) else {
             panic!("unexpected commands in the session {script}");
         };
+        if execution.stopped_meanwhile {
+            assert!(self.stop.request(), "nothing to stop");
+        }
         execution.run(&self.machine, on_line)
     }
 }

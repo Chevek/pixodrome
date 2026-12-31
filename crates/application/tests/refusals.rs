@@ -386,11 +386,36 @@ uninstall_summary = "Removes the game."
 uninstall_commands = "remove game"
 uninstall_removes = ["game"]
 check_open = "is game open"
+
+[[modification]]
+id = "launcher"
+mode = "optional"
+default = false
+category = "software"
+title = "Launcher"
+windows = "Launcher"
+summary = "Puts a launcher in the home directory."
+check = "check launcher"
+user_commands = "install launcher"
+uninstall_summary = "Removes the launcher."
+uninstall_user_commands = "remove launcher"
 "#;
     machine()
         .file(INSTALLED_CATALOGUE, &format!("{CATALOGUE}{software}"))
         .command("check game", 0, "")
         .command("is game open", 1, "")
+        .command("check launcher", 0, "")
+}
+
+/// Root never runs them, and nothing tells it to do so by itself.
+#[test]
+fn what_only_belongs_to_the_user() {
+    let refused = |ids: &[&str]| refused(&FakeComputer::new(with_software()), ids);
+    let reasons = json!([{ "code": "nothing-for-root", "id": "launcher" }]);
+    assert_eq!(refused(&["launcher"]), reasons);
+    assert_eq!(refused(&["terra", "launcher"]), reasons);
+    assert_eq!(refused(&["--uninstall", "launcher"]), reasons);
+    assert_eq!(refused(&["--uninstall", "game", "launcher"]), reasons);
 }
 
 /// An interface that lies, or a program that starts the helper by itself.

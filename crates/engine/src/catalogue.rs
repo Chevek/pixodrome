@@ -17,9 +17,10 @@ const FORMAT: i64 = 1;
 const SOFTWARE: &str = "software";
 
 /// The fields that only software has.
-const OF_UNINSTALLATION: [&str; 4] = [
+const OF_UNINSTALLATION: [&str; 5] = [
     "uninstall_summary",
     "uninstall_commands",
+    "uninstall_user_commands",
     "uninstall_removes",
     "check_open",
 ];
@@ -242,6 +243,8 @@ pub struct Uninstall {
     /// The packages that leave. The same as [`Modification::removes`]: a package that needs one of
     /// them, and that is not here, blocks the transaction.
     pub removes: Vec<String>,
+    /// Run in the session of the user, without root, once those of root have succeeded.
+    pub user_commands: Option<String>,
     /// Succeeds if it is open: it is not uninstalled then. Same rights as `check`.
     pub check_open: Option<String>,
 }
@@ -302,8 +305,15 @@ impl<'a> Step<'a> {
     pub fn user_commands(&self) -> Option<&'a str> {
         match self {
             Self::Modification(modification) => modification.user_commands.as_deref(),
-            Self::Leftover(..) | Self::Uninstall(..) => None,
+            Self::Uninstall(_, uninstall) => uninstall.user_commands.as_deref(),
+            Self::Leftover(..) => None,
         }
+    }
+
+    /// Whether root runs a part of it. Without any such step, an application needs neither a
+    /// password nor the preliminary update.
+    pub fn needs_root(&self) -> bool {
+        self.commands().is_some()
     }
 
     /// The packages that its commands may remove.
@@ -437,6 +447,15 @@ pub enum Rule {
     UninstallationOutsideSoftware {
         field: String,
     },
+    /// Root would read this field, but it has no commands for root.
+    RootFieldWithoutCommands {
+        field: String,
+    },
+    /// Its root commands would run before what they need, which only has commands for the session.
+    RootNeedsSession {
+        field: String,
+        id: String,
+    },
     /// Only what takes effect at the restart can wait for it.
     CheckPendingWithoutRestart,
     /// Only what the next start uses can prevent it.
@@ -544,7 +563,8 @@ impl fmt::Display for Rule {
             ),
             Self::SoftwareWithoutUninstallation => write!(
                 f,
-                "missing `uninstall_commands`: software must say how to uninstall it"
+                "missing `uninstall_commands` or `uninstall_user_commands`: software must say how \
+                 to uninstall it"
             ),
             Self::UninstallationOutsideSoftware { field } => {
                 write!(
@@ -552,6 +572,14 @@ impl fmt::Display for Rule {
                     "`{field}` is only for software: nothing else is uninstalled"
                 )
             }
+            Self::RootFieldWithoutCommands { field } => write!(
+                f,
+                "`{field}` is only for what root runs, and it has no commands for root"
+            ),
+            Self::RootNeedsSession { field, id } => write!(
+                f,
+                "`{field}` names `{id}`, which only runs in the session, after the commands of root"
+            ),
             Self::CheckPendingWithoutRestart => {
                 write!(
                     f,
@@ -714,7 +742,7 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         check_without_root: fields.optional("check_without_root"),
         check_reports_updates: fields.optional("check_reports_updates").unwrap_or_default(),
         summary: fields.required("summary").unwrap_or_default(),
-        commands: fields.required("commands"),
+        commands: fields.commands("commands", "user_commands"),
         removes: fields.package_names("removes"),
         user_commands: fields.optional("user_commands"),
         takes_effect,
@@ -741,6 +769,21 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
             }
         }
     }
+    if modification.commands.is_none() && modification.user_commands.is_some() {
+        for (field, is_there) in [
+            ("role", modification.role.is_some()),
+            ("check_needs_root", modification.check_needs_root),
+            ("mok_request", modification.mok_request.is_some()),
+            ("removes", !modification.removes.is_empty()),
+            // Root remembers that the restart is expected.
+            ("takes_effect", takes_effect == Some(TakesEffect::Restart)),
+        ] {
+            if is_there {
+                let field = field.into();
+                fields.refuse(Rule::RootFieldWithoutCommands { field });
+            }
+        }
+    }
     fields.finish();
     modification
 }
@@ -757,19 +800,28 @@ fn read_uninstall(is_software: bool, fields: &mut Fields) -> Option<Uninstall> {
         }
         return None;
     }
-    if !fields.table.contains_key("uninstall_commands") {
+    let has_commands = ["uninstall_commands", "uninstall_user_commands"]
+        .iter()
+        .any(|field| fields.table.contains_key(*field));
+    if !has_commands {
         fields.refuse(Rule::SoftwareWithoutUninstallation);
         for field in OF_UNINSTALLATION {
             fields.table.remove(field);
         }
         return None;
     }
-    Some(Uninstall {
+    let uninstall = Uninstall {
         summary: fields.required("uninstall_summary").unwrap_or_default(),
-        commands: fields.required("uninstall_commands"),
+        commands: fields.commands("uninstall_commands", "uninstall_user_commands"),
         removes: fields.package_names("uninstall_removes"),
+        user_commands: fields.optional("uninstall_user_commands"),
         check_open: fields.optional("check_open"),
-    })
+    };
+    if uninstall.commands.is_none() && !uninstall.removes.is_empty() {
+        let field = "uninstall_removes".into();
+        fields.refuse(Rule::RootFieldWithoutCommands { field });
+    }
+    Some(uninstall)
 }
 
 /// Always returns a leftover, for the same reason as [`read_modification`].
@@ -934,6 +986,16 @@ fn check_references(modifications: &[Modification], violations: &mut Vec<Violati
                     refuse(Rule::EssentialNeedsRefusable { field, id });
                 }
             }
+            if modification.commands.is_some() {
+                let only_in_session = |id: &String| {
+                    let mut named = modifications.iter().filter(|other| other.id == *id);
+                    named.any(|other| other.commands.is_none() && other.user_commands.is_some())
+                };
+                for id in ids.iter().filter(|id| only_in_session(id)) {
+                    let (field, id) = (field.into(), id.clone());
+                    refuse(Rule::RootNeedsSession { field, id });
+                }
+            }
             for id in ids.iter().filter(|id| !exists_in(above, id)) {
                 let (field, id) = (field.into(), id.clone());
                 refuse(if exists_in(modifications, &id) {
@@ -1008,6 +1070,15 @@ impl<'a> Fields<'a> {
             });
         }
         self.optional(field)
+    }
+
+    /// Those of root, which only `of_session` can do without. To take before the latter.
+    fn commands(&mut self, of_root: &str, of_session: &str) -> Option<String> {
+        if self.table.contains_key(of_session) {
+            self.optional(of_root)
+        } else {
+            self.required(of_root)
+        }
     }
 
     /// Empty if absent. Each wrong element is recorded.

@@ -765,6 +765,92 @@ fn an_effect_waits_for_a_restart_or_a_new_session() {
     );
 }
 
+/// A small catalogue where root has nothing to do for these ones.
+fn for_the_user(modifications: &[(&str, &str, &str)]) -> String {
+    catalogue(modifications).replace("commands = \"\"\n", "user_commands = \"\"\n")
+}
+
+#[test]
+fn the_commands_of_the_session_are_enough() {
+    let loaded = load_catalogue(&for_the_user(&[("menu", "auto", "")])).unwrap();
+    let menu = &loaded.modifications[0];
+    assert_eq!(menu.commands, None);
+    assert_eq!(menu.user_commands.as_deref(), Some(""));
+
+    // For an uninstallation too, whatever installed it.
+    let software = "default = false\ncategory = \"software\"\nuninstall_summary = \"\"\n";
+    let store = |commands: &str| {
+        let fields = format!("{software}{commands} = \"\"");
+        violations(&catalogue(&[("store", "optional", &fields)]))
+    };
+    assert_eq!(store("uninstall_commands"), []);
+    assert_eq!(store("uninstall_user_commands"), []);
+    assert_eq!(
+        violations(&catalogue(&[("store", "optional", software)])),
+        [of("store", Rule::SoftwareWithoutUninstallation)]
+    );
+    let field = "uninstall_user_commands".into();
+    let tool = catalogue(&[("tool", "auto", "uninstall_user_commands = \"\"")]);
+    assert_eq!(
+        violations(&tool),
+        [of("tool", Rule::UninstallationOutsideSoftware { field })]
+    );
+}
+
+/// Root would never read them: they would be ignored in silence.
+#[test]
+fn what_is_only_for_root_needs_root_commands() {
+    for (field, value) in [
+        ("check_needs_root", "true"),
+        ("mok_request", "\"\""),
+        ("removes", "[\"menu\"]"),
+        ("takes_effect", "\"restart\""),
+    ] {
+        let fields = format!("{field} = {value}");
+        assert_eq!(violations(&catalogue(&[("menu", "auto", &fields)])), []);
+        let field = field.into();
+        assert_eq!(
+            violations(&for_the_user(&[("menu", "auto", &fields)])),
+            [of("menu", Rule::RootFieldWithoutCommands { field })]
+        );
+    }
+    let next_session = "takes_effect = \"new-session\"";
+    assert_eq!(
+        violations(&for_the_user(&[("menu", "auto", next_session)])),
+        []
+    );
+    let software = "default = false\ncategory = \"software\"\nuninstall_summary = \"\"\n\
+                    uninstall_user_commands = \"\"\nuninstall_removes = [\"store\"]";
+    let source = catalogue(&[("store", "optional", software)]);
+    assert_eq!(
+        load_catalogue(&source).unwrap_err().to_string(),
+        "1 error\n- store: `uninstall_removes` is only for what root runs, and it has no commands \
+         for root"
+    );
+}
+
+/// Root goes first, with a single password.
+#[test]
+fn root_never_waits_for_the_session() {
+    let menu = for_the_user(&[("menu", "auto", "")]);
+    for field in ["requires", "requires_any", "requires_if_nvidia"] {
+        let needs = format!("{field} = [\"menu\"]");
+        let after = |source: String| {
+            let added = source.replace("format = 1\n", "");
+            load_catalogue(&format!("{menu}{added}"))
+        };
+        assert!(after(for_the_user(&[("theme", "auto", &needs)])).is_ok());
+        let error = after(catalogue(&[("theme", "auto", &needs)])).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "1 error\n- theme: `{field}` names `menu`, which only runs in the session, after \
+                 the commands of root"
+            )
+        );
+    }
+}
+
 /// Every role, each on its own entry: the steps of the decision, then what the machine may have.
 fn with_roles(modifications: &[&str], leftovers: &[&str]) -> String {
     let entries: Vec<_> = modifications

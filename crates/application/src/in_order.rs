@@ -18,17 +18,17 @@ pub(crate) trait Performer {
     fn finished(&mut self, _: &Step, _: &Outcome, _: &mut dyn FnMut(&Event)) {}
 }
 
-/// Runs these steps in this order, and tells the listener everything as it happens. A failure
-/// only stops what depends on it, unless it is essential. After a request to stop, no other step
+/// Runs these steps in this order, after the first ones, that `reports` tells the end of. Tells the
+/// listener everything as it happens. A failure only stops what depends on it, unless it is essential. After a request to stop, no other step
 /// starts.
 pub(crate) fn run_in_order(
     steps: &[Step],
+    mut reports: Vec<StepReport>,
     stop: &StopRequest,
     performer: &mut dyn Performer,
     listener: &mut dyn FnMut(&Event),
 ) -> Vec<StepReport> {
-    let mut reports: Vec<StepReport> = Vec::new();
-    for (index, step) in steps.iter().enumerate() {
+    for (index, step) in steps.iter().enumerate().skip(reports.len()) {
         let id = step.id().to_owned();
         let known = if stop.is_received() {
             Some(Outcome::NotStarted)

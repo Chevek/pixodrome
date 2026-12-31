@@ -67,7 +67,7 @@ impl<'a> From<&'a Uninstall> for Steps<'a> {
         Self {
             summary: &uninstall.summary,
             commands: uninstall.commands.as_deref(),
-            user_commands: None,
+            user_commands: uninstall.user_commands.as_deref(),
         }
     }
 }

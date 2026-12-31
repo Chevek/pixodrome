@@ -88,6 +88,12 @@ impl<'a> Plan<'a> {
     pub fn ids_to_run(&self) -> Vec<&'a str> {
         self.steps_to_run().iter().map(Step::id).collect()
     }
+
+    /// Whether one of them needs root. If not, applying this plan needs neither a password nor the
+    /// preliminary update.
+    pub fn needs_root(&self) -> bool {
+        self.steps_to_run().iter().any(Step::needs_root)
+    }
 }
 
 /// What the user can run to remove the kernel of [`Warning::SupersededKernel`], with all its

@@ -66,7 +66,7 @@ pub fn apply(
         restart: RestartRecord::new(steps, machine, executor),
         restart_is_forgotten: false,
     };
-    let reports = run_in_order(steps, stop, &mut root, listener);
+    let reports = run_in_order(steps, Vec::new(), stop, &mut root, listener);
     // Even after a failure: the interface may propose to restart. Never after an uninstallation,
     // which builds nothing.
     let is_applying = steps.iter().any(|s| !matches!(s, Step::Uninstall(..)));
@@ -127,7 +127,7 @@ impl Performer for Root<'_> {
     }
 }
 
-fn not_run() -> Outcome {
+pub(crate) fn not_run() -> Outcome {
     Outcome::Failed {
         reason: FailureReason::CommandNotRun,
         messages: Vec::new(),

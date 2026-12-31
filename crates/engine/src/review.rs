@@ -104,6 +104,10 @@ pub enum Objection {
     DriverModuleMissing {
         ids: Vec<String>,
     },
+    /// It only has commands for the session of the user: the interface runs them, never root.
+    NothingForRoot {
+        id: String,
+    },
     /// Only for an uninstallation, like those below: nothing else is ever uninstalled.
     NotSoftware {
         id: String,
@@ -237,6 +241,7 @@ impl Objection {
             | Self::WrongOrder { id, .. }
             | Self::LeftoverAbsent { id }
             | Self::LeftoverUndetermined { id, .. }
+            | Self::NothingForRoot { id }
             | Self::NotSoftware { id }
             | Self::NotInstalled { id }
             | Self::InstalledUndetermined { id, .. }

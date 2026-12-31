@@ -99,7 +99,7 @@ pub fn run(
         writeln!(output, "\n{UNCHANGED}")?;
         return Ok(Ok(Exit::NothingApplied));
     };
-    let copy = create_copy(machine, error_styles, errors)?;
+    let copy = create_copy(machine, error_styles, uninstallation.needs_root(), errors)?;
     let copy_path = copy.as_ref().map(|copy| copy.path().to_owned());
     writeln!(output)?;
     output.flush()?;
@@ -133,7 +133,12 @@ pub fn run(
     let _ = written.and_then(|()| match &ending {
         Ending::Finished(report) => {
             write_report(output, styles, &catalogue, &uninstallation, report)?;
-            write_logs(output, copy_path.as_deref(), "Log of this uninstallation")
+            write_logs(
+                output,
+                copy_path.as_deref(),
+                uninstallation.needs_root(),
+                "Log of this uninstallation",
+            )
         }
         other => {
             let style = match other {
@@ -143,9 +148,12 @@ pub fn run(
             let why = error_styles.paint_label(style, &without_report(other, title));
             writeln!(errors, "{why}")?;
             match other {
-                Ending::Interrupted => {
-                    write_logs(output, copy_path.as_deref(), "Log of this uninstallation")
-                }
+                Ending::Interrupted => write_logs(
+                    output,
+                    copy_path.as_deref(),
+                    uninstallation.needs_root(),
+                    "Log of this uninstallation",
+                ),
                 _ => Ok(()),
             }
         }
@@ -171,7 +179,7 @@ fn write_in_json(
         return Ok(Exit::NothingApplied);
     };
     let error_styles = Styles::new(session.errors_in_terminal, machine);
-    let copy = create_copy(machine, error_styles, errors)?;
+    let copy = create_copy(machine, error_styles, uninstallation.needs_root(), errors)?;
     let (helper, executor) = (session.helper, session.executor);
     let ending = request.send(helper, machine, executor, copy, &mut |_| {});
     // The exit code matters more than an output that cannot be written.
@@ -215,12 +223,14 @@ fn write_before(
     let title = styles.paint(Style::Entry, &software.title);
     writeln!(output, "{title} ({})", software.id)?;
     Steps::from(*uninstall).write(output, display)?;
-    let packages = format!(
-        "Packages that leave, if they are there: {}. If any other one would leave too, nothing \
-         is done.",
-        uninstall.removes.join(", ")
-    );
-    write_text(output, display, &packages)?;
+    if !uninstall.removes.is_empty() {
+        let packages = format!(
+            "Packages that leave, if they are there: {}. If any other one would leave too, \
+             nothing is done.",
+            uninstall.removes.join(", ")
+        );
+        write_text(output, display, &packages)?;
+    }
     let stays = format!("What stays: {}.", self::kept(kept));
     write_text(output, display, &stays)
 }
