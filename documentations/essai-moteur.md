@@ -24,13 +24,13 @@ Ailleurs : les champs du catalogue sont expliqués en tête de `modifications.to
 
 **Ce que « déjà fait » ne contrôle pas, exprès** : un réglage que l'utilisateur a pu choisir. `max_parallel_downloads` est accepté à partir de 4, `terra` ne contrôle pas `excludepkgs`, `archive-formats` ne contrôle pas la priorité de `terra-extras`, et `multimedia-codecs` ne redevient « à faire » que si le filtre `includepkgs` bloque les mises à jour de ses paquets.
 
-## Trouver le bureau de la session
+## Trouver les bureaux installés
 
-`pkexec` efface `XDG_CURRENT_DESKTOP`. L'assistant le lit dans l'environnement du premier processus de la session graphique, lancé par le gestionnaire de connexion (`crates/application/src/user.rs`).
+L'assistant ne cherche pas le bureau de la session, que `pkexec` efface : il regarde lesquels sont installés, dans `/usr/share/wayland-sessions` (`crates/engine/src/installed_desktops.rs`, [ADR 0002](../docs/adr/0002-assistant-root-par-identifiants.md)).
 
-- La propriété `Desktop` de logind ne suffit pas : elle est vide avec GDM 51.2 (Fedora 45, 25/12/2026).
-- Une session ouverte dans une console, sans gestionnaire de connexion, est refusée : `unsupported-desktop`.
-- Un fichier de démarrage du shell de connexion peut changer cette variable : il serait cru.
+- `plasma.desktop` vient de `plasma-workspace`, que KDE sous X11 exige aussi. `gnome.desktop` vient de `gnome-session-wayland-session`, que GDM exige (`dnf repoquery`, Fedora 44 et 45, 31/12/2026).
+- `gnome-classic.desktop` ne compte pas : seul `gnome.desktop` dit que GNOME est installé.
+- Dans un conteneur sans bureau, créer ce fichier, même vide, suffit à essayer une modification GNOME ou KDE.
 
 ## Ne rien hériter de l'utilisateur
 
@@ -38,12 +38,18 @@ Ailleurs : les champs du catalogue sont expliqués en tête de `modifications.to
 
 ## Arrêt et perte du terminal
 
-Pendant une application, `Ctrl+C`, le terminal fermé, l'interface tuée ou la fin de la session de bureau ont le même effet : la modification en cours se finit, la suivante ne démarre pas (`tests/containers/stop.sh`, Fedora 44 et 45, 25/12/2026). Quatre pièges :
+Pendant une application, `Ctrl+C`, le terminal fermé, l'interface tuée, la fin de la session de bureau ou la fermeture forcée d'une session SSH ont le même effet : la modification en cours se finit, la suivante ne démarre pas (`tests/containers/stop.sh`, Fedora 44 et 45, 25/12/2026 ; session SSH, 31/12/2026). Quatre pièges :
 
 - Fermer un terminal n'envoie pas toujours de signal : sous `su` ou `runuser`, la commande continue. `pixodrome-cli` surveille donc aussi la fermeture du terminal.
 - `Ctrl+C` pendant la question de `pkexec` laisse le terminal sans affichage de la frappe : `pixodrome-cli` le rétablit.
 - Ce même `Ctrl+C` arrive aussi à `pixodrome-cli`, parfois juste après la fin de `pkexec`. Comme plus rien n'était à arrêter, il le tuait avant « Nothing was changed. » : 42 fois sur 12 000 en conteneur, avec un faux `pkexec`, et aucune sur 6 000 depuis la correction (30/12/2026, `Pkexec::follow`). `runuser` écrit alors « Interrupt » : la commande est morte, pas bloquée.
-- Lancé depuis une application du bureau, `pkexec` place l'assistant dans une session à part, et la fin de la session de bureau ne le tue pas. Lancé depuis une console ou SSH, il reste dans cette session, et `loginctl terminate-user` le tue **avec DNF** (constaté sur Fedora 45). Correction prévue, [ticket nº 201](https://github.com/Chevek/pixodrome/issues/201) : essayé en conteneur sur Fedora 44 et 45 le 31/12/2026, depuis une vraie session SSH, avec un faux assistant sans DNF. Lancé tel quel par `pkexec`, il est tué ; relancé par `systemd-run --scope --slice=system.slice`, il survit et lit toujours son entrée.
+- `pkexec` laisse l'assistant dans la session de la console ou de SSH qui le lance : `loginctl terminate-user` le tuait **avec DNF**, et le paquet n'était pas installé (Fedora 44, 31/12/2026 ; constaté aussi sur Fedora 45). Depuis une application du bureau, il le place dans une session à part.
+
+L'assistant se place donc d'abord dans sa propre unité, `pixodrome-helper-PID.scope` dans `system.slice` (`crates/application/src/own_unit.rs`). Essayé en conteneur sur Fedora 44 (systemd 259.10, dnf5 5.4.10) et 45 le 31/12/2026, avec le vrai assistant lancé depuis une vraie session SSH, et `loginctl terminate-user` pendant une transaction DNF : elle se termine, le paquet est entier (`rpm -V`), la modification suivante ne démarre pas. De même sur Fedora 44 et 45 en machine virtuelle, le même jour, avec SELinux actif et sans refus : depuis une vraie console, SSH, et un terminal de GNOME ou de KDE ([essai AE](essai-machine-virtuelle.md#ae-console-ssh-et-xfce)).
+
+- systemd répond avant d'avoir déplacé le processus : attendre que `/proc/PID/cgroup` nomme l'unité.
+- Sans cette unité, l'application avertit et continue (`session-not-left`).
+- Un programme qu'une modification laisse en arrière-plan, comme `akmods`, garde l'unité ouverte après la fin de l'assistant. D'où un nom par processus.
 
 L'assistant bloque la veille, l'extinction et `handle-lid-switch`. Ce dernier est nécessaire, car logind ignore par défaut le blocage de la veille quand on ferme l'écran (`man logind.conf`, non essayé). Si le blocage est refusé, l'application avertit et continue.
 

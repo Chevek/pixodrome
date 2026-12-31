@@ -43,11 +43,6 @@ use pixodrome_engine::{
 use restarts::Restarts;
 use serde_json::{Value, json};
 
-/// Finds the processes that the display manager started for the session of alice.
-const SESSION_PROCESSES: &str = r#"session="$(loginctl show-user 1000 --property=Display --value)" && [[ $session ]] &&
-leader="$(loginctl show-session "$session" --property=Leader --value)" && (( leader > 1 )) &&
-cat /proc/"$leader"/task/*/children"#;
-
 /// How `pkexec` answers.
 enum Authorisation {
     Given,
@@ -81,6 +76,9 @@ pub struct FakeComputer {
     /// Whether the helper has told that it stops.
     stopping: (Mutex<bool>, Condvar),
     already_applying: bool,
+    stays_in_the_session: bool,
+    /// Whether the helper has tried to leave the session of the user.
+    tried_to_leave: AtomicBool,
     without_logind: bool,
     awake: Arc<AtomicBool>,
     restarts: Restarts,
@@ -347,14 +345,12 @@ impl Execution {
 
 #[allow(dead_code)]
 impl FakeComputer {
-    /// This machine, where alice asks for the application, from the desktop that
-    /// it announces. No system update waits, no Flatpak is installed, no
+    /// This machine, where alice asks for the application. No system update waits, no Flatpak is installed, no
     /// tool answers for the firmware, and no driver is being built.
     pub fn new(machine: FakeMachine) -> Self {
-        let desktop = machine.env_var("XDG_CURRENT_DESKTOP");
         let files = TestDirectory::new();
         let state = files.path().join("state");
-        let computer = Self {
+        Self {
             machine: conditions::usual(machine)
                 .env("PKEXEC_UID", Some("1000"))
                 .env("XDG_STATE_HOME", state.to_str())
@@ -393,6 +389,8 @@ impl FakeComputer {
             stopped_from_the_start: false,
             stopping: Default::default(),
             already_applying: false,
+            stays_in_the_session: false,
+            tried_to_leave: AtomicBool::default(),
             without_logind: false,
             awake: Arc::default(),
             restarts: Restarts::default(),
@@ -402,20 +400,7 @@ impl FakeComputer {
             module_build: module::ModuleBuild::default(),
             published_key: None,
             files,
-        };
-        computer.logged_into(desktop.as_deref())
-    }
-
-    /// The display manager opened the session of alice on this desktop, whatever
-    /// the interface believes. `None`: it named none.
-    pub fn logged_into(mut self, desktop: Option<&str>) -> Self {
-        let named = desktop.map(|desktop| format!("XDG_CURRENT_DESKTOP={desktop}\0"));
-        let environment = format!("LANG=C\0{}HOME=/home/alice\0", named.unwrap_or_default());
-        self.machine = self
-            .machine
-            .printing_command(SESSION_PROCESSES, "4321 \n")
-            .file("/proc/4321/environ", &environment);
-        self
+        }
     }
 
     /// What these root commands of the catalogue do.
@@ -554,6 +539,12 @@ impl FakeComputer {
     /// Another application is in progress.
     pub fn already_applying(mut self) -> Self {
         self.already_applying = true;
+        self
+    }
+
+    /// The helper cannot have a unit of its own.
+    pub fn staying_in_the_session(mut self) -> Self {
+        self.stays_in_the_session = true;
         self
     }
 
@@ -760,7 +751,19 @@ impl Executor for FakeComputer {
         self.machine.run(script, limit)
     }
 
+    fn leave_session(&self) -> io::Result<()> {
+        self.tried_to_leave.store(true, Ordering::SeqCst);
+        if self.stays_in_the_session {
+            return Err(io::Error::other("no systemd"));
+        }
+        Ok(())
+    }
+
     fn be_alone(&self) -> io::Result<Option<Hold>> {
+        assert!(
+            self.tried_to_leave.load(Ordering::SeqCst),
+            "the end of the session could end what follows"
+        );
         Ok((!self.already_applying).then(|| Box::new(()) as Hold))
     }
 

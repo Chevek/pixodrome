@@ -11,8 +11,8 @@ use pixodrome_application::flow::{
 use pixodrome_application::session::{self, Ending, NotRestarted, Restart};
 use pixodrome_application::{DriverBuild, Outcome, Report, StepReport};
 use pixodrome_engine::{
-    Choices, Desktop, ExpectedRestart, INSTALLED_CATALOGUE, KeptKernel, Machine, Plan,
-    StartingKernel, Warning, analyse, load_catalogue,
+    Choices, ExpectedRestart, INSTALLED_CATALOGUE, KeptKernel, Machine, Plan, StartingKernel,
+    Warning, analyse, load_catalogue,
 };
 use rustix::process::geteuid;
 
@@ -81,7 +81,7 @@ commands = "set fedora"
 "#;
 
 /// Everything is to do, and succeeds.
-fn computer(desktop: &str) -> FakeComputer {
+pub fn computer(desktop: &str) -> FakeComputer {
     with_machine(FakeMachine::fedora("45", desktop))
 }
 
@@ -106,6 +106,7 @@ fn with_machine(machine: FakeMachine) -> FakeComputer {
 /// The user says yes to everything.
 pub const YES: Answers = Answers {
     code_is_noted: true,
+    is_in_front: true,
     restart: true,
 };
 
@@ -162,7 +163,6 @@ fn end_of(
         report: report.as_ref(),
         choices: &planned.choices,
         catalogue: &catalogue,
-        desktop: analysis.desktop,
         is_resumed: given.is_none(),
         before_secure_boot,
     };
@@ -195,7 +195,7 @@ fn keeps_the_choices_then_proposes_the_restart() {
         let unanswered = end.restart_request(Answers::default());
         assert_eq!(unanswered.unwrap_err(), RestartRefusal::NotAgreed);
         let restart = end.restart_request(YES).unwrap();
-        assert_eq!(restart.desktop, desktop);
+        assert_eq!(restart.desktop.map(|asked| asked.desktop), Some(desktop));
         restart.send(&computer).unwrap();
         assert_eq!(computer.restarts(), [Restart::Normal]);
     }
@@ -399,7 +399,6 @@ fn choices_that_cannot_be_forgotten_are_told_too() {
     end(&computer, &choices(&["key"], &["fonts"]));
     RestartRequest::new(
         &computer.machine,
-        Desktop::Gnome,
         RestartReason::ChangedPackages,
         &choices(&["key"], &["fonts"]),
         ids(&["key"]),
@@ -419,12 +418,12 @@ fn choices_that_cannot_be_forgotten_are_told_too() {
     assert_eq!(end.questions, [Question::Restart(During::Nothing)]);
 }
 
-fn in_setup_mode(desktop: &str) -> FakeComputer {
+pub fn in_setup_mode(desktop: &str) -> FakeComputer {
     with_machine(FakeMachine::fedora("45", desktop).setup_mode(None))
 }
 
 #[test]
-fn in_setup_mode_the_firmware_only_comes_after_a_normal_restart() {
+pub fn in_setup_mode_the_firmware_only_comes_after_a_normal_restart() {
     for (_, name) in DESKTOPS {
         let computer = in_setup_mode(name);
         let first = end(&computer, &choices(&[], &["fonts"]));
@@ -457,7 +456,7 @@ fn in_setup_mode_the_firmware_only_comes_after_a_normal_restart() {
 }
 
 #[test]
-fn in_setup_mode_nothing_leads_to_the_firmware_before_all_is_finished() {
+pub fn in_setup_mode_nothing_leads_to_the_firmware_before_all_is_finished() {
     let computer = in_setup_mode("KDE").when_run("install kernel", Execution::fails(1));
     let end = end(&computer, &choices(&[], &[]));
     let ids = ids(&["kernel"]);
@@ -575,7 +574,6 @@ fn what_remains_is_always_in_the_same_order() {
         report: Some(&report),
         choices: &Choices::default(),
         catalogue: &load_catalogue(&catalogue).unwrap(),
-        desktop: Desktop::Gnome,
         is_resumed: false,
         before_secure_boot: false,
     };

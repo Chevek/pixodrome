@@ -25,7 +25,7 @@ tests/vm/machine.sh pixodrome 45-gnome-secure-boot    # une fois démarrée : in
 
 ## Piloter la session
 
-Utilisateur `test`, mot de passe `pixodrome`. Lancer Pixodrome dans **un terminal de la session**, avec `terminal`, jamais par `ssh` : il n'y verrait pas le même bureau, et `pkexec` n'y montrerait pas sa fenêtre. `ssh` sert à préparer la machine et à lire son état.
+Utilisateur `test`, mot de passe `pixodrome`. Pour essayer Pixodrome dans GNOME ou KDE, le lancer dans **un terminal de la session**, avec `terminal`. `ssh` prépare la machine et lit son état ; y lancer Pixodrome essaie autre chose : [ce que cela change](#par-ssh-ou-depuis-une-console).
 
 ```bash
 m=45-kde-off
@@ -45,6 +45,21 @@ tests/vm/machine.sh click $m 640 387                          # aux coordonnées
 - Sous GNOME, la vue d'ensemble s'affiche à l'ouverture de la session et reçoit les touches. `login` la ferme ; si vous ouvrez la session autrement, taper deux fois Échap.
 - Après une réponse `y` au redémarrage sous GNOME, ne rien taper pendant une minute : Échap ou Entrée l'annulent.
 - GNOME verrouille l'écran après cinq minutes : `gsettings set org.gnome.desktop.session idle-delay 0`.
+
+## Par SSH, ou depuis une console
+
+Pixodrome y fonctionne aussi. Essai complet : [AE](../../documentations/essai-machine-virtuelle.md#ae-console-ssh-et-xfce).
+
+| | Dans un terminal de GNOME ou de KDE | Par `ssh`, ou dans une console |
+|---|---|---|
+| Modifications de bureau | celles de la session | celles du bureau installé ; aucune si les deux le sont |
+| Mot de passe de `pkexec` | dans une fenêtre | dans le terminal |
+| Redémarrage | par le bureau | par le bureau si `test` l'a ouvert sur la machine, sur l'écran de celle-ci ; sinon `systemctl reboot`, avec un second mot de passe par SSH |
+| Écran MOK, réglages du firmware | rien de plus | par SSH : avertissement et question, et jamais de redémarrage vers le firmware |
+
+- **SSH** : `machine.sh ssh MACHINE`, sans commande, dans un vrai terminal : `pkexec` y demande le mot de passe. Un agent peut l'ouvrir dans `tmux`, avec `send-keys` et `capture-pane`. Un redémarrage ferme la connexion.
+- **Console** : `key MACHINE ctrl-alt-f3`, puis `type` pour le nom et le mot de passe. GNOME ou KDE est sur `tty2`, ou sur la suivante si la session a déjà été fermée : `cat /sys/class/tty/tty0/active` le dit quand il est affiché. Fedora 44 : `/dev/vcs3` donne le texte à root. Fedora 45 utilise `kmscon` : seulement une capture.
+- **Par `ssh`, en root**, lire SELinux avec `ausearch --input-logs -m avc -ts boot < /dev/null` : sans cela, il peut attendre son entrée sans fin.
 
 ## Le firmware virtuel
 
@@ -93,10 +108,10 @@ Garder les preuves sur l'ordinateur **avant** `reset` :
 ```bash
 M=45-gnome-secure-boot
 tests/vm/machine.sh ssh root@$M 'cat "$(ls -t /var/log/pixodrome/*.log | head -1)"' > echec.log
-tests/vm/machine.sh ssh root@$M 'ausearch -m avc -ts boot' > echec-selinux.log
+tests/vm/machine.sh ssh root@$M 'ausearch --input-logs -m avc -ts boot < /dev/null' > echec-selinux.log
 tests/vm/machine.sh screenshot $M echec.png
 ```
 
-- **`unsupported-desktop` pour toute la liste** : l'assistant n'a pas pu lire le bureau de la session. Regarder d'abord les refus de SELinux, et si Pixodrome a bien été lancé dans la session.
+- **« is made only for GNOME, which is not installed »** (ou KDE Plasma), refus `other-desktop` de l'assistant, alors que ce bureau est installé : l'assistant n'a pas trouvé `gnome.desktop` ou `plasma.desktop` dans `/usr/share/wayland-sessions`. Regarder si le fichier y est, puis les refus de SELinux. Dans le plan, le même code est normal par SSH ou en console si les deux bureaux sont installés, ou aucun.
 - **Écran noir ou figé au démarrage** : appuyer sur une touche, `machine.sh key MACHINE a`. Si la machine repart, c'est un défaut connu de Plymouth, qui attend un caractère du terminal série. Les Fedora faites avant le 28/12/2026 y sont exposées : les refaire avec `reset`, puis `update`. Cause et mesures : [démarrages figés](../../documentations/resultats-machine-virtuelle.md#démarrages-figés).
 - **Écran noir après un redémarrage à chaud** : éteindre la machine, puis la démarrer. Vu deux fois, sans cause établie (essais L et O).

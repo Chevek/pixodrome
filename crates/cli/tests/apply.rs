@@ -344,15 +344,19 @@ fn a_refused_list_says_why() {
 
 #[test]
 fn a_list_that_no_longer_suits_the_machine_changes_nothing() {
-    // The interface believes that it runs in GNOME.
-    let computer = computer().logged_into(None);
+    // The interface believes that it runs in GNOME, which is not installed.
+    let catalogue = CATALOGUE.replace("id = \"fonts\"", "id = \"fonts\"\ndesktops = [\"gnome\"]");
+    let mut computer = computer();
+    computer.machine = std::mem::take(&mut computer.machine)
+        .file(INSTALLED_CATALOGUE, &catalogue)
+        .with_desktops(&["plasma"]);
     let (exit, _, errors) = apply(&computer, &["--yes"], "");
     assert_eq!(exit, Exit::NothingApplied);
     assert_eq!(computer.executed(), [""; 0]);
     assert_eq!(
         errors,
-        "The administrator program refused this list: it found no GNOME or KDE Plasma session \
-         opened for you by the login screen. Nothing was changed.\n"
+        "The administrator program refused this list: fonts is made only for GNOME, which is not \
+         installed. Nothing was changed.\n"
     );
 }
 
@@ -396,6 +400,18 @@ fn a_second_application_is_refused_with_its_reason() {
         errors.contains("already applying modifications"),
         "{errors}"
     );
+}
+
+#[test]
+fn asks_not_to_log_out_when_the_end_of_the_session_would_end_it() {
+    let computer = computer().staying_in_the_session();
+    let (exit, output, _) = apply(&computer, &["--yes"], "");
+    assert_eq!(exit, Exit::Success);
+    let warning = "\
+Warning: the system did not let Pixodrome run apart from your session (no systemd).
+Until the report, do not log out and do not close this session.
+";
+    assert!(output.contains(warning), "{output}");
 }
 
 #[test]

@@ -11,8 +11,13 @@
 //! 4. [`compute_plan`] follows the choices of the user. It is pure: to call
 //!    again at each choice, with the same analysis.
 //!
-//! The root helper then calls [`objections`] on the list that it receives, which
-//! may not come from [`compute_plan`].
+//! The root helper calls [`analyse_as_root`] instead of the first, then [`objections`] on the
+//! list that it receives, which may not come from [`compute_plan`].
+//!
+//! [`session_desktop`] tells whether the session is one of a desktop that can restart the
+//! computer: the one of the analysis may only be installed. In a console or by SSH,
+//! [`desktop_open_elsewhere`] finds the one that the same user has open. [`is_remote_session`] tells
+//! whether the user is away from the computer.
 //!
 //! Apart from the plan, [`check_eac`] tells what the startup in progress has of the
 //! conditions of Easy Anti-Cheat v2, from the first operation only.
@@ -41,23 +46,27 @@ mod end_of_life;
 mod expected_restart;
 mod former_fedora_kernel;
 mod former_key;
+mod installed_desktops;
 mod kept_kernel;
 mod local_key_first;
 mod local_key_removal;
 mod machine;
+mod open_desktop;
 mod plan;
 mod precautions;
+mod remote_session;
 mod resolution;
 mod review;
 mod role;
 mod secure_boot;
+mod session_desktop;
 mod setup_mode;
 mod states;
 mod suitability;
 mod unfinished_driver;
 mod unknown_code;
 
-pub use analysis::{Analysis, Desktop, Refusal, SUPPORTED_FEDORA, analyse, analyse_for};
+pub use analysis::{Analysis, Desktop, Refusal, SUPPORTED_FEDORA, analyse, analyse_as_root};
 pub use catalogue::{
     ActionKind, Catalogue, CatalogueError, Disposition, Leftover, Mode, Modification, OwnAction,
     Place, Rule, Step, TakesEffect, Violation, load_catalogue,
@@ -93,6 +102,7 @@ pub use kept_kernel::{
 pub use local_key_first::LOCAL_KEY_REQUEST;
 pub use local_key_removal::{LIST_ENROLLED_KEYS, LOCAL_KEY_REMOVAL};
 pub use machine::{CommandOutput, Machine, System};
+pub use open_desktop::{OPEN_DESKTOP_CHECK, desktop_open_elsewhere};
 pub use plan::{
     ChoiceError, Choices, Excluded, ExcludedReason, FedoraDefault, LeftInPlaceReason,
     LeftoverOutcome, NotReady, NotReadyReason, OlderKernelPossible, Plan, PlannedLeftover,
@@ -100,12 +110,14 @@ pub use plan::{
     compute_plan,
 };
 pub use precautions::{Obstacle, Precautions, precautions};
+pub use remote_session::{REMOTE_SESSION_CHECK, is_remote_session};
 pub use review::{Objection, objections};
 pub use role::{LeftoverRole, Role};
 pub use secure_boot::{
     KernelRefusal, REMOVE_REFUSED_KERNELS, RefusedKernels, SecureBoot, SecureBootEffect,
     SecureBootState, refused_kernels,
 };
+pub use session_desktop::session_desktop;
 pub use setup_mode::{KERNEL_IN_USE_CHECK, OTHER_KERNELS_CHECK};
 pub use states::{RunCheck, State, UndeterminedReason};
 pub use unfinished_driver::{OutOfSpace, UNFINISHED_DRIVER_CHECK, UnfinishedDriver};

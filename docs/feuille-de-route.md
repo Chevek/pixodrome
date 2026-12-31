@@ -2,7 +2,7 @@
 
 Ce qui reste à faire, et ce que le mainteneur a déjà décidé pour chaque étape. À lire avant toute spec et toute nouvelle étape. Ce qui existe est décrit ailleurs : [carte du code](architecture.md), [ADR](adr/), `documentations/`.
 
-**Prochaine étape à spécifier : la 5, l'infrastructure des logiciels.** Les étapes 1 à 3, la tranche 1 du [parcours commun](#parcours-commun-aux-interfaces) et le lot 1 de la montée de version de Fedora sont faits. L'étape 4 est spécifiée, et reste à coder.
+**Prochaine étape à spécifier : la 5, l'infrastructure des logiciels.** Les étapes 1 à 4, la tranche 1 du [parcours commun](#parcours-commun-aux-interfaces) et le lot 1 de la montée de version de Fedora sont faits.
 
 ## Tenir ce document à jour
 
@@ -19,7 +19,7 @@ Décidé par le mainteneur le 27/12/2026.
 | 1. Corrections EAC v2 | Fait, [ticket nº 74](https://github.com/Chevek/pixodrome/issues/74) |
 | 2. Essai EAC v2 sur la machine AMD | Réussi le 27/12/2026, un essai reste (voir plus bas) |
 | 3. Mise à jour préalable et relance | Fait, [ticket nº 89](https://github.com/Chevek/pixodrome/issues/89), sauf l'ouverture automatique, reportée à l'étape 7 |
-| 4. Moteur ouvert aux autres bureaux, à la console et à SSH | Spécifié, [ticket nº 200](https://github.com/Chevek/pixodrome/issues/200) ; à coder |
+| 4. Moteur ouvert aux autres bureaux, à la console et à SSH | Fait, [ticket nº 200](https://github.com/Chevek/pixodrome/issues/200) ; décisions dans les ADR [0001](adr/0001-moteur-commun-deux-interfaces-natives.md) et [0002](adr/0002-assistant-root-par-identifiants.md) |
 | 5. Infrastructure des logiciels | À spécifier |
 | 6. Noyau OGC, et mises à jour hors dépôts | À spécifier |
 | 7. Interfaces : TUI, puis GNOME, puis KDE | À spécifier, après les étapes 4 à 6 dans cet ordre |
@@ -27,7 +27,7 @@ Décidé par le mainteneur le 27/12/2026.
 
 La v1 demande GNOME et KDE. Elle peut sortir sans la TUI si celle-ci prend du retard.
 
-La TUI a besoin de l'étape 4 pour servir hors de GNOME et de KDE, et de l'étape 5 pour sa page « Logiciels ». Rien dans le code ne la lie à l'étape 6 : seul l'ordre décidé la place après.
+La TUI a besoin de l'étape 4, faite, pour servir hors de GNOME et de KDE, et de l'étape 5 pour sa page « Logiciels ». Rien dans le code ne la lie à l'étape 6 : seul l'ordre décidé la place après.
 
 ## Restes des étapes faites
 
@@ -66,12 +66,6 @@ Décisions du mainteneur, 31/12/2026, valables aussi pour la tranche 2 :
 - Une nouvelle question sur une partie déjà déplacée s'écrit dans le parcours, jamais dans `pixodrome-cli`.
 - **Code MOK incertain : ne plus proposer le redémarrage**, seulement le conseil de relancer, que ce code vienne de cette application ou d'une précédente. Fait.
 - **Redémarrer pour des mises à jour alors qu'une demande de clé attend** : montrer d'abord les étapes de l'écran MOK et demander si l'utilisateur a encore le code. Sans oui, pas de redémarrage : l'application passe alors **avant les mises à jour, cette fois seulement**, car elle seule donne un nouveau code. Impossible si une mise à jour est déjà programmée, que root protège : dire de l'annuler d'abord. Fait.
-
-## 4. Moteur ouvert aux autres bureaux, à la console et à SSH
-
-Spec : [ticket nº 200](https://github.com/Chevek/pixodrome/issues/200), et ses six sous-tickets. Elle contient les décisions du mainteneur du 31/12/2026 : quel bureau compte dans chaque session, ce que l'assistant root vérifie, qui redémarre l'ordinateur, et ce qui change à distance.
-
-Les bureaux testés restent GNOME et KDE ([ADR 0001](adr/0001-moteur-commun-deux-interfaces-natives.md)).
 
 ## 5. Infrastructure des logiciels
 

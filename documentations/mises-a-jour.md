@@ -18,7 +18,7 @@ Preuves : **[conteneur]**, essayé dans des conteneurs Fedora 44 et 45 ; **[VM X
 2. S'il y en a, il montre la taille et demande l'accord. Les Flatpak de l'utilisateur sont mis à jour dans sa session.
 3. Un seul mot de passe : l'assistant met à jour les Flatpak du système, compile le module NVIDIA si besoin, puis fait préparer la transaction par DNF. **Rien n'est encore programmé.**
 4. L'utilisateur voit les retraits et accepte de redémarrer. L'assistant **arme** la mise à jour, puis se termine.
-5. L'interface retient les choix et le dit, puis demande le redémarrage au bureau.
+5. L'interface retient les choix et le dit, puis demande le redémarrage au bureau, ou à systemd sans GNOME ni KDE ouvert.
 6. Au démarrage, systemd fait installer la transaction par DNF, avant l'écran de connexion, puis redémarre une seconde fois, même après un échec.
 7. Un nouveau terminal rappelle `pixodrome-cli apply --resume`, qui dit si la mise à jour a réussi, refait l'analyse, puis applique.
 
@@ -151,7 +151,7 @@ Des Flatpak en attente n'exigent jamais rien à eux seuls : Flatpak annonce parf
 - `flatpak update` s'arrête à la première erreur : après un échec, chacun est repris séparément.
 - Dépôt injoignable : Flatpak rend 0. Seule la ligne « Treating remote fetch error as non-fatal » le dit ; si son texte change, ces applications ne seront plus nommées [conteneur, Flatpak 1.18.6].
 
-Les firmwares sont annoncés, avec l'outil du bureau à ouvrir, jamais installés. `fwupdmgr` rend 0 et une liste vide quand il n'a encore rien téléchargé : ne jamais en déduire que tout est à jour.
+Les firmwares sont annoncés, avec l'outil du bureau à ouvrir, ou `fwupdmgr update` sans bureau retenu, jamais installés. De même, `sudo dnf upgrade` remplace le nom de Logiciels ou de Discover. `fwupdmgr` rend 0 et une liste vide quand il n'a encore rien téléchargé : ne jamais en déduire que tout est à jour.
 
 ## Module NVIDIA compilé d'avance
 
@@ -203,7 +203,7 @@ Une fois la mise à jour armée, l'assistant note dans `update.json` la date, l'
 
 ## Demander le redémarrage
 
-Toujours par `flow::RestartRequest`, après un oui, pour que le bureau laisse enregistrer les documents. `systemctl reboot` les fermerait aussitôt : il ne sert que si la demande n'a atteint personne, jamais pour contourner un refus.
+Toujours par `flow::RestartRequest`, après un oui, pour que le bureau laisse enregistrer les documents. `systemctl reboot` ferme les applications aussitôt : il ne sert que si la demande n'a atteint personne, jamais pour contourner un refus, ou s'il n'y a pas de bureau à qui demander.
 
 | | GNOME | KDE Plasma |
 |---|---|---|
@@ -215,8 +215,32 @@ Toujours par `flow::RestartRequest`, après un oui, pour que le bureau laisse en
 - Konsole demande s'il faut fermer la fenêtre où `pixodrome-cli` attend. C'est le prix pour pouvoir dire qu'un redémarrage a été annulé. Le texte affiché avant en prévient.
 - GNOME : si Logiciels a préparé des mises à jour, sa fenêtre propose de les installer, case cochée. Si DNF en a armé, le bouton devient « Redémarrer et installer les mises à jour », et annuler les laisse armées.
 - **Firmware** : `SetRebootToFirmwareSetup` de logind, puis la demande au bureau. logind garde ce choix. Il est effacé après une annulation, après `Ctrl+C`, et avant tout redémarrage normal demandé par Pixodrome. La fermeture du terminal ne l'efface pas : KDE ferme Konsole pendant un redémarrage voulu. Un redémarrage depuis le menu du bureau peut alors encore ouvrir le firmware.
+- **Firmware, à distance** : jamais ([règle](interface-parcours.md#à-distance)). Pour effacer un choix laissé par quelqu'un d'autre, `org.freedesktop.login1.policy` demande un mot de passe (`allow_any` vaut `auth_admin_keep`), que `gdbus` ne demande pas dans un terminal : par SSH, l'effacement a échoué, et Pixodrome n'a pas redémarré (conteneur Fedora 44, 31/12/2026, avec un fichier de logind à la place de la variable du firmware).
 
 Essayé [VM P] : GNOME et KDE, Fedora 44 et 45.
+
+**Dans un autre bureau, ou depuis une console ou SSH sans GNOME ni KDE ouvert** : `systemctl reboot`. Chaque question sur un redémarrage dit avant que toutes les applications seront fermées sans rien demander, et la réponse par défaut reste non. Rien de propre à Xfce ou à un autre bureau. Ne pas s'adresser à un bureau installé mais fermé : l'appel pourrait lancer son service de fermeture. À distance, logind demande un mot de passe pour redémarrer (`allow_any` vaut `auth_admin_keep` dans `org.freedesktop.login1.policy`), et `systemctl` le demande dans le terminal ; devant l'ordinateur, il n'en demande pas (machines virtuelles Fedora 44 et 45, 31/12/2026). Un mauvais mot de passe donne « Call to Reboot failed: Access denied », que Pixodrome montre.
+
+### Bureau ouvert, vu d'une console ou de SSH
+
+Un utilisateur connecté par SSH partage le bus D-Bus de son bureau (`/run/user/UID/bus`) : la même demande l'atteint, et s'affiche sur l'écran de l'ordinateur. Le bus d'un autre utilisateur n'est jamais regardé. `crates/engine/src/open_desktop.rs` demande deux choses, sans rien démarrer :
+
+- **à logind**, une session graphique du même utilisateur, ouverte (`Type` `wayland` ou `x11`, `Class=user`, pas `closing`). Le bus seul ne suffit pas : KDE terminé de force laisse `ksmserver`, KWin et Plasma en marche tant que SSH est connecté. logind seul non plus : avec GDM, sa propriété `Desktop` est vide.
+- **au bus**, le programme qui tient `org.gnome.SessionManager` ou `org.kde.ksmserver`, puis `XDG_CURRENT_DESKTOP` dans son environnement : Cinnamon et MATE prennent aussi le premier nom. Les variables de `systemctl --user show-environment` ne prouvent rien : elles gardent `GNOME` après la fermeture de la session.
+
+`org.kde.Shutdown` est lancé par D-Bus dès qu'on l'appelle, même KDE fermé ; `org.gnome.SessionManager` ne l'est pas. Avant d'appeler KDE depuis une autre session, Pixodrome vérifie donc encore `org.kde.ksmserver` : l'utilisateur a pu fermer KDE pendant la question.
+
+Ce que ce bureau montre, et ce qui suit sans réponse (machines virtuelles Fedora 44 et 45, 31/12/2026, [essai AE](essai-machine-virtuelle.md#ae-console-ssh-et-xfce)) :
+
+- **Depuis une console devant l'ordinateur** : la demande s'affiche dans le bureau, sur son autre console. Aucun mot de passe, bien que sa session ait `Active=no` : `pkcheck` répond oui pour `ksmserver`, car l'utilisateur est actif sur la console (`loginctl show-user`, `State=active`). Sans réponse, GNOME redémarre après une minute, KDE après deux.
+- **Par SSH, écran verrouillé** : GNOME affiche sa demande par-dessus l'écran verrouillé, et Échap l'annule, même pour rallumer l'écran. KDE ne montre rien avant d'être déverrouillé. Les deux redémarrent quand même sans réponse.
+- **`Ctrl+C`** dans la console ou par SSH ne retire pas la demande : le bureau redémarre.
+- KDE sans document ouvert ne demande rien, et redémarre en quelques secondes.
+- Pas essayé : un autre utilisateur devant l'écran. L'utilisateur du bureau n'est alors plus actif, et polkit peut demander un mot de passe.
+
+Dans la session d'un autre bureau, rien n'est cherché : ses propres applications seraient fermées sans avertissement.
+
+Essayé avec de vraies sessions GNOME et KDE sans écran, SSH et le vrai `pixodrome-cli` : `tests/containers/restart.sh`, Fedora 44 et 45, 31/12/2026.
 
 ## Choix retenus, rappel et reprise
 
@@ -249,7 +273,6 @@ Les fichiers de Pixodrome et leur auteur : `docs/architecture.md`, « Fichiers �
 
 ## Limites
 
-- Sans session GNOME ou KDE, en console ou par SSH, l'assistant refuse (`unsupported-desktop`) : étape 4 de la feuille de route.
 - Coupure de courant pendant l'installation : l'état reste `transaction-incomplete`, donc un échec [code].
 
 Ce qui n'est pas essayé, sur une vraie carte NVIDIA ou ailleurs : `reste-a-verifier.md`.

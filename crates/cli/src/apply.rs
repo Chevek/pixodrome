@@ -23,6 +23,7 @@ use pixodrome_engine::{
 use crate::driver_module::{is_missing, write_nothing_allowed, write_rest};
 use crate::end_of_life;
 use crate::flatpaks::Flatpaks;
+use crate::remote;
 use crate::restart;
 use crate::resume;
 use crate::scheduled::{is_unchanged, waiting, warn_of_loss};
@@ -42,7 +43,8 @@ pub struct Situation<'a> {
     pub catalogue: &'a Catalogue,
     /// Whether they were saved before a restart.
     pub is_resumed: bool,
-    pub desktop: Desktop,
+    /// The one of the plan. Not always the one that restarts the computer: see `restart.rs`.
+    pub desktop: Option<Desktop>,
     /// Whose firmware menus this computer has, if they are known.
     pub brand: Option<Brand>,
     pub machine: &'a dyn Machine,
@@ -100,6 +102,7 @@ pub fn confirm_and_apply(
         }
     };
     let unchanged = flatpaks.nothing_was("changed");
+    remote::warn_of_mok_screen(situation, output)?;
     if !confirmed {
         let count = counted(ids.len());
         let question = format!("Apply {count} to this computer? [y/N]");
@@ -255,6 +258,9 @@ pub fn write_progress(
     in_progress: Option<&str>,
 ) -> io::Result<()> {
     match event {
+        Event::SessionNotLeft { detail } => {
+            write_session_not_left(output, styles, detail, "Until the report")
+        }
         Event::SleepNotBlocked { detail } => writeln!(
             output,
             "{}: the system did not let Pixodrome block sleep and shutdown ({}).\n\
@@ -338,6 +344,22 @@ pub fn write_progress(
         | Event::HeldBack(_)
         | Event::UpdateReport(_) => Ok(()),
     }
+}
+
+/// `until` begins the advice: how long the end of the session would end the root helper too.
+pub fn write_session_not_left(
+    output: &mut dyn Write,
+    styles: Styles,
+    detail: &str,
+    until: &str,
+) -> io::Result<()> {
+    writeln!(
+        output,
+        "{}: the system did not let Pixodrome run apart from your session ({}).\n\
+         {until}, do not log out and do not close this session.\n",
+        styles.paint(Style::Warning, "Warning"),
+        printable(detail)
+    )
 }
 
 /// What DNF is about to do: the removals, then the installations, then the updates,
@@ -493,13 +515,12 @@ pub fn finish(
         report,
         choices: situation.choices,
         catalogue: situation.catalogue,
-        desktop: situation.desktop,
         is_resumed: situation.is_resumed,
         before_secure_boot: situation.before_secure_boot,
     };
     let end = End::new(situation.machine, &inputs);
     for remaining in &end.remaining {
-        write_remaining(output, styles, situation.plan, mok_code, remaining)?;
+        write_remaining(output, situation, mok_code, remaining)?;
     }
     let mut answers = Answers::default();
     for question in &end.questions {
@@ -508,8 +529,12 @@ pub fn finish(
                 answers.code_is_noted = confirm_code(mok_code, session.input, output, styles)?;
                 answers.code_is_noted
             }
+            Question::IsInFront => {
+                answers.is_in_front = remote::confirm_presence(session.input, output, styles)?;
+                answers.is_in_front
+            }
             Question::Restart(during) => {
-                answers.restart = confirm_restart(*during, session.input, output, styles)?;
+                answers.restart = confirm_restart(situation, *during, session.input, output)?;
                 answers.restart
             }
         };
@@ -521,6 +546,7 @@ pub fn finish(
         Ok(request) => restart::restart(situation, session.restarter, request, output),
         Err(RestartRefusal::NotProposed) => Ok(()),
         Err(RestartRefusal::CodeNotNoted) => write_code_not_noted(output, styles, mok_code),
+        Err(RestartRefusal::NobodyInFront) => remote::write_nobody_in_front(output),
         Err(RestartRefusal::NotAgreed) => write_not_restarted(output),
     }
 }
@@ -528,16 +554,18 @@ pub fn finish(
 /// `mok_code` is that of this application.
 fn write_remaining(
     output: &mut dyn Write,
-    styles: Styles,
-    plan: &Plan,
+    situation: &Situation,
     mok_code: Option<&Secret>,
     remaining: &Remaining,
 ) -> io::Result<()> {
+    let (styles, plan) = (situation.styles, situation.plan);
+    let warning = |about: &Warning| warning(about, situation.desktop);
     let step = styles.paint(Style::Action, "Remaining step");
     let told = match remaining {
         Remaining::ChoicesNotForgotten { reason } => {
             return resume::write_not_forgotten(output, styles, reason);
         }
+        Remaining::FirmwareOnSite => return remote::write_firmware(output, styles),
         Remaining::DriverBuild(build) => return write_driver_build(output, styles, build),
         Remaining::Choices(outcome) => return resume::write_outcome(outcome, styles, output),
         Remaining::MokCode(advice) => {
@@ -883,7 +911,7 @@ pub fn propose_restart(
     session: Session,
     output: &mut dyn Write,
 ) -> io::Result<()> {
-    if !confirm_restart(request.during, session.input, output, situation.styles)? {
+    if !confirm_restart(situation, request.during, session.input, output)? {
         return write_not_restarted(output);
     }
     restart::restart(situation, session.restarter, request, output)
@@ -891,11 +919,13 @@ pub fn propose_restart(
 
 /// Asks, even with `--yes`: that only answers the question before the application.
 fn confirm_restart(
+    situation: &Situation,
     during: During,
     input: &mut dyn BufRead,
     output: &mut dyn Write,
-    styles: Styles,
 ) -> io::Result<bool> {
+    let styles = situation.styles;
+    let closing = restart::closing(situation.machine);
     let (question, effect) = match during {
         During::Nothing | During::InstallsUpdates { .. } => (
             "Restart now?",
@@ -910,7 +940,7 @@ fn confirm_restart(
     let prompt = styles.paint(Style::Question, "Your answer [y/N]:");
     write!(
         output,
-        "\nSave your work before restarting.\n{question}\n  y: {effect}\n  n, or Enter: do not \
+        "\nSave your work before restarting{closing}.\n{question}\n  y: {effect}\n  n, or Enter: do not \
          restart now\n{prompt} "
     )?;
     output.flush()?;
@@ -1073,9 +1103,6 @@ pub fn refusal(reason: &RefusalReason) -> String {
         RefusalReason::PastEndOfLife { fedora, end, today } => {
             end_of_life::past(*fedora, *end, *today)
         }
-        RefusalReason::UnsupportedDesktop => {
-            "it found no GNOME or KDE Plasma session opened for you by the login screen".into()
-        }
         RefusalReason::RunAgain => {
             "Pixodrome has just checked whether the unknown key that Secure Boot accepts is the one \
              made on this computer, which only the administrator can do: run the same command \
@@ -1094,7 +1121,8 @@ fn objection(objection: &Objection) -> String {
         Objection::Duplicate { id } => format!("{id} is in it twice"),
         Objection::OtherDesktop { id, desktops } => {
             let names: Vec<_> = desktops.iter().copied().map(desktop).collect();
-            format!("{id} is made for another desktop: {}", names.join(", "))
+            let names = names.join(" and ");
+            format!("{id} is made only for {names}, which is not installed")
         }
         Objection::NotDetected { id, detections } => {
             let names = detection_names(detections);

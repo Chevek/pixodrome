@@ -12,6 +12,8 @@ use crate::text::FACTORY_KEYS;
 
 const OPEN_SETTINGS: &str = "Restart into the firmware settings, also called BIOS: answer the \
      question below, or later run systemctl reboot --firmware-setup.";
+const OPEN_SETTINGS_LATER: &str = "Once you are in front of this computer, restart it into the \
+     firmware settings, also called BIOS: systemctl reboot --firmware-setup";
 const TAKE_A_PHOTO: &str = "Take a photo of the steps below, or write them down";
 const NOT_TRIED: &str = "This path comes from documentation about this brand. Pixodrome has not \
      tried it on a real computer, and the names may differ on yours.";
@@ -46,6 +48,8 @@ pub struct ChangeSteps {
     pub is_prepared: bool,
     /// That of an older Pixodrome. It must stay in the firmware.
     pub has_personal_key: bool,
+    /// Whether the user is connected from another computer: no question about the restart follows.
+    pub is_remote: bool,
 }
 
 /// How the user turns Secure Boot on or off, to be read just before the restart.
@@ -59,6 +63,7 @@ pub fn write_change_steps(
         turn,
         is_prepared,
         has_personal_key,
+        is_remote,
     } = *change;
     let title = match turn {
         Turn::On => "To turn Secure Boot on",
@@ -94,7 +99,12 @@ pub fn write_change_steps(
         Turn::Off => switch.off.into(),
     };
     let steps = [
-        OPEN_SETTINGS.into(),
+        if is_remote {
+            OPEN_SETTINGS_LATER
+        } else {
+            OPEN_SETTINGS
+        }
+        .into(),
         switch.open.into(),
         format!("{setting} Change nothing else, and leave the keys as they are."),
         "Save and exit, often with F10.".into(),

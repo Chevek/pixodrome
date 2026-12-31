@@ -17,6 +17,8 @@ mod former_fedora_kernel;
 mod held_back;
 mod json;
 mod kept_kernel;
+mod other_desktops;
+mod remote;
 mod requirement;
 mod restart;
 mod resume;
@@ -228,14 +230,17 @@ fn run_unwrapped(
                     let display = display.then(|| Display::new(session.terminal, machine));
                     let purpose = Purpose::Read;
                     let styles = Styles::new(session.terminal.is_some(), machine);
-                    Ok(text::write_plan(
+                    let written = text::write_plan(
                         output,
                         styles,
                         &analysis,
                         &plan,
                         purpose,
                         display.as_ref(),
-                    ))
+                    );
+                    Ok(written.and_then(|()| {
+                        remote::write_firmware_of_plan(output, styles, machine, &plan)
+                    }))
                 });
             let done = |written: io::Result<()>| written.map(|()| Exit::Success);
             (options.json, result.map(done))
@@ -273,7 +278,7 @@ fn run_unwrapped(
             if json {
                 json::write_eac(output, &check)?;
             } else {
-                eac::write_check(output, styles, &analysis, &check)?;
+                eac::write_check(output, styles, machine, &analysis, &check)?;
             }
             return Ok(match check.overall() {
                 Answer::Yes => Exit::Success,
@@ -394,6 +399,7 @@ fn show_and_apply(
     let display = Display::new(session.terminal, machine);
     let purpose = Purpose::Apply;
     text::write_plan(output, styles, &analysis, &plan, purpose, Some(&display))?;
+    remote::write_firmware_of_plan(output, styles, machine, &plan)?;
     let situation = apply::Situation {
         plan: &plan,
         choices: &choices,

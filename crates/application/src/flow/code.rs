@@ -117,6 +117,18 @@ impl CodeAdvice {
         !matches!(self, Self::AskAgain { .. })
     }
 
+    /// Whether that screen may come at the next start. It waits there without a countdown, so
+    /// someone has to be in front of the computer.
+    pub(super) fn may_bring_screen(&self) -> bool {
+        match self {
+            Self::WriteDown { .. }
+            | Self::Find { .. }
+            | Self::AskAgain { .. }
+            | Self::LeaveScreen => true,
+            Self::Forget => false,
+        }
+    }
+
     /// Whether the restart waits until the user says to have the code.
     pub(super) fn holds_restart(&self) -> bool {
         matches!(self, Self::WriteDown { .. } | Self::Find { .. })

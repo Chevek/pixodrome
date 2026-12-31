@@ -81,7 +81,7 @@ pub(crate) fn unsuited_reasons(
     };
     let mut reasons = Vec::new();
     let desktops = &modification.desktops;
-    if !desktops.is_empty() && !desktops.contains(&analysis.desktop) {
+    if !desktops.is_empty() && !desktops.iter().any(|d| analysis.desktops.contains(d)) {
         reasons.push(ExcludedReason::OtherDesktop {
             desktops: desktops.clone(),
         });

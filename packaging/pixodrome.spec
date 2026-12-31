@@ -26,10 +26,12 @@ BuildRequires:  gcc
 Requires:       libdnf5-plugin-actions
 # Starts the root helper, with the action of the policy file.
 Requires:       /usr/bin/pkexec
-# The helper finds the desktop of the session with it.
+# Tells whether the user is connected from another computer, or has a desktop open on this one.
 Requires:       /usr/bin/loginctl
 # The helper runs the checks with the rights of the user.
 Requires:       /usr/bin/setpriv
+# Takes the helper out of the session of the user, and finds the desktop that restarts the computer.
+Requires:       /usr/bin/busctl
 # Blocks sleep and shutdown during an application.
 Requires:       /usr/bin/systemd-inhibit
 # The helper leaves the signals and the priority of the session with them.

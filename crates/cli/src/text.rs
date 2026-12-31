@@ -11,6 +11,7 @@ use crate::eac::blocking_option;
 use crate::end_of_life;
 use crate::former_fedora_kernel;
 use crate::kept_kernel;
+use crate::other_desktops;
 use crate::secure_boot::write_secure_boot;
 use crate::style::{Style, Styles};
 use crate::unfinished_driver;
@@ -43,11 +44,7 @@ pub fn write_plan(
     commands: Option<&Display>,
 ) -> io::Result<()> {
     let heading = |text: &str| styles.paint(Style::Heading, text);
-    let title = format!(
-        "Pixodrome plan for Fedora {} with {}",
-        analysis.fedora,
-        desktop(analysis.desktop)
-    );
+    let title = format!("Pixodrome plan for {}", system(analysis));
     writeln!(output, "{}", heading(&title))?;
     writeln!(
         output,
@@ -86,7 +83,7 @@ pub fn write_plan(
             | Warning::OlderKernelPossible { .. } => "Information",
             _ => "Warning",
         };
-        let warning = format!("{label}: {}.", self::warning(warning));
+        let warning = format!("{label}: {}.", self::warning(warning, analysis.desktop));
         let warning = styles.paint_label(Style::Warning, &warning);
         writeln!(output, "\n{warning}")?;
     }
@@ -124,15 +121,16 @@ pub fn write_plan(
         writeln!(output, "\n{}", heading(&title))?;
     }
     for excluded in later {
-        let mut entry = Entry::excluded(excluded, not_now);
-        entry.why = format!("Why later: {}", excluded_reason(&excluded.reason));
+        let mut entry = Entry::excluded(excluded, analysis.desktop, not_now);
+        let why = excluded_reason(&excluded.reason, analysis.desktop);
+        entry.why = format!("Why later: {why}");
         entry.write(output, styles)?;
     }
 
     let title = format!("Would not be applied ({}):", excluded.len());
     writeln!(output, "\n{}", heading(&title))?;
     for excluded in excluded {
-        Entry::excluded(excluded, not_now).write(output, styles)?;
+        Entry::excluded(excluded, analysis.desktop, not_now).write(output, styles)?;
     }
 
     if !plan.leftovers.is_empty() {
@@ -142,7 +140,7 @@ pub fn write_plan(
     }
     for planned in &plan.leftovers {
         let commands = commands.filter(|_| purpose == Purpose::Read || planned.to_run());
-        write_leftover(output, styles, planned, commands)?;
+        write_leftover(output, styles, planned, analysis.desktop, commands)?;
     }
 
     if commands.is_none() {
@@ -191,13 +189,18 @@ impl<'a> Entry<'a> {
         }
     }
 
-    fn excluded(excluded: &'a Excluded, commands: Option<&'a Display>) -> Self {
+    fn excluded(
+        excluded: &'a Excluded,
+        desktop: Option<Desktop>,
+        commands: Option<&'a Display>,
+    ) -> Self {
         let state = excluded.state.as_ref();
+        let reason = |reason| excluded_reason(reason, desktop);
         Self {
             bullet: "- ".into(),
             modification: excluded.modification,
-            why: format!("Why not: {}", excluded_reason(&excluded.reason)),
-            also: excluded.other_reasons.iter().map(excluded_reason).collect(),
+            why: format!("Why not: {}", reason(&excluded.reason)),
+            also: excluded.other_reasons.iter().map(reason).collect(),
             state,
             commands: commands.filter(|_| state.is_none_or(State::to_run)),
         }
@@ -258,6 +261,7 @@ fn write_leftover(
     output: &mut dyn Write,
     styles: Styles,
     planned: &PlannedLeftover,
+    desktop: Option<Desktop>,
     commands: Option<&Display>,
 ) -> io::Result<()> {
     let PlannedLeftover { leftover, outcome } = planned;
@@ -307,9 +311,10 @@ fn write_leftover(
                 format!("{absent}its own commands would {verb} it"),
             )
         }
-        LeftoverOutcome::LeftInPlace(reason) => {
-            ("left in place".into(), left_in_place_reason(reason))
-        }
+        LeftoverOutcome::LeftInPlace(reason) => (
+            "left in place".into(),
+            left_in_place_reason(reason, desktop),
+        ),
     };
     let outcome = style.map_or(outcome.clone(), |style| styles.paint(style, &outcome));
     let title = format!("- {}", leftover.title);
@@ -368,12 +373,6 @@ pub fn refusal(refusal: &Refusal) -> String {
             supported_fedora()
         ),
         Refusal::PastEndOfLife { fedora, end, today } => end_of_life::past(*fedora, *end, *today),
-        Refusal::UnsupportedDesktop { found: Some(found) } => {
-            format!("the {found:?} desktop is not supported: Pixodrome needs GNOME or KDE Plasma")
-        }
-        Refusal::UnsupportedDesktop { found: None } => {
-            "no desktop was found: run this command in a GNOME or KDE Plasma session".into()
-        }
         Refusal::Unreadable { path } => {
             format!("{path} cannot be read, so the system cannot be identified")
         }
@@ -762,7 +761,8 @@ pub fn starts_with(kernel: Option<StartingKernel>) -> Option<&'static str> {
     })
 }
 
-pub fn warning(warning: &Warning) -> String {
+/// `desktop` is that of the plan: the tools that are named depend on it.
+pub fn warning(warning: &Warning, desktop: Option<Desktop>) -> String {
     const NO_UNDO: &str = "Pixodrome cannot undo a modification yet: it stays on the system";
     match warning {
         Warning::DriverModuleMissing {
@@ -777,6 +777,7 @@ pub fn warning(warning: &Warning) -> String {
             drivers,
             older_kernel.as_ref(),
             unfinished.as_ref(),
+            desktop,
         ),
         Warning::RestartExpected(expected) if !expected.is_wanted() => {
             "a blue screen in English may come at the next start, for a request of an application \
@@ -806,6 +807,8 @@ pub fn warning(warning: &Warning) -> String {
         Warning::KernelOfFormerFedora { left, replacement } => {
             former_fedora_kernel::warning(left, *replacement)
         }
+        Warning::UntestedDesktop { found, installed } => other_desktops::untested(found, installed),
+        Warning::NoDesktop { installed } => other_desktops::none(installed),
         Warning::DefaultKernelIgnored {
             is_known,
             driver,
@@ -1239,11 +1242,15 @@ pub fn key_of(modification: &str) -> &'static str {
     }
 }
 
-fn excluded_reason(reason: &ExcludedReason) -> String {
+/// `plan_desktop`: the one that the plan is for, if there is one.
+fn excluded_reason(reason: &ExcludedReason, plan_desktop: Option<Desktop>) -> String {
     match reason {
         ExcludedReason::OtherDesktop { desktops } => {
             let names: Vec<_> = desktops.iter().copied().map(desktop).collect();
-            format!("made for another desktop: {}", names.join(", "))
+            match plan_desktop {
+                Some(_) => format!("made for another desktop: {}", names.join(", ")),
+                None => format!("made only for {}", names.join(" and ")),
+            }
         }
         ExcludedReason::NotDetected { detections } => {
             format!(
@@ -1332,12 +1339,12 @@ fn excluded_reason(reason: &ExcludedReason) -> String {
     }
 }
 
-fn left_in_place_reason(reason: &LeftInPlaceReason) -> String {
+fn left_in_place_reason(reason: &LeftInPlaceReason, plan_desktop: Option<Desktop>) -> String {
     match reason {
         LeftInPlaceReason::OnlyReported => "found, and Pixodrome only reports it".into(),
         LeftInPlaceReason::ReplacementExcluded { by, reason } => format!(
             "only {by} replaces it, which is left out: {}",
-            excluded_reason(reason)
+            excluded_reason(reason, plan_desktop)
         ),
         LeftInPlaceReason::ReplacementDone { by } => {
             format!("only {by} replaces it, which is already done: its commands would not run")
@@ -1432,6 +1439,18 @@ pub fn app_store(desktop: Desktop) -> &'static str {
     match desktop {
         Desktop::Gnome => "Software",
         Desktop::Kde => "Discover",
+    }
+}
+
+/// What installs the updates without GNOME nor KDE Plasma.
+pub const UPDATE_WITH_DNF: &str = "sudo dnf upgrade";
+
+/// The version of Fedora, and the desktop of the plan if there is one.
+pub fn system(analysis: &Analysis) -> String {
+    let fedora = format!("Fedora {}", analysis.fedora);
+    match analysis.desktop {
+        Some(found) => format!("{fedora} with {}", desktop(found)),
+        None => fedora,
     }
 }
 

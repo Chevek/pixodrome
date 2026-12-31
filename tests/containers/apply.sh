@@ -5,8 +5,7 @@
 #
 #   tests/containers/apply.sh [44|45]...     default: both
 #
-# systemd runs there for logind, and runuser plays the display manager: like GDM or
-# SDDM, it opens the session as root and gives its desktop to its child.
+# systemd runs there for logind. No session is open: the root helper asks for none.
 #
 # No desktop here, so no password dialog: a polkit rule of the container answers
 # for the administrator, then a last run types the password in a terminal, where
@@ -53,20 +52,10 @@ apply() {
     cat "$work/output" >> "$work/log"
     [[ $code == "$expected" ]] || fail "apply $* ends with $code instead of $expected"
 }
-# Opens the graphical session of alice on this desktop, instead of any other one.
-log_into() {
-    inside "systemctl stop display-manager-test || true
-        systemd-run --unit=display-manager-test --collect --setenv=XDG_CURRENT_DESKTOP=$1 \
-            --setenv=XDG_SESSION_TYPE=wayland --setenv=XDG_SESSION_CLASS=user \
-            runuser --login --whitelist-environment=XDG_CURRENT_DESKTOP alice \
-            --command 'sleep infinity'
-        for _ in {1..50}; do
-            session=\$(loginctl show-user alice --property=Display --value) && [[ \$session ]] &&
-                [[ \$(loginctl show-session \$session --property=State --value) != closing ]] &&
-                exit
-            sleep 0.2
-        done
-        exit 1" || fail "no $1 session"
+# These desktops are installed, and no other: the file that each of them leaves is enough.
+install_desktops() {
+    inside "rm -rf /usr/share/wayland-sessions; mkdir /usr/share/wayland-sessions
+        for name in $*; do touch /usr/share/wayland-sessions/\$name.desktop; done" || fail "no desktop: $*"
 }
 shown() { grep -qF -- "$1" "$work/output" || fail "not shown: $1"; }
 
@@ -418,12 +407,11 @@ try_transactions() {
 try_version() {
     version="$1"
     : > "$work/log"
-    # systemd takes over once everything is installed. Outside of a container, root
-    # may always read the environment of a process of alice.
+    # systemd takes over once everything is installed.
     wait_for_memory "Fedora $version" || fail "the memory is short"
     prepare_image "$version" "dnf upgrade -y --refresh; dnf install -y $(requirements) systemd dbus-daemon python3 openssl" ||
         fail "the image cannot be prepared"
-    podman run --detach --rm --systemd=always --cap-add=SYS_PTRACE --name "$container" \
+    podman run --detach --rm --systemd=always --name "$container" \
         "$image" \
         bash -c 'until [[ -e /ready ]]; do sleep 0.1; done; exec /sbin/init' \
         >> "$work/log" 2>&1 || fail "the container cannot start"
@@ -468,15 +456,14 @@ polkit.addRule(function(action, subject) {
 });
 END
         sleep 2' || fail "the rule cannot be written"
-    apply 7 --yes
-    shown "it found no GNOME or KDE Plasma session opened for you by the login screen"
-    log_into KDE
-    # The interface still announces GNOME.
+    install_desktops plasma gnome-classic
+    # The interface announces GNOME.
     apply 7 --add gnome-only --yes
-    shown "gnome-only is made for another desktop: GNOME"
-    expect "the desktop comes from the display manager, and a refusal runs nothing" "
+    shown "gnome-only is made only for GNOME, which is not installed"
+    expect "only an installed desktop counts, and a refusal runs nothing" "
         test -e /old-file; refute rpm -q tree; refute test -e /gnome-only; refute test -e /var/lib/pixodrome-test"
-    log_into GNOME
+    # Without any, all that is for no desktop still comes.
+    install_desktops
     expect "the helper refuses what an interface should not send" "
         refuses() {
             PKEXEC_UID=1000 /usr/libexec/pixodrome/pixodrome-helper \"\${@:2}\" | tee /dev/stderr |

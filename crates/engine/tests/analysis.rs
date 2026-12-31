@@ -5,7 +5,7 @@ mod fake_machine;
 use std::io::ErrorKind;
 
 use fake_machine::FakeMachine;
-use pixodrome_engine::{Date, Desktop, Refusal, analyse};
+use pixodrome_engine::{Date, Desktop, Refusal, analyse, session_desktop};
 
 fn date(text: &str) -> Date {
     text.to_owned().try_into().unwrap()
@@ -20,8 +20,10 @@ fn recognises_the_supported_versions_and_desktops() {
         ("44", "KDE", Desktop::Kde),
         ("45", "KDE", Desktop::Kde),
     ] {
-        let analysis = analyse(&FakeMachine::fedora(version, variable)).unwrap();
-        assert_eq!(analysis.desktop, desktop, "{variable}");
+        let machine = FakeMachine::fedora(version, variable);
+        let analysis = analyse(&machine).unwrap();
+        assert_eq!(analysis.desktop, Some(desktop), "{variable}");
+        assert_eq!(session_desktop(&machine), Some(desktop), "{variable}");
         assert_eq!(analysis.fedora.to_string(), version);
     }
 }
@@ -69,7 +71,7 @@ fn does_not_guess_from_a_version_that_it_cannot_read() {
     );
 }
 
-/// The user is told to update Pixodrome, not to open another desktop.
+/// The user is told to update Pixodrome, whatever the desktop.
 #[test]
 fn a_fedora_that_is_too_recent_is_refused_before_its_desktop() {
     let found = "46".into();
@@ -147,7 +149,7 @@ fn reads_each_day_that_exists() {
     }
 }
 
-/// One refusal at a time, and the version comes first. Then the end of life, before the desktop.
+/// One refusal at a time, and the version comes first. Then the end of life.
 #[test]
 fn an_unsupported_version_is_refused_before_its_end_of_life() {
     let refusal = |version, desktop| {
@@ -178,27 +180,42 @@ fn refuses_another_distribution_even_derived_from_fedora() {
     );
 }
 
+/// The session decides alone: an installed desktop is only named.
 #[test]
-fn refuses_another_desktop() {
+fn accepts_another_desktop_without_taking_an_installed_one() {
     // Budgie also announces GNOME, whose components it reuses.
     for desktop in ["XFCE", "Budgie:GNOME", "X-Cinnamon"] {
-        assert_eq!(
-            analyse(&FakeMachine::fedora("45", desktop)).unwrap_err(),
-            Refusal::UnsupportedDesktop {
-                found: Some(desktop.into())
-            }
-        );
+        for installed in [&[][..], &["gnome"], &["gnome", "plasma"]] {
+            let machine = FakeMachine::fedora("45", desktop).with_desktops(installed);
+            assert_eq!(analyse(&machine).unwrap().desktop, None, "{desktop}");
+            assert_eq!(session_desktop(&machine), None);
+        }
     }
 }
 
 #[test]
-fn refuses_a_session_without_desktop() {
-    for value in [None, Some("")] {
-        let machine = FakeMachine::fedora("45", "GNOME").env("XDG_CURRENT_DESKTOP", value);
-        assert_eq!(
-            analyse(&machine).unwrap_err(),
-            Refusal::UnsupportedDesktop { found: None }
-        );
+fn takes_the_only_installed_desktop_in_a_session_without_one() {
+    for (installed, expected) in [
+        (&["gnome"][..], Some(Desktop::Gnome)),
+        // Fedora also installs the session of GNOME Classic, and others install theirs.
+        (&["gnome", "gnome-classic", "sway"], Some(Desktop::Gnome)),
+        (&["plasma"], Some(Desktop::Kde)),
+        (&["gnome", "plasma"], None),
+        (&["sway"], None),
+        (&[], None),
+    ] {
+        for value in [None, Some("")] {
+            let machine = FakeMachine::fedora("45", "GNOME")
+                .env("XDG_CURRENT_DESKTOP", value)
+                .with_desktops(installed);
+            assert_eq!(
+                analyse(&machine).unwrap().desktop,
+                expected,
+                "{installed:?}"
+            );
+            // Installed, but perhaps not open.
+            assert_eq!(session_desktop(&machine), None);
+        }
     }
 }
 

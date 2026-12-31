@@ -108,7 +108,8 @@ Lu dans [`pkexec.c`](https://github.com/polkit-org/polkit/blob/127/src/programs/
 
 - **Paquet et commande** : `pixodrome-tui`, à part. `pixodrome` l'ouvre aussi quand il n'y a ni GNOME ni KDE (ADR 0001).
 - **Lignes simples** : option `--plain` de la TUI, une question à la fois, même contenu. `pixodrome-cli` reste réservé aux scripts et au diagnostic.
-- **Sans GNOME ni KDE** : la TUI prévient que ce bureau n'est pas testé et n'affiche que les modifications sans lien avec un bureau. Aujourd'hui, l'analyse et l'assistant root refusent ce cas (`unsupported-desktop`) : le moteur doit changer d'abord, à l'étape 4 de la feuille de route.
+- **Sans GNOME ni KDE** : le moteur choisit les modifications et donne l'avertissement (`untested-desktop`, `no-desktop`), selon le tableau de l'[ADR 0001](../docs/adr/0001-moteur-commun-deux-interfaces-natives.md#hors-de-gnome-et-de-kde). La TUI les montre, sans refaire la règle, et l'avertissement ne bloque rien. Elle nomme alors `dnf` et `fwupdmgr`, et dit avant de redémarrer que les applications seront fermées sans rien demander, ou que GNOME ou KDE, ouvert sur l'ordinateur, le demandera sur son écran ([règle](../docs/evenements-json.md#demander-le-redémarrage)).
+- **Par SSH** : le parcours dit ce qui demande d'être devant l'ordinateur, et refuse le redémarrage vers le firmware. La TUI le montre, sans refaire la règle ([À distance](interface-parcours.md#à-distance)).
 - **`tui-a11y`** est écarté tant qu'il reste expérimental.
 
 ## À essayer, en machine virtuelle

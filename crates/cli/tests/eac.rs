@@ -8,7 +8,7 @@ use std::io::ErrorKind;
 
 use fake_machine::{FakeMachine, unknown_mok};
 use pixodrome_application::SessionExecutor;
-use pixodrome_application::session::{Helper, Restarter};
+use pixodrome_application::session::{Asked, Helper, Restarter};
 use pixodrome_cli::{Exit, Session, Terminal, run};
 use pixodrome_engine::CommandOutput;
 use serde_json::{Value, json};
@@ -29,7 +29,7 @@ impl SessionExecutor for NoHelper {
 }
 
 impl Restarter for NoHelper {
-    fn opens_firmware(&self, _: bool) {}
+    fn waits_for(&self, _: Option<Asked>) {}
 
     fn run(&self, _: &[&str]) -> std::io::Result<CommandOutput> {
         panic!("the computer must not restart");
@@ -768,6 +768,45 @@ fn explains_intel_iommu_on_an_amd_computer_only() {
     );
 }
 
+/// The TPM, the IOMMU and Secure Boot are turned on there, before Fedora starts.
+#[test]
+fn from_another_computer_the_corrections_in_the_firmware_are_for_later() {
+    const ON_SITE: &str = "\n\nThis session is remote: only someone in front of this computer can use \
+        the firmware settings. Pixodrome does not restart it into them from here, as you could no \
+        longer reach it.\n\nResult: ";
+    let iommu_not_in_use = |machine: FakeMachine, table: &str| {
+        let machine = machine.dir(IOMMU, &[]);
+        machine.dir("/sys/firmware/acpi/tables", &[table])
+    };
+    let off = || ready().secure_boot(false, None);
+    let setup_mode = format!("{EFIVARS}/SetupMode-8be4df61-93ca-11d2-aa0d-00e098032b8c");
+    let cases = [
+        (ready().file(TPM_VERSION, "1\n"), true),
+        (ready().file(PCR_7, ZERO), true),
+        (iommu_not_in_use(ready(), "FACP"), true),
+        // Even with the startup options of the EAC entry.
+        (iommu_not_in_use(ready(), "IVRS"), true),
+        (
+            off().unreadable(&setup_mode, ErrorKind::PermissionDenied),
+            true,
+        ),
+        (ready(), false),
+        (usual_startup(), false),
+        // This entry turns it on.
+        (iommu_not_in_use(usual_startup(), "IVRS"), false),
+        // Another command shows the steps, with the same advice.
+        (off(), false),
+        (ready().setup_mode(None), false),
+    ];
+    for (machine, is_told) in cases {
+        let (_, output) = eac(&machine);
+        assert!(!output.contains("remote"), "{output}");
+        let (_, output) = eac(&machine.by_ssh().with_desktops(&["gnome"]));
+        assert_eq!(output.contains(ON_SITE), is_told, "{output}");
+        assert_eq!(output.contains("remote"), is_told, "{output}");
+    }
+}
+
 const AGAIN: &str = "sudo /etc/kernel/install.d/97-pixodrome-eac.install refresh";
 
 /// The lines about the contrary options.
@@ -1041,6 +1080,26 @@ fn refuses_an_unsupported_machine_like_the_plan() {
                 "errors": [{ "code": code, "found": version, "supported": [44, 45] }],
             })
         );
+    }
+}
+
+/// It depends on no desktop, and says nothing of its absence.
+#[test]
+fn the_check_is_the_same_in_every_session() {
+    let (exit, in_gnome) = eac(&ready());
+    let (_, json) = eac_json(&ready());
+    for (session, installed, title) in [
+        (Some("XFCE"), &["gnome"][..], "for Fedora 45\n"),
+        (None, &["gnome"], "for Fedora 45 with GNOME\n"),
+        (None, &["gnome", "plasma"], "for Fedora 45\n"),
+        (None, &[], "for Fedora 45\n"),
+    ] {
+        let machine = ready()
+            .env("XDG_CURRENT_DESKTOP", session)
+            .with_desktops(installed);
+        let expected = in_gnome.replacen("for Fedora 45 with GNOME\n", title, 1);
+        assert_eq!(eac(&machine), (exit, expected));
+        assert_eq!(eac_json(&machine), (exit, json.clone()));
     }
 }
 

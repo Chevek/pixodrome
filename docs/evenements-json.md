@@ -26,7 +26,7 @@ La source est `crates/application/src/event.rs`. `crates/application/tests/event
 | `pkexec /usr/libexec/pixodrome/pixodrome-helper ID…` | une **application** : ces identifiants, modifications puis restes, dans l'ordre du plan (`Plan::ids_to_run`) |
 | `pkexec /usr/libexec/pixodrome/pixodrome-helper --update-system` | la **mise à jour préalable**, sans autre argument |
 
-L'assistant ne reçoit rien d'autre : l'utilisateur vient de `pkexec`, son bureau du gestionnaire de connexion, et les commandes du catalogue installé. Il refait les détections, et refuse toute la liste si elle ne convient pas à la machine. Il accepte tout plan calculé sur la même machine : un refus vient d'une interface boguée, ou d'une machine qui a changé depuis l'analyse. Montrer la raison et proposer une nouvelle analyse.
+L'assistant ne reçoit rien d'autre : l'utilisateur vient de `pkexec`, et les commandes du catalogue installé. Il cherche lui-même les bureaux installés, refait les détections, et refuse toute la liste si elle ne convient pas à la machine. Il accepte tout plan calculé sur la même machine : un refus vient d'une interface boguée, ou d'une machine qui a changé depuis l'analyse. Montrer la raison et proposer une nouvelle analyse.
 
 **Sortie standard** : un objet JSON par ligne, au fil de l'eau.
 
@@ -39,6 +39,7 @@ L'assistant ne reçoit rien d'autre : l'utilisateur vient de `pkexec`, son burea
 
 - Garder l'entrée ouverte jusqu'au bilan. Lancé avec `< /dev/null`, l'assistant n'applique rien. La fin de l'interface, même tuée, demande donc l'arrêt. En Rust, `Pkexec::stop` s'en charge.
 - L'assistant quitte la session du terminal : ni Ctrl+C ni la fermeture du terminal ne l'atteignent, ni ses commandes. L'interface transmet Ctrl+C elle-même.
+- Il quitte aussi la session de l'utilisateur, pour sa propre unité systemd : même fermée de force, elle ne tue ni l'assistant ni ses commandes. L'interface, elle, est tuée, ce qui demande l'arrêt.
 
 **Comment il se termine**. Le code de sortie ne dit rien du résultat : l'assistant rend 0 dès qu'il a pu démarrer, même après un refus ou un échec. Seul le dernier événement compte.
 
@@ -68,7 +69,7 @@ Pour la mise à jour préalable, `UpdateEnding` est `Finished`, avec `update-rep
 ## Déroulement d'une application
 
 1. `started`, ou `refused`, et rien ne suit.
-2. `sleep-not-blocked`, si la veille n'a pas pu être bloquée.
+2. `session-not-left`, si l'assistant n'a pas pu quitter la session de l'utilisateur, puis `sleep-not-blocked`, si la veille n'a pas pu être bloquée.
 3. Pour chaque étape : `step-started`, puis `mok-code` la première fois qu'il en faut un, puis des `output` et des `transaction`, puis `step-finished`, puis parfois `restart-not-remembered`.
 4. `waiting-for-build`, si un pilote se compile encore.
 5. Avec `session::apply` : pour chaque commande de session, `session-step-started`, des `output`, puis un second `step-finished`.
@@ -82,6 +83,7 @@ Pour la mise à jour préalable, `UpdateEnding` est `Finished`, avec `update-rep
 |---|---|---|
 | `refused` | `format`, `reasons` | toute la liste est refusée, aucune commande n'a été lancée. Voir [Refus](#refus) |
 | `started` | `format`, `steps` : identifiants | la liste est acceptée |
+| `session-not-left` | `detail` : message du système | l'assistant n'a pas pu se placer dans sa propre unité systemd : fermer la session de force pourrait le tuer pendant une transaction. L'application continue : demander à l'utilisateur de ne pas fermer sa session avant le bilan |
 | `sleep-not-blocked` | `detail` : message du système | la veille et l'extinction n'ont pas pu être bloquées. L'application continue : demander à l'utilisateur d'y veiller jusqu'au bilan |
 | `step-started` | `id`, `position` à partir de 1, `total` | le tour de cette modification, ou de ce reste, commence : ses commandes, ou d'abord sa vérification si seul root peut la faire |
 | `mok-code` | `code` | **secret** : le code à taper à l'écran MOK. Une seule fois par application, avant la première demande. À montrer aussitôt sans rien bloquer, puis de nouveau avec le bilan, qui ne le contient pas. Jamais à écrire dans un fichier. Voir [Le code MOK](#le-code-mok) |
@@ -132,7 +134,6 @@ Les codes de `reasons`, dans `refused`. L'assistant s'arrête à la première ca
 | `unsupported-machine` | les deux | pas Fedora, version trop ancienne ou illisible, Fedora Atomic, ou système impossible à identifier |
 | `version-too-recent` | les deux | cette version de Fedora est plus récente que toutes celles que l'assistant accepte, avec les champs `found` et `supported` du [plan](plan-json.md#machine-non-prise-en-charge) : dire de mettre Pixodrome à jour. Il vaut aussi pour réparer le pilote NVIDIA |
 | `past-end-of-life` | les deux | cette version de Fedora est finie depuis plus de 30 jours, avec les champs `fedora`, `end` et `today` du [plan](plan-json.md#machine-non-prise-en-charge) : conseiller la montée de version, et de vérifier l'horloge. Il vaut aussi pour réparer le pilote NVIDIA |
-| `unsupported-desktop` | les deux | aucune session GNOME ou KDE ouverte pour l'utilisateur par le gestionnaire de connexion |
 | la liste | application | voir le tableau suivant |
 | `other-update-scheduled` | les deux | une mise à jour est déjà programmée pour le prochain démarrage, et DNF l'annulerait. Dire de redémarrer d'abord. Une application est refusée quelle que soit cette mise à jour, même la nôtre, sauf pour réparer le pilote NVIDIA. Une mise à jour préalable ne l'est pas pour celles que DNF garde (GNOME Software, la nôtre) : elle les remplace |
 | `transactions-not-controlled` | les deux | le contrôle des transactions ne bloque pas un retrait imprévu : greffon `libdnf5-plugin-actions` absent, désactivé ou sans réponse ([ADR 0007](adr/0007-transactions-controlees-sans-confirmation.md)) |
@@ -145,7 +146,7 @@ Ce qui ne va pas dans la liste. `unknown` et `duplicate` cachent les autres.
 |---|---|---|
 | `unknown` | `id` | le catalogue n'a pas cette modification, ni de reste avec ses propres commandes sous ce nom |
 | `duplicate` | `id` | présent deux fois |
-| `other-desktop` | `id`, `desktops` | faite pour un autre bureau |
+| `other-desktop` | `id`, `desktops` | faite pour un bureau qui n'est pas installé, quel que soit celui de la session |
 | `not-detected`, `none-detected`, `ruled-out`, `undetermined` | `id`, `detections` | ne convient pas à la machine, avec le [sens du plan](plan-json.md#pourquoi-une-modification-est-écartée). `ruled-out` et `undetermined` valent aussi pour les conditions d'un reste |
 | `awaiting-local-key` | `id` | c'est un noyau CachyOS, ce qui le met par défaut, ou ce qui remplacerait un pilote en place, avant que la clé locale, demandée par cette liste ou par une précédente, soit confirmée |
 | `awaiting-universal-blue-key` | `id` | « Protected Games » remplacerait un pilote qui marche, ou peut-être, avant que la clé d'Universal Blue soit confirmée. Un pilote que root constate refusé par Secure Boot n'attend pas, ni la mise à jour de ce même pilote, que la même clé signe |
@@ -157,6 +158,8 @@ Ce qui ne va pas dans la liste. `unknown` et `duplicate` cachent les autres.
 | `leftover-absent` | `id` | ce reste n'est pas sur la machine |
 | `leftover-undetermined` | `id`, `reason` | sa vérification n'a pas répondu. `reason` a les codes de [`state.reason`](plan-json.md#état-dune-modification) |
 | `driver-module-missing` | `ids` | le noyau en cours n'a pas le module du pilote NVIDIA installé, et ceci ne sert pas à le réparer. Voir [Module NVIDIA manquant](plan-json.md#module-nvidia-manquant) |
+
+Code retiré : `unsupported-desktop`, le 31/12/2026 ([ticket nº 202](https://github.com/Chevek/pixodrome/issues/202)). L'assistant ne refuse plus un ordinateur sans GNOME ni KDE : seule une modification faite pour eux l'est, par `other-desktop`.
 
 ## Résultats d'une étape
 
@@ -264,7 +267,7 @@ Déroulement :
 | `update-changed` | aucun | l'utilisateur a accepté, mais ce qui est préparé n'est plus ce qui lui a été montré. Rien n'est armé : tout est supprimé puis refait, avec un nouveau `transaction`, et `update-ready` revient si tout va bien. Poser de nouveau la question |
 | `update-report` | `outcome`, `left_behind`, `module_left_behind` | le bilan. Les deux derniers sont absents s'ils sont faux |
 
-`sleep-not-blocked`, `stop-requested` et `log-incomplete` gardent leur sens.
+`session-not-left`, juste après `update-started`, `sleep-not-blocked`, `stop-requested` et `log-incomplete` gardent leur sens.
 
 | `phase` | Ce qui commence |
 |---|---|
@@ -363,7 +366,7 @@ L'appeler une fois le bilan reçu, et aussi quand le plan n'a rien à exécuter.
 
 | Champ | Contenu |
 |---|---|
-| `plan`, `choices`, `catalogue`, `desktop` | le plan calculé avant l'application, et les choix qu'il suit |
+| `plan`, `choices`, `catalogue` | le plan calculé avant l'application, et les choix qu'il suit |
 | `report` | le bilan. `None` veut seulement dire qu'il n'y avait rien à appliquer : le redémarrage est alors proposé de nouveau s'il est attendu, sauf si un pilote se compile encore ou si sa compilation a échoué |
 | `is_resumed` | si les choix sont ceux d'une [reprise](#la-reprise) |
 | `before_secure_boot` | si le plan ne faisait que préparer l'activation de Secure Boot |
@@ -381,21 +384,23 @@ L'appeler une fois le bilan reçu, et aussi quand le plan n'a rien à exécuter.
 | `FinishBeforeSecureBoot` | en Setup Mode : ne pas réactiver Secure Boot avant d'avoir fini ce que disent le bilan, `DriverBuild` ou `Unfinished` |
 | `RestartBeforeSecureBoot` | en Setup Mode : redémarrer normalement, puis relancer Pixodrome, et **ne pas** restaurer les clés d'usine avant |
 | `TurnSecureBootBackOn` | l'avertissement `turn-secure-boot-back-on`, une fois l'ordinateur prêt : le redémarrage proposé ouvre les réglages du firmware |
+| `FirmwareOnSite` | la session est [à distance](../documentations/interface-parcours.md#à-distance) : ce redémarrage vers le firmware n'est pas proposé. Dire de faire devant l'ordinateur ce que demande `TurnSecureBootBackOn`, qui le précède toujours |
 | `EacEntryLater` | l'avertissement `eac-entry-later` : dire de relancer Pixodrome après le redémarrage |
 | `NextPass` | ce qui attend une clé, la clé locale ou celle d'Universal Blue (`key`), selon l'avertissement `local-key-first`. `starts_on` : le noyau qui démarre d'ici là, comme dans cet avertissement. `start` dit quand relancer avec les mêmes choix : `AfterMokScreen`, après le redémarrage et l'écran MOK ; `Now`, tout de suite, car Secure Boot accepte déjà la clé ; `OnceKeyIsAskedFor`, la demande n'a pas abouti et elle est à refaire. Cet échec n'est pas dans `Unfinished` : ni le pilote en place ni le noyau de Fedora n'ont besoin de cette clé |
 | `Kernel` | un avertissement sur un noyau, à répéter : `unsigned-kernels`, avec les seuls noyaux installés ; `default-kernel-ignored` ou `default-kernel-unknown`, si cette application a lancé le pilote ou le choix qu'il nomme, car un autre noyau peut démarrer ; `kernel-kept`, sans attendre l'analyse suivante |
 | `DriverBuild` | un pilote se compile encore, ou sa compilation a échoué : dire de ne pas redémarrer, et comment la suivre |
 | `Unfinished` | ce dont le démarrage a besoin et qui n'a pas abouti (`ids`). Déconseiller de redémarrer, dire d'appliquer de nouveau **sans refuser la modification** : la refuser ne lève pas la prudence |
 | `NewSession` | ce qui attend la prochaine session (`ids`), si rien n'attend un redémarrage |
-| `Choices` | ce que sont devenus les choix, si un redémarrage est proposé et qu'il reste quelque chose à faire ou à confirmer : comme `choices` dans [Demander le redémarrage](#demander-le-redémarrage) |
+| `Choices` | ce que sont devenus les choix, si un redémarrage est proposé, ou s'il ne l'est pas seulement parce que la session est à distance, et qu'il reste quelque chose à faire ou à confirmer : comme `choices` dans [Demander le redémarrage](#demander-le-redémarrage) |
 | `MokCode` | quoi faire du code MOK, s'il y en a un : voir [Le code MOK](#le-code-mok) |
 
-`questions` vient ensuite : deux au plus, dans l'ordre où les poser une par une, en s'arrêtant au premier non. Une fenêtre peut les réunir sur un seul écran. La liste est fermée aussi.
+`questions` vient ensuite : trois au plus, dans l'ordre où les poser une par une, en s'arrêtant au premier non. Une fenêtre peut les réunir sur un seul écran. La liste est fermée aussi.
 
 | Question | Réponse, dans `Answers` |
 |---|---|
 | `CodeIsNoted` : l'utilisateur a-t-il le code dont parle `MokCode` ? Seulement si un redémarrage est proposé | `code_is_noted` |
-| `Restart` : redémarrer, normalement ou vers le firmware (`during`) ? | `restart` |
+| `IsInFront` : l'utilisateur sera-t-il devant l'ordinateur au redémarrage ? Seulement à distance, si un redémarrage est proposé et que l'écran MOK peut venir (`WriteDown`, `Find` ou `LeaveScreen`) : l'ordinateur s'y arrête et attend, injoignable | `is_in_front` |
+| `Restart` : redémarrer, normalement ou vers le firmware (`during`) ? Dire avant ce que deviennent les applications : [qui redémarre](#demander-le-redémarrage) | `restart` |
 
 `End::restart_request` reçoit les réponses, chacune par son nom. **Sans réponse, c'est non.** Elle rend la [demande de redémarrage](#demander-le-redémarrage), à envoyer, ou la refuse, et rien n'est alors demandé au bureau :
 
@@ -403,12 +408,14 @@ L'appeler une fois le bilan reçu, et aussi quand le plan n'a rien à exécuter.
 |---|---|
 | `NotProposed` | aucun redémarrage n'est proposé, quelles que soient les réponses : voir ci-dessous |
 | `CodeNotNoted` | l'utilisateur n'a pas dit avoir le code : redémarrer perdrait ses demandes de clé |
+| `NobodyInFront` | à distance, il n'a pas dit qu'il serait devant l'écran MOK |
 | `NotAgreed` | il n'a pas dit oui au redémarrage |
 
 `questions` est vide, et le redémarrage refusé, quand :
 
 - rien n'attend de redémarrage ;
 - ou un redémarrage pourrait laisser la machine sans affichage ou incapable de démarrer : pilote non compilé (`DriverBuild`), ou une modification marquée `needed_to_start` dans le catalogue (pilote, noyau, clé de signature) qui n'a pas abouti. L'échec d'une autre, un réglage de la mémoire par exemple, n'empêche rien ;
+- ou il ouvrirait les réglages du firmware, et la session est à distance (`FirmwareOnSite`) ;
 - ou `NotReadyForSecureBoot` l'interdit, si rien n'attend le redémarrage normal : jamais de redémarrage dans les réglages du firmware tant qu'il est là.
 
 En Setup Mode, si quelque chose attend le redémarrage, seul le redémarrage normal est proposé : ce que cette application a changé n'est jugé qu'après lui. Les clés d'usine ne sont proposées qu'au passage suivant, si l'ordinateur est alors prêt.
@@ -417,11 +424,12 @@ En Setup Mode, si quelque chose attend le redémarrage, seul le redémarrage nor
 
 Installer des mises à jour redémarre l'ordinateur : si une demande de clé d'une application précédente attend encore, l'écran MOK vient à ce moment. `flow::CodeBeforeUpdates::new` (`crates/application/src/flow/before_updates.rs`) le dit. L'appeler chaque fois que des mises à jour passent avant le plan, à installer ou déjà programmées, et avant tout téléchargement. `None` : rien n'attend.
 
-`advice` est `Find` : montrer les étapes, puis demander si l'utilisateur a encore le code. `AskAgain` : ne rien demander, car aucune réponse ne permet ce redémarrage. `LeaveScreen` : le montrer, puis continuer. `next` reçoit la réponse (sans réponse, c'est non) et dit la suite :
+`advice` est `Find` : montrer les étapes, puis demander si l'utilisateur a encore le code. `AskAgain` : ne rien demander, car aucune réponse ne permet ce redémarrage. `LeaveScreen` : le montrer, puis continuer. `asks_presence`, à appeler avec la réponse sur le code, dit s'il faut demander aussi si l'utilisateur sera devant l'ordinateur. `needs_presence` : la session est à distance et le prochain démarrage peut s'arrêter sur cet écran, même avec `AskAgain` ; le dire à quelqu'un qui devra redémarrer sans Pixodrome. `next` reçoit les réponses, dans `Answers` comme à la fin (sans réponse, c'est non), et dit la suite :
 
 | `UpdatesNext` | Quand | Ce que fait l'interface |
 |---|---|---|
 | `Updates` | il a le code, ou `LeaveScreen` | continuer comme d'habitude |
+| `OnceInFront` | à distance, il ne sera pas devant l'ordinateur | s'arrêter sans rien changer, et dire de relancer Pixodrome quand il pourra y être : la demande attend toujours. Ce plan ne passe pas avant : il ne donnerait qu'un autre code, pour le même écran |
 | `ApplyFirst` | pas de code sûr, et ce plan en redonne un | appliquer ce plan avant les mises à jour, cette fois seulement. Sinon l'utilisateur serait bloqué : un nouveau code demande une application, et les mises à jour passent toujours avant (décision du mainteneur, 31/12/2026) |
 | `CancelScheduled` | pas de code sûr, une application en redonnerait un, mais une mise à jour est déjà programmée | s'arrêter, et dire de l'annuler avant de relancer : l'assistant root refuse toute application d'ici là |
 | `FollowAdvice` | pas de code sûr, et ce plan n'en redonne pas | s'arrêter, et renvoyer au conseil de `advice` |
@@ -435,7 +443,11 @@ Installer des mises à jour redémarre l'ordinateur : si une demande de clé d'u
 
 Après une application, ou sans rien à appliquer, `End` prépare cette demande et seul `End::restart_request` la donne : elle la refuse tant que le code MOK n'est pas noté, qu'une étape nécessaire au démarrage n'a pas abouti ou qu'un pilote se compile. `reason` y vaut `None`.
 
-**Limite : `RestartRequest::new` ne refuse rien.** Cette fonction est publique et ne vérifie aucun de ces trois dangers, même s'ils viennent d'une application précédente. Pour les redémarrages ci-dessous, c'est donc encore à l'interface d'y veiller : pour le code MOK, avec [`CodeBeforeUpdates`](#le-code-mok-avant-les-mises-à-jour). Une interface qui l'appellerait après une application, au lieu de passer par `End`, perdrait aussi cette protection. Ces vérifications viendront avec la [tranche 2](feuille-de-route.md#parcours-commun-aux-interfaces).
+**À distance**, une demande vers les réglages du firmware retient les choix, mais ne peut pas être envoyée : `is_out_of_reach` le dit. Ne rien demander alors, et dire de le faire devant l'ordinateur. `send` la refuse de toute façon.
+
+**Limite : pour le reste, `RestartRequest::new` ne refuse rien.** Cette fonction est publique et ne vérifie aucun de ces trois dangers, même s'ils viennent d'une application précédente. Pour les redémarrages ci-dessous, c'est donc encore à l'interface d'y veiller : pour le code MOK, avec [`CodeBeforeUpdates`](#le-code-mok-avant-les-mises-à-jour). Une interface qui l'appellerait après une application, au lieu de passer par `End`, perdrait aussi cette protection. Ces vérifications viendront avec la [tranche 2](feuille-de-route.md#parcours-commun-aux-interfaces).
+
+**Qui redémarre ?** `flow::restarting_desktop` le dit, à appeler avant chaque question sur un redémarrage. `Some` : GNOME ou KDE, qui laisse enregistrer les documents. C'est celui de la session ou, depuis une console ou par SSH, celui que **le même utilisateur** a ouvert sur l'ordinateur. `screen` dit où il affiche sa demande : `OfThisSession`, `OtherConsole` (l'utilisateur est devant l'ordinateur, dans une console : lui dire de passer à son bureau) ou `Distant` (la session est à distance). Hors d'`OfThisSession`, dire avant la question que des documents y sont peut-être ouverts, et après le oui, où la demande s'affiche. `None`, dans un autre bureau ou si aucun des deux n'est ouvert : `systemctl reboot`. **Dire alors avant la question que toutes les applications seront fermées sans rien demander.** Ce n'est pas toujours le `desktop` du plan : un bureau installé peut être fermé, et le lui demander pourrait lancer son service. Le constat : [mises-a-jour.md](../documentations/mises-a-jour.md#bureau-ouvert-vu-dune-console-ou-de-ssh).
 
 Les redémarrages qu'elle sert à demander :
 
@@ -448,17 +460,17 @@ Les redémarrages qu'elle sert à demander :
 
 | Champ | Ce que l'interface en fait |
 |---|---|
-| `desktop` | dire ce que fait ce bureau, où l'utilisateur peut encore annuler le redémarrage |
+| `desktop` | dire ce que fait ce bureau, où l'utilisateur peut encore annuler le redémarrage, et où il affiche sa demande (`screen`). `None` : les applications sont fermées aussitôt |
 | `during` | `Nothing` : rien de particulier. `OpensFirmware` : les réglages du firmware s'ouvrent ; sans ce redémarrage, le suivant ne les ouvre pas. `InstallsUpdates` : dire de ne pas éteindre ; sans ce redémarrage, les mises à jour restent programmées et le suivant les installe. `can_be_cancelled` : dire comment y renoncer |
 | `choices` | `Saved` : dire ce qui reste (`remaining`), que les choix sont retenus et comment y renoncer. `NotSaved` : dire pourquoi, sans rien empêcher. `NotNeeded` : rien ne reste après ce redémarrage |
 
-`send` s'adresse à GNOME ou à KDE, qui laissent enregistrer les documents, et à `systemctl reboot` seulement si le bureau ne peut pas recevoir la demande. Un refus du bureau n'est jamais contourné.
+`send` s'adresse à GNOME ou à KDE, qui laissent enregistrer les documents, et à `systemctl reboot` seulement sans eux, ou si le bureau ne peut pas recevoir la demande. Un refus du bureau n'est jamais contourné.
 
 - `send` ne rend la main qu'une fois le résultat connu, parfois après plusieurs minutes : l'appeler hors du fil de l'interface, avec une copie (`clone`) de la demande. Le bureau peut fermer l'interface avant.
-- `Ok` : le redémarrage est accepté. `NotRestarted::Cancelled` : annulé dans le bureau, ou empêché par une application. Ce n'est pas un échec : le dire comme tel. `NotRestarted::Failed` donne la raison, non traduite.
-- Prévenir avant l'appel : sans réponse, GNOME redémarre après 60 secondes et KDE après 2 minutes, même avec un document non enregistré. Ce que fait chaque bureau : [mises-a-jour.md](../documentations/mises-a-jour.md#demander-le-redémarrage).
-- Un redémarrage normal annule une demande de redémarrage vers le firmware, même faite par un autre programme.
-- Vers le firmware, la demande est faite à logind avant de s'adresser au bureau, puis retirée si le bureau refuse. Une interface que l'utilisateur interrompt pendant l'attente (Ctrl+C) appelle donc `SessionRestarter::give_up` avant de finir, et dit que le bureau peut encore redémarrer. Pas quand le terminal ou la fenêtre se ferme : le bureau ferme les applications pendant un redémarrage voulu, et le firmware doit alors s'ouvrir.
+- `Ok` : le redémarrage est accepté. `NotRestarted::Cancelled` : annulé dans le bureau, ou empêché par une application. Ce n'est pas un échec : le dire comme tel. `NotRestarted::OutOfReach` : à distance, l'ordinateur se serait ouvert sur les réglages du firmware ; rien n'a été demandé. `NotRestarted::Failed` donne la raison, non traduite.
+- Prévenir avant l'appel : sans réponse, GNOME redémarre après 60 secondes et KDE après 2 minutes, même avec un document non enregistré. C'est vrai aussi avec `OtherConsole` et `Distant`, sans mot de passe. Avec `Distant` et KDE, dire aussi que rien ne se voit tant que l'écran est verrouillé ; GNOME, lui, affiche sa demande par-dessus. Ce que fait chaque bureau : [mises-a-jour.md](../documentations/mises-a-jour.md#demander-le-redémarrage).
+- Un redémarrage normal annule une demande de redémarrage vers le firmware, même faite par un autre programme. À distance, logind refuse souvent de l'annuler : le redémarrage n'a alors pas lieu (`OutOfReach`). Dire comment l'annuler soi-même.
+- Vers le firmware, la demande est faite à logind avant de s'adresser au bureau, puis retirée si le bureau refuse. Une interface que l'utilisateur interrompt pendant l'attente (Ctrl+C) appelle donc `SessionRestarter::give_up` avant de finir. Il rend ce qui reste possible (`Interrupted`) : dire que le bureau peut encore redémarrer, et où l'annuler. Pour un redémarrage normal, le dire seulement si ce bureau est ailleurs que dans la session : sinon l'utilisateur voit sa demande. Pas quand le terminal ou la fenêtre se ferme : le bureau ferme les applications pendant un redémarrage voulu, et le firmware doit alors s'ouvrir.
 - Exemple, avec ses textes : `crates/cli/src/restart.rs`.
 
 ### Redémarrage refusé

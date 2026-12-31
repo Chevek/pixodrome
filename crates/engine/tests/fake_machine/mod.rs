@@ -11,7 +11,8 @@ use pixodrome_engine::{
     CommandOutput, DRIVER_ELSEWHERE_CHECK, DRIVER_LOCAL_KEY_CHECK, DRIVER_MODULE_CHECK,
     DRIVER_SIGNATURE_CHECK, EXPECTED_RESTART, FEDORA_SIGNATURE_CHECK, FORMER_KEY_KERNELS_CHECK,
     FORMER_LOCAL_KEY, KEPT_KERNEL_CHECK, KERNEL_IN_USE_CHECK, LOCAL_KEY, MOK_KERNELS_CHECK,
-    Machine, NO_LOCAL_KEY, OTHER_KERNELS_CHECK, SIGNED_DRIVER_KERNEL, UNFINISHED_DRIVER_CHECK,
+    Machine, NO_LOCAL_KEY, OPEN_DESKTOP_CHECK, OTHER_KERNELS_CHECK, REMOTE_SESSION_CHECK,
+    SIGNED_DRIVER_KERNEL, UNFINISHED_DRIVER_CHECK,
 };
 
 /// Where the hook of the EAC entry says which startup options prevent it.
@@ -81,6 +82,16 @@ impl FakeMachine {
             .command(&format!("{SIGNED_DRIVER} older-kernel open"), 0, "")
             .command(&format!("{SIGNED_DRIVER} older-kernel lts"), 0, "")
             .env("XDG_CURRENT_DESKTOP", Some(desktop))
+            // The user is in front of it.
+            .env("SSH_CONNECTION", None)
+            .printing_command(REMOTE_SESSION_CHECK, "no\n")
+            // Only asked in a console or by SSH: the user has no other session there.
+            .printing_command(OPEN_DESKTOP_CHECK, "Class=user Type=tty State=active\n")
+            .with_desktops(match desktop {
+                "GNOME" | "GNOME-Classic:GNOME" => &["gnome"],
+                "KDE" => &["plasma"],
+                _ => &[],
+            })
             .dir("/sys/firmware/efi", &["efivars"])
             .unreadable_dir("/sys/firmware/efi/efivars", io::ErrorKind::PermissionDenied)
             .unreadable_dir(
@@ -108,6 +119,37 @@ impl FakeMachine {
             other_commands: self.other_commands,
             now: self.now,
         }
+    }
+
+    /// The user is connected from another computer, without a desktop.
+    pub fn by_ssh(self) -> Self {
+        self.env("XDG_CURRENT_DESKTOP", None)
+            .env("SSH_CONNECTION", Some("192.0.2.1 50000 192.0.2.2 22"))
+            .printing_command(REMOTE_SESSION_CHECK, "yes\n")
+    }
+
+    /// The installed desktops, whatever the session: the names of their Wayland sessions.
+    pub fn with_desktops(self, sessions: &[&str]) -> Self {
+        let files: Vec<_> = sessions.iter().map(|s| format!("{s}.desktop")).collect();
+        let files: Vec<_> = files.iter().map(String::as_str).collect();
+        self.dir("/usr/share/wayland-sessions", &files)
+    }
+
+    /// The user has a session of GNOME or KDE open on the screen of this computer, whatever
+    /// session this one is.
+    pub fn with_open_desktop(self, name: &str) -> Self {
+        let owner = match name {
+            "GNOME" => "org.gnome.SessionManager GNOME",
+            "KDE" => "org.kde.ksmserver KDE",
+            _ => panic!("unknown desktop: {name}"),
+        };
+        let sessions = "Class=user Type=tty State=active\nClass=user Type=wayland State=active\n";
+        self.printing_command(OPEN_DESKTOP_CHECK, &format!("{sessions}{owner}\n"))
+    }
+
+    /// The user has logged out of it since.
+    pub fn close_desktop(&self) {
+        self.change_output(OPEN_DESKTOP_CHECK, "Class=user Type=tty State=active\n");
     }
 
     /// The end of life of this Fedora is on 2027-05-19, so many days after today: before today if

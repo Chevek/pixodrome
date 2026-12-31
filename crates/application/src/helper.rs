@@ -36,21 +36,26 @@ pub fn run(
     }
     let stop = Arc::new(StopRequest::default());
     serve(
+        executor,
         output,
         |channel| listen(input, Arc::clone(&stop), channel),
         |channel| accept(ids, machine, executor, &stop, channel),
     );
 }
 
-/// Does this work in its own thread, after `listen`, and writes its events as they come.
+/// Leaves the session of the user, then does this work in its own thread, after `listen`, and
+/// writes its events as they come.
 pub(crate) fn serve(
+    executor: &dyn Executor,
     output: &mut dyn Write,
     listen: impl FnOnce(Arc<Mutex<Channel<'static>>>),
     work: impl FnOnce(&Mutex<Channel<'static>>) -> Result<(), Vec<RefusalReason>> + Send,
 ) {
     let (sender, lines) = mpsc::channel();
     let end = SaysTheEnd(sender.clone());
-    let channel = Arc::new(Mutex::new(Channel::new(Lines(sender))));
+    let mut channel = Channel::new(Lines(sender));
+    channel.not_left = executor.leave_session().err();
+    let channel = Arc::new(Mutex::new(channel));
     listen(Arc::clone(&channel));
     thread::scope(|scope| {
         let channel = &*channel;
@@ -115,6 +120,8 @@ pub struct Channel<'a> {
     /// Between the first event, which gives the format, and the report, last.
     applying: bool,
     stop_requested: bool,
+    /// Why the helper is still in the session of the user, until it is told.
+    not_left: Option<io::Error>,
 }
 
 impl<'a> Channel<'a> {
@@ -124,6 +131,7 @@ impl<'a> Channel<'a> {
             log: None,
             applying: false,
             stop_requested: false,
+            not_left: None,
         }
     }
 
@@ -147,6 +155,10 @@ impl<'a> Channel<'a> {
         match event {
             Event::Started { .. } | Event::UpdateStarted { .. } => {
                 self.applying = true;
+                if let Some(error) = self.not_left.take() {
+                    let detail = error.to_string();
+                    self.send(&Event::SessionNotLeft { detail });
+                }
                 if self.stop_requested {
                     self.send(&Event::StopRequested);
                 }

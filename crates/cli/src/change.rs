@@ -5,7 +5,7 @@
 use std::io::{self, BufRead, Write};
 
 use pixodrome_application::background;
-use pixodrome_application::flow::RestartReason;
+use pixodrome_application::flow::{RestartReason, is_remote_session};
 use pixodrome_engine::{
     Analysis, Answer, Catalogue, Choices, Detection, KernelRefusal, Obstacle, Precautions,
     SecureBootState, Warning, precautions, refused_kernels,
@@ -17,6 +17,7 @@ use crate::apply::{
 };
 use crate::commands::Display;
 use crate::firmware::{ChangeSteps, Turn, write_change_steps};
+use crate::remote;
 use crate::restart;
 use crate::scheduled::is_unchanged;
 use crate::style::Style;
@@ -115,7 +116,10 @@ pub fn prepare(
     if let Some(default_kernel) =
         warnings.find(|w| matches!(w, Warning::DefaultKernelIgnored { .. }))
     {
-        let warning = format!("Warning: {}.", self::warning(default_kernel));
+        let warning = format!(
+            "Warning: {}.",
+            self::warning(default_kernel, situation.desktop)
+        );
         let warning = situation.styles.paint_label(Style::Warning, &warning);
         writeln!(output, "\n{warning}")?;
     }
@@ -149,6 +153,7 @@ pub fn prepare(
         Before::Ends(exit) => return Ok(exit),
     };
     let unchanged = flatpaks.nothing_was("changed");
+    remote::warn_of_mok_screen(situation, output)?;
     let count = counted(before.plan.ids_to_run().len());
     let question = format!("Apply {count} to this computer first? [y/N]");
     write!(output, "\n{} ", styles.paint(Style::Question, &question))?;
@@ -237,11 +242,15 @@ fn show_steps(
         turn,
         is_prepared: prepared.is_some(),
         has_personal_key: has_key,
+        is_remote: is_remote_session(situation.machine),
     };
     write_change_steps(output, styles, situation.brand, &change)?;
     let remaining = prepared.unwrap_or_else(|| situation.ids_to_run());
     let reason = RestartReason::SecureBoot;
     let request = restart::prepare(situation, reason, remaining, output)?;
+    if request.is_out_of_reach() {
+        return remote::write_firmware(output, styles);
+    }
     propose_restart(situation, &request, session, output)
 }
 

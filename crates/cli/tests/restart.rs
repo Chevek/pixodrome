@@ -7,9 +7,10 @@ use harness::fake_computer::fake_machine::FakeMachine;
 use harness::fake_computer::restarts::DesktopAnswer;
 use harness::fake_computer::{Execution, FakeComputer};
 use harness::run_apply;
-use pixodrome_application::session::Restart;
+use pixodrome_application::flow::{RestartingDesktop, Screen};
+use pixodrome_application::session::{Interrupted, Restart};
 use pixodrome_cli::{Exit, Terminal, interrupted_restart};
-use pixodrome_engine::INSTALLED_CATALOGUE;
+use pixodrome_engine::{Desktop, INSTALLED_CATALOGUE};
 
 const KERNEL: &str = r#"
 format = 1
@@ -90,6 +91,73 @@ fn says_that_a_restart_cancelled_in_the_desktop_is_not_a_failure() {
     }
 }
 
+/// A console or SSH, on this computer where the user has a session of this desktop open.
+fn from_elsewhere(open: &str, by_ssh: bool, answer: DesktopAnswer) -> FakeComputer {
+    let mut computer = computer(open, answer);
+    let machine = computer.machine.copy();
+    let machine = match by_ssh {
+        true => machine.by_ssh(),
+        false => machine.env("XDG_CURRENT_DESKTOP", None),
+    };
+    computer.machine = machine
+        .with_desktops(&["gnome", "plasma"])
+        .with_open_desktop(open);
+    computer
+}
+
+const GNOME_BY_SSH: &str = "
+Restarting. The request goes to GNOME, which you have open: what it asks shows on the screen of this computer, not \
+here. GNOME may name the applications that have unsaved work, and ask you to confirm. Without an answer, it restarts \
+after a minute.
+";
+const KDE_BY_SSH: &str = "
+Restarting. The request goes to KDE Plasma, which you have open: what it asks shows on the screen of this computer, \
+not here. If that screen is locked, only unlocking it shows this. KDE Plasma may close your applications first, and they \
+may ask you to save your work. Without an answer, it restarts after two minutes: only its notification can cancel that.
+";
+const GNOME_ON_ANOTHER_CONSOLE: &str = "
+Restarting. The request goes to GNOME, which you have open on another console of this computer: what it asks shows \
+there, not here. To go there, press Ctrl+Alt with F1, F2 or another function key. GNOME may name the applications that \
+have unsaved work, and ask you to confirm. Without an answer, it restarts after a minute.
+";
+const KDE_ON_ANOTHER_CONSOLE: &str = "
+Restarting. The request goes to KDE Plasma, which you have open on another console of this computer: what it asks shows \
+there, not here. To go there, press Ctrl+Alt with F1, F2 or another function key. KDE Plasma may close your \
+applications first, and they may ask you to save your work. Without an answer, it restarts after two minutes: only its \
+notification can cancel that.
+";
+
+#[test]
+fn from_a_console_or_ssh_the_user_knows_where_the_open_desktop_asks() {
+    for (desktop, name, by_console, by_ssh) in [
+        ("GNOME", "GNOME", GNOME_ON_ANOTHER_CONSOLE, GNOME_BY_SSH),
+        ("KDE", "KDE Plasma", KDE_ON_ANOTHER_CONSOLE, KDE_BY_SSH),
+    ] {
+        for (by_ssh, text) in [(false, by_console), (true, by_ssh)] {
+            let restarts = from_elsewhere(desktop, by_ssh, DesktopAnswer::Restarts);
+            let (_, output, _) = run_apply(None, &restarts, &["--yes"], "y\n");
+            let save = format!(
+                "\nSave your work before restarting, also in {name}, open on this computer.\n"
+            );
+            let (_, after) = output.split_once(&save).expect(&output);
+            let (_, after) = after.split_once("Your answer [y/N]: ").unwrap();
+            assert_eq!(after, text);
+            assert!(!output.contains("closed at once"), "{output}");
+            assert_eq!(restarts.asked_to_restart(), [desktop]);
+            assert_eq!(restarts.restarts(), [Restart::Normal]);
+
+            let cancelled = from_elsewhere(desktop, by_ssh, DesktopAnswer::Cancelled);
+            let told = format!(
+                "{text}\nNot restarted: it was cancelled in {name}, or an application prevented it. \
+                 Do it when you are ready.\n"
+            );
+            assert_eq!(restart(&cancelled), told);
+            assert_eq!(cancelled.asked_to_restart(), [desktop]);
+            assert_eq!(cancelled.restarts(), []);
+        }
+    }
+}
+
 #[test]
 fn asks_systemd_if_the_desktop_cannot_be_asked() {
     for desktop in ["GNOME", "KDE"] {
@@ -162,21 +230,74 @@ fn does_not_restart_without_the_firmware_settings_that_were_asked_for() {
     assert_eq!(computer.restarts(), []);
 }
 
+/// What Ctrl+C writes during the request.
+fn interrupted(firmware_is_undone: Option<bool>, desktop: Option<RestartingDesktop>) -> String {
+    let terminal = Some(Terminal { columns: 40 });
+    let interrupted = Interrupted {
+        firmware_is_undone,
+        desktop,
+    };
+    let mut errors = Vec::new();
+    interrupted_restart(&mut errors, terminal, &interrupted).unwrap();
+    let told = String::from_utf8(errors).unwrap();
+    assert!(told.lines().all(|line| line.len() <= 40), "{told}");
+    told.replace('\n', " ").trim().into()
+}
+
+fn asked(desktop: Desktop, screen: Screen) -> Option<RestartingDesktop> {
+    Some(RestartingDesktop { desktop, screen })
+}
+
 #[test]
 fn an_interrupted_restart_into_the_firmware_may_still_take_place() {
     for (is_undone, firmware) in [
-        (true, "the next restart does not open the firmware settings"),
+        (
+            true,
+            "Interrupted: the next restart does not open the firmware settings.",
+        ),
         (
             false,
-            "the next restart may still open the firmware settings",
+            "Interrupted, but the next restart may still open the firmware settings.",
         ),
     ] {
-        let mut errors = Vec::new();
-        interrupted_restart(&mut errors, Some(Terminal { columns: 40 }), is_undone).unwrap();
-        let told = String::from_utf8(errors).unwrap();
-        assert!(told.lines().all(|line| line.len() <= 40), "{told}");
-        let told = told.replace('\n', " ");
-        assert!(told.contains(firmware), "{told}");
-        assert!(told.contains("may still restart this computer"), "{told}");
+        for (desktop, restart) in [
+            (
+                asked(Desktop::Gnome, Screen::OfThisSession),
+                "Your desktop may still restart this computer: to prevent that, cancel it there.",
+            ),
+            (None, "The request may still restart this computer now."),
+            (
+                asked(Desktop::Gnome, Screen::OtherConsole),
+                "GNOME may still restart this computer: to prevent that, cancel it there. To go \
+                 there, press Ctrl+Alt with F1, F2 or another function key.",
+            ),
+        ] {
+            let told = interrupted(Some(is_undone), desktop);
+            assert_eq!(told, format!("{firmware} {restart}"));
+        }
     }
+}
+
+#[test]
+fn an_interrupted_restart_may_still_take_place_in_a_desktop_open_elsewhere() {
+    for (desktop, name) in [(Desktop::Gnome, "GNOME"), (Desktop::Kde, "KDE Plasma")] {
+        assert_eq!(
+            interrupted(None, asked(desktop, Screen::Distant)),
+            format!(
+                "Interrupted. {name} may still restart this computer: to prevent that, cancel it \
+                 on the screen of this computer."
+            )
+        );
+        assert_eq!(
+            interrupted(None, asked(desktop, Screen::OtherConsole)),
+            format!(
+                "Interrupted. {name} may still restart this computer: to prevent that, cancel it \
+                 there. To go there, press Ctrl+Alt with F1, F2 or another function key."
+            )
+        );
+        // The user sees what it asks.
+        assert_eq!(interrupted(None, asked(desktop, Screen::OfThisSession)), "");
+    }
+    // Without a desktop, Ctrl+C ends the request too.
+    assert_eq!(interrupted(None, None), "");
 }

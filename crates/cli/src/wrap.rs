@@ -9,16 +9,20 @@ use pixodrome_engine::{
 };
 
 use crate::eac::{MAKE_ENTRY_AGAIN, REMOVE_OPTIONS};
+use crate::firmware_updates::UPDATE_FIRMWARE;
+use crate::remote::FORGET_FIRMWARE;
+use crate::text::UPDATE_WITH_DNF;
 use crate::update::SHOW_UPDATES;
 
 /// The commands that a text tells to run. Pasted in two parts, they would do something
 /// else: they stay whole, even if the terminal then cuts them, which a copy ignores.
-const WHOLE: [&str; 14] = [
+const WHOLE: [&str; 17] = [
     REMOVE_REFUSED_KERNELS,
     REMOVE_SUPERSEDED_KERNEL,
     FOLLOW_DEFAULT_KERNEL,
     SHOW_DEFAULT_ENTRY,
     "systemctl reboot --firmware-setup",
+    FORGET_FIRMWARE,
     "systemctl status 'akmods@*'",
     REBUILD_DRIVER,
     "pixodrome-cli apply --add eac-boot-entry",
@@ -28,6 +32,8 @@ const WHOLE: [&str; 14] = [
     "sudo mokutil --enable-validation",
     MAKE_ENTRY_AGAIN,
     SHOW_UPDATES,
+    UPDATE_WITH_DNF,
+    UPDATE_FIRMWARE,
 ];
 
 /// An output that fits its lines in these columns. What fits goes out as it is.
@@ -256,6 +262,15 @@ mod tests {
         let options = ["iommu=off", "'iommu=off iommu=off'"];
         let remove = options.map(|options| format!("{REMOVE_OPTIONS}{options}"));
         for command in WHOLE.into_iter().chain(remove.iter().map(String::as_str)) {
+            let expected = format!("Run\n{command}\nnow.\n");
+            assert_eq!(wrapped(&format!("Run {command} now.\n"), 10), expected);
+        }
+    }
+
+    /// Those that replace the app store without GNOME nor KDE Plasma.
+    #[test]
+    fn keeps_whole_the_commands_named_without_a_desktop() {
+        for command in ["sudo dnf upgrade", "fwupdmgr update"] {
             let expected = format!("Run\n{command}\nnow.\n");
             assert_eq!(wrapped(&format!("Run {command} now.\n"), 10), expected);
         }

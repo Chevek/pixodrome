@@ -1,11 +1,10 @@
 //! Asks for a restart, once the user has said yes. The desktop does it: it closes the
 //! applications, which can then save the open documents. `systemctl reboot` would stop
-//! them at once, so it is only for a desktop that cannot be asked.
+//! them at once, so it is only without a desktop, or for one that cannot be asked.
 
 use std::io;
 use std::process::{Command, Stdio};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -19,12 +18,55 @@ pub enum Restart {
     FirmwareSettings,
 }
 
+/// The desktop that is asked to restart the computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RestartingDesktop {
+    pub desktop: Desktop,
+    /// Where it shows what it asks.
+    pub screen: Screen,
+}
+
+/// The screen of a desktop, for the user of this session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Screen {
+    /// The user sees it: this is the desktop of the session.
+    OfThisSession,
+    /// The user is in a console in front of the computer, and has the desktop open on another one:
+    /// Ctrl+Alt and a function key show it. It is not active then, but polkit wants no password
+    /// from it all the same: the console in front of the computer belongs to the same user.
+    OtherConsole,
+    /// The session is remote: only someone in front of the computer sees it.
+    Distant,
+}
+
+/// The restart that was asked for, as long as its result is not known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Asked {
+    pub opens_firmware: bool,
+    /// `None` for systemd.
+    pub desktop: Option<RestartingDesktop>,
+}
+
+/// What the user must know after having interrupted such a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Interrupted {
+    /// Whether the next restart no longer opens the settings of the firmware. `None` if this
+    /// request was not for them.
+    pub firmware_is_undone: Option<bool>,
+    /// Who was asked, and may still restart the computer. `None` for systemd.
+    pub desktop: Option<RestartingDesktop>,
+}
+
 /// Why the computer does not restart.
 #[derive(Debug)]
 pub enum NotRestarted {
     /// The user cancelled it in the desktop, or an application prevented it there. This
     /// is an answer, not a failure.
     Cancelled,
+    /// It would open the settings of the firmware, for this request or for an earlier one that
+    /// cannot be undone from here, and the session is remote: nobody could reach the computer any
+    /// more. Nothing was asked for.
+    OutOfReach,
     /// It could not be asked for, or it was refused, for this reason.
     Failed(String),
 }
@@ -36,27 +78,30 @@ pub trait Restarter {
     /// untranslated messages.
     fn run(&self, command: &[&str]) -> io::Result<CommandOutput>;
 
-    /// From now on, or no longer, the next restart opens the settings of the firmware because
-    /// of this request: see [`SessionRestarter::give_up`].
-    fn opens_firmware(&self, opens: bool);
+    /// From now on, this is asked for, or nothing any more: see [`SessionRestarter::give_up`].
+    fn waits_for(&self, asked: Option<Asked>);
 }
 
 /// The real session. No root is needed.
 #[derive(Clone, Default)]
 pub struct SessionRestarter {
-    opens_firmware: Arc<AtomicBool>,
+    asked: Arc<Mutex<Option<Asked>>>,
 }
 
 impl SessionRestarter {
     /// To call before this program ends because the user interrupts it, from any thread: the
     /// next restart no longer opens the settings of the firmware. `None` if no request
-    /// waits, and whether it could be undone otherwise. The desktop may still restart.
+    /// waits. The desktop may still restart.
     ///
     /// Not when the terminal closes: a desktop that restarts does it, and the settings must
     /// open then.
-    pub fn give_up(&self) -> Option<bool> {
-        let waits = self.opens_firmware.swap(false, Ordering::SeqCst);
-        waits.then(|| open_firmware_next(&Programs, false).is_ok())
+    pub fn give_up(&self) -> Option<Interrupted> {
+        let asked = self.asked.lock().unwrap().take()?;
+        let undo = || open_firmware_next(&Programs, false).is_ok();
+        Some(Interrupted {
+            firmware_is_undone: asked.opens_firmware.then(undo),
+            desktop: asked.desktop,
+        })
     }
 }
 
@@ -70,8 +115,8 @@ impl Restarter for SessionRestarter {
         Ok(output)
     }
 
-    fn opens_firmware(&self, opens: bool) {
-        self.opens_firmware.store(opens, Ordering::SeqCst);
+    fn waits_for(&self, asked: Option<Asked>) {
+        *self.asked.lock().unwrap() = asked;
     }
 }
 
@@ -94,32 +139,51 @@ impl Restarter for Programs {
         })
     }
 
-    fn opens_firmware(&self, _: bool) {}
+    fn waits_for(&self, _: Option<Asked>) {}
 }
 
 /// Restarts the computer, for [`crate::flow::RestartRequest::send`]: only after the user has
 /// said yes. Returns once the restart is accepted, or once it is known that it
 /// will not take place, which can take as long as the user needs to save the documents.
-/// The terminal or the window of the interface may be closed before that.
+/// The terminal or the window of the interface may be closed before that. `desktop` is `None` to
+/// ask only systemd. `is_remote`: the settings of the firmware must not open.
 pub(crate) fn restart(
     restarter: &dyn Restarter,
-    desktop: Desktop,
+    desktop: Option<RestartingDesktop>,
     restart: Restart,
+    is_remote: bool,
 ) -> Result<(), NotRestarted> {
     let opens_firmware = restart == Restart::FirmwareSettings;
+    if opens_firmware && is_remote {
+        return Err(NotRestarted::OutOfReach);
+    }
+    // Before each request: Ctrl+C may come at any time.
+    let waits_for = |desktop| {
+        restarter.waits_for(Some(Asked {
+            opens_firmware,
+            desktop,
+        }));
+    };
     let result = if opens_firmware {
-        // Before the request: Ctrl+C may come at any time.
-        restarter.opens_firmware(true);
+        waits_for(desktop);
         open_firmware_next(restarter, true).and_then(|()| ask_desktop(restarter, desktop))
     } else {
         // An earlier request that was cut short may have left this.
         if firmware_opens_next(restarter) {
-            let _ = open_firmware_next(restarter, false);
+            let is_undone = open_firmware_next(restarter, false).is_ok();
+            // polkit wants a password for it from there, which gdbus cannot ask for.
+            if is_remote && !is_undone {
+                return Err(NotRestarted::OutOfReach);
+            }
         }
+        waits_for(desktop);
         ask_desktop(restarter, desktop)
     };
     let result = match result {
-        Err(Refusal::NotAsked) => ask_systemd(restarter, opens_firmware),
+        Err(Refusal::NotAsked) => {
+            waits_for(None);
+            ask_systemd(restarter, opens_firmware)
+        }
         Err(Refusal::Told(reason)) => Err(reason),
         Ok(()) => Ok(()),
     };
@@ -127,7 +191,7 @@ pub(crate) fn restart(
         // Otherwise a later restart, for another reason, would open them.
         let _ = open_firmware_next(restarter, false);
     }
-    restarter.opens_firmware(false);
+    restarter.waits_for(None);
     result
 }
 
@@ -163,11 +227,21 @@ fn logind_property(restarter: &dyn Restarter, name: &str) -> Result<String, Refu
     )
 }
 
-fn ask_desktop(restarter: &dyn Restarter, desktop: Desktop) -> Result<(), Refusal> {
-    match desktop {
+fn ask_desktop(
+    restarter: &dyn Restarter,
+    desktop: Option<RestartingDesktop>,
+) -> Result<(), Refusal> {
+    let asked = desktop.ok_or(Refusal::NotAsked)?;
+    match asked.desktop {
         // Answers once the user has.
         Desktop::Gnome => call(restarter, GNOME, "org.gnome.SessionManager.Reboot", &[]).map(drop),
         Desktop::Kde => {
+            // Closed since the user was asked, it would be started by the request. This name does
+            // not start it.
+            if asked.screen != Screen::OfThisSession && !has_owner(restarter, "org.kde.ksmserver")?
+            {
+                return Err(Refusal::NotAsked);
+            }
             call(restarter, KDE, "org.kde.Shutdown.logoutAndReboot", &[])?;
             follow_kde(restarter).map_err(Refusal::Told)
         }
@@ -177,12 +251,11 @@ fn ask_desktop(restarter: &dyn Restarter, desktop: Desktop) -> Result<(), Refusa
 /// KDE answers before it closes the applications, and never tells the result. But the
 /// program that does it ends if the user cancels, and otherwise lasts until the restart.
 fn follow_kde(restarter: &dyn Restarter) -> Result<(), NotRestarted> {
-    const HAS_OWNER: &str = "org.freedesktop.DBus.NameHasOwner";
     loop {
         restarter.run(&["/usr/bin/sleep", "0.5"]).map_err(failed)?;
-        match call(restarter, BUS, HAS_OWNER, &["org.kde.Shutdown"]) {
-            Ok(answer) if answer.contains("true") => {}
-            Ok(_) => break,
+        match has_owner(restarter, "org.kde.Shutdown") {
+            Ok(true) => {}
+            Ok(false) => break,
             // The session has ended, and its bus with it.
             Err(_) => return Ok(()),
         }
@@ -191,6 +264,12 @@ fn follow_kde(restarter: &dyn Restarter) -> Result<(), NotRestarted> {
         Ok(answer) if answer.contains("false") => Err(NotRestarted::Cancelled),
         _ => Ok(()),
     }
+}
+
+/// Whether a program answers to this name on the bus of the session. Starts none.
+fn has_owner(restarter: &dyn Restarter, name: &str) -> Result<bool, Refusal> {
+    let method = "org.freedesktop.DBus.NameHasOwner";
+    call(restarter, BUS, method, &[name]).map(|answer| answer.contains("true"))
 }
 
 fn ask_systemd(restarter: &dyn Restarter, opens_firmware: bool) -> Result<(), NotRestarted> {

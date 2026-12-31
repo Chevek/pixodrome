@@ -691,7 +691,7 @@ Nombre de résultats différents selon la carte, toutes situations comprises :
 
 | Code | Écartée parce que |
 | --- | --- |
-| `other-desktop` | elle est faite pour un autre bureau |
+| `other-desktop` | elle est faite pour un bureau, et le plan est pour un autre ou pour aucun |
 | `not-detected` | il manque un matériel ou un réglage nécessaire |
 | `none-detected` | rien de ce qui la rendrait utile n'a été trouvé |
 | `ruled-out` | quelque chose sur l'ordinateur l'exclut |
@@ -723,6 +723,8 @@ Champs et conduite à tenir : [`plan-json.md`](plan-json.md).
 | `driver-module-missing` | le noyau en cours n'a pas son module NVIDIA : réparer d'abord |
 | `restart-expected` | une application précédente attend un redémarrage |
 | `end-of-life` | la fin de vie de cette version de Fedora est proche ou passée : la date, et le dernier jour où Pixodrome agit |
+| `untested-desktop` | la session est celle d'un autre bureau que GNOME et KDE : rien de ce qui leur est propre n'est proposé |
+| `no-desktop` | une console ou SSH, sans bureau installé, ou avec les deux : rien de ce qui leur est propre n'est proposé |
 | `kernel-of-former-fedora` | après une montée de version, « Protected Games » garde le noyau de l'ancienne version de Fedora : lequel, et si ce plan le remplace, s'il faut revenir plus tard, ou si la recherche a échoué |
 | `default-kernel-ignored` | le menu de démarrage ne suit pas le noyau par défaut : la commande à lancer d'abord |
 | `default-kernel-unknown` | impossible de savoir si ce menu le suit |

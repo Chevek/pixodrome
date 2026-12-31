@@ -15,7 +15,9 @@ use crate::former_fedora_kernel::FormerFedoraKernel;
 use crate::former_key::{
     former_key_signs_kernels, is_driver_signed_locally, mok_keys_sign_kernels,
 };
+use crate::installed_desktops::installed_desktops;
 use crate::kept_kernel::{KeptKernel, accepts_fedora, kept_kernel};
+use crate::session_desktop::PlanDesktop;
 use crate::setup_mode::{accepts_kernel_in_use, accepts_other_kernels};
 use crate::states::{
     OlderKernel, Presence, RunCheck, Signer, States, check_states, check_states_as_root,
@@ -23,7 +25,7 @@ use crate::states::{
 use crate::unfinished_driver::{UnfinishedDriver, unfinished_driver};
 use crate::{
     Answer, Brand, Catalogue, ContraryOption, Date, Detection, ExpectedRestart, Leftover, LocalKey,
-    Machine, Modification, State,
+    Machine, Modification, State, Warning,
 };
 
 const OS_RELEASE: &str = "/etc/os-release";
@@ -38,7 +40,13 @@ pub const SUPPORTED_FEDORA: [u32; 2] = [44, 45];
 pub struct Analysis {
     /// Version of Fedora.
     pub fedora: u32,
-    pub desktop: Desktop,
+    /// That of the session, or the only one that is installed if the session has none, as in a
+    /// console or by SSH. `None` otherwise, and for root, which only looks at what is installed.
+    pub desktop: Option<Desktop>,
+    /// Why there is none: [`Warning::UntestedDesktop`] or [`Warning::NoDesktop`].
+    pub(crate) desktop_warning: Option<Warning>,
+    /// Those whose modifications suit this machine.
+    pub(crate) desktops: Vec<Desktop>,
     brand: Option<Brand>,
     detections: Detections,
     local_key: LocalKey,
@@ -130,7 +138,7 @@ impl Analysis {
 
     /// The same, for the root helper and for the decision about the kernel, the driver and the key
     /// only. All the checks run as root: the user could change what a program of the user answers.
-    /// It comes after [`analyse_for`], and only looks at what the plan looks at.
+    /// It comes after [`analyse_as_root`], and only looks at what the plan looks at.
     pub(crate) fn check_decision_states(&mut self, catalogue: &Catalogue, run_as_root: &RunCheck) {
         self.states = check_states_as_root(catalogue, self, run_as_root);
         self.check_kernels(catalogue, run_as_root);
@@ -209,9 +217,6 @@ pub enum Refusal {
         /// By the clock of this computer, which may be wrong.
         today: Date,
     },
-    UnsupportedDesktop {
-        found: Option<String>,
-    },
     /// Always one of the files that identify the system.
     Unreadable {
         path: &'static str,
@@ -220,14 +225,29 @@ pub enum Refusal {
 
 /// Analyses the machine for the session where this program runs.
 pub fn analyse(machine: &dyn Machine) -> Result<Analysis, Refusal> {
-    analyse_for(machine, || machine.env_var("XDG_CURRENT_DESKTOP"))
+    analyse_with(machine, || {
+        let found = PlanDesktop::find(machine);
+        let desktops = found.desktop.into_iter().collect();
+        (found, desktops)
+    })
 }
 
-/// The same, for the session where this gives `XDG_CURRENT_DESKTOP`: `pkexec`
-/// clears the environment of the root helper.
-pub fn analyse_for(
+/// The same for the root helper, which does not trust the session: the modifications of every
+/// installed desktop suit the machine, and those of the others never do.
+pub fn analyse_as_root(machine: &dyn Machine) -> Result<Analysis, Refusal> {
+    analyse_with(machine, || {
+        let none = PlanDesktop {
+            desktop: None,
+            warning: None,
+        };
+        (none, installed_desktops(machine))
+    })
+}
+
+/// `desktops` gives that of the plan, then those whose modifications suit the machine.
+fn analyse_with(
     machine: &dyn Machine,
-    desktop: impl FnOnce() -> Option<String>,
+    desktops: impl FnOnce() -> (PlanDesktop, Vec<Desktop>),
 ) -> Result<Analysis, Refusal> {
     let unreadable = |path| Refusal::Unreadable { path };
 
@@ -245,16 +265,15 @@ pub fn analyse_for(
     }
     let fedora = supported_version(os_release_field(&os_release, "VERSION_ID"))?;
     let end_of_life = end_of_life(fedora, os_release_field(&os_release, SUPPORT_END), machine)?;
-    let announced = desktop().filter(|value| !value.is_empty());
-    let Some(desktop) = announced.as_deref().and_then(recognise_desktop) else {
-        return Err(Refusal::UnsupportedDesktop { found: announced });
-    };
+    let (of_plan, desktops) = desktops();
     let detections = detect(machine);
     let former_key_signs_kernels = former_key_signs_kernels(machine, &detections);
     let mok_keys_sign_kernels = mok_keys_sign_kernels(machine, &detections);
     Ok(Analysis {
         fedora,
-        desktop,
+        desktop: of_plan.desktop,
+        desktop_warning: of_plan.warning,
+        desktops,
         brand: detect_brand(machine),
         detections,
         former_key_signs_kernels,
@@ -300,16 +319,4 @@ fn os_release_field(os_release: &str, name: &str) -> Option<String> {
         let (key, value) = line.split_once('=')?;
         (key == name).then(|| value.trim_matches(['"', '\'']).to_owned())
     })
-}
-
-/// Every name must be known: Budgie announces `Budgie:GNOME`.
-fn recognise_desktop(announced: &str) -> Option<Desktop> {
-    let all_in = |known: &[&str]| announced.split(':').all(|name| known.contains(&name));
-    if all_in(&["GNOME", "GNOME-Classic"]) {
-        Some(Desktop::Gnome)
-    } else if all_in(&["KDE"]) {
-        Some(Desktop::Kde)
-    } else {
-        None
-    }
 }

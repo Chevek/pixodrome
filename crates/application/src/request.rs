@@ -1,7 +1,7 @@
 //! What the helper accepts to apply.
 
 use pixodrome_engine::{
-    Analysis, Catalogue, Machine, Refusal, SUPPORTED_FEDORA, Step, analyse_for, objections,
+    Analysis, Catalogue, Machine, Refusal, SUPPORTED_FEDORA, Step, analyse_as_root, objections,
 };
 
 use crate::{Executor, RefusalReason, User};
@@ -20,7 +20,7 @@ pub fn read_list<'a>(
     if ids.is_empty() {
         return Err(vec![RefusalReason::EmptyList]);
     }
-    let analysis = analyse_session(user, machine)?;
+    let analysis = analyse_machine(machine)?;
     let ids: Vec<_> = ids.iter().map(String::as_str).collect();
     let as_user = |script: &str, limit| executor.run_as_user(user, script, limit);
     let as_root = |script: &str, limit| machine.run(script, limit);
@@ -32,14 +32,10 @@ pub fn read_list<'a>(
     Ok(steps.collect())
 }
 
-/// The machine and the desktop of this user, whatever the interface believes.
-pub(crate) fn analyse_session(
-    user: &User,
-    machine: &dyn Machine,
-) -> Result<Analysis, Vec<RefusalReason>> {
-    analyse_for(machine, || user.desktop(machine)).map_err(|refusal| {
+/// The machine and its installed desktops, whatever the interface believes.
+pub(crate) fn analyse_machine(machine: &dyn Machine) -> Result<Analysis, Vec<RefusalReason>> {
+    analyse_as_root(machine).map_err(|refusal| {
         vec![match refusal {
-            Refusal::UnsupportedDesktop { .. } => RefusalReason::UnsupportedDesktop,
             Refusal::VersionTooRecent { found } => RefusalReason::VersionTooRecent {
                 found,
                 supported: SUPPORTED_FEDORA.to_vec(),

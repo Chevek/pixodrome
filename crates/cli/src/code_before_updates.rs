@@ -3,26 +3,37 @@
 
 use std::io::{self, Write};
 
-use pixodrome_application::flow::{CodeAdvice, CodeBeforeUpdates, UpdatesNext};
+use pixodrome_application::flow::{Answers, CodeAdvice, CodeBeforeUpdates, UpdatesNext};
 use pixodrome_application::update::scheduled::{Scheduled, scheduled};
 
 use crate::Session;
 use crate::apply::{Situation, confirm_code, write_code_advice, write_code_not_noted};
+use crate::remote;
 use crate::style::Style;
+
+/// `None` if nothing waits for that screen. The rest of this file and `remote.rs` take it.
+pub fn code_before_updates(situation: &Situation) -> Option<CodeBeforeUpdates> {
+    CodeBeforeUpdates::new(
+        situation.machine,
+        situation.plan,
+        situation.before_secure_boot,
+    )
+}
 
 /// Shows the steps of that screen and asks for the code, if a request waits for it. Says why if
 /// the updates do not come next.
 pub fn check(
     situation: &Situation,
+    code: Option<&CodeBeforeUpdates>,
     session: &mut Session,
     output: &mut dyn Write,
 ) -> io::Result<UpdatesNext> {
     let (machine, plan) = (situation.machine, situation.plan);
-    let Some(code) = CodeBeforeUpdates::new(machine, plan, situation.before_secure_boot) else {
+    let Some(code) = code else {
         return Ok(UpdatesNext::Updates);
     };
     let styles = situation.styles;
-    let has_code = match &code.advice {
+    let code_is_noted = match &code.advice {
         CodeAdvice::AskAgain { .. } => {
             writeln!(
                 output,
@@ -42,9 +53,16 @@ pub fn check(
                 && confirm_code(None, session.input, output, styles)?
         }
     };
-    let next = code.next(has_code);
+    let is_in_front = code.asks_presence(code_is_noted)
+        && remote::confirm_presence(session.input, output, styles)?;
+    let next = code.next(Answers {
+        code_is_noted,
+        is_in_front,
+        ..Answers::default()
+    });
     match next {
         UpdatesNext::Updates => {}
+        UpdatesNext::OnceInFront => remote::write_nobody_in_front(output)?,
         UpdatesNext::ApplyFirst => writeln!(
             output,
             "\n{}, without the updates: they cancel what waits for the blue screen, and give a new \

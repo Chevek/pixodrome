@@ -7,7 +7,7 @@ use std::io::ErrorKind;
 
 use fake_machine::{EAC_ENTRY_BLOCKED, FakeMachine, unknown_mok};
 use pixodrome_application::SessionExecutor;
-use pixodrome_application::session::{Helper, Restarter};
+use pixodrome_application::session::{Asked, Helper, Restarter};
 use pixodrome_cli::{Exit, Session, Terminal, run};
 use pixodrome_engine::CommandOutput;
 
@@ -27,7 +27,7 @@ impl SessionExecutor for NoHelper {
 }
 
 impl Restarter for NoHelper {
-    fn opens_firmware(&self, _: bool) {}
+    fn waits_for(&self, _: Option<Asked>) {}
 
     fn run(&self, _: &[&str]) -> std::io::Result<CommandOutput> {
         panic!("the computer must not restart");
@@ -681,10 +681,6 @@ fn explains_each_refusal_with_the_exit_code_of_unsupported_machines() {
             fedora().file("/etc/os-release", "ID=fedora\n"),
             "No plan for this computer: the version of this Fedora cannot be read: Pixodrome needs \
              Fedora 44 or 45.\n",
-        ),
-        (
-            FakeMachine::fedora("45", "XFCE"),
-            "the \"XFCE\" desktop is not supported: Pixodrome needs GNOME or KDE Plasma",
         ),
     ] {
         // The catalogue is not even read: the fake machine would panic.

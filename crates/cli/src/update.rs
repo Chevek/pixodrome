@@ -3,7 +3,7 @@
 
 use std::io::{self, BufRead, Write};
 
-use pixodrome_application::flow::{RestartReason, UpdatesNext};
+use pixodrome_application::flow::{CodeBeforeUpdates, RestartReason, UpdatesNext};
 use pixodrome_application::session::{Ending, LogCopy};
 use pixodrome_application::transaction::{RemovalCause, Removed, Transaction};
 use pixodrome_application::update::flatpaks::UserFlatpaks;
@@ -13,16 +13,18 @@ use pixodrome_application::{Event, FailureReason, UpdateOutcome, UpdatePhase, Up
 
 use crate::apply::{
     Situation, create_copy, is_yes, printable, read_answer, refusal, write_logs, write_progress,
-    write_removed, write_transaction,
+    write_removed, write_session_not_left, write_transaction,
 };
+use crate::code_before_updates::{check, code_before_updates};
 use crate::flatpaks::{self, Flatpaks};
 use crate::held_back::write_held_back;
+use crate::remote;
 use crate::requirement::{self, Requirement};
 use crate::restart;
 use crate::style::{Style, Styles};
 use crate::text::not_known;
 use crate::update_conditions::{show_needs, warn_if_metered, warn_if_on_battery};
-use crate::{Exit, Session, code_before_updates, firmware_updates};
+use crate::{Exit, Session, firmware_updates};
 
 /// How to do without the updates once they are scheduled.
 pub const UNDO: &str = "To cancel them instead: sudo dnf offline clean";
@@ -52,10 +54,11 @@ pub fn come_first(
         Requirement::Ends(exit) => return Ok(Before::Ends(exit)),
         Requirement::UpdatesFirst => {}
     }
-    match code_before_updates::check(situation, session, output)? {
+    let code = code_before_updates(situation);
+    match check(situation, code.as_ref(), session, output)? {
         UpdatesNext::Updates => {}
         UpdatesNext::ApplyFirst => return Ok(Before::GoesOn(Flatpaks::default())),
-        UpdatesNext::CancelScheduled | UpdatesNext::FollowAdvice => {
+        UpdatesNext::CancelScheduled | UpdatesNext::FollowAdvice | UpdatesNext::OnceInFront => {
             return Ok(Before::Ends(Exit::NothingApplied));
         }
     }
@@ -92,7 +95,7 @@ pub fn come_first(
         )?;
         return Ok(Before::Ends(Exit::NothingApplied));
     }
-    install(situation, session, output, errors)
+    install(situation, code.as_ref(), session, output, errors)
 }
 
 pub fn asks(
@@ -106,8 +109,10 @@ pub fn asks(
     Ok(is_yes(&read_answer(input)?))
 }
 
+/// `code`: what the user was asked about just before.
 fn install(
     situation: &Situation,
+    code: Option<&CodeBeforeUpdates>,
     session: &mut Session,
     output: &mut dyn Write,
     errors: &mut dyn Write,
@@ -119,6 +124,7 @@ fn install(
     output.flush()?;
     let mut progress = Progress {
         situation,
+        code,
         input: &mut *session.input,
         output: &mut *output,
         written: Ok(()),
@@ -191,6 +197,7 @@ fn restart(situation: &Situation, session: &mut Session, output: &mut dyn Write)
 /// Shows the update as it goes, and asks the last question.
 struct Progress<'a, 'b> {
     situation: &'a Situation<'a>,
+    code: Option<&'a CodeBeforeUpdates>,
     input: &'b mut dyn BufRead,
     output: &'b mut dyn Write,
     /// The update goes on even if nobody reads the output, but is not agreed to then.
@@ -274,6 +281,10 @@ impl Progress<'_, '_> {
                 writeln!(output, "The update goes on.")
             }
             Event::HeldBack(held) => write_held_back(output, styles, held),
+            // The preparation ends with a question, and often without a report.
+            Event::SessionNotLeft { detail } => {
+                write_session_not_left(output, styles, detail, "Until this command ends")
+            }
             Event::Transaction { transaction, .. } => write_summary(output, styles, transaction),
             Event::UpdateChanged => writeln!(
                 output,
@@ -305,10 +316,12 @@ impl Progress<'_, '_> {
         writeln!(
             self.output,
             "\n{} They are installed while the computer restarts, which can take several \
-             minutes.\nSave your work before restarting. Without a yes, the updates are \
+             minutes.\nSave your work before restarting{}. Without a yes, the updates are \
              cancelled.",
-            styles.paint(Style::Done, "The updates are ready.")
+            styles.paint(Style::Done, "The updates are ready."),
+            restart::closing(self.situation.machine)
         )?;
+        remote::recall_presence(self.code, self.output)?;
         warn_if_on_battery(self.situation.machine, styles, self.output)?;
         let mut question = "Restart now to install them? [y/N]";
         if !leaving.is_empty() {

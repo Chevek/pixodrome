@@ -239,12 +239,6 @@ fn refusal(refusal: &Refusal) -> Value {
             "end": end,
             "today": today,
         }),
-        Refusal::UnsupportedDesktop { found: None } => json!({ "code": "no-desktop" }),
-        Refusal::UnsupportedDesktop { found: Some(found) } => {
-            let names = found.split(':');
-            let known: Vec<_> = names.filter(|name| KNOWN_DESKTOPS.contains(name)).collect();
-            json!({ "code": "unsupported-desktop", "found": known })
-        }
         Refusal::Unreadable { path } => json!({ "code": "unreadable", "path": path }),
     }
 }
@@ -604,6 +598,14 @@ pub fn warning(warning: &Warning) -> Value {
             "ended": has_ended,
             "last_day": last_day,
         }),
+        Warning::UntestedDesktop { found, installed } => {
+            let names = found.split(':');
+            let known: Vec<_> = names.filter(|name| KNOWN_DESKTOPS.contains(name)).collect();
+            json!({ "code": "untested-desktop", "found": known, "installed": installed })
+        }
+        Warning::NoDesktop { installed } => {
+            json!({ "code": "no-desktop", "installed": installed })
+        }
         Warning::KernelOfFormerFedora {
             left:
                 FormerFedoraKernel {

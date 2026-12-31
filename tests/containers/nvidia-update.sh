@@ -82,20 +82,12 @@ show_card() {
     local card=/sys/bus/pci/devices/0000:01:00.0
     mkdir -p "$card"; echo 0x10de > "$card/vendor"; echo 0x2684 > "$card/device"; echo 0x030000 > "$card/class"
 }
-# The helper refuses a user without a desktop: runuser plays the display manager.
-log_into_gnome() {
+# At each start: the card, then polkit once logind answers.
+after_start() {
     show_card
     for _ in {1..300}; do busctl status org.freedesktop.login1 > /dev/null 2>&1 && break; sleep 0.2; done
     systemd-run --unit=polkitd-test /usr/lib/polkit-1/polkitd --no-debug
-    systemd-run --unit=display-manager-test --collect --setenv=XDG_CURRENT_DESKTOP=GNOME \
-        --setenv=XDG_SESSION_TYPE=wayland --setenv=XDG_SESSION_CLASS=user \
-        runuser --login --whitelist-environment=XDG_CURRENT_DESKTOP alice --command 'sleep infinity'
-    for _ in {1..300}; do
-        session="$(loginctl show-user alice --property=Display --value)" && [[ $session ]] &&
-            [[ $(loginctl show-session "$session" --property=State --value) != closing ]] &&
-            pkaction --action-id io.github.chevek.pixodrome.apply && return
-        sleep 0.2
-    done
+    for _ in {1..300}; do pkaction --action-id io.github.chevek.pixodrome.apply && return; sleep 0.2; done
     false
 }
 END
@@ -236,7 +228,7 @@ restart() {
     done
     [[ $(podman inspect --format '{{.State.Running}}' "$container") == false ]] || fail "the update does not restart the computer"
     podman start "$container" >> "$work/log" 2>&1
-    prepare 'log_into_gnome; for _ in {1..600}; do [[ $(systemctl is-active akmods.service) == activating ]] || break; sleep 1; done
+    prepare 'after_start; for _ in {1..600}; do [[ $(systemctl is-active akmods.service) == activating ]] || break; sleep 1; done
         systemctl show akmods.service --property=ActiveState,Result; dnf history list | head -n 3'
 }
 
@@ -309,7 +301,7 @@ END
 }
 
 try() {
-    prepare 'log_into_gnome
+    prepare 'after_start
         ls /var/cache/akmods/nvidia*/ > /root/built-before'
     if [[ $name == current-held ]]; then hold_back; return; fi
     [[ $name != current-fedora ]] || leaves_nothing
@@ -390,11 +382,11 @@ clean() {
 
 # The container, from an image. systemd takes over once everything is installed.
 start_container() {
-    local capabilities=SYS_PTRACE
+    local capabilities=()
     # There, systemd puts a directory of the disk in place of /tmp.
-    [[ $name != 580xx-fedora ]] || capabilities+=,SYS_ADMIN
+    [[ $name != 580xx-fedora ]] || capabilities=(--cap-add=SYS_ADMIN)
     uname -r > "$work/osrelease"
-    podman run --detach --volume "$work/journal:/var/log/journal:Z" --systemd=always --cap-add="$capabilities" \
+    podman run --detach --volume "$work/journal:/var/log/journal:Z" --systemd=always "${capabilities[@]}" \
         --volume "$work/osrelease:/proc/sys/kernel/osrelease:ro,z" \
         --label "pixodrome-run=$$" --volume "$run/cpuinfo:/proc/cpuinfo:ro,z" \
         --tmpfs /sys/bus/pci/devices:rw,notmpcopyup "${faster[@]}" --name "$container" "$1" \

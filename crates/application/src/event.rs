@@ -29,6 +29,13 @@ pub enum Event {
         format: u32,
         steps: Vec<String>,
     },
+    /// The end of the session of the user, if it is forced, may end the helper in the middle of
+    /// its work, which goes on: the user must not log out. Just after [`Event::Started`] or
+    /// [`Event::UpdateStarted`].
+    SessionNotLeft {
+        /// The untranslated message of the system.
+        detail: String,
+    },
     /// The computer may go to sleep or shut down in the middle of the application,
     /// which goes on: the user must see to it.
     SleepNotBlocked {
@@ -174,8 +181,6 @@ pub enum RefusalReason {
         /// By the clock of this computer, which may be wrong.
         today: Date,
     },
-    /// The display manager named no supported desktop for the session of the user.
-    UnsupportedDesktop,
     EmptyList,
     /// The control of the DNF transactions does not block an unexpected removal:
     /// its plugin is absent or disabled, or does not answer.

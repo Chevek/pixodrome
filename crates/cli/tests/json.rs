@@ -10,7 +10,7 @@ use fake_machine::{
     EAC_ENTRY_BLOCKED, FakeMachine, LOCAL_CERTIFICATE, enrolled_local_key, unknown_mok,
 };
 use pixodrome_application::SessionExecutor;
-use pixodrome_application::session::{Helper, Restarter};
+use pixodrome_application::session::{Asked, Helper, Restarter};
 use pixodrome_cli::{Exit, Session, Terminal, run};
 use pixodrome_engine::{
     CommandOutput, EXPECTED_RESTART, FORMER_KEY_KERNELS_CHECK, FORMER_LOCAL_KEY, LOCAL_KEY,
@@ -34,7 +34,7 @@ impl SessionExecutor for NoHelper {
 }
 
 impl Restarter for NoHelper {
-    fn opens_firmware(&self, _: bool) {}
+    fn waits_for(&self, _: Option<Asked>) {}
 
     fn run(&self, _: &[&str]) -> std::io::Result<CommandOutput> {
         panic!("the computer must not restart");
@@ -288,14 +288,6 @@ fn gives_the_refusal_of_an_unsupported_machine() {
         (
             fedora().file("/etc/os-release", "ID=fedora\n"),
             json!({ "code": "unsupported-version", "found": null, "supported": [44, 45] }),
-        ),
-        (
-            FakeMachine::fedora("45", "Budgie:GNOME"),
-            json!({ "code": "unsupported-desktop", "found": ["Budgie", "GNOME"] }),
-        ),
-        (
-            fedora().env("XDG_CURRENT_DESKTOP", None),
-            json!({ "code": "no-desktop" }),
         ),
         (
             fedora().unreadable("/etc/os-release", ErrorKind::PermissionDenied),
@@ -1065,7 +1057,7 @@ fn never_gives_what_identifies_a_person_or_a_machine() {
         (
             machine().env("XDG_CURRENT_DESKTOP", Some("alice:SN-12345:XFCE")),
             &[],
-            Exit::UnsupportedMachine,
+            Exit::Success,
         ),
         (
             machine().unreadable(PATH, ErrorKind::PermissionDenied),

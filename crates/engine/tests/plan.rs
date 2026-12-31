@@ -6,8 +6,8 @@ use std::io::ErrorKind;
 
 use fake_machine::FakeMachine;
 use pixodrome_engine::{
-    Choices, Desktop, Detection, ExcludedReason, Mode, Plan, RetainedReason, analyse, compute_plan,
-    load_catalogue,
+    Choices, Desktop, Detection, ExcludedReason, Mode, Plan, RetainedReason, Warning, analyse,
+    compute_plan, load_catalogue,
 };
 
 /// A small catalogue: each modification is its identifier, its mode and the
@@ -129,6 +129,60 @@ fn keeps_only_the_modifications_of_the_desktop() {
             [("gsconnect", ExcludedReason::OtherDesktop { desktops })]
         );
     });
+}
+
+/// Each session without GNOME nor KDE Plasma: what it announces, what is installed, whose
+/// modifications come, and what the user has to know.
+#[test]
+fn keeps_what_suits_every_desktop_without_the_one_of_the_session() {
+    let source = catalogue(&[
+        ("codecs", "auto", ""),
+        ("gsconnect", "auto", "desktops = [\"gnome\"]"),
+        ("kde-connect", "auto", "desktops = [\"kde\"]"),
+    ]);
+    let (gnome, kde) = (Desktop::Gnome, Desktop::Kde);
+    let untested = |installed: &[Desktop]| {
+        Some(Warning::UntestedDesktop {
+            found: "XFCE".into(),
+            installed: installed.into(),
+        })
+    };
+    let no_desktop = |installed: &[Desktop]| {
+        Some(Warning::NoDesktop {
+            installed: installed.into(),
+        })
+    };
+    for (announced, installed, own, warning) in [
+        (Some("XFCE"), &[][..], None, untested(&[])),
+        (Some("XFCE"), &["gnome"], None, untested(&[gnome])),
+        (Some("XFCE"), &["plasma"], None, untested(&[kde])),
+        (
+            Some("XFCE"),
+            &["gnome", "plasma"],
+            None,
+            untested(&[gnome, kde]),
+        ),
+        (None, &["gnome"], Some("gsconnect"), None),
+        (None, &["plasma"], Some("kde-connect"), None),
+        (None, &["gnome", "plasma"], None, no_desktop(&[gnome, kde])),
+        (None, &[], None, no_desktop(&[])),
+    ] {
+        let machine = FakeMachine::fedora("45", "GNOME")
+            .env("XDG_CURRENT_DESKTOP", announced)
+            .with_desktops(installed);
+        let analysis = analyse(&machine).unwrap();
+        let catalogue = load_catalogue(&source).unwrap();
+        let plan = compute_plan(&catalogue, &analysis, &Choices::default()).unwrap();
+
+        let case = format!("{announced:?}, {installed:?}");
+        let expected: Vec<_> = ["codecs"].into_iter().chain(own).collect();
+        assert_eq!(retained(&plan), expected, "{case}");
+        for (id, reason) in excluded(&plan) {
+            let desktops = vec![if id == "gsconnect" { gnome } else { kde }];
+            assert_eq!(reason, ExcludedReason::OtherDesktop { desktops }, "{case}");
+        }
+        assert_eq!(plan.warnings, Vec::from_iter(warning), "{case}");
+    }
 }
 
 #[test]

@@ -30,7 +30,9 @@ Le point d'entrée pour chaque question.
 
 | Question | Fichier |
 |---|---|
-| Fedora ou bureau refusé | `crates/engine/src/analysis.rs` |
+| Fedora refusée | `crates/engine/src/analysis.rs` |
+| Bureau du plan : celui de la session, sinon le seul installé ; autre bureau, console et SSH | `crates/engine/src/session_desktop.rs` ; règle, [ADR 0001](adr/0001-moteur-commun-deux-interfaces-natives.md#hors-de-gnome-et-de-kde) ; phrases, `crates/cli/src/other_desktops.rs` ; tests, `crates/cli/tests/other_desktops.rs` ; essai par SSH, `tests/containers/stop.sh` |
+| Bureaux installés, que l'assistant root regarde seuls | `analyse_as_root` dans `crates/engine/src/analysis.rs` ; `crates/engine/src/installed_desktops.rs` ; tests, `crates/application/tests/refusals.rs` |
 | Fin de vie de Fedora : avertissement, puis refus | `crates/engine/src/end_of_life.rs`, `date.rs` ; phrases : `crates/cli/src/end_of_life.rs` ; tests : `crates/cli/tests/end_of_life.rs` |
 | Noyau resté sur l'ancienne version de Fedora, avec « Protected Games » | `crates/engine/src/former_fedora_kernel.rs`, qui interroge `system/pixodrome-nvidia-signed kernel` puis `check-image` ; phrase : `crates/cli/src/former_fedora_kernel.rs` ; tests : `tests/nvidia-signed-check.sh`, `former_fedora_kernel.rs` dans `crates/engine/tests/` et `crates/cli/tests/`, cas `protected_games` de `tests/containers/release-upgrade.sh` |
 | Ce que la machine contient (carte, firmware, clés, TPM) | `crates/engine/src/detections/` ; listes de cartes : `gpu_ids.rs`, généré par `tools/generate-gpu-ids.py` |
@@ -50,10 +52,12 @@ Le point d'entrée pour chaque question.
 | Contrôle EAC | `crates/engine/src/eac.rs`, `eac/signatures.rs` ; phrases : `crates/cli/src/eac.rs` ; mêmes règles dans `system/97-pixodrome-eac.install` |
 | Déroulement d'une application, échec, arrêt | `crates/application/src/apply.rs`, `rules.rs`, `stop.rs` |
 | Assistant root : entrée, refus, verrou | `crates/application/src/helper.rs`, `request.rs`, `executor.rs` |
+| L'unité systemd de l'assistant root, hors de la session de l'utilisateur | `crates/application/src/own_unit.rs`, appelé en premier par `serve` dans `helper.rs`, pour les deux actions ; phrase, `write_progress` dans `crates/cli/src/apply.rs` ; essai, `tests/containers/stop.sh` ; `documentations/essai-moteur.md` |
 | Retrait de paquet bloqué | `crates/application/src/transaction.rs`, `check.rs`, `control.rs`, `packaging/pixodrome.actions` |
 | Mise à jour préalable | `crates/application/src/update.rs` et `update/` ; écran : `crates/cli/src/update.rs`, `requirement.rs`, `scheduled.rs` |
 | Fin : ce qui reste après une application, dans quel ordre, les choix à retenir ou à oublier, les questions, le redémarrage refusé | `crates/application/src/flow/end.rs`, d'après `next_steps.rs` et `saved_choices.rs` ; phrases : `finish` et `write_remaining` dans `crates/cli/src/apply.rs` ; tests : `crates/application/tests/flow/`, `crates/cli/tests/apply.rs` |
-| Redémarrage : retenir les choix, dire ce qui va se passer, le demander | `crates/application/src/flow/restart.rs`, seul à appeler `desktop_restart.rs` (GNOME, KDE, systemd) ; phrases : `crates/cli/src/restart.rs` ; tests : `crates/application/tests/flow/`, `crates/cli/tests/restart.rs` |
+| Redémarrage : retenir les choix, dire ce qui va se passer, le demander | `crates/application/src/flow/restart.rs`, seul à appeler `desktop_restart.rs` (GNOME, KDE, systemd) ; qui redémarre, et si les applications sont fermées sans rien demander, `restarting_desktop` ; depuis une console ou SSH, le bureau que l'utilisateur a ouvert sur l'ordinateur, `crates/engine/src/open_desktop.rs`, et pourquoi, [mises-a-jour.md](../documentations/mises-a-jour.md#bureau-ouvert-vu-dune-console-ou-de-ssh) ; phrases : `crates/cli/src/restart.rs` ; tests : `crates/application/tests/flow/`, `crates/cli/tests/restart.rs`, `crates/engine/tests/open_desktop.rs` ; vraies sessions, `tests/containers/restart.sh` |
+| Session à distance : ce qui demande d'être devant l'ordinateur, l'écran MOK et les réglages du firmware | la reconnaître, `crates/engine/src/remote_session.rs` ; ce qu'il faut dire avant d'appliquer, ou après le contrôle EAC, `crates/application/src/flow/remote.rs` ; ce qui est refusé, `flow/end.rs`, `flow/before_updates.rs` et `flow/restart.rs`, puis `desktop_restart.rs`, le dernier à refuser le firmware ; phrases, `crates/cli/src/remote.rs` ; tests, `crates/application/tests/flow/remote.rs` et `crates/cli/tests/remote.rs` ; essai par SSH, `tests/containers/stop.sh` ; règle, [parcours commun](../documentations/interface-parcours.md#à-distance) |
 | Plan d'une interface, à partir de choix donnés | `crates/application/src/flow/plan.rs`, qui appelle le moteur et `kernel_choice.rs` ; tests : `crates/application/tests/flow/` |
 | Choix retenus, reprise, rappel dans le terminal | `crates/application/src/flow/resume.rs` (ce qui a changé, choix impossibles) ; fichier : `crates/application/src/saved_choices.rs` ; écran : `crates/cli/src/resume.rs` ; `packaging/pixodrome.sh` ; tests : `tests/reminder.sh`, `crates/application/tests/flow/`, `crates/cli/tests/resume.rs` |
 | Choix du noyau Fedora par défaut, retenu d'un passage à l'autre | `crates/application/src/kernel_choice.rs`, appelé par `flow/plan.rs` et `flow/end.rs` ; `crates/engine/src/default_kernel.rs` |
@@ -100,7 +104,7 @@ Installés par le RPM : les scripts de `system/` et les deux programmes root dan
 
 ### Une modification ou un reste
 
-1. L'en-tête de `modifications.toml` explique chaque champ. Modèle d'un Flatpak décoché au départ : `refine`, sans sa ligne `desktops` si l'application sert aux deux bureaux.
+1. L'en-tête de `modifications.toml` explique chaque champ. Modèle d'un Flatpak décoché au départ : `refine`. Garder une ligne `desktops` si l'application ne sert qu'à GNOME ou à KDE : sans elle, elle est proposée partout, même dans un autre bureau ou sans bureau.
 2. Vérifier que le paquet existe sur chaque Fedora : `dnf repoquery`, ou `flatpak remote-info flathub ID`.
 3. Ajouter un cas à `crates/engine/tests/real_catalogue.rs` si la modification dépend de la machine ou d'une autre.
 4. Lancer `tests/containers/leftovers.sh` si ses commandes remplacent ou retirent un paquet : il affiche ce qui va dans `removes`. Aucun cas n'installe un Flatpak : le cas `flathub` n'essaie que le dépôt.
@@ -145,12 +149,13 @@ Lire d'abord l'[ADR 0002](adr/0002-assistant-root-par-identifiants.md) : des ide
 L'assistant refuse **avant** la première commande, dans cet ordre :
 
 1. `forget_inherited` : rien de la session ne survit dans le processus root.
-2. `authorise` : l'utilisateur vient de `pkexec`, et une seule action tourne à la fois.
-3. `publish_local_key` : le certificat de la clé locale est publié, pour le plan suivant. Un échec n'arrête rien : la liste est jugée avec la clé d'`akmods`, pas avec cette copie. Si la liste est refusée et que cette étape a changé ce que le plan savait, le refus dit aussi de relancer (`run-again`).
-4. Une nouvelle analyse de la machine, et le jugement de la liste (`request.rs`).
-5. Pour une application : aucune mise à jour programmée, de qui que ce soit, sauf pour réparer le module NVIDIA. Pour une mise à jour préalable : aucune de PackageKit, d'un outil inconnu ou pour changer de version de Fedora ; elle remplace les autres.
-6. Le contrôle DNF bloque vraiment (`Control::blocks`).
-7. Le journal s'ouvre, en dernier : une liste refusée n'en a pas.
+2. `leave_session` : le processus passe dans sa propre unité systemd. Un échec n'arrête rien, et l'interface le dit (`session-not-left`).
+3. `authorise` : l'utilisateur vient de `pkexec`, et une seule action tourne à la fois.
+4. `publish_local_key` : le certificat de la clé locale est publié, pour le plan suivant. Un échec n'arrête rien : la liste est jugée avec la clé d'`akmods`, pas avec cette copie. Si la liste est refusée et que cette étape a changé ce que le plan savait, le refus dit aussi de relancer (`run-again`).
+5. Une nouvelle analyse de la machine et de ses bureaux installés, et le jugement de la liste (`request.rs`).
+6. Pour une application : aucune mise à jour programmée, de qui que ce soit, sauf pour réparer le module NVIDIA. Pour une mise à jour préalable : aucune de PackageKit, d'un outil inconnu ou pour changer de version de Fedora ; elle remplace les autres.
+7. Le contrôle DNF bloque vraiment (`Control::blocks`).
+8. Le journal s'ouvre, en dernier : une liste refusée n'en a pas.
 
 L'aiguillage est dans `helper::run` (`crates/application/src/helper.rs`), le côté interface dans `crates/application/src/update/session.rs`. Compléter `docs/evenements-json.md`, « Lancer l'assistant » et « Refus ». Une demande avec un paramètre contredit l'ADR 0002 : la décision revient au mainteneur.
 

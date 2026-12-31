@@ -111,6 +111,16 @@ pub enum Warning {
     /// This Fedora soon gets no more fixes, or already gets none. After `last_day`, the machine is
     /// refused.
     EndOfLife(EndOfLife),
+    /// The session is of another desktop than GNOME and KDE Plasma. The plan has nothing made for
+    /// those two, even if one is among `installed`: to get it, the user runs Pixodrome there.
+    UntestedDesktop {
+        /// `XDG_CURRENT_DESKTOP`: anyone can write anything there.
+        found: String,
+        installed: Vec<Desktop>,
+    },
+    /// The session has no desktop, as in a console or by SSH, and `installed` does not tell which
+    /// one the plan is for: it has none or several. The plan has nothing made for them.
+    NoDesktop { installed: Vec<Desktop> },
     /// After a release upgrade, the driver "Protected Games" still has the kernel of the former
     /// version of Fedora, which gets no more updates.
     KernelOfFormerFedora {
@@ -1085,7 +1095,12 @@ fn preselection_reason(modification: &Modification, analysis: &Analysis) -> Reta
         Mode::Essential => RetainedReason::Essential,
         Mode::Optional => RetainedReason::SelectedByDefault,
         Mode::Auto if !detections.is_empty() => RetainedReason::Detected { detections },
-        Mode::Auto if modification.desktops.is_empty() => RetainedReason::UsefulToEveryone,
-        Mode::Auto => RetainedReason::MadeForDesktop(analysis.desktop),
+        Mode::Auto => {
+            let mut desktops = modification.desktops.iter();
+            match desktops.find(|desktop| analysis.desktops.contains(desktop)) {
+                Some(desktop) => RetainedReason::MadeForDesktop(*desktop),
+                None => RetainedReason::UsefulToEveryone,
+            }
+        }
     }
 }

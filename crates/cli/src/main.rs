@@ -71,8 +71,8 @@ fn stop_on_interrupt(stop: Stop, restarter: SessionRestarter) -> io::Result<()> 
     let mut signals = Signals::new([SIGINT])?;
     thread::spawn(move || {
         for signal in signals.forever() {
-            if let Some(is_undone) = restarter.give_up() {
-                let _ = interrupted_restart(&mut io::stderr(), terminal(), is_undone);
+            if let Some(interrupted) = restarter.give_up() {
+                let _ = interrupted_restart(&mut io::stderr(), terminal(), &interrupted);
             }
             // Nothing runs while the user is asked: the end of this command says no.
             if stop.is_asking() || !stop.request() {

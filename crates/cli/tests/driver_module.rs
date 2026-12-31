@@ -200,6 +200,19 @@ fn says_that_no_kernel_has_the_module_or_that_it_is_unknown() {
 }
 
 #[test]
+fn names_a_tool_that_is_there_for_the_system_updates() {
+    for (session, tool) in [
+        ("GNOME", "with the app store of your desktop"),
+        ("XFCE", "with sudo dnf upgrade"),
+    ] {
+        let machine = machine("").env("XDG_CURRENT_DESKTOP", Some(session));
+        let (_, output, _) = run_command(None, &computer(machine), &["plan"], "");
+        let advice = format!("install the system updates {tool}, restart, then try again");
+        assert!(output.contains(&advice), "{output}");
+    }
+}
+
+#[test]
 fn without_a_repair_nothing_is_applied() {
     // The driver is right for the kernel that starts next.
     let done = || machine(OLD).command("check performance", 0, "");
@@ -220,6 +233,29 @@ fn without_a_repair_nothing_is_applied() {
         output.contains("--add performance or --add games"),
         "{output}"
     );
+}
+
+/// The plan is then only the repair, or nothing: the warning about the desktop must not promise more.
+#[test]
+fn another_desktop_or_a_console_does_not_say_that_the_rest_can_be_applied() {
+    let nothing = || machine(OLD).command("check performance", 0, "");
+    for session in [Some("XFCE"), None] {
+        for (machine, title) in [
+            (machine(OLD), "Would be applied, in this order (1):"),
+            (nothing(), "Would be applied, in this order (0):"),
+        ] {
+            let machine = machine
+                .env("XDG_CURRENT_DESKTOP", session)
+                .with_desktops(&[]);
+            let (_, output, _) = run_command(None, &computer(machine), &["plan"], "");
+            assert!(output.contains(title), "{output}");
+            let here = "You can still use Pixodrome here: this plan has nothing made only for";
+            assert!(output.contains(here), "{output}");
+            for false_promise in ["you can apply", "This plan has what suits"] {
+                assert!(!output.contains(false_promise), "{output}");
+            }
+        }
+    }
 }
 
 #[test]

@@ -3,9 +3,10 @@
 
 use std::io;
 use std::sync::Mutex;
+use std::time::Duration;
 
-use pixodrome_application::session::{Restart, Restarter};
-use pixodrome_engine::{CommandOutput, Machine};
+use pixodrome_application::session::{Asked, Restart, Restarter};
+use pixodrome_engine::{CommandOutput, Desktop, Machine, OPEN_DESKTOP_CHECK};
 
 use super::FakeComputer;
 
@@ -32,6 +33,7 @@ pub struct Restarts {
     /// What prevents `systemctl reboot`, if something does.
     pub systemd_refuses: bool,
     pub firmware_refuses: bool,
+    pub keeps_firmware_request: bool,
     state: Mutex<State>,
 }
 
@@ -40,10 +42,19 @@ struct State {
     accepted: Vec<Restart>,
     asked: Vec<&'static str>,
     opens_firmware: bool,
-    /// Whether the program knows that it must undo that if it is interrupted.
-    is_known: bool,
+    /// What the program knows that it asked for, if it is interrupted now.
+    waited_for: Option<Asked>,
     /// How many more times KDE says that it is still closing the session.
     closing: u32,
+}
+
+impl State {
+    /// Otherwise Ctrl+C would say nothing of the restart that may still come, or name another place
+    /// where to cancel it.
+    fn assert_waits_for(&self, desktop: Option<Desktop>) {
+        let known = self.waited_for.expect("Ctrl+C would say nothing");
+        assert_eq!(known.desktop.map(|asked| asked.desktop), desktop);
+    }
 }
 
 fn ended(code: i32, stdout: &str, stderr: &str) -> io::Result<CommandOutput> {
@@ -76,6 +87,13 @@ impl FakeComputer {
         self
     }
 
+    /// Nothing can undo the request for the settings of the firmware: polkit wants a password for it
+    /// from a remote session.
+    pub fn keeping_the_firmware_request(mut self) -> Self {
+        self.restarts.keeps_firmware_request = true;
+        self
+    }
+
     /// A program that was cut short asked for the settings of the firmware.
     pub fn opening_firmware_next(self) -> Self {
         self.restarts.state.lock().unwrap().opens_firmware = true;
@@ -97,6 +115,15 @@ impl FakeComputer {
         self.restarts.state.lock().unwrap().opens_firmware
     }
 
+    /// In this session, or in another one of the same user.
+    fn has_open(&self, desktop: &str) -> bool {
+        if let Some(session) = self.machine.env_var("XDG_CURRENT_DESKTOP") {
+            return session == desktop;
+        }
+        let open = self.machine.run(OPEN_DESKTOP_CHECK, Duration::MAX);
+        open.unwrap().stdout.contains(&format!(" {desktop}\n"))
+    }
+
     fn accept(&self, state: &mut State) {
         let firmware = std::mem::take(&mut state.opens_firmware);
         state.accepted.push(match firmware {
@@ -108,22 +135,26 @@ impl FakeComputer {
 }
 
 impl Restarter for FakeComputer {
-    fn opens_firmware(&self, opens: bool) {
-        self.restarts.state.lock().unwrap().is_known = opens;
+    fn waits_for(&self, asked: Option<Asked>) {
+        self.restarts.state.lock().unwrap().waited_for = asked;
     }
 
     fn run(&self, command: &[&str]) -> io::Result<CommandOutput> {
         let fake = &self.restarts;
         let mut state = fake.state.lock().unwrap();
-        let desktop = self.machine.env_var("XDG_CURRENT_DESKTOP");
         let command = command.join(" ");
         let on_session_bus = command.contains(" --session ");
         if on_session_bus && fake.desktop == DesktopAnswer::WithoutBus {
             let error = "Error connecting: Could not connect: No such file or directory\n";
             return ended(1, "", error);
         }
-        let absent = |desktop_of_command: &str| {
-            fake.desktop == DesktopAnswer::Absent || desktop.as_deref() != Some(desktop_of_command)
+        let absent = |asked: &str| {
+            // The service of KDE starts with the request, that of GNOME does not.
+            assert!(
+                self.has_open(asked) || asked == "GNOME",
+                "asks a closed desktop"
+            );
+            fake.desktop == DesktopAnswer::Absent || !self.has_open(asked)
         };
         const ABSENT: &str = "Error: GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown: The \
                               name is not activatable\n";
@@ -143,9 +174,22 @@ impl Restarter for FakeComputer {
                 )
             }
             Some("org.freedesktop.login1.Manager.SetRebootToFirmwareSetup true") => {
-                assert!(state.is_known, "Ctrl+C would leave it");
+                let known = state.waited_for.expect("Ctrl+C would leave it");
+                assert!(known.opens_firmware, "Ctrl+C would leave it");
                 state.opens_firmware = true;
                 ended(0, "()\n", "")
+            }
+            // As systemd 262 declares it in its polkit policy, read on 31/12/2026: from a session
+            // that is not in front of the computer.
+            Some("org.freedesktop.login1.Manager.SetRebootToFirmwareSetup false")
+                if fake.keeps_firmware_request =>
+            {
+                ended(
+                    1,
+                    "",
+                    "Error: GDBus.Error:org.freedesktop.DBus.Error.InteractiveAuthorizationRequired: \
+                     Interactive authentication required.\n",
+                )
             }
             Some("org.freedesktop.login1.Manager.SetRebootToFirmwareSetup false") => {
                 state.opens_firmware = false;
@@ -157,6 +201,7 @@ impl Restarter for FakeComputer {
             ) => ended(0, &format!("(<{}>,)\n", state.opens_firmware), ""),
             Some("org.gnome.SessionManager.Reboot") if absent("GNOME") => ended(1, "", ABSENT),
             Some("org.gnome.SessionManager.Reboot") => {
+                state.assert_waits_for(Some(Desktop::Gnome));
                 state.asked.push("GNOME");
                 match fake.desktop {
                     DesktopAnswer::Restarts => {
@@ -182,9 +227,13 @@ impl Restarter for FakeComputer {
             Some("org.kde.Shutdown.logoutAndReboot") if absent("KDE") => ended(1, "", ABSENT),
             // It answers at once, then closes the applications.
             Some("org.kde.Shutdown.logoutAndReboot") => {
+                state.assert_waits_for(Some(Desktop::Kde));
                 state.asked.push("KDE");
                 state.closing = 2;
                 ended(0, "()\n", "")
+            }
+            Some("org.freedesktop.DBus.NameHasOwner org.kde.ksmserver") => {
+                ended(0, &format!("({},)\n", self.has_open("KDE")), "")
             }
             Some("org.freedesktop.DBus.NameHasOwner org.kde.Shutdown") => {
                 if state.closing > 0 {
@@ -206,6 +255,7 @@ impl Restarter for FakeComputer {
             Some(call) => panic!("unexpected call: {call}"),
             None if words[0] == "/usr/bin/sleep" => ended(0, "", ""),
             None => {
+                state.assert_waits_for(None);
                 state.asked.push("systemd");
                 match command.as_str() {
                     "/usr/bin/systemctl reboot" => {}
