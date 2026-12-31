@@ -98,6 +98,8 @@ pub struct Answers {
     pub code_is_noted: bool,
     pub is_in_front: bool,
     pub restart: bool,
+    /// To the question of [`super::Uninstallation`].
+    pub uninstall: bool,
 }
 
 /// Why the end gives no restart to ask for.

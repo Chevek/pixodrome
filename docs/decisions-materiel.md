@@ -663,6 +663,10 @@ Nombre de résultats différents selon la carte, toutes situations comprises :
 | `check_in_place` | réussit si elle est là, mais incomplète : un pilote sans son module |
 | `check_older_kernel` | dit si elle apporte un noyau plus ancien que ceux de l'ordinateur |
 | `check_extensions_off` | réussit si l'utilisateur a désactivé les extensions de GNOME |
+| `uninstall_summary` | logiciel : ce que fait sa désinstallation |
+| `uninstall_commands` | logiciel : commandes de sa désinstallation, exécutées en root |
+| `uninstall_removes` | logiciel : paquets qui partent avec lui ; tout autre retrait bloque |
+| `check_open` | logiciel : réussit s'il est ouvert, et il n'est alors pas désinstallé |
 | `explanation` | reste : ce que c'est |
 | `action` | reste : ce que font ses commandes, remplacer ou retirer |
 | `replaced_by` | reste : la modification qui le remplace d'office |

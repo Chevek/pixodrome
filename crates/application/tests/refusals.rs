@@ -7,8 +7,10 @@ mod fake_computer;
 use std::io::ErrorKind;
 
 use fake_computer::fake_machine::FakeMachine;
-use fake_computer::{Execution, FakeComputer};
+use fake_computer::{Control, Execution, FakeComputer};
 use pixodrome_application::session::{self, Ending};
+use pixodrome_application::update::last::STATE;
+use pixodrome_application::update::scheduled::SCHEDULED;
 use pixodrome_application::{Outcome, RefusalReason};
 use pixodrome_engine::{DRIVER_MODULE_CHECK, INSTALLED_CATALOGUE};
 use serde_json::{Value, json};
@@ -365,4 +367,132 @@ fn every_reason_is_read_as_it_was_written() {
         let read: RefusalReason = serde_json::from_value(reason.clone()).unwrap();
         assert_eq!(serde_json::to_value(read).unwrap(), reason);
     }
+}
+
+/// Installed, closed, and with an update that waits for no restart.
+fn with_software() -> FakeMachine {
+    let software = r#"
+[[modification]]
+id = "game"
+mode = "optional"
+default = false
+category = "software"
+title = "Game"
+windows = "Game"
+summary = "Installs a game."
+check = "check game"
+commands = "install game"
+uninstall_summary = "Removes the game."
+uninstall_commands = "remove game"
+uninstall_removes = ["game"]
+check_open = "is game open"
+"#;
+    machine()
+        .file(INSTALLED_CATALOGUE, &format!("{CATALOGUE}{software}"))
+        .command("check game", 0, "")
+        .command("is game open", 1, "")
+}
+
+/// An interface that lies, or a program that starts the helper by itself.
+#[test]
+fn an_uninstallation_that_root_does_not_allow() {
+    let refused = |machine: FakeMachine, ids: &[&str]| {
+        let ids = [&["--uninstall"], ids].concat();
+        refused(&FakeComputer::new(machine), &ids)
+    };
+    for (ids, reasons) in [
+        (&[][..], json!([{ "code": "empty-list" }])),
+        (
+            &["nothing"],
+            json!([{ "code": "unknown", "id": "nothing" }]),
+        ),
+        // Neither an ordinary modification, nor an essential one, nor a leftover.
+        (
+            &["extension", "terra", "intel-tool"],
+            json!([
+                { "code": "not-software", "id": "extension" },
+                { "code": "not-software", "id": "terra" },
+                { "code": "not-software", "id": "intel-tool" },
+            ]),
+        ),
+        (
+            &["game", "game"],
+            json!([{ "code": "duplicate", "id": "game" }]),
+        ),
+        // One mistake refuses the rest.
+        (
+            &["game", "terra"],
+            json!([{ "code": "not-software", "id": "terra" }]),
+        ),
+    ] {
+        assert_eq!(refused(with_software(), ids), reasons, "{ids:?}");
+    }
+    let game = |check: &str, code| {
+        let machine = with_software().command(check, code, "");
+        refused(machine, &["game"])
+    };
+    assert_eq!(
+        game("check game", 1),
+        json!([{ "code": "not-installed", "id": "game" }])
+    );
+    assert_eq!(
+        game("check game", 126),
+        json!([{
+            "code": "installed-undetermined",
+            "id": "game",
+            "reason": { "code": "check-not-run" },
+        }])
+    );
+    assert_eq!(
+        game("is game open", 0),
+        json!([{ "code": "software-open", "id": "game" }])
+    );
+    assert_eq!(
+        game("is game open", 126),
+        json!([{
+            "code": "software-open-undetermined",
+            "id": "game",
+            "reason": { "code": "check-not-run" },
+        }])
+    );
+}
+
+#[test]
+fn an_uninstallation_at_the_wrong_time() {
+    let uninstall = ["--uninstall", "game"];
+    let computer = FakeComputer::new(with_software());
+    computer
+        .machine
+        .change_output(SCHEDULED, "/usr/lib/sysimage/libdnf5/offline\n");
+    let ready = "status = \"ready\"\ntarget_releasever = \"45\"\nsystem_releasever = \"45\"\n";
+    computer.machine.change_file(STATE, Ok(ready.as_bytes()));
+    assert_eq!(
+        refused(&computer, &uninstall),
+        json!([{ "code": "other-update-scheduled" }])
+    );
+    let computer = FakeComputer::new(with_software()).already_applying();
+    assert_eq!(
+        refused(&computer, &uninstall),
+        json!([{ "code": "already-running" }])
+    );
+    let computer = FakeComputer::new(with_software()).control(Control::NotAsked);
+    assert_eq!(
+        refused(&computer, &uninstall),
+        json!([{ "code": "transactions-not-controlled" }])
+    );
+    let computer = FakeComputer::new(with_software()).without_root_log();
+    assert_eq!(
+        refused(&computer, &uninstall),
+        json!([{ "code": "log-not-writable" }])
+    );
+}
+
+/// The only way to uninstall is its own action.
+#[test]
+fn an_application_that_looks_like_an_uninstallation() {
+    let computer = FakeComputer::new(with_software());
+    assert_eq!(
+        refused(&computer, &["game", "--uninstall"]),
+        json!([{ "code": "unknown", "id": "--uninstall" }])
+    );
 }

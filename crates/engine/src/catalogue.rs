@@ -16,6 +16,14 @@ const FORMAT: i64 = 1;
 /// The category of software, the only one with rules of its own.
 const SOFTWARE: &str = "software";
 
+/// The fields that only software has.
+const OF_UNINSTALLATION: [&str; 4] = [
+    "uninstall_summary",
+    "uninstall_commands",
+    "uninstall_removes",
+    "check_open",
+];
+
 /// They held the rules about the kernel, the driver and the key before `role` (docs/adr/0011):
 /// refused like any unknown field, but whoever still writes one learns where its meaning went.
 const FORMER_FIELDS: [&str; 10] = [
@@ -219,6 +227,23 @@ pub struct Modification {
     /// is applied, but has no effect as long as that choice stays. Same rights as
     /// `check`.
     pub check_extensions_off: Option<String>,
+    /// How to uninstall it. Each software has it, and nothing else does (docs/adr/0013).
+    pub uninstall: Option<Uninstall>,
+}
+
+/// How software leaves the computer, with what came for it alone. Its commands never touch the
+/// data of the user.
+#[derive(Debug)]
+pub struct Uninstall {
+    /// One plain sentence: what its commands do.
+    pub summary: String,
+    /// Run as root.
+    pub commands: String,
+    /// The packages that leave. The same as [`Modification::removes`]: a package that needs one of
+    /// them, and that is not here, blocks the transaction.
+    pub removes: Vec<String>,
+    /// Succeeds if it is open: it is not uninstalled then. Same rights as `check`.
+    pub check_open: Option<String>,
 }
 
 impl Modification {
@@ -252,12 +277,14 @@ pub enum Step<'a> {
     Modification(&'a Modification),
     /// A leftover with its own commands.
     Leftover(&'a Leftover, &'a OwnAction),
+    /// Software that leaves: never in a plan, only asked for apart (docs/adr/0013).
+    Uninstall(&'a Modification, &'a Uninstall),
 }
 
 impl<'a> Step<'a> {
     pub fn id(&self) -> &'a str {
         match self {
-            Self::Modification(modification) => &modification.id,
+            Self::Modification(modification) | Self::Uninstall(modification, _) => &modification.id,
             Self::Leftover(leftover, _) => &leftover.id,
         }
     }
@@ -267,6 +294,7 @@ impl<'a> Step<'a> {
         match self {
             Self::Modification(modification) => &modification.commands,
             Self::Leftover(_, action) => &action.commands,
+            Self::Uninstall(_, uninstall) => &uninstall.commands,
         }
     }
 
@@ -275,6 +303,7 @@ impl<'a> Step<'a> {
         match self {
             Self::Modification(modification) => &modification.removes,
             Self::Leftover(_, action) => &action.removes,
+            Self::Uninstall(_, uninstall) => &uninstall.removes,
         }
     }
 }
@@ -394,6 +423,12 @@ pub enum Rule {
     SoftwareSelectedAtFirst {
         field: String,
     },
+    /// Pixodrome uninstalls each software that it installs.
+    SoftwareWithoutUninstallation,
+    /// Only software is uninstalled.
+    UninstallationOutsideSoftware {
+        field: String,
+    },
     /// Only what takes effect at the restart can wait for it.
     CheckPendingWithoutRestart,
     /// Only what the next start uses can prevent it.
@@ -499,6 +534,16 @@ impl fmt::Display for Rule {
                 f,
                 "`{field}` would select it at first, but only the user adds software"
             ),
+            Self::SoftwareWithoutUninstallation => write!(
+                f,
+                "missing `uninstall_commands`: software must say how to uninstall it"
+            ),
+            Self::UninstallationOutsideSoftware { field } => {
+                write!(
+                    f,
+                    "`{field}` is only for software: nothing else is uninstalled"
+                )
+            }
             Self::CheckPendingWithoutRestart => {
                 write!(
                     f,
@@ -631,11 +676,13 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
     {
         fields.refuse(Rule::CheckExtensionsOffWithoutUserCommands);
     }
+    let category: Option<String> = fields.optional("category");
+    let uninstall = read_uninstall(category.as_deref() == Some(SOFTWARE), &mut fields);
     let modification = Modification {
         id: name,
         role: fields.optional("role"),
         mode: mode.unwrap_or(Mode::Auto),
-        category: fields.optional("category"),
+        category,
         default: fields.optional("default").unwrap_or_default(),
         choice: fields.optional("choice"),
         on_demand: fields.optional("on_demand").unwrap_or_default(),
@@ -670,6 +717,7 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         check_older_kernel: fields.optional("check_older_kernel"),
         mok_request: fields.optional("mok_request"),
         check_extensions_off: fields.optional("check_extensions_off"),
+        uninstall,
     };
     if modification.is_software() {
         if mode.is_some_and(|mode| mode != Mode::Optional) {
@@ -687,6 +735,33 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
     }
     fields.finish();
     modification
+}
+
+/// Reads all the fields of the uninstallation, even where they are refused: they would be unknown
+/// ones otherwise.
+fn read_uninstall(is_software: bool, fields: &mut Fields) -> Option<Uninstall> {
+    if !is_software {
+        for field in OF_UNINSTALLATION {
+            if fields.table.remove(field).is_some() {
+                let field = field.into();
+                fields.refuse(Rule::UninstallationOutsideSoftware { field });
+            }
+        }
+        return None;
+    }
+    if !fields.table.contains_key("uninstall_commands") {
+        fields.refuse(Rule::SoftwareWithoutUninstallation);
+        for field in OF_UNINSTALLATION {
+            fields.table.remove(field);
+        }
+        return None;
+    }
+    Some(Uninstall {
+        summary: fields.required("uninstall_summary").unwrap_or_default(),
+        commands: fields.required("uninstall_commands").unwrap_or_default(),
+        removes: fields.package_names("uninstall_removes"),
+        check_open: fields.optional("check_open"),
+    })
 }
 
 /// Always returns a leftover, for the same reason as [`read_modification`].

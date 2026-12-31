@@ -19,7 +19,8 @@
 //! [`desktop_open_elsewhere`] finds the one that the same user has open. [`is_remote_session`] tells
 //! whether the user is away from the computer.
 //!
-//! Apart from the plan, [`check_eac`] tells what the startup in progress has of the
+//! Apart from the plan, [`uninstall_objections`] tells what prevents the uninstallation of
+//! software, for the interface then for the root helper, and [`check_eac`] tells what the startup in progress has of the
 //! conditions of Easy Anti-Cheat v2, from the first operation only.
 //!
 //! The first, the third and this one read the machine through [`Machine`]: [`System`] is
@@ -64,12 +65,13 @@ mod setup_mode;
 mod states;
 mod suitability;
 mod unfinished_driver;
+mod uninstall;
 mod unknown_code;
 
 pub use analysis::{Analysis, Desktop, Refusal, SUPPORTED_FEDORA, analyse, analyse_as_root};
 pub use catalogue::{
     ActionKind, Catalogue, CatalogueError, Disposition, Leftover, Mode, Modification, OwnAction,
-    Place, Rule, Step, TakesEffect, Violation, load_catalogue,
+    Place, Rule, Step, TakesEffect, Uninstall, Violation, load_catalogue,
 };
 pub use date::Date;
 pub use default_kernel::{
@@ -121,4 +123,5 @@ pub use session_desktop::session_desktop;
 pub use setup_mode::{KERNEL_IN_USE_CHECK, OTHER_KERNELS_CHECK};
 pub use states::{RunCheck, State, UndeterminedReason};
 pub use unfinished_driver::{OutOfSpace, UNFINISHED_DRIVER_CHECK, UnfinishedDriver};
+pub use uninstall::uninstall_objections;
 pub use unknown_code::UnknownCode;

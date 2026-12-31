@@ -263,7 +263,7 @@ pub(crate) fn waits(outcome: &Outcome) -> Option<bool> {
             reason: UndeterminedReason::NetworkUnavailable | UndeterminedReason::UpdateUnknown,
         } => Some(true),
         // The next session changes nothing for it.
-        Outcome::AlreadyDone | Outcome::ExtensionsOff => Some(false),
+        Outcome::AlreadyDone | Outcome::ExtensionsOff | Outcome::Uninstalled => Some(false),
         Outcome::Unconfirmed { .. }
         | Outcome::SessionPending
         | Outcome::Failed { .. }

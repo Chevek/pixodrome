@@ -421,8 +421,9 @@ modification = [
     { id = "high", mode = "optional", title = "", windows = "", summary = "", commands = "", requires = ["none"], typo = 1, check_pending = "", needed_to_start = true, check_extensions_off = "" },
     { id = "high", mode = "wrong", windows = "", summary = "", commands = "", default = true },
     { id = "last", mode = "auto", title = "", windows = "", summary = "", commands = "", default = true },
-    { id = "game", mode = "optional", category = "software", title = "", windows = "", summary = "", commands = "", default = true },
+    { id = "game", mode = "optional", category = "software", title = "", windows = "", summary = "", commands = "", default = true, uninstall_summary = "", uninstall_commands = "" },
     { id = "store", mode = "auto", category = "software", title = "", windows = "", summary = "", commands = "" },
+    { id = "tool", mode = "auto", title = "", windows = "", summary = "", commands = "", uninstall_commands = "" },
     { id = "base", mode = "essential", title = "", windows = "", summary = "", commands = "", requires = ["last"] },
 ]
 leftover = [
@@ -464,6 +465,8 @@ leftover = [
                 { "modification": "last", "code": "misplaced-default" },
                 { "modification": "game", "code": "software-selected-at-first", "field": "default" },
                 { "modification": "store", "code": "software-not-optional" },
+                { "modification": "store", "code": "software-without-uninstallation" },
+                { "modification": "tool", "code": "uninstallation-outside-software", "field": "uninstall_commands" },
                 { "modification": "base", "code": "essential-needs-refusable", "field": "requires", "id": "last" },
                 { "modification": "low", "code": "prerequisite-below", "field": "requires", "id": "high" },
                 { "modification": "low", "code": "one-sided-conflict", "id": "high" },

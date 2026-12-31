@@ -142,7 +142,7 @@ pub fn run_application(
 ) -> io::Result<Exit> {
     let (plan, styles) = (situation.plan, situation.styles);
     let ids = plan.ids_to_run();
-    let copy = create_copy(situation, errors)?;
+    let copy = create_copy(situation.machine, situation.error_styles, errors)?;
     let copy_path = copy.as_ref().map(|copy| copy.path().to_owned());
     writeln!(output)?;
     output.flush()?;
@@ -162,20 +162,20 @@ pub fn run_application(
             _ => {}
         }
         if written.is_ok() {
-            written = write_progress(output, styles, plan, event, in_progress.as_deref())
-                .and_then(|()| output.flush());
+            written = write_progress(
+                output,
+                styles,
+                situation.catalogue,
+                event,
+                in_progress.as_deref(),
+            )
+            .and_then(|()| output.flush());
         }
     });
-    let exit = match &ending {
-        Ending::Finished(report) if report.is_complete() => Exit::Success,
-        Ending::Finished(_) | Ending::Interrupted => Exit::Incomplete,
-        Ending::Refused(_) | Ending::Dismissed | Ending::NotAuthorised | Ending::NotLaunched(_) => {
-            Exit::NothingApplied
-        }
-    };
+    let exit = exit_after(&ending);
     // The exit code matters more than an output that cannot be written.
     let _ = written.and_then(|()| match &ending {
-        Ending::Finished(report) => write_report(output, styles, plan, report),
+        Ending::Finished(report) => write_report(output, styles, situation.catalogue, report),
         other => {
             let style = match other {
                 Ending::Dismissed => Style::Warning,
@@ -200,9 +200,23 @@ pub fn run_application(
     Ok(exit)
 }
 
+pub fn exit_after(ending: &Ending) -> Exit {
+    match ending {
+        Ending::Finished(report) if report.is_complete() => Exit::Success,
+        Ending::Finished(_) | Ending::Interrupted => Exit::Incomplete,
+        Ending::Refused(_) | Ending::Dismissed | Ending::NotAuthorised | Ending::NotLaunched(_) => {
+            Exit::NothingApplied
+        }
+    }
+}
+
 /// Says if it is impossible: to call before the password, which can still be refused.
-pub fn create_copy(situation: &Situation, errors: &mut dyn Write) -> io::Result<Option<LogCopy>> {
-    let error = match LogCopy::create(situation.machine) {
+pub fn create_copy(
+    machine: &dyn Machine,
+    error_styles: Styles,
+    errors: &mut dyn Write,
+) -> io::Result<Option<LogCopy>> {
+    let error = match LogCopy::create(machine) {
         Ok(copy) => return Ok(Some(copy)),
         Err(error) => error,
     };
@@ -210,8 +224,8 @@ pub fn create_copy(situation: &Situation, errors: &mut dyn Write) -> io::Result<
         "Your copy of the log cannot be written: {error}. Only an administrator will be able to \
          read the log."
     );
-    let styles = situation.error_styles;
-    writeln!(errors, "{}", styles.paint_label(Style::Warning, &warning))?;
+    let warning = error_styles.paint_label(Style::Warning, &warning);
+    writeln!(errors, "{warning}")?;
     Ok(None)
 }
 
@@ -233,27 +247,20 @@ pub fn counted(count: usize) -> String {
     format!("{count} change{plural}")
 }
 
-/// The title of a modification or a leftover of the plan.
-fn title<'a>(plan: &'a Plan, id: &'a str) -> &'a str {
-    let mut retained = plan.retained.iter().map(|retained| {
-        let modification = retained.modification;
-        (&modification.id, &modification.title)
-    });
-    let mut leftovers = plan.leftovers.iter().map(|planned| {
-        let leftover = planned.leftover;
-        (&leftover.id, &leftover.title)
-    });
-    let found = retained.find(|(found, _)| *found == id);
-    found
-        .or_else(|| leftovers.find(|(found, _)| *found == id))
-        .map_or(id, |(_, title)| title)
+/// The title of a modification or a leftover of the catalogue.
+fn title<'a>(catalogue: &'a Catalogue, id: &'a str) -> &'a str {
+    let modifications = catalogue.modifications.iter().map(|m| (&m.id, &m.title));
+    let leftovers = catalogue.leftovers.iter().map(|l| (&l.id, &l.title));
+    let mut known = modifications.chain(leftovers);
+    let found = known.find(|(found, _)| *found == id);
+    found.map_or(id, |(_, title)| title)
 }
 
 /// `in_progress` is the step whose commands are running.
 pub fn write_progress(
     output: &mut dyn Write,
     styles: Styles,
-    plan: &Plan,
+    catalogue: &Catalogue,
     event: &Event,
     in_progress: Option<&str>,
 ) -> io::Result<()> {
@@ -274,7 +281,7 @@ pub fn write_progress(
                 "\n{}: {} is being finished, and nothing else will start. Do not turn \
                  off this computer before the report.",
                 styles.paint(Style::Warning, "Stopping"),
-                title(plan, id)
+                title(catalogue, id)
             ),
             None => writeln!(
                 output,
@@ -288,18 +295,18 @@ pub fn write_progress(
             total,
         } => {
             let left = total.saturating_sub(*position);
-            let title = format!("[{position}/{total}] {}", title(plan, id));
+            let title = format!("[{position}/{total}] {}", title(catalogue, id));
             let title = styles.paint(Style::Entry, &title);
             writeln!(output, "{title} ({left} left after it)")
         }
         Event::Output { line, .. } => writeln!(output, "   | {}", printable(line)),
         Event::Transaction { transaction, .. } => write_transaction(output, styles, transaction),
         Event::StepFinished { id, outcome } => {
-            let outcome = styled_outcome(styles, plan, id, outcome);
+            let outcome = styled_outcome(styles, catalogue, id, outcome);
             writeln!(output, "   Result: {outcome}\n")
         }
         Event::SessionStepStarted { id } => {
-            let title = format!("In your session: {}", title(plan, id));
+            let title = format!("In your session: {}", title(catalogue, id));
             writeln!(output, "{}", styles.paint(Style::Entry, &title))
         }
         Event::WaitingForBuild => writeln!(
@@ -473,13 +480,13 @@ fn sequence_length(after_escape: &str) -> usize {
 fn write_report(
     output: &mut dyn Write,
     styles: Styles,
-    plan: &Plan,
+    catalogue: &Catalogue,
     report: &Report,
 ) -> io::Result<()> {
     writeln!(output, "{}", styles.paint(Style::Heading, "Report:"))?;
     for step in &report.steps {
-        let title = styles.paint(Style::Entry, title(plan, &step.id));
-        let outcome = styled_outcome(styles, plan, &step.id, &step.outcome);
+        let title = styles.paint(Style::Entry, title(catalogue, &step.id));
+        let outcome = styled_outcome(styles, catalogue, &step.id, &step.outcome);
         writeln!(output, "- {title} ({}): {outcome}", step.id)?;
         if let Outcome::Failed { messages, .. } = &step.outcome
             && !messages.is_empty()
@@ -952,27 +959,33 @@ fn write_not_restarted(output: &mut dyn Write) -> io::Result<()> {
 }
 
 /// Its first words tell the outcome, and the rest explains it.
-fn styled_outcome(styles: Styles, plan: &Plan, id: &str, outcome: &Outcome) -> String {
+pub fn styled_outcome(
+    styles: Styles,
+    catalogue: &Catalogue,
+    id: &str,
+    outcome: &Outcome,
+) -> String {
     let style = match outcome {
-        Outcome::Applied | Outcome::AlreadyDone => Style::Done,
+        Outcome::Applied | Outcome::Uninstalled | Outcome::AlreadyDone => Style::Done,
         Outcome::AwaitingRestart | Outcome::SessionPending | Outcome::NotStarted => Style::ToDo,
         Outcome::Unconfirmed { .. } | Outcome::Other(_) => Style::Undetermined,
         Outcome::ExtensionsOff | Outcome::Skipped { .. } => Style::Warning,
         Outcome::Failed { .. } => Style::Failed,
     };
-    styles.paint_label(style, &self::outcome(plan, id, outcome))
+    styles.paint_label(style, &self::outcome(catalogue, id, outcome))
 }
 
-fn outcome(plan: &Plan, id: &str, outcome: &Outcome) -> String {
-    let mut retained = plan.retained.iter();
-    let retained = retained.find(|retained| retained.modification.id == id);
+fn outcome(catalogue: &Catalogue, id: &str, outcome: &Outcome) -> String {
+    let mut modifications = catalogue.modifications.iter();
+    let modification = modifications.find(|modification| modification.id == id);
     match outcome {
-        Outcome::Applied => match retained.and_then(|r| r.modification.takes_effect) {
+        Outcome::Applied => match modification.and_then(|m| m.takes_effect) {
             None => "applied",
             Some(TakesEffect::Restart) => "applied, active after the restart",
             Some(TakesEffect::NewSession) => "applied, active at your next session",
         }
         .into(),
+        Outcome::Uninstalled => "uninstalled".into(),
         Outcome::ExtensionsOff => "applied, but not active: you have turned off all GNOME \
              extensions, and Pixodrome does not change that choice. If you turn them on again, \
              this one is active from your next session"
@@ -991,7 +1004,7 @@ fn outcome(plan: &Plan, id: &str, outcome: &Outcome) -> String {
         }
         Outcome::Failed { reason, .. } => format!("failed: {}", failure(reason)),
         Outcome::Skipped { failed } => {
-            let titles: Vec<_> = failed.iter().map(|id| title(plan, id)).collect();
+            let titles: Vec<_> = failed.iter().map(|id| title(catalogue, id)).collect();
             format!("skipped, because this failed: {}", titles.join(", "))
         }
         Outcome::NotStarted => "not started".into(),
@@ -1002,7 +1015,7 @@ fn outcome(plan: &Plan, id: &str, outcome: &Outcome) -> String {
     }
 }
 
-fn failure(reason: &FailureReason) -> String {
+pub fn failure(reason: &FailureReason) -> String {
     match reason {
         FailureReason::CommandFailed {
             exit_code: Some(code),
@@ -1035,7 +1048,7 @@ fn failure(reason: &FailureReason) -> String {
 }
 
 /// Why there is no report.
-fn no_report(ending: &Ending, unchanged: &str) -> String {
+pub fn no_report(ending: &Ending, unchanged: &str) -> String {
     match ending {
         Ending::Finished(_) => String::new(),
         Ending::Refused(reasons) => {
@@ -1072,7 +1085,7 @@ pub fn refusal(reason: &RefusalReason) -> String {
             "the installed catalogue cannot be read or is invalid".into()
         }
         RefusalReason::AlreadyRunning => {
-            "Pixodrome is already applying modifications or preparing updates on this computer, \
+            "Pixodrome is already changing this computer or preparing updates, \
              perhaps in another terminal. Wait for its end, then run this command again"
                 .into()
         }
@@ -1174,6 +1187,22 @@ fn objection(objection: &Objection) -> String {
         Objection::LeftoverUndetermined { id, reason } => {
             let reason = undetermined_reason(reason);
             format!("whether {id} is on this computer is undetermined, {reason}")
+        }
+        Objection::NotSoftware { id } => {
+            format!("{id} is not software: Pixodrome cannot uninstall it")
+        }
+        Objection::NotInstalled { id } => format!("{id} is not installed"),
+        Objection::InstalledUndetermined { id, reason } => {
+            let reason = undetermined_reason(reason);
+            format!("whether {id} is installed is undetermined, {reason}")
+        }
+        Objection::SoftwareOpen { id } => format!(
+            "{id} is open, perhaps without a window or by another user. Quit it, then run this \
+             command again"
+        ),
+        Objection::SoftwareOpenUndetermined { id, reason } => {
+            let reason = undetermined_reason(reason);
+            format!("whether {id} is open is undetermined, {reason}")
         }
     }
 }

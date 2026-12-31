@@ -14,7 +14,8 @@
 //!
 //! [`flow`] is what every interface shows and asks around that, and what it saves: the only
 //! way to what remains, to the saved choices and to a restart. The plan comes from there too.
-//! [`update`] is the other action of the helper, before an application.
+//! [`update`] is another action of the helper, before an application, and [`uninstall`] the last
+//! one.
 //!
 //! The events are described in `docs/evenements-json.md`.
 
@@ -45,6 +46,7 @@ pub mod session;
 mod start;
 mod stop;
 pub mod transaction;
+pub mod uninstall;
 pub mod update;
 mod updates;
 mod user;
