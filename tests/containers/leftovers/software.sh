@@ -81,7 +81,8 @@ case_obs_studio() {
         $library.{x86_64,i686}
     expect "no Flatpak of it is left" "refute eval \"$all\""
     expect "both settings stay" "$settings | cmp - /root/settings" "$obs"
-    expect_plan "leftover $package $flatpak" "absent absent"
+    expect_plan "leftover $package" absent
+    expect_plan "leftover $flatpak" absent
 
     # The one of a user alone counts as installed.
     prepare "flatpak remote-add --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
