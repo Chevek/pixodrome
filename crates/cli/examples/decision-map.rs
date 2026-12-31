@@ -110,6 +110,7 @@ const AXES: [(&str, &[&str]); 8] = [
             "performance",
             "performance+mok",
             "cachyos+performance",
+            "obs",
         ],
     ),
 ];
@@ -117,7 +118,7 @@ const AXES: [(&str, &[&str]); 8] = [
 /// What the map is about. The other modifications do not depend on these axes, except while the
 /// NVIDIA driver waits for its repair: `tools/decision-map.py` verifies it.
 const CATEGORIES: [&str; 3] = ["graphics", "kernel", "security"];
-const ALSO: [&str; 2] = ["ntsync", "terra"];
+const ALSO: [&str; 4] = ["ntsync", "terra", "obs-studio", "obs-virtual-camera"];
 
 /// The values of a case, one for each axis.
 #[derive(Clone, Copy)]
@@ -379,6 +380,7 @@ impl Case {
             "performance" => [performance, None],
             "performance+mok" => [performance, Some("secure-boot-mok")],
             "cachyos+performance" => [self.cachyos(), performance],
+            "obs" => [Some("obs-studio"), None],
             _ => [None; 2],
         };
         ids.into_iter().flatten().map(str::to_owned).collect()
