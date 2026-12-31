@@ -141,7 +141,6 @@ fn an_uninstallation_says_how_the_one_of_flathub_leaves() {
         leftover: FLATHUB.into(),
         title: "Epic Games Launcher from Flathub".into(),
         removed_with: "flatpak uninstall com.epicgames.launcher".into(),
-        replaceable: false,
     };
     let objections = uninstall_objections(&[LAUNCHER], &catalogue, &run);
     assert_eq!(objections, [another]);

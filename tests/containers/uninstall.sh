@@ -100,6 +100,7 @@ leaves() {
 twice() {
     [[ $(grep -cxF -- "   - $1" "$work/output") == 2 ]] || fail "not said twice: $1"
 }
+said_twice() { [[ $(grep -cF -- "$1" "$work/output") == 2 ]] || fail "not said twice: $1"; }
 steam_leaves() {
     leaves steam "$@"
     twice "games, their saves and settings, 5.0 MiB: /home/alice/.local/share/Steam"
@@ -153,6 +154,43 @@ obs_studio() {
     leaves obs-studio "$library"
     twice "scenes and settings, 4.0 MiB: /home/alice/.var/app/$obs"
     ok "installed again, it is the same"
+}
+
+# The user does not have to know where it comes from: the packages of Fedora, then its Flatpak.
+obs_studio_of_fedora() {
+    local obs=com.obsproject.Studio library=obs-studio-plugin-vkcapture-hook-libs before
+    local packages=(obs-studio obs-studio-libs obs-studio-plugin-vkcapture "$library" obs-studio-plugin-webkitgtk)
+    inside "dnf install -y --setopt=install_weak_deps=False ${packages[*]}
+        printf '%s\\n' 'Name: needs-obs' 'Version: 1' 'Release: 1' 'Summary: Test' 'License: MIT' \
+            'BuildArch: noarch' 'Requires: obs-studio-libs' '%description' 'Test' '%files' > /root/needs-obs.spec
+        rpmbuild -bb --define '_rpmdir /root/rpms' /root/needs-obs.spec
+        dnf install -y /root/rpms/noarch/needs-obs-*.rpm
+        runuser -u alice -- mkdir -p /home/alice/.config/obs-studio
+        runuser -u alice -- cp /home/alice/.var/app/$obs/config/scenes /home/alice/.config/obs-studio/" ||
+        fail "no OBS Studio of Fedora"
+    before="$(whole)"
+    uninstall 8 obs-studio --yes
+    shown "obs-studio-libs is needed by (installed) needs-obs"
+    [[ $(whole) == "$before" ]] || fail "the packages changed"
+    ok "nothing of the OBS Studio of Fedora leaves if another package needs it"
+    inside "dnf remove -y --setopt=clean_requirements_on_remove=0 needs-obs" || fail "it stays"
+    leaves obs-studio "${packages[@]}"
+    twice "scenes and settings, 4.0 MiB: /home/alice/.config/obs-studio"
+    said_twice "OBS Studio from the packages of Fedora keeps its scenes"
+    is_kept obs-studio "obs-studio is not installed" not-installed
+
+    # A session bus: Flatpak needs it for this repository.
+    inside "flatpak remote-add --system --if-not-exists fedora oci+https://registry.fedoraproject.org
+        dbus-run-session flatpak install --system --noninteractive --no-deps fedora $obs $obs.Plugin.DroidCam
+        mv /var/lib/flatpak/app/$obs/current/active/deploy /root/deploy" || fail "no Flatpak of Fedora"
+    is_kept obs-studio "whether obs-studio is installed is undetermined" installed-undetermined
+    inside "mv /root/deploy /var/lib/flatpak/app/$obs/current/active/deploy" || fail "it is not back"
+    leaves obs-studio
+    twice "scenes and settings, 4.0 MiB: /home/alice/.var/app/$obs"
+    said_twice "OBS Studio from the Flatpaks of Fedora keeps its scenes"
+    ! grep -i replaced "$work/output" || fail "it is said to be replaced"
+    ! flatpaks | grep "$obs" || fail "a Flatpak of it stays"
+    ok "the OBS Studio of Fedora leaves too, as packages or as a Flatpak"
 }
 
 # Tries to uninstall this software, by the interface then by root alone: nothing changes.
@@ -266,7 +304,7 @@ try_epic_games() {
     inside 'printf "[Service]\nExecStart=/usr/bin/true\n" > /etc/systemd/system/easyanticheat_eos.service'
     uninstall 0 epic-games --yes
     for text in "The Easy Anti-Cheat service stays on this computer" "The shortcuts that the launcher made"; do
-        [[ $(grep -cF -- "$text" "$work/output") == 2 ]] || fail "not said twice: $text"
+        said_twice "$text"
     done
     twice "games, perhaps with those of other launchers, 4.0 KiB: /home/alice/Games"
     after="$(home)"
@@ -369,6 +407,7 @@ try_version() {
     steam_leaves steam steam-arch-transition
     leaves fastfetch fastfetch
     obs_studio
+    obs_studio_of_fedora
     podman rm --force --time 0 "$container" > /dev/null
 }
 

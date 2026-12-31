@@ -13,7 +13,9 @@ use serde::{Deserialize, Serialize};
 use crate::driver_module::is_driver;
 use crate::suitability::{is_relevant, may_have_its_hardware};
 use crate::user_data::remains;
-use crate::{Analysis, Catalogue, CommandOutput, Leftover, Machine, Modification, UnknownCode};
+use crate::{
+    Analysis, Catalogue, CommandOutput, Leftover, Machine, Modification, Uninstall, UnknownCode,
+};
 
 /// Enough for a check that asks a registry over a slow network.
 pub(crate) const LIMIT: Duration = Duration::from_secs(15);
@@ -80,6 +82,8 @@ pub(crate) struct States {
     signers: BTreeMap<String, Signer>,
     /// Those that are to do, but whose `check_in_place` finds them.
     incomplete: BTreeSet<String>,
+    /// Those that lack some of their parts, and whose `check_lost` says that something changed since.
+    lost: BTreeSet<String>,
     /// For those that the machine does not have and declare a `check_older_kernel`.
     older_kernels: BTreeMap<String, OlderKernel>,
     /// The drivers that cannot come here for sure, with whether the machine has them: only for the
@@ -213,6 +217,7 @@ impl States {
             let known = (self.get(&id), self.is_applied(&id));
             self.answers.remove(&id);
             self.incomplete.remove(&id);
+            self.lost.remove(&id);
             self.signers.remove(&id);
             self.older_kernels.remove(&id);
             self.drivers_apart.insert(id, known);
@@ -236,6 +241,10 @@ impl States {
     pub(crate) fn is_incomplete(&self, id: &str) -> bool {
         self.incomplete.contains(id)
     }
+
+    pub(crate) fn has_lost_parts(&self, id: &str) -> bool {
+        self.lost.contains(id)
+    }
 }
 
 /// Runs a check script within this limit, with the rights that suit it.
@@ -250,7 +259,8 @@ impl Modification {
     }
 
     /// The same for its uninstallation: what is only incomplete is there too, like what its commands
-    /// erase, even if nothing else recognises it any more. Its missing parts do not matter.
+    /// erase, even if nothing else recognises it any more, and like another form of it that they
+    /// remove. Its missing parts do not matter.
     pub fn verify_presence(&self, run: &RunCheck) -> Option<State> {
         let mut state = self.verify_alone(run)?;
         if let (State::ToDo, Some(script)) = (&state, &self.check_in_place) {
@@ -258,6 +268,9 @@ impl Modification {
         }
         if let (State::ToDo, Some(uninstall)) = (&state, &self.uninstall) {
             state = remains(uninstall, run);
+        }
+        if let (State::ToDo, Some(uninstall)) = (&state, &self.uninstall) {
+            state = other_form(uninstall, run);
         }
         Some(state)
     }
@@ -300,6 +313,21 @@ impl Leftover {
     }
 }
 
+/// [`State::Done`] if one of the other forms that these commands remove is there. Without the answer
+/// of one of them, nothing is known: they would remove them all.
+fn other_form(uninstall: &Uninstall, run: &RunCheck) -> State {
+    let forms = uninstall.other_forms.iter();
+    let mut state = State::ToDo;
+    for form in forms.map(|check| interpret(run(check, LIMIT), false)) {
+        match form {
+            State::ToDo => {}
+            State::Undetermined { .. } => return form,
+            _ => state = form,
+        }
+    }
+    state
+}
+
 /// What a check needs to give its answer.
 struct Check<'a> {
     id: &'a str,
@@ -309,6 +337,7 @@ struct Check<'a> {
     without_root: Option<&'a str>,
     reports_updates: bool,
     parts: Option<&'a str>,
+    lost: Option<&'a str>,
     signer: Option<&'a str>,
     in_place: Option<&'a str>,
     older_kernel: Option<&'a str>,
@@ -323,6 +352,7 @@ impl<'a> From<&'a Modification> for Check<'a> {
             without_root: modification.check_without_root.as_deref(),
             reports_updates: modification.check_reports_updates,
             parts: modification.check_parts.as_deref(),
+            lost: modification.check_lost.as_deref(),
             signer: modification.check_signer.as_deref(),
             in_place: modification.check_in_place.as_deref(),
             older_kernel: modification.check_older_kernel.as_deref(),
@@ -339,6 +369,7 @@ impl<'a> From<&'a Leftover> for Check<'a> {
             without_root: None,
             reports_updates: false,
             parts: None,
+            lost: None,
             signer: None,
             in_place: None,
             older_kernel: None,
@@ -352,6 +383,7 @@ struct Checked {
     state: State,
     signer: Option<Signer>,
     is_incomplete: bool,
+    has_lost_parts: bool,
     older_kernel: Option<OlderKernel>,
 }
 
@@ -433,8 +465,12 @@ impl FromIterator<Checked> for States {
                 state,
                 signer,
                 is_incomplete,
+                has_lost_parts,
                 older_kernel,
             } = checked;
+            if has_lost_parts {
+                states.lost.insert(id.clone());
+            }
             if let Some(older_kernel) = older_kernel {
                 states.older_kernels.insert(id.clone(), older_kernel);
             }
@@ -458,6 +494,8 @@ impl Check<'_> {
         let in_place = self.in_place.filter(|_| state == State::ToDo);
         let is_incomplete = in_place.is_some_and(|script| ask(script) == State::Done);
         let is_there = state.is_applied() || is_incomplete;
+        let lost = self.lost;
+        let lost = lost.filter(|_| matches!(state, State::PartsMissing { .. }));
         let signer = self.signer.filter(|_| is_there);
         let signer = signer.map(|script| match ask(script) {
             State::Done => Signer::Accepted,
@@ -471,6 +509,7 @@ impl Check<'_> {
             state,
             signer,
             is_incomplete,
+            has_lost_parts: lost.is_some_and(|script| ask(script) == State::Done),
             older_kernel,
         }
     }

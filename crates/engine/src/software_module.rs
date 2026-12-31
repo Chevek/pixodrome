@@ -32,12 +32,11 @@ impl ModuleObstacle {
         if secure_boot == Answer::No {
             return None;
         }
-        let has = |role| catalogue.with_role(role).is_some_and(&comes);
-        let key = local_key(catalogue, analysis);
-        if key == LocalKey::Leaving || has(Role::RemoveLocalKey) {
+        if loses_local_key(catalogue, analysis, &comes) {
             return Some(Self::SecureBoot);
         }
-        match (key, secure_boot) {
+        let has = |role| catalogue.with_role(role).is_some_and(&comes);
+        match (local_key(catalogue, analysis), secure_boot) {
             (LocalKey::Enrolled, _) => None,
             (LocalKey::Requested, _) => Some(Self::AwaitsKey),
             _ if has(Role::EnrolLocalKey) => Some(Self::AwaitsKey),
@@ -87,6 +86,16 @@ pub(crate) fn starts_cachyos(
     let cachyos = catalogue.with_role(Role::CachyosByDefault);
     !has(Role::FedoraByDefault)
         && cachyos.is_some_and(|cachyos| comes(cachyos) || analysis.is_applied(cachyos))
+}
+
+/// Whether the local key goes: what `comes` removes it, or the next start does.
+pub(crate) fn loses_local_key(
+    catalogue: &Catalogue,
+    analysis: &Analysis,
+    comes: impl Fn(&Modification) -> bool,
+) -> bool {
+    local_key(catalogue, analysis) == LocalKey::Leaving
+        || catalogue.with_role(Role::RemoveLocalKey).is_some_and(comes)
 }
 
 pub(crate) fn local_key(catalogue: &Catalogue, analysis: &Analysis) -> LocalKey {

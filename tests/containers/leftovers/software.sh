@@ -13,6 +13,7 @@ case_obs_studio() {
     local all="flatpak list --system --columns=application,origin | grep '^$obs'"
     start "$AMD"
     podman cp "$here/system/pixodrome-flatpak-from" "$container:/usr/libexec/pixodrome/"
+    podman cp "$here/system/pixodrome-camera" "$container:/usr/libexec/pixodrome/"
     prepare "dnf install -y flatpak dbus-daemon procps-ng
         $(rpmfusion free); $(rpmfusion nonfree)
         dnf install -y obs-studio{,-devel} obs-studio-plugin-{browser,distroav,droidcam,pwvideo,vaapi,vkcapture,vlc-video,webkitgtk,x264}
@@ -70,9 +71,21 @@ case_obs_studio() {
     expect_plan "leftover $flatpak" absent
     expect "both settings are as before" "$settings | cmp - /root/settings" "$obs"
 
-    # The one of a user alone counts as installed.
+    # Neither has to be replaced to be uninstalled. Both at once.
     prepare "flatpak uninstall --system --noninteractive $obs
-        flatpak remote-add --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+        dbus-run-session flatpak install --system --noninteractive --no-deps fedora $obs $obs.Plugin.{DroidCam,Browser}
+        dnf install -y obs-studio{,-devel} obs-studio-plugin-{browser,distroav,droidcam,pwvideo,vaapi,vkcapture,vlc-video,webkitgtk,x264}"
+    packages > "$work/before"
+    uninstall obs-studio
+    expect_removed obs-studio{,-devel,-libs,-plugin-{browser,distroav,droidcam,pwvideo,vaapi,vkcapture,vlc-video,webkitgtk,x264}}.x86_64 \
+        $library.{x86_64,i686}
+    expect "no Flatpak of it is left" "refute eval \"$all\""
+    expect "both settings stay" "$settings | cmp - /root/settings" "$obs"
+    expect_plan "leftover $package" absent
+    expect_plan "leftover $flatpak" absent
+
+    # The one of a user alone counts as installed.
+    prepare "flatpak remote-add --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
         flatpak install --user --noninteractive --no-deps flathub $obs"
     expect_plan "leftover obs-studio-user" left-in-place
     expect_plan "state obs-studio" "done"

@@ -6,6 +6,7 @@ mod harness;
 use harness::fake_computer::fake_machine::FakeMachine;
 use harness::fake_computer::{Execution, FakeComputer};
 use harness::{run_apply, run_command};
+use pixodrome_application::update::scheduled::SCHEDULED;
 use pixodrome_cli::Exit;
 use pixodrome_engine::INSTALLED_CATALOGUE;
 use serde_json::{Value, json};
@@ -26,6 +27,11 @@ commands = "install studio"
 removes = ["old-studio", "old-studio-plugin"]
 uninstall_summary = "Removes the studio."
 uninstall_commands = "remove studio"
+uninstall_removes = ["studio-library", "old-studio", "old-studio-plugin"]
+uninstall_notices = [
+    { says = "The one of Fedora leaves its settings in ~/.config/studio.", check = "check old studio" },
+]
+check_open = "is studio open"
 afterwards = { explanation = "The studio can capture a game.", line = "CAPTURE=1 %command%" }
 
 [[leftover]]
@@ -34,7 +40,7 @@ title = "Studio of Fedora"
 explanation = "If you ask for the other one, this one leaves with its plugins. Your settings stay in ~/.config/studio."
 check = "check old studio"
 replaced_on_request_by = ["studio"]
-removed_with = "sudo dnf remove old-studio"
+uninstalled_as = "studio"
 
 [[leftover]]
 id = "own-studio"
@@ -51,7 +57,8 @@ fn computer(old: i32) -> FakeComputer {
         .file(INSTALLED_CATALOGUE, CATALOGUE)
         .command("check studio", 1, "")
         .command("check old studio", old, "")
-        .command("check own studio", 1, "");
+        .command("check own studio", 1, "")
+        .command("is studio open", 1, "");
     FakeComputer::new(machine)
 }
 
@@ -181,56 +188,97 @@ fn uninstall(computer: &FakeComputer, options: &[&str]) -> (Exit, String, String
     run_command(None, computer, &arguments, "y\n")
 }
 
-/// Never "not installed": the user sees it in the menu.
+/// The user does not have to know where it comes from.
 #[test]
-fn an_uninstallation_names_the_other_form_and_says_how_it_leaves() {
-    let replace = " To replace it with the one that Pixodrome installs, run \
-                   \"pixodrome-cli apply --add studio\".";
-    for (check, id, title, command, replace) in [
-        (
-            "check old studio",
-            "old-studio",
-            "Studio of Fedora",
-            "sudo dnf remove old-studio",
-            replace,
-        ),
-        (
-            "check own studio",
-            "own-studio",
-            "Studio Installed for Your Account Only",
-            "flatpak uninstall --user studio",
-            "",
-        ),
-    ] {
-        let computer = computer(1).not_authorised(127);
+fn an_uninstallation_removes_the_one_of_fedora_too() {
+    let leaves = Execution::succeeds()
+        .transaction(&["E old-studio 1-1", "E old-studio-plugin 1-1"])
+        .changing("check old studio", 1);
+    let computer = computer(0).when_run("remove studio", leaves);
+    let (exit, output, errors) = uninstall(&computer, &[]);
+    assert_eq!((exit, errors.as_str()), (Exit::Success, ""));
+    let (before, after) = output.split_once("Uninstall Studio? [y/N]").unwrap();
+    for text in [before, after] {
+        assert!(text.contains("leaves its settings in ~/.config/studio."));
+        assert!(!text.contains("replace"), "{text}");
+    }
+    assert!(before.contains("old-studio, old-studio-plugin"), "{before}");
+    assert!(after.contains("- Studio (studio): uninstalled"), "{after}");
+    assert_eq!(computer.executed(), ["remove studio"]);
+
+    let (exit, _, errors) = uninstall(&computer, &[]);
+    assert_eq!(exit, Exit::NothingApplied);
+    assert!(errors.contains("studio is not installed"), "{errors}");
+}
+
+/// The same refusals as for the one that Pixodrome installs, before any password.
+#[test]
+fn the_one_of_fedora_stays_where_the_other_one_would() {
+    let refused = |computer: FakeComputer, expected: &str| {
+        let computer = computer.not_authorised(127);
+        let (exit, output, errors) = uninstall(&computer, &[]);
+        assert_eq!((exit, output.as_str()), (Exit::NothingApplied, ""));
+        assert!(errors.contains(expected), "{errors}");
+        assert_eq!(computer.executed(), Vec::<String>::new());
+    };
+    let open = computer(0);
+    open.machine.change_command("is studio open", 0, "");
+    refused(open, "studio is open");
+    // Nothing tells where it comes from.
+    refused(
+        computer(126),
+        "whether studio is installed is undetermined, ",
+    );
+    let scheduled = computer(0);
+    let update = "/var/lib/PackageKit/prepared-update\n";
+    scheduled.machine.change_output(SCHEDULED, update);
+    refused(scheduled, "an update is already scheduled");
+}
+
+/// The commands ended well, but it is still there.
+#[test]
+fn never_says_that_the_one_of_fedora_left_while_it_is_there() {
+    let computer = computer(0).when_run("remove studio", Execution::succeeds());
+    let (_, output, _) = uninstall(&computer, &[]);
+    assert!(
+        output.contains("its commands succeeded, but it is still on this computer"),
+        "{output}"
+    );
+}
+
+/// Never "not installed": the user sees it in the menu. Root does not touch it.
+#[test]
+fn an_uninstallation_names_the_one_of_the_user_and_says_how_it_leaves() {
+    let computer = computer(1).not_authorised(127);
+    computer.machine.change_command("check own studio", 0, "");
+    let (title, command) = (
+        "Studio Installed for Your Account Only",
+        "flatpak uninstall --user studio",
+    );
+    let refused = format!(
+        "Not uninstalled: studio is there in another form, that Pixodrome does not uninstall: \
+         {title}. To remove it yourself, run \"{command}\". Nothing was changed.\n"
+    );
+    assert_eq!(
+        uninstall(&computer, &[]),
+        (Exit::NothingApplied, String::new(), refused)
+    );
+    let document: Value = serde_json::from_str(&uninstall(&computer, &["--json"]).1).unwrap();
+    assert_eq!(
+        document["reasons"],
+        json!([{
+            "code": "another-form",
+            "id": "studio",
+            "leftover": "own-studio",
+            "title": title,
+            "removed_with": command,
+        }])
+    );
+    // One that Pixodrome uninstalls is there too, and leaves alone.
+    for check in ["check old studio", "check studio"] {
         computer.machine.change_command(check, 0, "");
-        let refused = format!(
-            "Not uninstalled: studio is there in another form, that Pixodrome does not uninstall: \
-             {title}. To remove it yourself, run \"{command}\".{replace} Nothing was changed.\n"
-        );
-        assert_eq!(
-            uninstall(&computer, &[]),
-            (Exit::NothingApplied, String::new(), refused)
-        );
-        let document: Value = serde_json::from_str(&uninstall(&computer, &["--json"]).1).unwrap();
-        assert_eq!(
-            document["reasons"],
-            json!([{
-                "code": "another-form",
-                "id": "studio",
-                "leftover": id,
-                "title": title,
-                "removed_with": command,
-                "replaceable": !replace.is_empty(),
-            }])
-        );
-        // It is there too, and leaves alone.
-        computer.machine.change_command("check studio", 0, "");
         let (_, output, _) = uninstall(&computer, &["--json"]);
         assert!(output.contains("to-confirm"), "{output}");
+        computer.machine.change_command(check, 1, "");
     }
-    let unknown = computer(126);
-    let (_, _, errors) = uninstall(&unknown, &[]);
-    let why = "Not uninstalled: whether studio is installed is undetermined, ";
-    assert!(errors.starts_with(why), "{errors}");
 }

@@ -181,6 +181,12 @@ impl Analysis {
         self.states.is_incomplete(&modification.id)
     }
 
+    /// Whether some of its parts are missing since something changed: see
+    /// [`Modification::check_lost`].
+    pub(crate) fn has_lost_parts(&self, modification: &Modification) -> bool {
+        self.states.has_lost_parts(&modification.id)
+    }
+
     /// What the kernel that it would bring is, if it is not at least as new as the others.
     pub(crate) fn older_kernel(&self, modification: &Modification) -> Option<&OlderKernel> {
         self.states.older_kernel(&modification.id)

@@ -729,6 +729,8 @@ fn another_form_is_one_of_software() {
     for (fields, field) in [
         ("counts_as = \"steam\"", "counts_as"),
         ("removed_with = \"rm\"", "removed_with"),
+        ("uninstalled_as = \"steam\"", "uninstalled_as"),
+        ("uninstalled_as = \"nothing\"", "uninstalled_as"),
         (
             "conflicts = [\"steam\"]\nremoved_with = \"rm\"",
             "removed_with",
@@ -736,6 +738,14 @@ fn another_form_is_one_of_software() {
     ] {
         assert_eq!(violations(&source(fields)), [outside(field)], "{fields}");
     }
+    // Its commands remove this form, or the user does.
+    let form = "replaced_on_request_by = [\"studio\"]\nuninstalled_as = \"studio\"";
+    assert_eq!(violations(&source(form)), []);
+    let fields = vec!["removed_with".into(), "uninstalled_as".into()];
+    assert_eq!(
+        violations(&source(&format!("{form}\nremoved_with = \"rm\""))),
+        [leftover("lha", Rule::SeveralOutcomes { fields })]
+    );
     let message = load_catalogue(&source("counts_as = \"steam\"")).unwrap_err();
     assert_eq!(
         message.to_string(),

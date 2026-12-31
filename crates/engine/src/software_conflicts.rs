@@ -7,7 +7,7 @@ use serde::Serialize;
 use crate::decision::LocalKey;
 use crate::resolution::Selection;
 use crate::secure_boot::refused_kernels;
-use crate::software_module::{local_key, starts_cachyos};
+use crate::software_module::{local_key, loses_local_key, starts_cachyos};
 use crate::suitability::same_group;
 use crate::{Analysis, Answer, Catalogue, Detection, Modification, Role, State, Warning};
 
@@ -42,20 +42,35 @@ pub(crate) fn in_the_way<'a>(
     in_the_way.collect()
 }
 
-/// The installed software that Secure Boot stops once it is on, whether it is on now or not. Not one
-/// whose module the local key signed, nor the one of a kernel of CachyOS that starts then.
+/// Installed software that Secure Boot stops once it is on.
+#[derive(Debug)]
+pub struct StoppedSoftware<'a> {
+    pub software: &'a Modification,
+    /// Not if a key that nothing identifies perhaps signed its module, or is perhaps the local one.
+    pub is_certain: bool,
+}
+
+/// All of it, whether Secure Boot is on now or not. Not one whose module the local key signed, nor the
+/// one of a kernel of CachyOS that starts then.
 pub fn lost_with_secure_boot<'a>(
     catalogue: &'a Catalogue,
     analysis: &Analysis,
-) -> impl Iterator<Item = &'a Modification> {
+) -> Vec<StoppedSoftware<'a>> {
     let is_own = starts_cachyos(catalogue, analysis, |_| false)
         && refused_kernels(catalogue, analysis).is_none();
-    let has_key = local_key(catalogue, analysis) == LocalKey::Enrolled;
+    let key = local_key(catalogue, analysis);
+    let is_known = matches!(key, LocalKey::Absent | LocalKey::Enrolled)
+        && analysis.other_unknown_key() == Answer::No;
     let modifications = catalogue.modifications.iter();
-    modifications.filter(move |m| {
-        let is_signed = has_key && analysis.state(m) == State::Done;
+    let stopped = modifications.filter(|m| {
+        let is_signed = key == LocalKey::Enrolled && analysis.state(m) == State::Done;
         m.needs_module && analysis.is_applied(m) && !is_own && !is_signed
-    })
+    });
+    let stopped = stopped.map(|software| StoppedSoftware {
+        software,
+        is_certain: is_known,
+    });
+    stopped.collect()
 }
 
 /// The driver of this selection whose commands are to run, and remove this software.
@@ -112,10 +127,10 @@ fn stopped(
     if starts_cachyos(catalogue, analysis, comes) {
         return None;
     }
-    let key = local_key(catalogue, analysis);
-    if key == LocalKey::Leaving || has(Role::RemoveLocalKey) {
+    if loses_local_key(catalogue, analysis, comes) {
         return Some(SoftwareLoss::KeyRemoved);
     }
+    let key = local_key(catalogue, analysis);
     // In Setup Mode, nothing refuses it before the factory keys come back.
     let is_refused = analysis.state(software) != State::Done
         || analysis.detection(Detection::SetupMode) == Answer::Yes;
