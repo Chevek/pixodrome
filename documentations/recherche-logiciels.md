@@ -2,7 +2,7 @@
 
 Comment chaque logiciel que Fedora ne gère pas seule s'installe, se met à jour et se désinstalle. À lire avant d'écrire ou de changer un **logiciel** du catalogue. Ce que le mainteneur a décidé est dans la [feuille de route](../docs/feuille-de-route.md#5-infrastructure-des-logiciels), étape 5.
 
-Recherche du 31/12/2026. **Rien n'a été installé ni lancé**, sauf ce qui porte la mention d'un conteneur ou « Constaté » : aucune autre commande d'ici n'est vérifiée. [P] : source primaire. [T] : rapporté par un tiers. [D] : déduction.
+Recherche du 31/12/2026. **Rien n'a été installé ni lancé**, sauf ce qui porte la mention d'un conteneur, d'une machine virtuelle ou « Constaté » : aucune autre commande d'ici n'est vérifiée. [P] : source primaire. [T] : rapporté par un tiers. [D] : déduction.
 
 ## Données de Steam, d'OpenRGB et de Fastfetch
 
@@ -17,7 +17,7 @@ Ce que `user_data` déclare dans `modifications.toml`. Aucune désinstallation n
 
 ## Lanceur d'Epic Games
 
-Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script est `system/pixodrome-epic-games`. **Pixodrome n'a jamais installé le vrai lanceur** : les essais emploient de fausses AppImage. « Lu » : fichier officiel 0.139.0 lu sans être lancé, dans des conteneurs Fedora 44 et 45, 31/12/2026. « Constaté » : comportement du vrai lanceur 0.139.0, sans Pixodrome, Fedora 45 KDE, 31/12/2026.
+Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script est `system/pixodrome-epic-games`. Le vrai lanceur a été installé par Pixodrome en machine virtuelle, jusqu'à son écran de connexion ([essai AF](essai-machine-virtuelle.md#af-logiciels), 31/12/2026) ; les autres essais emploient de fausses AppImage. « Lu » : fichier officiel 0.139.0 lu sans être lancé, dans des conteneurs Fedora 44 et 45, 31/12/2026. « Constaté » : comportement du vrai lanceur 0.139.0, sans Pixodrome, Fedora 45 KDE, 31/12/2026.
 
 **Fichier**
 
@@ -41,12 +41,13 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 **Mise à jour**
 
 - [P] Le lanceur se met à jour lui-même. [T] Il réécrit son propre fichier, au chemin de la variable `APPIMAGE` ([analyse non officielle](https://github.com/Zyhloh/Unofficial-EGL-Documentation/blob/HEAD/Launcher/SelfUpdate.md)). Le fichier et son dossier restent donc modifiables par l'utilisateur.
-- **Pas encore vu** : son nom et sa place après une vraie mise à jour.
+- **Pas encore vu** : son nom et sa place après une vraie mise à jour. Sans compte, il n'en cherche pas (« Waiting for authentication before starting update checks », dans son journal) : ouvert puis fermé sans connexion, son fichier garde son nom, sa place, ses droits et son contenu (machine virtuelle, Fedora 44 GNOME et 45 KDE, 31/12/2026).
 
 **Menu et liens**
 
 - [T] Il ne crée ni son entrée de menu, ni l'association des liens `com.epicgames.launcher://` ([analyse](https://github.com/Zyhloh/Unofficial-EGL-Documentation/blob/HEAD/Launcher/Linux.md)). Pixodrome écrit sa propre entrée, avec `%u`, `MimeType` et `StartupWMClass`, et ne recopie pas celle de l'AppImage, qui pourrait nommer un autre programme.
-- L'association vient de cette seule entrée : `mimeapps.list`, le choix de l'utilisateur, n'est pas modifié. Essayé dans un conteneur Fedora 44, 31/12/2026 : `gio open com.epicgames.launcher://…` lance l'AppImage, et `xdg-mime query default` donne cette entrée, puis plus rien après la désinstallation. Sous KDE, pas encore essayé.
+- L'association vient de cette seule entrée : `mimeapps.list`, le choix de l'utilisateur, n'est pas modifié. Essayé dans un conteneur Fedora 44, 31/12/2026 : `gio open com.epicgames.launcher://…` lance l'AppImage, et `xdg-mime query default` donne cette entrée, puis plus rien après la désinstallation. En machine virtuelle, Fedora 44 GNOME et 45 KDE, 31/12/2026 : un lien cliqué dans Firefox ouvre le lanceur, ou arrive à celui qui est déjà ouvert.
+- Sa fenêtre est rattachée à cette entrée par `StartupWMClass`, sous GNOME et KDE (mêmes machines). Fenêtre fermée, il reste ouvert sous KDE, avec une icône dans la barre, et la désinstallation est refusée ; sous GNOME, sans icônes de barre, il se ferme.
 - `TryExec` cache l'entrée si le fichier n'est plus là ([spécification](https://specifications.freedesktop.org/desktop-entry/latest/)).
 - Constaté : **la connexion par le navigateur revient au lanceur sans association de liens**, par un port local. L'association sert aux liens de jeux.
 - Constaté : les raccourcis de jeux contiennent le chemin de l'AppImage. D'après son journal, le lanceur contrôle au démarrage qu'ils visent son propre chemin.
@@ -128,6 +129,8 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
   - Non signalé en amont, d'après une recherche du 31/12/2026. OBS a déjà son propre encodage VAAPI ; le greffon ajoute des réglages, aucun codec.
 - **Les huit greffons se chargent** dans une vraie session, d'après le journal d'OBS 33.1.0 : Fedora 45 GNOME et 44 KDE, Wayland, en machine virtuelle sans carte graphique, 31/12/2026. En X11, WaylandHotkeys ne se charge pas (conteneur).
 
+**Raccourcis hors de la fenêtre d'OBS** (machine virtuelle, Fedora 45 GNOME et 44 KDE, Wayland, 31/12/2026) : ils marchent, par WaylandHotkeys. Au premier démarrage, le bureau montre la liste des raccourcis d'OBS : l'utilisateur leur donne une touche là, puis dans les réglages du bureau, pas dans ceux d'OBS. La fenêtre revient quand OBS a de nouveaux raccourcis, une scène par exemple ; GNOME y remontre toute la liste, KDE les nouveaux seulement.
+
 **Capture directe d'un jeu** (`obs-vkcapture`, [README](https://github.com/nowrep/obs-vkcapture)) : le greffon ne suffit pas, le jeu doit charger une bibliothèque.
 
 - Steam en paquet, celui du catalogue : `obs-studio-plugin-vkcapture-hook-libs` de Fedora, 1.5.6 en Fedora 45. `obs-studio-plugin-vkcapture`, lui, exige l'OBS de Fedora (`dnf repoquery`, 31/12/2026).
@@ -155,7 +158,7 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 - [P] Le paquet `v4l2loopback` de RPM Fusion pose `/usr/lib/modules-load.d/v4l2loopback.conf` et `/usr/lib/modprobe.d/98-v4l2loopback.conf`. Terra les met dans deux paquets, ci-dessous. Avec CachyOS, celui des options tire l'akmod pour rien, car ce noyau annonce une version 0.14.0 (conteneur, 31/12/2026) : écrire seulement ces deux réglages.
 - [T] Des utilisateurs signalent « Unknown symbol » avec l'akmod ([Fedora 44](https://discussion.fedoraproject.org/t/v4l2loopback-error/197933), [Fedora 45](https://discussion.fedoraproject.org/t/attempts-to-get-v4l2loopback/208509)), sans cause confirmée.
 
-**Le module de Terra, pour le noyau de Fedora** (`system/pixodrome-camera`, version 0.15.4-1 ; vérifié en conteneur, Fedora 44 et 45, 31/12/2026, sauf mention ; module jamais chargé)
+**Le module de Terra, pour le noyau de Fedora** (`system/pixodrome-camera`, version 0.15.4-1 ; vérifié en conteneur, Fedora 44 et 45, 31/12/2026, sauf mention)
 
 - `akmod-v4l2loopback` amène `v4l2loopback`, dont les options sont exactement celles d'OBS, mais **pas `v4l2loopback-akmod-modules`, sans lequel rien ne le charge au démarrage** : le nommer.
 - **Sans `help2man`, de Fedora, il ne se compile pas**, et DNF comme `akmods` rendent quand même 0. Juger sur `modinfo -k NOYAU v4l2loopback`, une fois finie la compilation que le paquet lance en arrière-plan. Environ 10 s.
@@ -167,7 +170,13 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 - **La clé locale** : la caméra ne la demande jamais, et s'en sert si Secure Boot l'accepte déjà. « Jamais créée pour la caméra » veut dire « jamais demandée ni enrôlée » : `akmods.service`, de Fedora, crée une paire de clés au premier démarrage, que rien n'enrôle. Le module peut donc être signé par une clé que Secure Boot refuse.
 - **Un module compilé avant la clé garde son ancienne signature, ou n'en a pas** : `akmods` ne le refait pas de lui-même. `akmods --force --rebuild --kernels NOYAU --akmod v4l2loopback` le recompile et le signe. `pixodrome-camera missing` nomme cette signature dès que la clé est enrôlée, même avec Secure Boot inactif : le passage suivant la refait d'office. Essayé sur Fedora 44 seulement, vrai module et vraie clé, faux `mokutil` et firmware simulé (cas `virtual_camera`, 31/12/2026).
 - Demandée dans le même plan que la clé locale (premier pilote « Performance » par exemple), la caméra attend le passage suivant. Si la clé locale part, le plan dit que la caméra ne servira plus avec Secure Boot. Rien ne la retire.
-- Pas encore vu : le module chargé après un vrai redémarrage, la caméra dans une autre application, et OBS sans mot de passe.
+- **En machine virtuelle**, Secure Boot absent, Fedora 45 GNOME et 44 KDE, 31/12/2026 : si le noyau en cours est celui par défaut, la caméra est là dès l'application, sans redémarrer, puis à chaque démarrage. OBS la démarre sans mot de passe. Chromium 159 la voit et montre son image.
+- **Nouveau noyau**, de 7.3.10 à 7.3.11, mêmes machines : par `dnf upgrade`, le module est compilé aussitôt ; par une mise à jour hors ligne, au premier démarrage, en 10 s, et la caméra est là quand la session s'ouvre.
+- **Retirée pendant qu'une application s'en sert**, elle y reste jusqu'au redémarrage. Sinon elle part aussitôt, par `rmmod` : une fois son paquet parti, `modprobe -r` ne trouve plus le module (défaut corrigé le 31/12/2026).
+- **Firefox 162 ne la voit pas** (« NotFoundError »), ni sans doute les autres applications qui passent par PipeWire. Constaté sur les deux mêmes machines. Avec `exclusive_caps=1`, elle ne se présente comme une caméra que lorsqu'OBS l'emploie ; WirePlumber 0.5.19 ne la regarde qu'une fois, à l'ouverture de la session, et ne crée alors aucune source. Le même défaut est [décrit ailleurs](https://github.com/jameskingtech/discord-obs-virtual-camera-fix) pour Discord [T].
+  - Marche : démarrer la caméra dans OBS, puis `systemctl --user restart wireplumber`. Firefox la voit ensuite jusqu'à la fin de la session, même si OBS l'arrête et la redémarre. Créer la source avec `pw-cli create-node`, caméra démarrée, marche aussi : Firefox la propose.
+  - Ne marche pas : un événement udev `change` ; une source créée avant que la caméra soit démarrée, que Firefox voit sans pouvoir l'ouvrir ; `exclusive_caps=0`, avec lequel ni Firefox ni Chromium ne l'ont ouverte (un seul essai, la caméra d'OBS n'y était peut-être pas démarrée). `keep_format` empêcherait OBS de la trouver (lu dans son code et dans celui du module).
+  - Pixodrome n'y fait encore rien.
 
 **Avec un noyau CachyOS par défaut** (décision de la spec nº 214 ; réglages et désinstallation essayés en conteneur, Fedora 44, variante LTO, cas `cachyos_local_key`, 31/12/2026 ; module jamais chargé)
 
@@ -182,14 +191,15 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 
 - `flatpak uninstall com.obsproject.Studio` retire OBS et **tous** ses greffons : ceux que l'utilisateur a ajoutés, d'un autre dépôt, ou épinglés. Les runtimes et les autres Flatpaks restent. Il affiche « Failed to uninstall … not installed » pour des greffons déjà retirés, avec le code 0. Si OBS n'est pas là : code 1. Réinstaller OBS ne ramène aucun greffon (vérifié en conteneur, Fedora 44 et 45, 31/12/2026 ; greffon épinglé : Fedora 45).
 - [P] `flatpak uninstall` garde `~/.var/app/com.obsproject.Studio` (scènes, réglages) ; `--delete-data` l'efface : ne pas l'employer. Les enregistrements vont dans le dossier personnel par défaut.
-- [D] Les réglages d'un OBS en paquet, dans `~/.config/obs-studio`, ne sont pas repris par le Flatpak. Ceux du Flatpak de Fedora le sont : même identifiant, donc même dossier que celui de Flathub.
+- [D] Les réglages d'un OBS en paquet, dans `~/.config/obs-studio`, ne sont pas repris par le Flatpak. Ceux du Flatpak de Fedora le sont, car il a le même identifiant, donc le même dossier : scènes, sources et profil d'OBS 32.2.2 retrouvés par la 33.1.0 de Flathub (machine virtuelle, Fedora 44 GNOME et 45 KDE, 31/12/2026).
+- Désinstallé puis réinstallé par Pixodrome, OBS retrouve ses scènes et ses sources (machine virtuelle, Fedora 45 GNOME et 44 KDE, 31/12/2026).
 
 **Remplacer l'OBS de Fedora** (vérifié en conteneur, Fedora 44, 31/12/2026, sans ouvrir OBS)
 
 - Flatpak refuse d'installer celui de Flathub par-dessus celui de Fedora : `flatpak install --reinstall flathub com.obsproject.Studio` le remplace en une fois. Dépôt injoignable : l'ancien reste, avec ses greffons. **Ne jamais désinstaller d'abord.**
 - `--reinstall` peut échouer en rendant 0 (« Update is older than current version », vu avec DroidCam) : relire l'origine.
 - Un greffon de Fedora reste après ce remplacement, et empêche celui de Flathub de venir. Le retirer, puis installer l'autre, marche.
-- OBS ouvert (`pgrep -x obs`) : les commandes refusent avant tout changement, et disent de le quitter.
+- OBS ouvert (`pgrep -x obs`) : les commandes refusent avant tout changement, et disent de le quitter. Vu avec le vrai OBS de Fedora, en machine virtuelle, Fedora 44 GNOME et 45 KDE, 31/12/2026.
 - **Celui d'un seul utilisateur** (`flatpak install --user`) : root ne le voit pas. Il est dans `~/.local/share/flatpak`, que déplacent `XDG_DATA_HOME` et `FLATPAK_USER_DIR`. Pixodrome le signale, le compte comme installé et n'y touche pas : en installer un second pour tous donnerait deux OBS avec les mêmes réglages.
 - En paquet : `obs-studio`, `obs-studio-libs`, `obs-studio-devel` et leurs neuf greffons partent ensemble. Sept viennent de Fedora ; `obs-studio-plugin-x264` vient de RPM Fusion *free*, et `obs-studio-plugin-distroav` de *nonfree*. Terra n'en a aucun (`dnf repoquery --whatrequires`, Fedora 44 et 45, 31/12/2026). La bibliothèque de capture reste. `rpm -e --test` dit avant tout changement si un autre paquet en a besoin.
 

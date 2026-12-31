@@ -22,6 +22,7 @@ Ailleurs : [les résultats déjà obtenus](resultats-machine-virtuelle.md), [ce 
 | Clé MOK inconnue, clé d'`akmods` | N |
 | Redémarrage demandé au bureau, ou vers le firmware | P |
 | Console, SSH, autre bureau, session fermée de force | AE |
+| Logiciels : OBS Studio, caméra virtuelle, lanceur d'Epic Games, désinstallation | AF |
 | Mise à jour déjà programmée par Discover | Q, S |
 | Mise à jour préalable, `--resume`, rappel dans le terminal | R |
 | Module NVIDIA compilé avant le redémarrage, réparation du module | T |
@@ -496,3 +497,26 @@ Machines : `44-gnome-secure-boot` et `45-gnome-secure-boot`, puis `44-kde-secure
 10. **Clé et mises à jour, par SSH** : demander une clé, répondre `n` à « Will you be in front… », vieillir `less` et `vim-minimal` (`dnf --repo=fedora downgrade`), déplacer `/var/lib/pixodrome/update.json`, puis `apply --resume` :
    - les étapes de l'écran MOK, le code et la présence sont demandés avant tout téléchargement ; un rappel précède le redémarrage.
    - L'écran MOK vient d'abord, puis les mises à jour s'installent.
+
+## AF. Logiciels
+
+Machines `off`, une GNOME et une KDE. Refuser les autres modifications (`--refuse ID`), sauf `terra`, obligatoire. Si l'essai comprend un nouveau noyau : installer d'abord l'avant-dernier depuis [Koji](https://koji.fedoraproject.org/koji/packageinfo?packageID=8), avec `kernel-devel` et `kernel-devel-matched`, retirer le plus récent (`rpm -e`), et écrire `excludepkgs=kernel,kernel-core,kernel-modules*,kernel-devel*` dans `/etc/dnf/dnf.conf`.
+
+1. **OBS** : `apply --add obs-studio`, redémarrer, l'ouvrir depuis le menu :
+   - la caméra vient avec lui ; `lsmod` montre `v4l2loopback`, `/dev/video0` existe.
+   - « Loaded Modules », dans `~/.var/app/com.obsproject.Studio/config/obs-studio/logs`, nomme les huit greffons.
+   - Donner une touche à « Activer le mode studio » dans la fenêtre du bureau, ouvrir un terminal par-dessus, appuyer : OBS change de mode.
+2. **Caméra** : la démarrer dans OBS, puis ouvrir dans un navigateur une page servie par `http://localhost` qui appelle `getUserMedia` :
+   - aucun mot de passe ; l'image d'OBS dans Chromium. Dans Firefox, seulement après `systemctl --user restart wireplumber`.
+   - Retirer `excludepkgs`, mettre à jour (`dnf upgrade` sur l'une, `dnf upgrade --offline` puis `dnf offline reboot` sur l'autre) : la caméra est là avec le nouveau noyau.
+   - `uninstall obs-virtual-camera` pendant que le navigateur la montre : rien ne se ferme, et elle part au redémarrage. Sans application : elle quitte `lsmod` aussitôt.
+3. **Désinstaller OBS** : refusé tant qu'il est ouvert. Ensuite, plus rien dans le menu ; `apply --add obs-studio` rend les scènes.
+4. **OBS de Fedora** : `flatpak install --system fedora com.obsproject.Studio`, y créer une scène, puis `apply --add obs-studio` :
+   - échec sans rien changer tant qu'il est ouvert ; ensuite, celui de Flathub a la scène.
+5. **Lanceur d'Epic Games**, avec `tests/fake-appimage` ou le vrai, une fois `terra` appliqué : `apply --add epic-games`, sans fichier dans Téléchargements :
+   - la page officielle s'ouvre. Y mettre le fichier, `l`, `y`, `y` : aucun mot de passe.
+   - Menu, icône, fenêtre rattachée ; un lien `com.epicgames.launcher://` cliqué dans Firefox. `xdg-open` lancé par `systemd-run` sous GNOME ne prouve rien : ce qu'il ouvre est arrêté avec lui.
+   - Désinstallation refusée tant qu'il est ouvert, même par sa seule icône sous KDE. Puis plus rien dans le menu ; réinstallé, il garde ses réglages.
+   - Le vrai : s'arrêter à l'écran de connexion. Seul le mainteneur accepte des conditions ou se connecte.
+6. **Steam, OpenRGB, Fastfetch** : les appliquer, puis `uninstall` de chacun :
+   - fenêtre du mot de passe, un seul paquet retiré, plus rien dans le menu, données gardées et nommées.

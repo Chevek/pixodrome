@@ -85,7 +85,7 @@ Tout ce qui reste à y voir :
 - Fedora 44.
 - Mise à jour du firmware d'un vrai appareil, coupure de courant pendant une mise à jour.
 - DisplayLink ou carte de capture, dans le contrôle EAC.
-- Caméra virtuelle d'OBS Studio : dans une application de visioconférence. Son module n'est vu que compilé, en conteneur (31/12/2026).
+- Caméra virtuelle d'OBS Studio : dans une application de visioconférence, et avec une vraie carte NVIDIA. En machine virtuelle, Chromium la voit ; Firefox, pas sans un geste de plus ([`recherche-logiciels.md`](recherche-logiciels.md#obs-studio), 31/12/2026).
 - OBS Studio : la capture directe d'un jeu lancé par Steam, avec la ligne que donne Pixodrome.
 - OBS Studio avec GStreamerVaapi, dans une vraie session, avec une carte AMD, Intel ou NVIDIA : il devrait s'ouvrir et enregistrer. Le plantage vu en conteneur vient du conteneur ; en machine virtuelle, aucun encodeur VAAPI ne met ce code à l'épreuve ([`recherche-logiciels.md`](recherche-logiciels.md#obs-studio), 31/12/2026).
 - Lanceur d'Epic Games, une fois un jeu protégé installé : le nom du service d'Easy Anti-Cheat (`systemctl list-unit-files '*nti*heat*'`), dont le bilan de la désinstallation dépend. Un jeu installé ailleurs que dans `~/Games` est-il montré avant elle ?
@@ -94,11 +94,9 @@ Tout ce qui reste à y voir :
 
 En machine virtuelle ou en conteneur :
 
-- La caméra virtuelle d'OBS Studio après un vrai redémarrage : module chargé, OBS sans mot de passe, puis un nouveau noyau, et sa désinstallation pendant qu'une application s'en sert. De même avec Secure Boot actif et la clé locale, avec un noyau CachyOS, et après le passage de l'un à l'autre.
-- Le vrai lanceur d'Epic Games, installé par Pixodrome sous GNOME et KDE : seules de fausses AppImage l'ont été, en conteneur (31/12/2026). Entrée de menu, icône, fenêtre rattachée à cette entrée, connexion par le navigateur, lien `com.epicgames.launcher://` ouvert depuis un navigateur. Puis la désinstallation, refusée tant qu'il est ouvert, même fenêtre fermée avec son icône encore dans la barre.
-- Le lanceur d'Epic Games après sa propre mise à jour : même nom, même place, entrée de menu qui marche, toujours vu comme installé. Impossible tant que la 0.139.0 est la dernière.
-- WaylandHotkeys, greffon d'OBS Studio : il ne s'est pas chargé en conteneur, avec un écran virtuel X11. Ses raccourcis hors de la fenêtre d'OBS, sous Wayland.
-- Remplacer l'OBS Studio de Fedora pendant qu'il est vraiment ouvert : en conteneur, un faux programme du même nom (31/12/2026).
+- La caméra virtuelle d'OBS Studio avec Secure Boot actif et la clé locale, avec un noyau CachyOS, et après le passage de l'un à l'autre : module chargé après un redémarrage, OBS sans mot de passe, image dans Chromium. Fait sans Secure Boot, avec le noyau de Fedora ([essai AF](essai-machine-virtuelle.md#af-logiciels), 31/12/2026).
+- Le vrai lanceur d'Epic Games, une fois connecté à un compte : la connexion par le navigateur, un lien qui lance un jeu, les raccourcis de ses jeux. Fait jusqu'à l'écran de connexion ([essai AF](essai-machine-virtuelle.md#af-logiciels), 31/12/2026).
+- Le lanceur d'Epic Games après sa propre mise à jour : même nom, même place, mêmes droits, entrée de menu qui marche, toujours vu comme installé. Il faut un compte connecté, et une version plus récente que la 0.139.0.
 - Une étape qui échoue après avoir enregistré sa demande de clé, sans rien d'autre qui attende un redémarrage : Pixodrome s'en souvient, prévient de l'écran MOK et applique avant les mises à jour. Vu sur l'ordinateur simulé seulement (31/12/2026, PR nº 198).
 - Un code MOK incertain, ou une mise à jour déjà programmée, alors qu'une demande de clé attend : ce que dit Pixodrome n'est vu que sur l'ordinateur simulé (31/12/2026). Le reste est [vérifié en machine virtuelle](resultats-machine-virtuelle.md#tableau).
 - Par SSH, une clé demandée avant des mises à jour, sur Fedora 45 : fait sur Fedora 44 seulement (essai AE, étape 10).
