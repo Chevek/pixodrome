@@ -120,6 +120,7 @@ pub struct End {
     /// screen too. Empty if no restart is proposed.
     pub questions: Vec<Question>,
     restart: Option<RestartRequest>,
+    waits_for_code: bool,
 }
 
 impl End {
@@ -167,9 +168,10 @@ impl End {
         let kept = kept.filter(|kept| *kept != Kept::NotNeeded);
         remaining.extend(kept.map(Remaining::Choices));
         let code = CodeAdvice::new(&steps, report, gave_mok_code, before_secure_boot);
+        let waits_for_code = code.as_ref().is_some_and(CodeAdvice::holds_restart);
         let mut questions = Vec::new();
         if let Some(restart) = &restart {
-            if code.as_ref().is_some_and(CodeAdvice::holds_restart) {
+            if waits_for_code {
                 questions.push(Question::CodeIsNoted);
             }
             questions.push(Question::Restart(restart.during));
@@ -179,6 +181,7 @@ impl End {
             remaining,
             questions,
             restart,
+            waits_for_code,
         }
     }
 
@@ -186,7 +189,7 @@ impl End {
     /// kept is already in [`Self::remaining`].
     pub fn restart_request(&self, answers: Answers) -> Result<&RestartRequest, RestartRefusal> {
         let request = self.restart.as_ref().ok_or(RestartRefusal::NotProposed)?;
-        if self.questions.contains(&Question::CodeIsNoted) && !answers.code_is_noted {
+        if self.waits_for_code && !answers.code_is_noted {
             return Err(RestartRefusal::CodeNotNoted);
         }
         if !answers.restart {

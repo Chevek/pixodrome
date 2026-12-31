@@ -89,8 +89,8 @@ impl CodeAdvice {
         match self {
             Self::WriteDown { .. } | Self::Find { .. } => true,
             Self::Forget => false,
-            // After an application that gave an uncertain code, the advice is to run it again
-            // first, but the restart is proposed at once all the same.
+            // The advice is to run this application again first, but the restart is proposed at
+            // once all the same. To change after this move: docs/feuille-de-route.md.
             Self::AskAgain { is_earlier } => *is_earlier,
         }
     }

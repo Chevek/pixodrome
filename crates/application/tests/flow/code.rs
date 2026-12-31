@@ -172,8 +172,9 @@ fn a_code_that_nothing_will_ask_for_is_to_be_forgotten() {
     assert_eq!(computer.restarts(), [Restart::Normal]);
 }
 
-/// What `pixodrome-cli` has always done, to decide again: the advice is to run Pixodrome again
-/// first, but nothing asks whether the user has a code. `CodeAdvice::holds_restart` decides it.
+/// What `pixodrome-cli` has always done: the advice is to run Pixodrome again first, but nothing
+/// asks whether the user has a code. No restart is to be proposed there once the end has moved
+/// here (docs/feuille-de-route.md).
 #[test]
 fn an_uncertain_code_of_this_application_does_not_hold_the_restart() {
     for (_, name) in DESKTOPS {
