@@ -34,7 +34,7 @@ La TUI a besoin de l'étape 4, faite, pour servir hors de GNOME et de KDE, et de
 - **Application des modifications** : la spec ([nº 23](https://github.com/Chevek/pixodrome/issues/23)) est fermée depuis le 28/12/2026, par décision du mainteneur, sans attendre l'application complète sur son PC AMD. Cet essai reste à faire, avec son accord ce jour-là.
 - **Essais sur du vrai matériel** : EAC v2 après une mise à jour du noyau, toute carte NVIDIA, et le reste, dans `documentations/reste-a-verifier.md`.
 - **`akmods` de CachyOS** : corrigé dans leur COPR le 29/12/2026 (0.6.2-23, [PR nº 138](https://github.com/CachyOS/copr-linux-cachyos/pull/138)). Le contournement du pays est retiré de `system/pixodrome-akmods-key` (décision du mainteneur, 30/12/2026).
-- **Noyaux CachyOS et clé de « db »** : attendre que la [PR nº 139](https://github.com/CachyOS/copr-linux-cachyos/pull/139) soit fusionnée et que les noyaux LTO, GCC et LTS soient publiés avec elle. D'ici là, rien ne change dans le code (décision du mainteneur, 30/12/2026). La suite : `documentations/recherche-akmods-cachyos.md`.
+- **Noyaux CachyOS et clé de « db »** : la [PR nº 139](https://github.com/CachyOS/copr-linux-cachyos/pull/139) est fusionnée depuis le 30/12/2026. Attendre que les noyaux LTO, GCC et LTS soient publiés avec elle : au 31/12/2026, aucun ne l'est. D'ici là, rien ne change dans le code (décision du mainteneur, 30/12/2026). La suite : `documentations/recherche-akmods-cachyos.md`.
 - **Clé personnelle** : le code qui la reconnaît reste. Un utilisateur peut avoir mis la sienne dans « db » sans Pixodrome, pour un noyau CachyOS avec Secure Boot (décision du mainteneur, 30/12/2026).
 
 ## Noyaux, pilotes et clés plus simples
