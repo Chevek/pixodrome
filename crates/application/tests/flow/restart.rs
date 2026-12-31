@@ -5,8 +5,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use pixodrome_application::Awaited;
-use pixodrome_application::flow::{During, Kept, RestartReason, RestartRequest};
+use pixodrome_application::flow::{Awaited, During, Kept, RestartReason, RestartRequest};
 use pixodrome_application::session::{NotRestarted, Restart, Restarter};
 use pixodrome_engine::{CommandOutput, Desktop};
 
@@ -14,18 +13,9 @@ use crate::fake_computer::FakeComputer;
 use crate::fake_computer::restarts::DesktopAnswer;
 use crate::support::{DESKTOPS, choices, computer, ids, prevent_saving, saved};
 
-/// Each situation, what this restart does, and what the choices wait for.
-const SITUATIONS: [(RestartReason, During, Awaited); 7] = [
-    (
-        RestartReason::Application(Restart::Normal),
-        During::Nothing,
-        Awaited::Restart,
-    ),
-    (
-        RestartReason::Application(Restart::FirmwareSettings),
-        During::OpensFirmware,
-        Awaited::Firmware,
-    ),
+/// Each situation, what this restart does, and what the choices wait for. After an application,
+/// only the end gives a restart: end.rs.
+const SITUATIONS: [(RestartReason, During, Awaited); 5] = [
     (
         RestartReason::SecureBoot,
         During::OpensFirmware,
@@ -62,7 +52,7 @@ const SITUATIONS: [(RestartReason, During, Awaited); 7] = [
 
 fn request(computer: &FakeComputer, desktop: Desktop, reason: RestartReason) -> RestartRequest {
     let choices = choices(&["tool"], &["fonts"]);
-    let remaining = Some(ids(&["tool"]));
+    let remaining = ids(&["tool"]);
     RestartRequest::new(&computer.machine, desktop, reason, &choices, remaining)
 }
 
@@ -145,20 +135,6 @@ fn choices_that_cannot_be_saved_do_not_prevent_the_restart() {
             assert_eq!(computer.restarts().len(), 1);
             assert_eq!(saved(&computer), None);
         }
-    }
-}
-
-#[test]
-fn keeps_nothing_if_nothing_remains_after_the_restart() {
-    for (desktop, name) in DESKTOPS {
-        let computer = computer(name);
-        let reason = RestartReason::Application(Restart::Normal);
-        let choices = choices(&["tool"], &[]);
-        let request = RestartRequest::new(&computer.machine, desktop, reason, &choices, None);
-        assert_eq!(request.kept, Kept::NotNeeded);
-        assert_eq!(saved(&computer), None);
-        request.send(&computer).unwrap();
-        assert_eq!(computer.restarts(), [Restart::Normal]);
     }
 }
 

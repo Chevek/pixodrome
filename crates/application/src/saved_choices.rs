@@ -175,7 +175,7 @@ fn is_id(id: &str) -> bool {
 /// What is still to do or to confirm after this application, by identifier. `None` if
 /// nothing is: there is no reason to offer to resume. Empty if only the settings of the
 /// firmware remain.
-pub fn remaining(steps: &NextSteps, report: &Report) -> Option<Vec<String>> {
+pub(crate) fn remaining(steps: &NextSteps, report: &Report) -> Option<Vec<String>> {
     let is_left =
         |outcome: &Outcome| *outcome == Outcome::AwaitingRestart || waits(outcome).is_none();
     let left = report.steps.iter().filter(|step| is_left(&step.outcome));

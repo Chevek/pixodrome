@@ -1,5 +1,5 @@
-//! What remains for the user once the application has ended. Every interface
-//! shows it after the report.
+//! What remains for the user once the application has ended: [`crate::flow::End`] puts it in
+//! order for every interface.
 
 use pixodrome_engine::{
     ExpectedRestart, Machine, MokScreen, OlderKernelPossible, Plan, StartingKernel, State,
@@ -10,7 +10,7 @@ use crate::session::Restart;
 use crate::{Outcome, Report, StepReport, background};
 
 #[derive(Debug)]
-pub struct NextSteps<'a> {
+pub(crate) struct NextSteps<'a> {
     /// What earlier applications wait for, if the computer has not restarted since:
     /// to recall. The fields below count it too.
     pub expected: Option<&'a ExpectedRestart>,
@@ -245,7 +245,7 @@ impl<'a> NextSteps<'a> {
 /// The report to give to [`NextSteps::new`] when there is none. If the plan has nothing to run, a
 /// restart may still be proposed, for an earlier application or for the firmware, but not while a
 /// driver is being built. If it has, nothing says that any of it is done. Needs no root.
-pub fn without_application(plan: &Plan, machine: &dyn Machine) -> Report {
+pub(crate) fn without_application(plan: &Plan, machine: &dyn Machine) -> Report {
     let steps = plan.ids_to_run().into_iter().map(|id| StepReport {
         id: id.to_owned(),
         outcome: Outcome::NotStarted,

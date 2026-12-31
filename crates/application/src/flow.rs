@@ -12,6 +12,7 @@ mod plan;
 mod restart;
 mod resume;
 
+pub use crate::next_steps::{NextPass, NextPassStart};
 pub use crate::saved_choices::{Awaited, SavedChoices};
 pub use code::{CodeAdvice, LostCode};
 pub use end::{Answers, End, EndInputs, Question, Remaining, RestartRefusal};

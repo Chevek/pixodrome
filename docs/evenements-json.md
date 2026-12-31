@@ -342,6 +342,8 @@ L'interface garde le code, et le parcours ne le reçoit jamais : elle lui dit se
 | `Forget` | rien n'est enregistré | dire que l'écran MOK ne le demandera pas | non |
 | `AskAgain` | le code est incertain, ou l'application a fini sans bilan | conseiller de relancer avec les mêmes choix avant de redémarrer : cela annule les demandes en attente et donne un nouveau code. Si `is_earlier` vaut `false`, montrer aussi le code reçu : l'écran MOK le demandera peut-être | seulement si `is_earlier` vaut `true` |
 
+Une interface qui, sans bilan, montre seulement l'interruption et ne construit pas la fin, comme `pixodrome-cli`, demande ce conseil à `CodeAdvice::without_report`.
+
 Un code incertain de cette application ne retient donc pas le redémarrage, s'il est proposé : `CodeAdvice::holds_restart` est seul à en décider.
 
 **Code perdu.** `if_lost` dit quoi faire :
@@ -418,9 +420,10 @@ En Setup Mode, si quelque chose attend le redémarrage, seul le redémarrage nor
 1. `RestartRequest::new` retient les [choix](#choix-retenus) et rend ce qu'il faut montrer. L'appeler avant de poser la question. Exception, `ChangedPackages` : après le oui, car sans ce redémarrage l'application continue. S'arrêter là ne redémarre rien, et les choix restent retenus.
 2. `send`, seulement après un oui, demande le redémarrage.
 
+Après une application, ou sans rien à appliquer, `End` prépare cette demande et seul `End::restart_request` la donne : une interface ne peut pas la créer elle-même, donc pas oublier le code MOK. `reason` y vaut `None`. Pour les autres redémarrages :
+
 | `reason` | Situation |
 |---|---|
-| `Application` | après une application, ou sans rien à appliquer : `End` la prépare, et `End::restart_request` la donne |
 | `SecureBoot` | vers les réglages du firmware, pour changer Secure Boot |
 | `PreparedUpdates` | nos mises à jour viennent d'être programmées |
 | `ScheduledUpdate` | une mise à jour l'était déjà, par Pixodrome (`is_ours`) ou par un autre programme |

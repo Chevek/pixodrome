@@ -6,11 +6,10 @@ use std::io;
 use pixodrome_engine::{Catalogue, Choices, Desktop, Machine, Plan, State, Warning};
 
 use super::resume::state;
-use super::{CodeAdvice, During, Kept, RestartReason, RestartRequest};
-use crate::{
-    DriverBuild, NextPass, NextSteps, Report, SavedChoices, kernel_choice, saved_choices,
-    without_application,
-};
+use super::{CodeAdvice, During, Kept, RestartRequest};
+use crate::next_steps::{NextPass, NextSteps, without_application};
+use crate::saved_choices::{self, SavedChoices};
+use crate::{DriverBuild, Report, kernel_choice};
 
 /// What the interface knows once nothing more is to be applied.
 #[derive(Debug, Clone, Copy)]
@@ -151,8 +150,7 @@ impl End {
             Some(_) => Ok(()),
         };
         let restart = steps.restart.map(|restart| {
-            let reason = RestartReason::Application(restart);
-            RestartRequest::new(machine, desktop, reason, choices, to_resume)
+            RestartRequest::after_application(machine, desktop, restart, choices, to_resume)
         });
         let mut remaining = Vec::new();
         if let Err(error) = forgotten {

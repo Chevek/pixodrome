@@ -2,7 +2,7 @@
 //! asks for the one of CachyOS. The system does not tell it from what Pixodrome does by itself, when
 //! Secure Boot would refuse a kernel: that one takes its place back once it can start.
 //!
-//! The user can change this file, as [`crate::SavedChoices`]: it only adds a choice to a plan, which the
+//! The user can change this file, as [`crate::flow::SavedChoices`]: it only adds a choice to a plan, which the
 //! root helper judges as usual.
 
 use std::fs::File;
@@ -18,7 +18,7 @@ use crate::session::state_directory;
 const NAME: &str = "fedora-kernel";
 
 /// These choices, with the one that was kept. [`crate::flow::plan`] calls it before computing any plan.
-pub fn with_kept(
+pub(crate) fn with_kept(
     machine: &dyn Machine,
     catalogue: &Catalogue,
     analysis: &Analysis,
@@ -35,7 +35,11 @@ pub fn with_kept(
 
 /// Keeps this choice, or forgets the earlier one, once the user has agreed to a plan for these choices,
 /// as [`with_kept`] gave them.
-pub fn keep(machine: &dyn Machine, catalogue: &Catalogue, choices: &Choices) -> io::Result<()> {
+pub(crate) fn keep(
+    machine: &dyn Machine,
+    catalogue: &Catalogue,
+    choices: &Choices,
+) -> io::Result<()> {
     let directory = state_directory(machine);
     if asks_for_fedora(catalogue, choices) {
         let directory = directory?;

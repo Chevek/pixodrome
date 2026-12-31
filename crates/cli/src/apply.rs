@@ -5,16 +5,16 @@ use std::io::{self, BufRead, Write};
 use std::path::Path;
 
 use pixodrome_application::flow::{
-    Answers, CodeAdvice, During, End, EndInputs, LostCode, Question, Remaining, RestartRefusal,
-    RestartRequest,
+    Answers, CodeAdvice, During, End, EndInputs, LostCode, NextPass, NextPassStart, Question,
+    Remaining, RestartRefusal, RestartRequest,
 };
 use pixodrome_application::session::{self, Ending, LogCopy};
 use pixodrome_application::transaction::{
     Package, RemovalCause, Removed, Transaction, UpdateChange,
 };
 use pixodrome_application::{
-    DriverBuild, Event, FailureReason, InSession, LOGS, MokRequest, NextPass, NextPassStart,
-    Outcome, RefusalReason, Report, Secret,
+    DriverBuild, Event, FailureReason, InSession, LOGS, MokRequest, Outcome, RefusalReason, Report,
+    Secret,
 };
 use pixodrome_engine::{
     Brand, Catalogue, Choices, Desktop, Machine, Objection, Plan, TakesEffect, Warning,
@@ -188,8 +188,10 @@ pub fn run_application(
         let told = write_logs(output, copy_path.as_deref(), "Log of this application");
         let _ = told.and_then(|()| match (&ending, &mok_code) {
             (Ending::Finished(report), code) => then(report, code.as_ref(), session, output),
-            (_, Some(code)) => write_uncertain_code(output, styles, plan, code),
-            _ => Ok(()),
+            (_, code) => match CodeAdvice::without_report(code.is_some()) {
+                Some(advice) => write_code_advice(output, styles, plan, code.as_ref(), &advice),
+                None => Ok(()),
+            },
         });
     }
     Ok(exit)

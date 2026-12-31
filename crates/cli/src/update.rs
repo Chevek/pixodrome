@@ -177,7 +177,7 @@ fn restart(situation: &Situation, session: &mut Session, output: &mut dyn Write)
             .paint(Style::Done, "The updates are scheduled.")
     )?;
     let reason = RestartReason::PreparedUpdates;
-    let request = restart::prepare(situation, reason, Some(situation.ids_to_run()), output)?;
+    let request = restart::prepare(situation, reason, situation.ids_to_run(), output)?;
     restart::restart(situation, session.restarter, &request, output)
 }
 

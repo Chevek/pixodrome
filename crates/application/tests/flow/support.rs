@@ -2,7 +2,7 @@
 
 use std::fs;
 
-use pixodrome_application::SavedChoices;
+use pixodrome_application::flow::SavedChoices;
 use pixodrome_engine::{Choices, Desktop};
 
 use crate::fake_computer::FakeComputer;

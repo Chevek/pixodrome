@@ -6,7 +6,7 @@ use pixodrome_engine::{
 };
 
 use super::plan::{Planned, plan};
-use crate::SavedChoices;
+use crate::saved_choices::SavedChoices;
 
 /// What the saved choices give now. They stay saved until they are applied, or forgotten on
 /// request with [`SavedChoices::forget`].

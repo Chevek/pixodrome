@@ -217,6 +217,13 @@ fn a_code_without_a_report_is_uncertain() {
 }
 
 #[test]
+fn an_interface_that_only_shows_the_interruption_gets_the_same_advice() {
+    let again = CodeAdvice::AskAgain { is_earlier: false };
+    assert_eq!(CodeAdvice::without_report(true), Some(again));
+    assert_eq!(CodeAdvice::without_report(false), None);
+}
+
+#[test]
 fn without_any_request_there_is_no_code() {
     let computer = computer("GNOME");
     let end = end(&computer, &choices(&[], &["key"]));
