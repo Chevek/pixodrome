@@ -23,7 +23,7 @@ Ne sont pas ici : les fonctions et les champs à lire ([plan](../docs/plan-json.
 3. Plan
 4. Question sur Secure Boot
 5. Mises à jour, qui passent avant l'application
-6. Confirmation
+6. Fichier à télécharger, puis confirmation
 7. Mot de passe et progression
 8. Bilan
 9. Ce qui reste, code MOK compris
@@ -77,8 +77,18 @@ Chaque modification a son titre, son équivalent Windows, sa raison, son état, 
 | 5. Mises à jour à installer | il y en a | taille, place manquante (qui arrête tout), Flatpak mis à jour sans attendre, puis : les installer d'abord ? Sur une connexion limitée, une seconde question | `update.rs`, `update_conditions.rs`, `flatpaks.rs` |
 | 5. Préparation | accord donné | mot de passe, puis chaque phase, le module NVIDIA compilé d'avance, les paquets en attente, le résumé de la transaction | `update.rs`, `held_back.rs` |
 | 5. Prête | la préparation a réussi | paquets qui partent, batterie, puis : redémarrer maintenant pour installer ? **Sans oui, tout est annulé**, sauf les Flatpak. Viennent alors les étapes 10 et 11, et l'application se fait au retour | `update.rs` |
+| 6. Fichier à télécharger | le système est à jour, et ce plan installe ce dont seul l'utilisateur peut prendre le fichier | une question par fichier, voir [ci-dessous](#le-fichier-à-télécharger). Puis ce qui est laissé de côté sans lui. C'est la dernière question avant « Appliquer » | `crates/application/src/flow/downloaded_file.rs` ; `downloaded_file.rs`, `ask` |
 | 6. Clé à confirmer, à distance | ce plan peut demander une clé, et la session est [à distance](#à-distance) | avant la question, et aussi avec `--yes`, sans bloquer : le prochain démarrage attendra quelqu'un à l'écran MOK. Appliquer reste possible | `crates/application/src/flow/remote.rs` ; `remote.rs`, `warn_of_mok_screen` |
-| 6. Confirmation | le système est à jour | « Appliquer N changements ? » Après le oui, vérifier qu'aucune mise à jour n'a été programmée entre-temps | `apply.rs` |
+| 6. Confirmation | le système est à jour, et il reste quelque chose à exécuter | « Appliquer N changements ? » N ne compte pas ce qui est laissé de côté. Après le oui, vérifier qu'aucune mise à jour n'a été programmée entre-temps | `apply.rs` |
+
+### Le fichier à télécharger
+
+1. **Toujours montrer l'adresse officielle**, et dire que rien ne prouve d'où vient un fichier : l'utilisateur compare lui-même avec son navigateur.
+2. Chercher dans son dossier Téléchargements, quel que soit son nom. S'il y a un fichier possible, proposer le plus récent, avec son chemin complet, sans rien ouvrir. Sinon, ouvrir la page dans le navigateur. Sans bureau, ou à distance, rien ne s'ouvre : l'adresse suffit.
+3. Demander : prendre ce fichier, en indiquer un autre, chercher de nouveau, ouvrir la page, ou continuer sans.
+4. Un mauvais fichier est refusé avec sa raison, sans avoir été lancé et avant tout changement. La question revient, et ne le propose plus tant qu'il n'a pas changé.
+
+Sans fichier, ce logiciel est sauté avec ce qui en dépend, le bilan le dit, et le reste continue. S'il ne reste rien, « Appliquer » n'est pas demandé : le bilan vient tout de suite. Le chemin n'est pas retenu : après un redémarrage pour des mises à jour, la question revient.
 
 ## L'application et la suite
 
@@ -137,6 +147,7 @@ Une interface garde le même défaut : la touche Entrée, une fenêtre fermée o
 | Secure Boot | le garder ainsi | non posée, il reste ainsi |
 | Installer les mises à jour, réessayer, redémarrer pour elles | non | non posée : rien n'est fait, code de sortie 10. L'application continue si le système est à jour mais pas redémarré, s'il ne reste que des paquets en attente, ou si nos mises à jour datent de moins de 24 heures |
 | Télécharger sur une connexion limitée | non | jamais atteinte |
+| Quel fichier téléchargé | aucun : continuer sans ce logiciel, même si un fichier est proposé | non posée : il est sauté, et rien ne s'ouvre |
 | Appliquer | non | oui, sauf une réparation du pilote qui annulerait une mise à jour programmée : code 10 |
 | Désinstaller un logiciel | non | oui, le mot de passe reste demandé s'il en faut un |
 | Code MOK noté | non, donc pas de redémarrage | posée quand même |

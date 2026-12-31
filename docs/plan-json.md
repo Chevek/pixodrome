@@ -74,7 +74,8 @@ Les mêmes champs dans `retained` et dans `excluded`.
 | `summary` | texte | une phrase qui dit ce que font toutes ses commandes |
 | `notice` | texte ou `null` | avertissement à montrer avant le choix |
 | `source` | texte ou `null` | page de documentation |
-| `guided` | booléen | demandera une action de l'utilisateur |
+| `guided` | booléen | demandera une action de l'utilisateur : `guided_step` dit laquelle |
+| `guided_step` | objet ou `null` | l'[étape guidée](../GLOSSARY.md). `mok-screen` : confirmer une clé à l'écran MOK, au démarrage suivant. `downloaded-file` : donner un fichier que seul l'utilisateur peut télécharger, demandé juste avant l'application ([règles](evenements-json.md#fichier-à-télécharger)) ; `page`, son adresse officielle, à montrer ; `names`, les motifs de son nom |
 | `requires` | liste | à appliquer avant, toutes |
 | `requires_any` | liste | à appliquer avant, au moins une |
 | `requires_if_secure_boot` | liste | la clé qui signe ce qu'elle apporte, vide ou d'un seul élément, déduite du `role` : à appliquer avant si Secure Boot est actif, ou à réactiver (Setup Mode). Pas pour ce qui est déjà là et qu'une ancienne clé personnelle a signé |
@@ -635,6 +636,8 @@ Les suivants ont aussi `modification` : son `id`, `#N` si elle n'en a pas, ou `n
 | `software-without-uninstallation` | | un logiciel n'a ni `uninstall_commands` ni `uninstall_user_commands` : Pixodrome désinstalle tout logiciel qu'il installe |
 | `uninstallation-outside-software` | `field` | `field`, réservé aux logiciels, est sur une autre modification |
 | `root-field-without-commands` | `field` | seul root lit ce champ, mais elle n'a aucune commande root |
+| `downloaded-file-for-root` | | elle a un fichier à télécharger et des commandes root : root ne le reçoit jamais |
+| `file-field-outside-guided-step` | `field` | `field` décrit un fichier à télécharger, sans `guided = "downloaded-file"` |
 | `root-needs-session` | `field`, `id` | ses commandes root passeraient avant `id`, dont elle a besoin et qui n'a que des commandes de session |
 | `check-pending-without-restart` | | `check_pending` sans `takes_effect = "restart"` |
 | `needed-to-start-without-restart` | | `needed_to_start` sans `takes_effect = "restart"` |

@@ -72,7 +72,7 @@ Revue du 30/12/2026, par lecture seule du code, sans essai. **Ce sont des propos
 
 **Fait** (31/12/2026). Chaque `Step` dit s'il a des commandes de root, de session, ou les deux. L'ordre et les sauts sont dans `crates/application/src/in_order.rs`, commun aux deux côtés. Sans étape de root, il n'y a ni mot de passe ni mise à jour préalable ([format](../docs/evenements-json.md#étapes-sans-root)).
 
-**Reste.** `guided` existe dans cinq entrées, mais veut dire « écran MOK » et non « choisir un fichier » : ce que l'étape attend de l'utilisateur n'est pas décrit.
+`guided` dit ce que l'étape attend de l'utilisateur : l'écran MOK, ou un fichier à télécharger ([question](interface-parcours.md#le-fichier-à-télécharger)).
 
 **À garder.** Le chemin du fichier choisi ne va jamais à root.
 

@@ -11,7 +11,7 @@ La source est `crates/application/src/event.rs`. `crates/application/tests/event
 | Sujet | Section |
 |---|---|
 | Lancer l'assistant, l'arrêter, ses codes de sortie | [Lancer l'assistant](#lancer-lassistant) |
-| Suivre une application | [Déroulement](#déroulement-dune-application), [événements](#événements-dune-application), [commandes de session](#commandes-de-session) |
+| Suivre une application | [Déroulement](#déroulement-dune-application), [événements](#événements-dune-application), [commandes de session](#commandes-de-session), [fichier à télécharger](#fichier-à-télécharger) |
 | Comprendre un refus, un résultat, un échec | [Refus](#refus), [résultats](#résultats-dune-étape), [raisons d'un échec](#raisons-dun-échec) |
 | Mise à jour préalable | [Avant de la lancer](#avant-la-mise-à-jour-préalable), [déroulement](#mise-à-jour-préalable), [question](#la-question-et-la-réponse), [module NVIDIA](#module-nvidia), [paquets en attente](#paquets-en-attente) |
 | Désinstaller un logiciel, et le document de `pixodrome-cli uninstall --json` | [Désinstallation](#désinstallation) |
@@ -79,7 +79,7 @@ Pour la mise à jour préalable, `UpdateEnding` est `Finished`, avec `update-rep
 5. Avec `session::apply` : pour chaque étape de root qui a aussi des commandes de session, `session-step-started`, des `output`, puis un second `step-finished`. Ensuite, pour chaque [étape sans root](#étapes-sans-root) : `step-started`, des `output`, `step-finished`.
 6. `report`, toujours en dernier.
 
-`stop-requested` et `log-incomplete` peuvent venir à tout moment entre `started` et `report`. Une étape sautée ou non commencée n'a ni `step-started` ni `step-finished` : seul le bilan la cite. Des commandes qui échouent parce que la base des clés de RPM est occupée sont relancées, trois fois au plus : leurs `output` et leurs `transaction` peuvent donc se répéter.
+`stop-requested` et `log-incomplete` peuvent venir à tout moment entre `started` et `report`. Une étape sautée, sans son fichier ou non commencée n'a ni `step-started` ni `step-finished` : seul le bilan la cite. Des commandes qui échouent parce que la base des clés de RPM est occupée sont relancées, trois fois au plus : leurs `output` et leurs `transaction` peuvent donc se répéter.
 
 ## Événements d'une application
 
@@ -187,7 +187,8 @@ Les codes de `outcome`, dans `step-finished` et dans `report`.
 | `unconfirmed` (`reason`) | commandes réussies, mais la vérification n'a pas répondu. `reason` a les codes de [`state.reason`](plan-json.md#état-dune-modification) ; `tool` n'y est pas filtré |
 | `session-pending` | commandes root réussies ; restent celles de la session, puis la vérification. Dans le bilan final, elles n'ont pas été lancées |
 | `failed` (`reason`, `messages`) | échec. `messages` : les dix dernières lignes non vides de sa sortie, la plus ancienne d'abord ; vide si elle n'a rien écrit |
-| `skipped` (`failed`) | pas lancée, car ce qu'elle requiert a échoué. `failed` nomme les échecs de départ, même s'ils ont d'abord fait sauter une autre modification |
+| `skipped` (`failed`) | pas lancée, car ce qu'elle requiert a échoué, ou n'a pas eu son fichier (`file-not-given`). `failed` nomme les causes de départ, même si elles ont d'abord fait sauter une autre modification |
+| `file-not-given` | pas lancée : il lui faut un [fichier à télécharger](#fichier-à-télécharger), que l'utilisateur n'a pas donné. Ni un échec, ni une réussite. Seul `session::apply` le donne |
 | `not-started` | l'application s'est arrêtée avant, sur demande ou après l'échec d'une indispensable |
 
 Un échec n'arrête que ce qui en dépend, et celui d'une modification indispensable arrête tout. Quand une modification requise parmi plusieurs suffit, celle qui vient d'échouer ne compte pas, même si une ancienne version reste installée (décision du mainteneur, 25/12/2026).
@@ -227,6 +228,26 @@ Une étape peut n'avoir que des commandes de session (`commands` vaut `null`). `
 - **Mêmes règles des deux côtés** (`crates/application/src/in_order.rs`) : un échec ne fait sauter que ce qui en dépend, où que ce soit exécuté ; celui d'une indispensable arrête tout ; un arrêt laisse finir l'étape en cours.
 - Le bilan est unique, dans l'ordre du plan. `driver_build`, `kept_kernel` et `mok_screen` viennent de root : sans lui, `flow::End` regarde lui-même si un pilote se compile avant de proposer un redémarrage attendu depuis une application précédente.
 - Sans root, le seul journal est la copie de l'utilisateur. Rien n'empêche la veille ni une seconde application au même moment. Fermer le terminal demande l'arrêt, mais peut aussi interrompre la commande en cours : relancer reprend ce qui n'est pas fait.
+
+### Fichier à télécharger
+
+Une étape de session peut avoir besoin d'un fichier que seul l'utilisateur peut télécharger (`guided_step` vaut `downloaded-file` dans le [plan](plan-json.md#une-modification)). Le parcours le demande, dans `crates/application/src/flow/downloaded_file.rs`. Quand le demander, et la réponse par défaut : [parcours commun](../documentations/interface-parcours.md#le-fichier-à-télécharger).
+
+| Appel | Ce qu'il donne |
+|---|---|
+| `flow::file_questions(plan)` | une `FileQuestion` par étape à exécuter qui en a besoin, dans l'ordre |
+| `FileQuestion::look(machine)` | le fichier à proposer : le plus récent du dossier Téléchargements qui porte un tel nom, sauf s'il vient d'être refusé et n'a pas changé. À rappeler chaque fois que la question est montrée |
+| `FileQuestion::can_open_page(machine)`, puis `open_page(executor)` | si l'utilisateur a un navigateur devant lui (un bureau, et pas à distance), puis l'ouvre. `false` : la page n'a pas pu s'ouvrir. L'adresse, `file.page`, se montre toujours |
+| `FileQuestion::answer(machine, réponse, files)` | `FileAnswer::File`, un chemin complet, est jugé sans rien changer, et retenu dans `files`. `FileAnswer::Without`, la valeur par défaut, continue sans. Une erreur (`FileRefusal`) dit pourquoi le fichier ne va pas : la montrer, puis reposer la question |
+| `flow::left_out(plan, files)` | ce qui ne sera pas exécuté : sans fichier, et ce qui en dépend |
+
+`files` (`GivenFiles`) va ensuite dans `InSession`. Vide, comme avec `--yes`, ces étapes finissent en `file-not-given`, et le reste continue. Le chemin n'est donné qu'aux commandes de session de cette étape, dans `$DOWNLOADED_FILE` : ni l'assistant root, ni un événement, ni les choix retenus ne l'ont, et Pixodrome ne l'écrit dans aucun journal. Après un redémarrage, la question revient donc.
+
+| `FileRefusal` | Sens |
+|---|---|
+| `Absent`, `NotAFile`, `Unreadable` | rien à ce chemin, ou l'utilisateur ne peut pas le voir ; un dossier, par exemple ; pas le droit de le lire |
+| `Wrong` (`why`) | ce n'est pas le bon fichier. `why` : la raison du catalogue, en anglais, la fin d'une phrase ; parfois absente |
+| `NotChecked` (`reason`) | la vérification n'a pas répondu, comme [`state.reason`](plan-json.md#état-dune-modification). Le fichier n'est pas accepté |
 
 ## Désinstallation
 
