@@ -234,7 +234,7 @@ Les règles des agents ont leur propre filet :
 
 - `.claude/hooks/judge-command.py` juge chaque commande de Claude Code avant son lancement ; ses cas sont dans `tests/agent-hooks.sh`.
 - `.claude/hooks/old-temporary-files.sh` signale, au début d'une session, ce que les précédentes ont laissé en mémoire dans `/tmp`.
-- `tools/check.sh` note dans `.git/checked-trees` le contenu qui a réussi ; ce hook ne laisse fusionner que lui, une fois réuni à `main`, et si aucun contrôle GitHub déjà terminé de la PR n'a échoué.
+- `tools/check.sh` note dans `.git/checked-trees` le contenu qui a réussi ; ce hook ne laisse fusionner que lui, une fois réuni à `main`, et si aucun contrôle GitHub déjà terminé de la PR n'a échoué. Si celui du dernier commit tourne encore, le précédent de la branche compte. `gh pr ready` suit la même règle.
 - `tools/private-details.py` cherche ce qui décrit l'ordinateur du mainteneur dans les fichiers, les commits, les tickets et les PR.
 
 `tests/documentation.sh` ne juge pas le sens : « Où chercher » et « Ce qui change ensemble » se corrigent dans la PR qui déplace un rôle.

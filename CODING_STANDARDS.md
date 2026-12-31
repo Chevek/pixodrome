@@ -19,8 +19,8 @@ Concerne tout texte que l'utilisateur lit : les phrases de `crates/cli/src/` (su
 
 ## Tests rapides
 
-- **Un test de `tools/check.sh` donne le même résultat sur un ordinateur lent, chargé, avec peu de mémoire et sans `podman`** : il fixe lui-même l'heure, la mémoire, les signaux et les outils dont il dépend.
-  Exemple : un journal d'essai daté d'une seconde trop tôt passait ici et échouait sur GitHub ; le test lui donne maintenant sa date.
+- **Un test de `tools/check.sh` donne le même résultat sur un ordinateur lent, chargé, avec peu de mémoire, sans `podman` et sur un autre système de fichiers** : il fixe lui-même l'heure, la mémoire, les signaux et les outils dont il dépend.
+  Exemple : un journal d'essai daté d'une seconde trop tôt passait ici et échouait sur GitHub ; le test lui donne maintenant sa date. La place mesurée par `du` compte les dossiers dans ext4, pas dans Btrfs ni dans `/tmp`.
 
 ## Documentation
 

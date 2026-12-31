@@ -6,6 +6,7 @@ Pour l'agent qui coordonne. Il donne à chaque sous-agent son ticket, la branche
 
 - Une branche d'intégration `spec-N`, et une branche `spec-N-ticket-M` par ticket, chacune dans son worktree.
 - Seul le coordinateur pousse, ouvre une PR, change les tickets et tient `docs/feuille-de-route.md` à jour.
+- Avant chaque `git push`, lire ce que GitHub a dit du précédent : `gh pr checks N`. Six échecs de suite, pour la même cause, n'ont été lus qu'après la fusion (31/12/2026).
 - Avant de lancer des travaux lourds ensemble, compter leur mémoire : 6 Go par machine virtuelle, 1,5 Go par conteneur. Quelqu'un se sert de l'ordinateur.
 - Notes partagées hors du dépôt, dans `~/.cache/pixodrome-notes/spec-N/`, un fichier court par ticket. Après la fusion, porter dans la documentation ce qui n'est que là, puis supprimer le dossier.
 

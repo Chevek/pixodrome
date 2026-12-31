@@ -89,7 +89,9 @@ install() {
     rm -rf "$prepared"
 }
 
-taken="$(du -s --block-size=1 "$work/reference" | cut -f 1)"
+# Counted here: a folder takes nothing in tmpfs and Btrfs, and one block at least in ext4.
+taken="$(find "$work/reference" -type f -printf '%s\n' -o -type d -printf '1\n' |
+    awk '{ bytes += int(($1 + 4095) / 4096) * 4096 } END { printf "%.0f\n", bytes }')"
 for file in "$run" "$zip"; do
     needed="$("$script" space "$file")"
     [[ $needed -ge $taken ]] || { echo "FAIL the space for ${file##*.}: $needed instead of $taken"; exit 1; }
