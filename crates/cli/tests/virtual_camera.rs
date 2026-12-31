@@ -3,7 +3,7 @@
 
 mod harness;
 
-use harness::fake_computer::fake_machine::FakeMachine;
+use harness::fake_computer::fake_machine::{FakeMachine, unknown_mok};
 use harness::fake_computer::{Execution, FakeComputer};
 use harness::{run_apply, run_command};
 use pixodrome_cli::Exit;
@@ -191,7 +191,10 @@ fn the_plan_says_that_it_is_lost() {
     );
     let output = text(&there, &[&["plan"], &asked[..]].concat());
     assert!(
-        output.contains("camera leaves with signed-driver"),
+        output.contains(
+            "camera leaves with signed-driver, retained below, unless another package needs it: this \
+             driver removes the tool that builds its module, an addition to the Linux kernel."
+        ),
         "{output}"
     );
 
@@ -221,7 +224,15 @@ fn turning_secure_boot_on_says_first_that_it_is_lost() {
         assert_eq!(errors, "");
         assert!(output.contains("To turn Secure Boot on"), "{output}");
         assert_eq!(output.contains(warning), said, "{output}");
-        let why = "No key that it accepts signs its module.";
+        let why = "It refuses its module, an addition to the Linux kernel.";
         assert_eq!(output.contains(why), said, "{output}");
     }
+    // Nothing is claimed without a proof.
+    let mut computer = computer(RADEON, false, &["studio", "camera"]);
+    computer.machine = computer.machine.secure_boot(false, Some(&unknown_mok()));
+    let (_, output, _) = run_apply(None, &computer, &[], "c\nn\n");
+    assert!(!output.contains(warning), "{output}");
+    let perhaps = "Warning: Secure Boot may stop this: camera. Pixodrome could not tell whether it \
+                   accepts the key that signed its module, an addition to the Linux kernel.";
+    assert!(output.contains(perhaps), "{output}");
 }
