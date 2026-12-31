@@ -15,8 +15,9 @@ pub struct CodeBeforeUpdates {
     /// [`CodeAdvice::AskAgain`]: nothing to ask, as no answer allows this restart.
     /// [`CodeAdvice::LeaveScreen`]: only to show.
     pub advice: CodeAdvice,
-    /// The session is remote, and the restart brings that screen: once the user has the code, if
-    /// it is asked for, to ask too whether the user will be in front of the computer.
+    /// The session is remote, and the next restart may bring that screen, whoever asks for it: to
+    /// say to a user who has to restart without Pixodrome. Whether to ask about it:
+    /// [`Self::asks_presence`].
     pub needs_presence: bool,
     /// Whether this plan asks for what waits again, with a new code.
     will_ask: bool,
@@ -65,9 +66,7 @@ impl CodeBeforeUpdates {
         });
         let can_ask_again = will_ask || steps.gives_new_mok_code;
         let advice = CodeAdvice::new(plan, &steps, &report, can_ask_again, before_secure_boot)?;
-        // No answer allows the restart otherwise.
-        let needs_presence =
-            advice.allows_restart() && advice.may_bring_screen() && is_remote_session(machine);
+        let needs_presence = advice.may_bring_screen() && is_remote_session(machine);
         Some(Self {
             advice,
             needs_presence,
@@ -77,10 +76,21 @@ impl CodeBeforeUpdates {
         })
     }
 
+    /// Whether the updates can come next, as far as the code is concerned.
+    fn is_ready(&self, code_is_noted: bool) -> bool {
+        self.advice.allows_restart() && (!self.advice.holds_restart() || code_is_noted)
+    }
+
+    /// Whether to ask if the user will be in front of the computer: [`Answers::is_in_front`]. To
+    /// call once the user has answered about the code, if it is asked for. Without it, no restart
+    /// comes next, whatever this other answer is.
+    pub fn asks_presence(&self, code_is_noted: bool) -> bool {
+        self.needs_presence && self.is_ready(code_is_noted)
+    }
+
     /// The restart itself is not asked for yet: [`Answers::restart`] changes nothing here.
     pub fn next(&self, answers: Answers) -> UpdatesNext {
-        let is_ready = !self.advice.holds_restart() || answers.code_is_noted;
-        if self.advice.allows_restart() && is_ready {
+        if self.is_ready(answers.code_is_noted) {
             if self.needs_presence && !answers.is_in_front {
                 UpdatesNext::OnceInFront
             } else {
