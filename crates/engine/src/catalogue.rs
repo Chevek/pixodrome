@@ -88,7 +88,7 @@ pub enum Disposition {
     /// The commands of this modification replace it, if it is retained and to
     /// run.
     ReplacedBy(String),
-    /// The commands of each of these modifications of its group replace it, once
+    /// The commands of each of these modifications, of its group or software, replace it, once
     /// the user has added one of them and if it is to run.
     ReplacedOnRequestBy(Vec<String>),
     OwnAction(OwnAction),
@@ -1055,8 +1055,11 @@ fn check_leftovers(
         }
         if let Disposition::ReplacedOnRequestBy(ids) = &leftover.disposition {
             for id in ids {
+                // Software never comes by itself: it needs no group to stay out.
                 let mut named = modifications.iter().filter(|m| m.id == *id);
-                if named.any(|m| m.choice.is_none() || m.choice != leftover.choice) {
+                if named.any(|m| {
+                    !m.is_software() && (m.choice.is_none() || m.choice != leftover.choice)
+                }) {
                     let (field, id) = ("replaced_on_request_by".into(), id.clone());
                     refuse(Rule::OutsideGroup { field, id });
                 }

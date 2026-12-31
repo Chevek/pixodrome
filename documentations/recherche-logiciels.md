@@ -157,7 +157,14 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 
 - `flatpak uninstall com.obsproject.Studio` retire OBS et **tous** ses greffons : ceux que l'utilisateur a ajoutés, d'un autre dépôt, ou épinglés. Les runtimes et les autres Flatpaks restent. Il affiche « Failed to uninstall … not installed » pour des greffons déjà retirés, avec le code 0. Si OBS n'est pas là : code 1. Réinstaller OBS ne ramène aucun greffon (vérifié en conteneur, 31/12/2026).
 - [P] `flatpak uninstall` garde `~/.var/app/com.obsproject.Studio` (scènes, réglages) ; `--delete-data` l'efface : ne pas l'employer. Les enregistrements vont dans le dossier personnel par défaut.
-- [D] Les réglages d'un OBS en paquet, dans `~/.config/obs-studio`, ne sont pas repris par le Flatpak.
+- [D] Les réglages d'un OBS en paquet, dans `~/.config/obs-studio`, ne sont pas repris par le Flatpak. Ceux du Flatpak de Fedora le sont : même identifiant, donc même dossier que celui de Flathub.
+
+**Remplacer l'OBS de Fedora** (vérifié en conteneur, Fedora 44, 31/12/2026, sans ouvrir OBS)
+
+- Flatpak refuse d'installer celui de Flathub par-dessus celui de Fedora : `flatpak install --reinstall flathub com.obsproject.Studio` le remplace en une fois. Dépôt injoignable : l'ancien reste, avec ses greffons. **Ne jamais désinstaller d'abord.**
+- `--reinstall` peut échouer en rendant 0 (« Update is older than current version », vu avec DroidCam) : relire l'origine.
+- Un greffon de Fedora reste après ce remplacement, et empêche celui de Flathub de venir. Le retirer, puis installer l'autre, marche.
+- En paquet : `obs-studio`, `obs-studio-libs` et leurs sept greffons partent ensemble. La bibliothèque de capture reste. `rpm -e --test` dit avant tout changement si un autre paquet en a besoin.
 
 ## Ce que font les outils d'AppImage
 

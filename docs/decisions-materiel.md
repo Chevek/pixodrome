@@ -812,7 +812,7 @@ Champs et conduite à tenir : [`plan-json.md`](plan-json.md).
 | `pixodrome-local-key-removal` | demande la suppression de la clé locale, une fois que rien n'a plus besoin d'elle | le catalogue |
 | `pixodrome-downloaded-file` | cherche dans le dossier Téléchargements le fichier que seul l'utilisateur peut télécharger, sans jamais le lancer | le parcours, juste avant « Appliquer » |
 | `pixodrome-epic-games` | reconnaît le lanceur d'Epic Games sans le lancer, le range dans le dossier personnel, avec son entrée de menu, et le retire ; jamais en root | le catalogue |
-| `pixodrome-flatpak-from` | dit si un Flatpak est installé pour tous les utilisateurs, et vient de ce dépôt | les vérifications d'OBS Studio et de ses greffons |
+| `pixodrome-flatpak-from` | dit si un Flatpak est installé pour tous les utilisateurs, et vient de ce dépôt | les vérifications et les commandes d'OBS Studio et de ses greffons |
 | `pixodrome-user-data` | dit où sont les données de l'utilisateur pour un logiciel, et leur taille | le moteur, avant une désinstallation |
 
 ## Ce que cette carte ne montre pas
