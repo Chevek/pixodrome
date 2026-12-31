@@ -125,7 +125,9 @@ impl Source<'_> {
         let (local, other) = self.local_key();
         let key = Step::EnrolUniversalBlueKey;
         let universal_blue = match self.state(key) {
-            State::Done | State::UpdateAvailable => UniversalBlueKey::Enrolled,
+            State::Done | State::UpdateAvailable | State::PartsMissing { .. } => {
+                UniversalBlueKey::Enrolled
+            }
             State::ToDo if self.is_awaited(key) => UniversalBlueKey::Requested,
             State::ToDo => UniversalBlueKey::Absent,
             State::Undetermined { .. } => UniversalBlueKey::Unknown,
@@ -158,7 +160,9 @@ impl Source<'_> {
                     reason: UndeterminedReason::NotChecked,
                 };
         let local = match (state, seen) {
-            (State::Done | State::UpdateAvailable, _) => LocalKey::Enrolled,
+            (State::Done | State::UpdateAvailable | State::PartsMissing { .. }, _) => {
+                LocalKey::Enrolled
+            }
             // Its removal is requested, so it already counts for nothing.
             (_, crate::LocalKey::Leaving) => LocalKey::Leaving,
             // Only root knows which one it is, and found the local one before it asked to remove it. As
@@ -225,7 +229,9 @@ impl Source<'_> {
     fn is_unanswered(&self, step: Step) -> bool {
         match self.state(step) {
             State::Undetermined { .. } => !self.has(step),
-            State::ToDo | State::Done | State::UpdateAvailable => false,
+            State::ToDo | State::Done | State::UpdateAvailable | State::PartsMissing { .. } => {
+                false
+            }
         }
     }
 

@@ -1401,7 +1401,7 @@ fn left_in_place_reason(reason: &LeftInPlaceReason, plan_desktop: Option<Desktop
 
 fn state_style(state: &State) -> Style {
     match state {
-        State::ToDo | State::UpdateAvailable => Style::ToDo,
+        State::ToDo | State::UpdateAvailable | State::PartsMissing { .. } => Style::ToDo,
         State::Done => Style::Done,
         State::Undetermined { .. } => Style::Undetermined,
     }
@@ -1412,10 +1412,17 @@ fn state_text(state: &State) -> String {
         State::ToDo => "to do".into(),
         State::Done => "already done".into(),
         State::UpdateAvailable => "applied, an update is available".into(),
+        State::PartsMissing { parts } => parts_missing(parts),
         State::Undetermined { reason } => {
             format!("undetermined, {}", undetermined_reason(reason))
         }
     }
+}
+
+/// Of a modification that is there without them.
+pub fn parts_missing(parts: &[String]) -> String {
+    let parts = printable(&parts.join(", "));
+    format!("applied, but these parts of it are missing: {parts}")
 }
 
 pub fn undetermined_reason(reason: &UndeterminedReason) -> String {

@@ -230,7 +230,10 @@ impl<'a> InSession<'a> {
 
     fn verify(&self, step: &Step) -> Result<Outcome, FailureReason> {
         match step {
-            Step::Uninstall(software, _) => uninstalled(self.state(software)),
+            Step::Uninstall(software, _) => {
+                let run = |script: &str, limit| self.machine.run(script, limit);
+                uninstalled(software.verify_presence(&run))
+            }
             Step::Modification(modification) => {
                 let run = |script: &str, limit| self.machine.run(script, limit);
                 let outcome = outcome_of(self.state(modification))?;

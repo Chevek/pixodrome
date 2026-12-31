@@ -116,6 +116,7 @@ summary = ""
 commands = "dnf install -y gsconnect"
 user_commands = "gnome-extensions enable gsconnect"
 takes_effect = "new-session"
+afterwards = { explanation = "Paste it on the phone.", line = "pair me" }
 
 [[modification]]
 id = "snapshots"
@@ -209,6 +210,7 @@ fn gives_the_whole_plan() {
                     "removes": [],
                     "user_commands": null,
                     "takes_effect": null,
+                    "afterwards": null,
                     "reason": { "code": "essential" },
                     "state": { "code": "done" },
                     "to_run": false,
@@ -235,6 +237,7 @@ fn gives_the_whole_plan() {
                     "removes": [],
                     "user_commands": "gnome-extensions enable gsconnect",
                     "takes_effect": "new-session",
+                    "afterwards": { "explanation": "Paste it on the phone.", "line": "pair me" },
                     "reason": { "code": "made-for-desktop", "desktop": "gnome" },
                     "state": { "code": "to-do" },
                     "to_run": true,
@@ -263,6 +266,7 @@ fn gives_the_whole_plan() {
                     "removes": ["snapper-old"],
                     "user_commands": null,
                     "takes_effect": null,
+                    "afterwards": null,
                     "reason": {
                         "code": "undetermined",
                         "detections": ["btrfs", "cpu-x86-64-v3"],
@@ -293,15 +297,16 @@ fn gives_software_its_own_category() {
     };
     let all = json!([
         ["steam", "done"],
+        ["obs-studio", "to-do"],
         ["openrgb", "to-do"],
         ["fastfetch", "to-do"]
     ]);
-    let added = ["--add", "steam", "--add", "openrgb", "--add", "fastfetch"];
+    let added = ["steam", "obs-studio", "openrgb", "fastfetch"].map(|id| ["--add", id]);
 
     assert_eq!(software(&[], "excluded"), all);
     assert_eq!(software(&[], "retained"), json!([]));
-    assert_eq!(software(&added, "retained"), all);
-    assert_eq!(software(&added, "excluded"), json!([]));
+    assert_eq!(software(added.as_flattened(), "retained"), all);
+    assert_eq!(software(added.as_flattened(), "excluded"), json!([]));
 }
 
 #[test]

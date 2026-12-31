@@ -35,6 +35,10 @@ pub enum State {
     Done,
     /// Applied, and its commands would bring a newer version.
     UpdateAvailable,
+    /// Applied, and its commands would bring these parts, which are missing. Never empty.
+    PartsMissing {
+        parts: Vec<String>,
+    },
     /// The check gave no answer: this is neither a yes nor a no.
     Undetermined {
         reason: UndeterminedReason,
@@ -135,7 +139,10 @@ impl From<State> for Presence {
         match state {
             State::ToDo => Self::Absent,
             State::Undetermined { reason } if !is_applied => Self::Undetermined(reason),
-            State::Done | State::UpdateAvailable | State::Undetermined { .. } => Self::Found,
+            State::Done
+            | State::UpdateAvailable
+            | State::PartsMissing { .. }
+            | State::Undetermined { .. } => Self::Found,
         }
     }
 }
@@ -146,7 +153,7 @@ impl State {
         *self != Self::Done
     }
 
-    /// Whether the machine has it, even in an older version. A check only
+    /// Whether the machine has it, even in an older version or without some of its parts. A check only
     /// compares versions once it has found the modification: if it cannot, the
     /// driver that is installed must stay the one retained.
     pub fn is_applied(&self) -> bool {
@@ -154,6 +161,7 @@ impl State {
             self,
             Self::Done
                 | Self::UpdateAvailable
+                | Self::PartsMissing { .. }
                 | Self::Undetermined {
                     reason: UndeterminedReason::NetworkUnavailable
                         | UndeterminedReason::UpdateUnknown
@@ -215,6 +223,12 @@ impl Modification {
     /// Its state now, or `None` without a check. For the application, which can
     /// also run the checks that need root.
     pub fn verify(&self, run: &RunCheck) -> Option<State> {
+        let state = self.verify_presence(run)?;
+        Some(look_for_parts(state, self.check_parts.as_deref(), run))
+    }
+
+    /// The same, without looking for its missing parts: to uninstall it, they do not matter.
+    pub fn verify_presence(&self, run: &RunCheck) -> Option<State> {
         let script = self.check.as_deref()?;
         Some(interpret(run(script, LIMIT), self.check_reports_updates))
     }
@@ -259,6 +273,7 @@ struct Check<'a> {
     needs_root: bool,
     without_root: Option<&'a str>,
     reports_updates: bool,
+    parts: Option<&'a str>,
     signer: Option<&'a str>,
     in_place: Option<&'a str>,
     older_kernel: Option<&'a str>,
@@ -272,6 +287,7 @@ impl<'a> From<&'a Modification> for Check<'a> {
             needs_root: modification.check_needs_root,
             without_root: modification.check_without_root.as_deref(),
             reports_updates: modification.check_reports_updates,
+            parts: modification.check_parts.as_deref(),
             signer: modification.check_signer.as_deref(),
             in_place: modification.check_in_place.as_deref(),
             older_kernel: modification.check_older_kernel.as_deref(),
@@ -287,6 +303,7 @@ impl<'a> From<&'a Leftover> for Check<'a> {
             needs_root: false,
             without_root: None,
             reports_updates: false,
+            parts: None,
             signer: None,
             in_place: None,
             older_kernel: None,
@@ -428,7 +445,26 @@ impl Check<'_> {
         if self.needs_root && !is_root {
             return ask_without_root(self.without_root, run);
         }
-        interpret(run(script, LIMIT), self.reports_updates)
+        let state = interpret(run(script, LIMIT), self.reports_updates);
+        look_for_parts(state, self.parts, run)
+    }
+}
+
+/// The same state, unless what is applied lacks some of its parts, or nothing tells whether it does.
+fn look_for_parts(state: State, script: Option<&str>, run: &RunCheck) -> State {
+    let Some(script) = script.filter(|_| state == State::Done) else {
+        return state;
+    };
+    match printed(script, LIMIT, run) {
+        Ok(parts) => {
+            let parts: Vec<_> = parts.lines().map(str::to_owned).collect();
+            if parts.is_empty() {
+                state
+            } else {
+                State::PartsMissing { parts }
+            }
+        }
+        Err(reason) => State::Undetermined { reason },
     }
 }
 
@@ -439,6 +475,23 @@ fn ask_without_root(script: Option<&str>, run: &RunCheck) -> State {
         _ => State::Undetermined {
             reason: UndeterminedReason::NeedsRoot,
         },
+    }
+}
+
+/// What this script prints. Unlike a check, it has no other answer.
+pub(crate) fn printed(
+    script: &str,
+    limit: Duration,
+    run: &RunCheck,
+) -> Result<String, UndeterminedReason> {
+    let mut printed = String::new();
+    let result = run(script, limit).inspect(|output| printed.clone_from(&output.stdout));
+    match interpret(result, false) {
+        State::Done => Ok(printed),
+        State::Undetermined { reason } => Err(reason),
+        State::ToDo | State::UpdateAvailable | State::PartsMissing { .. } => {
+            Err(UndeterminedReason::CheckNotRun)
+        }
     }
 }
 

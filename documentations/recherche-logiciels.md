@@ -80,12 +80,12 @@ Ce que `user_data` déclare dans `modifications.toml`. Aucune désinstallation n
 **Quelle version**
 
 - [P] Le projet publie deux versions pour Linux : le Flatpak de Flathub et un PPA pour Ubuntu ([téléchargement](https://obsproject.com/download)). Il recommande le Flatpak hors d'Ubuntu ([wiki](https://github.com/obsproject/obs-studio/wiki/Install-Instructions)). Les paquets de Fedora sont « non officiels » : l'aide revient à leur mainteneur ([wiki](https://github.com/obsproject/obs-studio/wiki/Unofficial-Linux-Builds)).
-- [P] `com.obsproject.Studio` 33.1.0, 29/12/2026, éditeur vérifié. Environ 600 Mo installés, sans le runtime.
+- [P] `com.obsproject.Studio` 33.1.0, 29/12/2026, éditeur vérifié. Environ 600 Mo installés, sans le runtime ; 226,5 Mo à télécharger. Avec son runtime, sur un système qui n'avait aucun Flatpak : 2,7 Go sur le disque (vérifié en conteneur, Fedora 44, 31/12/2026).
 - **Piège** [P] : le registre de Fedora a aussi un Flatpak `com.obsproject.Studio`, même branche `stable`, en 32.2.2. Nommer le dépôt `flathub`, et regarder l'origine d'un OBS déjà là.
 
 **Greffons**
 
-- [P] Point d'extension `com.obsproject.Studio.Plugin` : `no-autodownload`, `autodelete`, `versions=stable;test`. Aucun n'arrive seul ; un greffon installé est mis à jour avec OBS et retiré avec lui, sauf s'il est épinglé. [D] La branche reste `stable` d'une version à l'autre : Flatpak ne signale pas un greffon devenu incompatible.
+- [P] Point d'extension `com.obsproject.Studio.Plugin` : `no-autodownload`, `autodelete`, `versions=stable;test`. Aucun n'arrive seul ; un greffon installé est mis à jour avec OBS et retiré avec lui, même s'il est épinglé (ci-dessous). [D] La branche reste `stable` d'une version à l'autre : Flatpak ne signale pas un greffon devenu incompatible.
 - [P] 46 greffons sur Flathub ([liste](https://flathub.org/api/v2/addon/com.obsproject.Studio)). OBS 33 change leur chargement ; les anciens emplacements marchent au moins jusqu'à la 34 ([article](https://obsproject.com/kb/legacy-plugin-locations)).
 - [P] Construits depuis octobre 2026 : BackgroundRemoval, MoveTransition, PipeWireAudioCapture, SceneSwitcher, CompositeBlur, SourceRecord et d'autres. OBSVkCapture : 28/05/2026.
 - Installations sur Flathub le dernier mois, relevées le 31/12/2026 : GStreamerVaapi 6 541, OBSVkCapture 6 438, BackgroundRemoval 4 520, DroidCam 4 132, Gstreamer 3 808, PipeWireAudioCapture 3 455, WaylandHotkeys 1 253, MoveTransition 842. DroidCam ne sert qu'avec son application sur un téléphone.
@@ -93,9 +93,21 @@ Ce que `user_data` déclare dans `modifications.toml`. Aucune désinstallation n
 - À écarter : InputOverlay ([ne se charge pas](https://github.com/flathub/com.obsproject.Studio.Plugin.InputOverlay/issues/10)), Ocr et WebSocket, de 2024 ; NVFBC et NDI, en fin de vie.
 - [P] Déjà dans OBS : encodage VAAPI, NVENC, QSV et x264, navigateur, WebSocket, capture d'écran par PipeWire.
 
+**Installer les greffons** (vérifié en conteneur, 31/12/2026)
+
+- Un nom inconnu dans une liste fait échouer toute la commande `flatpak install`, avant tout changement : les installer un par un.
+- La casse compte : `GStreamerVaapi`, mais `Gstreamer`.
+- Déjà là : « is already installed », code 0. Là, mais venu d'un autre dépôt : code 1, rien ne change.
+- `flatpak info --system --show-origin ID` donne le dépôt. Son code 1 veut dire absent **ou** illisible : `system/pixodrome-flatpak-from` regarde aussi le dossier de l'installation.
+- Le nom du programme ouvert est `obs`, vu par `pgrep -x obs` depuis l'hôte, même lancé par un autre utilisateur. `flatpak ps`, lancé par root, ne le voit pas.
+- **GStreamerVaapi 0.4.2 a fait planter OBS 33.1.0 au démarrage** (« free(): invalid pointer »), à chaque fois, sur un PC AMD, Fedora 44 en conteneur, avec un écran virtuel. Il suffit à lui seul ; sans lui, OBS s'ouvre avec les sept autres ; avec lui, OBS s'ouvre aussi s'il ne voit pas la carte graphique. À confirmer dans une vraie session. OBS a déjà son propre encodage VAAPI.
+- Les sept autres n'empêchent pas OBS de s'ouvrir. WaylandHotkeys ne s'est pas chargé, l'écran virtuel étant en X11.
+
 **Capture directe d'un jeu** (`obs-vkcapture`, [README](https://github.com/nowrep/obs-vkcapture)) : le greffon ne suffit pas, le jeu doit charger une bibliothèque.
 
 - Steam en paquet, celui du catalogue : `obs-studio-plugin-vkcapture-hook-libs` de Fedora, 1.5.6 en Fedora 45. `obs-studio-plugin-vkcapture`, lui, exige l'OBS de Fedora (`dnf repoquery`, 31/12/2026).
+- **Piège** : en x86_64, cette bibliothèque recommande `obs-studio-plugin-vkcapture`, donc DNF installe aussi l'OBS de Fedora. `--setopt=install_weak_deps=False` l'évite, et `dnf upgrade` ne le propose pas ensuite (vérifié en conteneur, Fedora 44 et 45, 31/12/2026, sans nouvelle version de la bibliothèque à ce moment-là). La version i686, pour les jeux 32 bits, ne recommande rien.
+- Sa couche Vulkan ne s'active qu'avec `OBS_VKCAPTURE=1` (lu dans son fichier, 31/12/2026).
 - Steam en Flatpak : `org.freedesktop.Platform.VulkanLayer.OBSVkCapture`, à la branche de son runtime. [D] Elle reste après la désinstallation d'OBS.
 - Chaque jeu a besoin d'une option de lancement dans Steam : `env OBS_VKCAPTURE=1 %command%`, recommandée, pour Vulkan, ou `obs-gamecapture %command%`, pour OpenGL aussi. [D] Une fois OBS désinstallé, la première ne fait plus rien ; la seconde empêcherait le jeu de démarrer, car sa commande n'existe plus. NVIDIA : pilote 515.43.04 ou plus récent, et `nvidia-drm.modeset=1`. La réaction d'EAC dans un jeu protégé est inconnue.
 - Sans rien de cela, la capture d'écran ou de fenêtre par PipeWire marche déjà.
@@ -122,6 +134,7 @@ Ce que `user_data` déclare dans `modifications.toml`. Aucune désinstallation n
 
 **Données et désinstallation**
 
+- `flatpak uninstall com.obsproject.Studio` retire OBS et **tous** ses greffons : ceux que l'utilisateur a ajoutés, d'un autre dépôt, ou épinglés. Les runtimes et les autres Flatpaks restent. Il affiche « Failed to uninstall … not installed » pour des greffons déjà retirés, avec le code 0. Si OBS n'est pas là : code 1. Réinstaller OBS ne ramène aucun greffon (vérifié en conteneur, 31/12/2026).
 - [P] `flatpak uninstall` garde `~/.var/app/com.obsproject.Studio` (scènes, réglages) ; `--delete-data` l'efface : ne pas l'employer. Les enregistrements vont dans le dossier personnel par défaut.
 - [D] Les réglages d'un OBS en paquet, dans `~/.config/obs-studio`, ne sont pas repris par le Flatpak.
 
@@ -143,6 +156,7 @@ Aucun n'efface les données du logiciel dans le dossier personnel [D].
 - [ ] Resolve 21.2.2 sur Fedora 45 : installation, réparation, mise à jour par-dessus. Aucun essai publié n'a été trouvé.
 - [ ] Resolve : où sont vraiment les projets, et que laisse `-u`, règles udev comprises ?
 - [ ] OBS : la caméra virtuelle avec chaque module, vue par un navigateur et par Discord, sous GNOME et KDE.
-- [ ] OBS : chaque greffon retenu se charge avec la version du jour.
+- [ ] OBS : GStreamerVaapi le fait-il planter dans une vraie session, avec une carte AMD, Intel ou NVIDIA ? WaylandHotkeys se charge-t-il sous Wayland ?
+- [ ] OBS : la capture directe d'un jeu lancé par Steam.
 - [ ] Module d'Universal Blue sans verrou du noyau : que fait DNF de ce paquet quand il retire l'ancien noyau ?
 - [ ] EAC v2 accepte-t-il un démarrage avec `v4l2loopback` signé par Universal Blue ?

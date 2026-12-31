@@ -1,0 +1,23 @@
+#!/usr/bin/bash
+# Whether this Flatpak is installed for all the users, from this repository: nothing changes. Two
+# repositories may have the same application, with the same identifier: only its origin tells them
+# apart.
+#
+#   pixodrome-flatpak-from REPOSITORY ID     an application, or one of its plugins
+#
+# 0: yes. 1: it is not there, or another repository brought it. 126: Flatpak cannot tell.
+# 127: Flatpak is not installed.
+set -euo pipefail
+repository="$1" id="$2"
+installation="${PIXODROME_ROOT:-}/var/lib/flatpak"
+
+code=0
+origin="$(flatpak info --system --show-origin "$id")" || code=$?
+if [[ $code == 0 && -n $origin ]]; then
+    [[ $origin == "$repository" ]]
+    exit
+fi
+[[ $code != 127 ]] || exit 127
+# Flatpak ends in the same way for what is not there and for what it cannot read.
+[[ ! -e $installation/app/$id && ! -e $installation/runtime/$id ]] || exit 126
+exit 1

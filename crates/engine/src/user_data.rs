@@ -8,8 +8,8 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-use crate::states::{LIMIT, interpret};
-use crate::{Machine, RunCheck, State, UndeterminedReason, Uninstall};
+use crate::states::{LIMIT, printed};
+use crate::{Machine, RunCheck, UndeterminedReason, Uninstall};
 
 const SCRIPT: &str = "/usr/libexec/pixodrome/pixodrome-user-data";
 
@@ -180,7 +180,7 @@ fn places(
 ) -> Result<Vec<Place>, UndeterminedReason> {
     let paths = match &data.whereabouts {
         Whereabouts::Path(DataPath(path)) => path.clone(),
-        Whereabouts::Find(script) => answer(script, limit, run)?,
+        Whereabouts::Find(script) => printed(script, limit, run)?,
     };
     let paths: Vec<_> = paths.lines().filter(|path| !path.is_empty()).collect();
     look_for(&paths, limit, run)
@@ -196,24 +196,13 @@ fn look_for(
     }
     let quoted: Vec<_> = paths.iter().map(|path| quoted(path)).collect();
     let script = format!("{SCRIPT} places {}", quoted.join(" "));
-    let answer = answer(&script, limit, run)?;
+    let answer = printed(&script, limit, run)?;
     let mut fields = answer.split_terminator('\0').map(str::to_owned);
     let mut places = Vec::new();
     while let (Some(path), Some(real)) = (fields.next(), fields.next()) {
         places.push(Place { path, real });
     }
     Ok(places)
-}
-
-/// What this script prints. Unlike a check, it has no other answer.
-fn answer(script: &str, limit: Duration, run: &RunCheck) -> Result<String, UndeterminedReason> {
-    let mut printed = String::new();
-    let result = run(script, limit).inspect(|output| printed.clone_from(&output.stdout));
-    match interpret(result, false) {
-        State::Done => Ok(printed),
-        State::Undetermined { reason } => Err(reason),
-        State::ToDo | State::UpdateAvailable => Err(UndeterminedReason::CheckNotRun),
-    }
 }
 
 /// One word for bash, whatever it holds.

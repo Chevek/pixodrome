@@ -41,7 +41,7 @@ fn objection(software: &Modification, run: &RunCheck) -> Option<Objection> {
     let not_checked = State::Undetermined {
         reason: UndeterminedReason::NotChecked,
     };
-    match software.verify(run).unwrap_or(not_checked) {
+    match software.verify_presence(run).unwrap_or(not_checked) {
         state if state.is_applied() => {}
         State::Undetermined { reason } => {
             return Some(Objection::InstalledUndetermined { id, reason });

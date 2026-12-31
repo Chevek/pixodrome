@@ -569,6 +569,8 @@ needed_to_start = "si elle échoue, aucun redémarrage n'est proposé"
 takes_effect = "effet au redémarrage, ou à la prochaine session"
 guided = "ce que seul l'utilisateur peut faire : confirmer une clé à l'écran MOK, ou télécharger un fichier"
 commands = "commandes exécutées en root"
+check_parts = "nomme les parties qui manquent, comme un greffon, à ce qui est installé"
+afterwards = "une ligne à coller ailleurs, montrée après le bilan, et ce qu'elle fait"
 user_commands = "commandes exécutées dans la session"
 removes = "paquets que ses commandes peuvent retirer ; tout autre retrait bloque"
 mok_request = "dit si elle fera une demande à l'écran MOK"
@@ -599,6 +601,7 @@ filtered_by = "reste : la modification qui limiterait ce dépôt"
 to-do = "à faire"
 done = "déjà faite"
 update-available = "faite, une version plus récente existe"
+parts-missing = "faite, mais des parties manquent, comme un greffon"
 undetermined = "sans réponse : ni oui ni non"
 
 # ─────────────────────────────── Raisons ────────────────────────────
@@ -762,6 +765,10 @@ caller = "le catalogue"
 [script."pixodrome-downloaded-file"]
 text = "cherche dans le dossier Téléchargements le fichier que seul l'utilisateur peut télécharger, sans jamais le lancer"
 caller = "le parcours, juste avant « Appliquer »"
+[script."pixodrome-flatpak-from"]
+text = "dit si un Flatpak est installé pour tous les utilisateurs, et vient de ce dépôt"
+caller = "les vérifications d'OBS Studio et de ses greffons"
+
 [script."pixodrome-user-data"]
 text = "dit où sont les données de l'utilisateur pour un logiciel, et leur taille"
 caller = "le moteur, avant une désinstallation"

@@ -85,6 +85,7 @@ Les mêmes champs dans `retained` et dans `excluded`.
 | `user_commands` | texte ou `null` | ensuite, dans la session, sans root |
 | `removes` | liste | paquets que `commands` peut retirer. Une `*` finale remplace la fin du nom |
 | `takes_effect` | code ou `null` | `restart` : l'effet attend le redémarrage. `new-session` : la prochaine session. `null` : tout de suite, ou à la prochaine ouverture de l'application concernée |
+| `afterwards` | objet ou `null` | une ligne que l'utilisateur colle lui-même ailleurs (`line`, à montrer telle quelle, jamais coupée), et ce qu'elle fait (`explanation`). À montrer [après le bilan](evenements-json.md#après-le-bilan) |
 | `state` | objet ou `null` | [son état](#état-dune-modification) |
 | `to_run` | booléen | ses commandes seraient exécutées. Toujours `false` dans `excluded` |
 | `reason` | objet | pourquoi elle est retenue ou écartée ; la raison principale si elle est écartée |
@@ -119,6 +120,7 @@ Conséquence : le JSON seul ne dit pas quels redémarrages sont sans danger, car
 | `to-do` | à faire | `true` |
 | `done` | déjà faite | `false` |
 | `update-available` | appliquée, et une mise à jour existe | `true` |
+| `parts-missing` (`parts`) | appliquée, mais il manque ces parties, comme un greffon : une liste de textes anglais du catalogue, jamais vide. Elle compte comme installée ; ses commandes réessaient ces parties | `true` |
 | `undetermined` (`reason`) | la vérification n'a pas répondu. Jamais à montrer comme un non | `true` |
 
 `state` vaut `null`, dans `excluded` seulement, quand la modification ne convient pas à la machine et n'exclut aucune de celles qui conviennent : elle n'est alors pas vérifiée.
