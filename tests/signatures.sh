@@ -95,6 +95,32 @@ expect "a signature that modinfo cannot read" 126 module "$fedora"
 no_module "$fedora"
 expect "no module: nothing is refused" 0 module "$fedora"
 
+# Another module, that akmods builds too.
+camera=v4l2loopback
+module "$fedora" 620.85.02 local; trust "$mok" fedora-ca local; trust "$db" fedora-ca
+other_module "$camera" "$fedora" 0.15.4 unsigned
+expect "another module without a signature" 1 module "$fedora" "$camera"
+grep -qF "the module $camera of the kernel $fedora" "$PIXODROME_ROOT/reason" || { cat "$PIXODROME_ROOT/reason"; exit 1; }
+expect "says nothing of the driver" 0 module "$fedora"
+other_module "$camera" "$fedora" 0.15.4 local
+expect "another module whose key is enrolled" 0 module "$fedora" "$camera"
+trust "$mok" fedora-ca; trust "MokNew-$shim" local
+expect "or waits for the MOK screen" 10 module "$fedora" "$camera"
+rm "$variables/MokNew-$shim"
+other_module "$camera" "$cachyos" 0.15.4 other own
+expect "a kernel accepts the module that comes with it" 0 module "$cachyos" "$camera"
+
+# Whose key signed it, whether Secure Boot is on or not.
+firmware 0
+expect "this key signed it" 0 signed-module "$fedora" "$camera" "$keys/local.der"
+expect "another one did not" 1 signed-module "$fedora" "$camera" "$keys/other.der"
+other_module "$camera" "$fedora" 0.15.4 unsigned
+expect "nothing signed it" 1 signed-module "$fedora" "$camera" "$keys/local.der"
+other_module "$camera" "$fedora" 0.15.4 unreadable
+expect "its signature cannot be read" 126 signed-module "$fedora" "$camera" "$keys/local.der"
+expect "a certificate that is not there" 126 signed-module "$fedora" "$camera" "$keys/none.der"
+no_module "$fedora"; firmware 1; trust "$db" local
+
 # A module that is not built yet: the key of akmods, or the copy of its certificate, that everyone
 # reads.
 certs="$PIXODROME_ROOT/etc/pki/akmods/certs" copy="$PIXODROME_ROOT/var/lib/pixodrome/local-key.der"
