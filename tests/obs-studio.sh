@@ -32,7 +32,7 @@ for package in "${@:2}"; do grep -qx "$package" "$FAKES/packages" || missing=$((
 exit "$missing"
 END
 chmod +x "$work"/bin/*
-library=obs-studio-plugin-vkcapture-hook-libs
+library="obs-studio-plugin-vkcapture-hook-libs"
 printf '%s\n' "$library.x86_64" "$library.i686" > "$work/packages"
 
 # An application or one of its plugins, from this repository.
