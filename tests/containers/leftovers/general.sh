@@ -54,6 +54,7 @@ case_lact() {
 # shellcheck disable=SC2016
 case_virtual_camera() {
     local camera=obs-virtual-camera obs=obs-studio kernel headers library=obs-studio-plugin-vkcapture-hook-libs
+    local lost="runuser -u nobody -- /usr/libexec/pixodrome/pixodrome-camera lost"
     local module="modinfo -k \"\$1\" -n v4l2loopback" builders=(akmods.noarch kernel-devel-matched.x86_64)
     start "$AMD"
     install_pixodrome
@@ -70,6 +71,7 @@ case_virtual_camera() {
     prepare "dnf install -y --setopt=install_weak_deps=False $library.{x86_64,i686}
         printf '#!/usr/bin/bash\necho \"\$*\" >> /root/flatpak\n[[ ! -e /root/obs || \$1 != info ]] || echo flathub\n' > /usr/bin/flatpak
         chmod +x /usr/bin/flatpak"
+    podman cp "$here/system/pixodrome-flatpak-from" "$container:/usr/libexec/pixodrome/"
     apply_needs_of_camera
 
     run_again $camera
@@ -92,6 +94,7 @@ case_virtual_camera() {
     show_firmware 1
     expect "Secure Boot refuses this module" "[[ \$(/usr/libexec/pixodrome/pixodrome-camera missing) == 'signature of its module for the kernel $kernel' ]]"
     expect_plan "state $camera" parts-missing
+    expect "the key changed since it was installed" "$lost"
     expect_plan "retained $obs $camera" "$obs $camera"
     run_again $camera
     last="${kernel%.x86_64}" expect_module_key "it is built again" /etc/pki/akmods/certs/public_key.der
@@ -103,6 +106,7 @@ case_virtual_camera() {
     expect_plan "state $camera" parts-missing
     run_again $camera
     expect_plan "state $camera" parts-missing
+    expect "it is not tried at each plan" "refute $lost"
     expect "akmods says why" 'ls /var/cache/akmods/v4l2loopback/*-for-"$1".failed.log' "$kernel"
     prepare "$headers; cp /root/videodev2.h \$headers"
     run_again $camera
