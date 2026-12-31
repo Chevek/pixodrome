@@ -12,9 +12,11 @@ use crate::apply::{Situation, printable, read_line};
 use crate::style::Style;
 use crate::text::undetermined_reason;
 
-/// Asks for each file that the plan needs, and says what is left out without them.
+/// Asks for each file that the plan needs, and says what is left out without them. `unchanged` says
+/// what is true of the computer until then.
 pub fn ask(
     situation: &Situation,
+    unchanged: &str,
     input: &mut dyn BufRead,
     executor: &dyn SessionExecutor,
     output: &mut dyn Write,
@@ -23,6 +25,7 @@ pub fn ask(
     for mut question in file_questions(situation.plan) {
         ask_one(
             situation,
+            unchanged,
             &mut question,
             input,
             executor,
@@ -70,6 +73,7 @@ fn titles(situation: &Situation, ids: &[&str]) -> String {
 
 fn ask_one(
     situation: &Situation,
+    unchanged: &str,
     question: &mut FileQuestion,
     input: &mut dyn BufRead,
     executor: &dyn SessionExecutor,
@@ -138,7 +142,7 @@ fn ask_one(
         };
         let why = format!("This file cannot be used: {}.", why(&refusal));
         let why = styles.paint_label(Style::Failed, &why);
-        writeln!(output, "{why} Nothing was changed.")?;
+        writeln!(output, "{why} {unchanged}")?;
     }
 }
 

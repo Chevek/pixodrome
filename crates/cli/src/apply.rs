@@ -112,7 +112,13 @@ pub fn confirm_and_apply(
     let files = if confirmed {
         downloaded_file::leave_out(situation, output)?
     } else {
-        downloaded_file::ask(situation, session.input, session.executor, output)?
+        downloaded_file::ask(
+            situation,
+            &unchanged,
+            session.input,
+            session.executor,
+            output,
+        )?
     };
     let count = ids.len() - flow::left_out(plan, &files).len();
     remote::warn_of_mok_screen(situation, output)?;
