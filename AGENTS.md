@@ -29,7 +29,7 @@ Application qui prépare Fedora pour le jeu, le multimédia et la création de c
 
 **Écrire du code**
 
-- Trouver où est quelque chose, ou ajouter une modification, une détection, un avertissement, une demande à l'assistant root, un script ou une version de Fedora : `docs/architecture.md`. `tools/code-map.sh MOT` dit quel fichier fait quoi.
+- Trouver où est quelque chose, ou ajouter une modification, une détection, un avertissement, une demande à l'assistant root, un script ou une version de Fedora : `docs/architecture.md`. `tools/code-map.sh MOT` dit quel fichier fait quoi ; `tools/catalogue-entry.sh ID` montre une modification entière du catalogue, avec ses numéros de ligne, et sans `ID` la liste.
 - Écrire un `check` du catalogue, ou toucher à l'assistant root, ses pièges : `documentations/essai-moteur.md`
 - Changer ce que root accepte ou exécute : `docs/adr/0002-assistant-root-par-identifiants.md` et `docs/adr/0007-transactions-controlees-sans-confirmation.md`
 

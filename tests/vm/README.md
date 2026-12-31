@@ -30,13 +30,18 @@ Utilisateur `test`, mot de passe `pixodrome`. Pour essayer Pixodrome dans GNOME 
 ```bash
 m=45-kde-off
 tests/vm/machine.sh login $m                                  # après start ou un redémarrage : attend, puis ouvre la session
-tests/vm/machine.sh terminal $m 'pixodrome-cli apply'         # montre ici ce qu'il écrit, et finit avec son code
-tests/vm/machine.sh type $m $'pixodrome\n'                    # pendant ce temps : une réponse, ou le mot de passe, puis Entrée
+tests/vm/machine.sh terminal $m 'pixodrome-cli plan'          # montre ici ce qu'il écrit, et finit avec son code
+tests/vm/machine.sh terminal-open $m 'pixodrome-cli apply'    # une commande qui pose des questions : rend la main aussitôt
+tests/vm/machine.sh terminal-read $m '\[y/N\] *$' 90          # attend la question, puis montre ce qui est nouveau
+tests/vm/machine.sh type $m $'y\n'                            # la réponse, ou le mot de passe, puis Entrée
+tests/vm/machine.sh terminal-read $m 'ended with code' 600    # attend la fin, avec son code
 tests/vm/machine.sh screenshot $m écran.png
 tests/vm/machine.sh click $m 640 387                          # aux coordonnées de la capture
 ```
 
-- `terminal` attend la fin de la commande : pour lui répondre par `type`, le lancer en arrière-plan, et regarder une capture avant de taper, car une autre fenêtre peut avoir pris le clavier. Sa fenêtre reste ouverte. Un redémarrage de la machine le coupe : ce qui était écrit reste dans `~/.trial/output`.
+- `terminal-read` ne cherche que dans ce qui est écrit depuis la lecture précédente : une ancienne réponse n'est jamais prise pour la nouvelle. Un texte qui ne vient pas n'est pas compté comme lu.
+- Regarder une capture avant de taper un mot de passe, ou si une autre fenêtre a pu prendre le clavier : `terminal-read` ne voit que le terminal.
+- La fenêtre du terminal reste ouverte après la commande. Un redémarrage de la machine la coupe : ce qui était écrit reste dans `~/.trial/output`.
 - `wait` attend l'écran de connexion sans ouvrir la session.
 - `key` nomme des **places** d'un clavier américain : sur un clavier français, `ctrl-q` donne Ctrl+A. `type` trouve seul les touches de chaque caractère.
 - Ne rien taper dans la fenêtre pendant qu'un agent la pilote. `Ctrl+Alt+G` rend la souris et le clavier à l'ordinateur.
