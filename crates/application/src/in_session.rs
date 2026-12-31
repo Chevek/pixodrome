@@ -6,14 +6,16 @@
 //! this, the check of the modification still says that it is to do: applying
 //! again runs its root commands, which find everything there, then these ones.
 
-use std::io;
+use std::ffi::OsStr;
 use std::os::unix::process::CommandExt;
 use std::panic::resume_unwind;
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
+use std::{io, iter};
 
 use pixodrome_engine::{GuidedStep, Machine, Modification, Plan, State, Step, UndeterminedReason};
 
@@ -22,7 +24,11 @@ use crate::control::Problem;
 use crate::executor::follow;
 use crate::helper::SaysTheEnd;
 use crate::in_order::{Performer, is_there, run_in_order};
-use crate::{Event, FORMAT, FailureReason, Outcome, Output, Report, StepReport, Stop, StopRequest};
+use crate::prepared::Prepared;
+use crate::{
+    Event, FORMAT, FailureReason, LicenseProblem, Outcome, Output, Report, StepReport, Stop,
+    StopRequest,
+};
 
 /// Changes what belongs to the user, without root. An application has its own thread, hence
 /// `Sync`.
@@ -36,17 +42,43 @@ pub trait SessionExecutor: Sync {
 
     /// The same for a step of an application, that Ctrl+C does not interrupt: the interface
     /// receives it, and lets the step end. `file`, if this step needs one that the user has
-    /// downloaded, is its full path, for `$DOWNLOADED_FILE`.
+    /// downloaded.
     fn execute_step(
         &self,
         script: &str,
-        file: Option<&str>,
+        file: Option<StepFile>,
+        on_line: &mut dyn FnMut(&str),
+    ) -> io::Result<Option<i32>>;
+
+    /// The same for what prepares this file before the application, which Ctrl+C ends with the
+    /// interface.
+    fn prepare(
+        &self,
+        script: &str,
+        file: StepFile,
         on_line: &mut dyn FnMut(&str),
     ) -> io::Result<Option<i32>>;
 
     /// Opens this address in the browser of the user, and fails if nothing can. Does not wait for
     /// the browser to close.
     fn open_page(&self, address: &str) -> io::Result<()>;
+}
+
+/// The file that the user has downloaded, for the commands that need it.
+#[derive(Debug, Clone, Copy)]
+pub struct StepFile<'a> {
+    /// Its full path, for `$DOWNLOADED_FILE`.
+    pub path: &'a str,
+    /// What was taken out of it to read its license, for `$PREPARED_FOLDER`.
+    pub prepared: Option<&'a Path>,
+}
+
+impl StepFile<'_> {
+    fn environment(&self) -> impl Iterator<Item = (&str, &OsStr)> {
+        let prepared = self.prepared.map(|folder| folder.as_os_str());
+        let prepared = prepared.map(|folder| ("PREPARED_FOLDER", folder));
+        iter::once(("DOWNLOADED_FILE", OsStr::new(self.path))).chain(prepared)
+    }
 }
 
 /// The real session. The commands need its environment, where its message bus is.
@@ -64,13 +96,28 @@ impl SessionExecutor for UserSession {
     fn execute_step(
         &self,
         script: &str,
-        file: Option<&str>,
+        file: Option<StepFile>,
         on_line: &mut dyn FnMut(&str),
     ) -> io::Result<Option<i32>> {
         let mut bash = Command::new("/usr/bin/bash");
-        bash.envs(file.map(|path| ("DOWNLOADED_FILE", path)));
+        bash.envs(file.iter().flat_map(StepFile::environment));
         // The terminal sends Ctrl+C to its own group only.
         execute(bash.process_group(0), script, on_line)
+    }
+
+    fn prepare(
+        &self,
+        script: &str,
+        file: StepFile,
+        on_line: &mut dyn FnMut(&str),
+    ) -> io::Result<Option<i32>> {
+        let mut bash = Command::new("/usr/bin/bash");
+        let code = execute(bash.envs(file.environment()), script, on_line)?;
+        // Ctrl+C ended it, and ends this program too: nothing else must be said meanwhile.
+        if code.is_none() {
+            thread::sleep(Duration::from_secs(10));
+        }
+        Ok(code)
     }
 
     fn open_page(&self, address: &str) -> io::Result<()> {
@@ -126,15 +173,33 @@ fn execute(
     })
 }
 
-/// The files that the user has downloaded and given, for the modifications that need one. Their
-/// paths stay in the session: neither root nor any log receives them. Only
-/// [`crate::flow::FileQuestion::answer`] adds one, once it is judged.
+/// The files that the user has downloaded and given, for the modifications that need one, with
+/// their license if they have one. Their paths stay in the session: neither root nor any log
+/// receives them. Only [`crate::flow::FileQuestion::answer`] adds one, once it is judged.
+///
+/// Dropping it removes what was prepared to read these licenses.
 #[derive(Default)]
 pub struct GivenFiles {
-    /// By identifier.
-    paths: Vec<(String, String)>,
+    given: Vec<GivenFile>,
     /// Those whose file is there since an earlier application.
     in_place: Vec<String>,
+}
+
+struct GivenFile {
+    /// The identifier of the modification.
+    id: String,
+    path: String,
+    agreement: Agreement,
+}
+
+/// What became of the license of a file.
+pub(crate) enum Agreement {
+    /// It has none.
+    NotNeeded,
+    /// The user refused, or was not asked.
+    Missing,
+    NotShown(LicenseProblem),
+    Accepted(Prepared),
 }
 
 impl GivenFiles {
@@ -142,31 +207,67 @@ impl GivenFiles {
     pub fn for_plan(plan: &Plan) -> Self {
         let incomplete = plan.retained.iter().filter(|r| r.is_incomplete);
         Self {
-            paths: Vec::new(),
+            given: Vec::new(),
             in_place: incomplete.map(|r| r.modification.id.clone()).collect(),
         }
     }
 
-    pub(crate) fn give(&mut self, id: &str, path: String) {
-        self.paths.retain(|(known, _)| known != id);
-        self.paths.push((id.to_owned(), path));
+    /// Its license, if it `has_license`, is still to accept.
+    pub(crate) fn give(&mut self, id: &str, path: String, has_license: bool) {
+        self.given.retain(|given| given.id != id);
+        self.given.push(GivenFile {
+            id: id.to_owned(),
+            path,
+            agreement: if has_license {
+                Agreement::Missing
+            } else {
+                Agreement::NotNeeded
+            },
+        });
     }
 
-    fn of(&self, id: &str) -> Option<&str> {
-        let mut files = self.paths.iter();
-        files
-            .find(|(known, _)| known == id)
-            .map(|(_, path)| &**path)
+    pub(crate) fn agree(&mut self, id: &str, agreement: Agreement) {
+        let mut given = self.given.iter_mut();
+        if let Some(given) = given.find(|given| given.id == id) {
+            given.agreement = agreement;
+        }
     }
 
-    /// Whether this step needs a file that is not there.
-    pub(crate) fn lacks(&self, step: &Step) -> bool {
+    fn of(&self, id: &str) -> Option<&GivenFile> {
+        self.given.iter().find(|given| given.id == id)
+    }
+
+    pub(crate) fn path(&self, id: &str) -> Option<&str> {
+        self.of(id).map(|given| given.path.as_str())
+    }
+
+    fn for_step(&self, id: &str) -> Option<StepFile<'_>> {
+        self.of(id).map(|given| StepFile {
+            path: &given.path,
+            prepared: match &given.agreement {
+                Agreement::Accepted(prepared) => Some(prepared.folder()),
+                _ => None,
+            },
+        })
+    }
+
+    /// Why this step cannot run: its file is not there, or the license of this file is not
+    /// accepted. `None` if nothing is missing.
+    pub(crate) fn why_not(&self, step: &Step) -> Option<Outcome> {
         let Step::Modification(modification) = step else {
-            return false;
+            return None;
         };
-        matches!(modification.guided, Some(GuidedStep::DownloadedFile(_)))
-            && self.of(&modification.id).is_none()
-            && !self.in_place.contains(&modification.id)
+        if !matches!(modification.guided, Some(GuidedStep::DownloadedFile(_)))
+            || self.in_place.contains(&modification.id)
+        {
+            return None;
+        }
+        match self.of(&modification.id).map(|given| &given.agreement) {
+            None => Some(Outcome::FileNotGiven),
+            Some(Agreement::Missing) => Some(Outcome::LicenseNotAccepted),
+            Some(Agreement::NotShown(reason)) => Some(Outcome::LicenseNotShown { reason: *reason }),
+            Some(Agreement::NotNeeded | Agreement::Accepted(_)) => None,
+        }
     }
 }
 
@@ -339,7 +440,7 @@ impl Work<'_> {
                 let InSession {
                     executor, files, ..
                 } = self.session;
-                let result = executor.execute_step(script, files.of(step.id()), &mut on_line);
+                let result = executor.execute_step(script, files.for_step(step.id()), &mut on_line);
                 result.map_err(|_| Problem::NotRun)
             },
             || self.session.verify(step),
@@ -359,8 +460,7 @@ impl Performer for Work<'_> {
 
     fn cannot_run(&self, step: &Step) -> Option<Outcome> {
         let left_out = self.session.why_left_out(step.id()).cloned();
-        let lacks = || self.session.files.lacks(step);
-        left_out.or_else(|| lacks().then_some(Outcome::FileNotGiven))
+        left_out.or_else(|| self.session.files.why_not(step))
     }
 
     fn run(&mut self, step: &Step, _: &mut dyn FnMut(&Event)) -> Outcome {

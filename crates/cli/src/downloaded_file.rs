@@ -1,7 +1,8 @@
 //! The file that only the user can download: its official page, the one found in the downloads
-//! folder, and the question. The flow decides what is asked and judges the file.
+//! folder, and the question, then the one about its license (`license.rs`). The flow decides what is
+//! asked and judges the file.
 
-use std::io::{self, BufRead, Write};
+use std::io::{self, Write};
 use std::path::absolute;
 
 use pixodrome_application::flow::{FileAnswer, FileQuestion, file_questions, left_out};
@@ -11,14 +12,14 @@ use pixodrome_engine::{FileRefusal, Machine};
 use crate::apply::{Situation, printable, read_line};
 use crate::style::Style;
 use crate::text::undetermined_reason;
+use crate::{Session, license};
 
-/// Asks for each file that the plan needs, and says what is left out without them. `unchanged` says
+/// Asks for each file that the plan needs, and for an agreement to its license, then says what is left out without them. `unchanged` says
 /// what is true of the computer until then.
 pub fn ask(
     situation: &Situation,
     unchanged: &str,
-    input: &mut dyn BufRead,
-    executor: &dyn SessionExecutor,
+    session: &mut Session,
     output: &mut dyn Write,
 ) -> io::Result<GivenFiles> {
     let mut files = GivenFiles::for_plan(situation.plan);
@@ -27,11 +28,11 @@ pub fn ask(
             situation,
             unchanged,
             &mut question,
-            input,
-            executor,
+            session,
             output,
             &mut files,
         )?;
+        license::ask(situation, &question, session, output, &mut files)?;
     }
     let left_out = left_out(situation.plan, &files);
     if !left_out.is_empty() {
@@ -76,8 +77,7 @@ fn ask_one(
     situation: &Situation,
     unchanged: &str,
     question: &mut FileQuestion,
-    input: &mut dyn BufRead,
-    executor: &dyn SessionExecutor,
+    session: &mut Session,
     output: &mut dyn Write,
     files: &mut GivenFiles,
 ) -> io::Result<()> {
@@ -95,7 +95,7 @@ fn ask_one(
     let mut opens = can_open && question.look(machine).is_none();
     loop {
         if opens {
-            open_page(question, executor, output)?;
+            open_page(question, session.executor, output)?;
         }
         let found = question.look(machine).map(str::to_owned);
         write!(
@@ -124,7 +124,7 @@ fn ask_one(
             styles.paint(Style::Question, prompt)
         )?;
         output.flush()?;
-        let typed = read_line(input)?;
+        let typed = read_line(session.input)?;
         opens = false;
         let answer = match (typed.to_lowercase().as_str(), found) {
             ("", _) => FileAnswer::Without,

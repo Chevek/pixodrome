@@ -581,7 +581,13 @@ fn guided_step(step: &GuidedStep) -> Value {
             page,
             names,
             check: _,
-        }) => json!({ "code": "downloaded-file", "page": page, "names": names }),
+            license,
+        }) => json!({
+            "code": "downloaded-file",
+            "page": page,
+            "names": names,
+            "license": license.as_ref().map(|license| json!({ "prepare_file": license.prepare })),
+        }),
     }
 }
 

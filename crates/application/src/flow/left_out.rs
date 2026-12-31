@@ -1,4 +1,5 @@
-//! What an application leaves out because the user did not give what it needs: the software itself,
+//! What an application leaves out because the user did not give what it needs, a file or an
+//! agreement to its license: the software itself,
 //! what needs it, and what the plan only had for it. The computer gets nothing for software that it
 //! does not get.
 
@@ -16,7 +17,7 @@ pub fn left_out(plan: &Plan, files: &GivenFiles) -> Vec<StepReport> {
     let mut reports: Vec<StepReport> = Vec::new();
     for step in &steps {
         let without = outcome_without_running(&steps, &reports, &is_applied);
-        let without = without.or_else(|| files.lacks(step).then_some(Outcome::FileNotGiven));
+        let without = without.or_else(|| files.why_not(step));
         reports.push(StepReport {
             id: step.id().to_owned(),
             outcome: without.unwrap_or(Outcome::Applied),
@@ -57,7 +58,7 @@ fn behind(step: &Step, plan: &Plan, reports: &[StepReport]) -> Option<Vec<String
     for dependent in retained.filter(|other| needs(other, &modification.id)) {
         let report = reports.iter().find(|report| report.id == dependent.id)?;
         let behind = match &report.outcome {
-            Outcome::FileNotGiven => std::slice::from_ref(&report.id),
+            outcome if outcome.lacks_the_user() => std::slice::from_ref(&report.id),
             Outcome::Skipped { failed } => failed,
             Outcome::NotNeeded { left_out } => left_out,
             _ => return None,

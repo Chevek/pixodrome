@@ -131,7 +131,10 @@ fn terminal() -> Option<Terminal> {
         return None;
     }
     // Some terminals do not know their size, and give 0.
-    let columns = tcgetwinsize(output).map_or(0, |size| size.ws_col);
-    let columns = if columns == 0 { 80 } else { columns.into() };
-    Some(Terminal { columns })
+    let known = |size: u16, usual| if size == 0 { usual } else { size.into() };
+    let (columns, rows) = tcgetwinsize(output).map_or((0, 0), |size| (size.ws_col, size.ws_row));
+    Some(Terminal {
+        columns: known(columns, 80),
+        rows: known(rows, 24),
+    })
 }

@@ -95,8 +95,9 @@ fn alternatives(modification: &Modification) -> [&[String]; 3] {
 fn failures_of(id: &str, reports: &[StepReport]) -> Option<Vec<String>> {
     let report = reports.iter().find(|report| report.id == id)?;
     Some(match &report.outcome {
-        Outcome::Failed { .. } | Outcome::FileNotGiven => vec![id.to_owned()],
         Outcome::Skipped { failed } => failed.clone(),
+        Outcome::Failed { .. } => vec![id.to_owned()],
+        outcome if outcome.lacks_the_user() => vec![id.to_owned()],
         _ => Vec::new(),
     })
 }

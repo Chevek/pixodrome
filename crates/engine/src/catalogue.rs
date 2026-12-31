@@ -10,8 +10,8 @@ use toml::{Table, Value};
 use crate::downloaded_file::{is_file_name, is_official_page};
 use crate::role::check_roles;
 use crate::{
-    DataPath, Desktop, Detection, DownloadedFile, GuidedStep, LeftoverRole, Role, UninstallNotice,
-    UserData,
+    DataPath, Desktop, Detection, DownloadedFile, GuidedStep, LeftoverRole, License, Role,
+    UninstallNotice, UserData,
 };
 
 /// The only version of the file format that is understood.
@@ -33,7 +33,17 @@ const OF_UNINSTALLATION: [&str; 8] = [
 ];
 
 /// The fields of `guided = "downloaded-file"`.
-const OF_DOWNLOADED_FILE: [&str; 3] = ["file_page", "file_names", "check_file"];
+const OF_DOWNLOADED_FILE: [&str; 6] = [
+    "file_page",
+    "file_names",
+    "check_file",
+    OF_LICENSE[0],
+    OF_LICENSE[1],
+    OF_LICENSE[2],
+];
+
+/// Those of a license, which comes in this file: all of them or none.
+const OF_LICENSE: [&str; 3] = ["space_needed", "prepare_file", "accepted_license"];
 
 /// They held the rules about the kernel, the driver and the key before `role` (docs/adr/0011):
 /// refused like any unknown field, but whoever still writes one learns where its meaning went.
@@ -953,6 +963,7 @@ fn read_guided(fields: &mut Fields) -> Option<GuidedStep> {
     let page: Option<String> = fields.required("file_page");
     let names: Option<Vec<String>> = fields.required("file_names");
     let check = fields.required("check_file");
+    let license = read_license(fields);
     let mut invalid = |field: &str, message: &str| {
         fields.refuse(Rule::InvalidValue {
             field: field.into(),
@@ -979,7 +990,23 @@ fn read_guided(fields: &mut Fields) -> Option<GuidedStep> {
         page: page.unwrap_or_default(),
         names: names.unwrap_or_default(),
         check: check.unwrap_or_default(),
+        license,
     }))
+}
+
+fn read_license(fields: &mut Fields) -> Option<License> {
+    let mut names = OF_LICENSE.iter();
+    if !names.any(|field| fields.table.contains_key(*field)) {
+        return None;
+    }
+    let space_needed = fields.required(OF_LICENSE[0]);
+    let prepare = fields.required(OF_LICENSE[1]);
+    let accepted = fields.required(OF_LICENSE[2]);
+    Some(License {
+        space_needed: space_needed?,
+        prepare: prepare?,
+        accepted: accepted?,
+    })
 }
 
 /// Reads all the fields of the uninstallation, even where they are refused: they would be unknown

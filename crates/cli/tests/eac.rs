@@ -1129,7 +1129,10 @@ fn refuses_an_unknown_option_and_describes_itself() {
 
 #[test]
 fn the_colours_only_repeat_the_words() {
-    let terminal = Some(Terminal { columns: 10_000 });
+    let terminal = Some(Terminal {
+        columns: 10_000,
+        rows: 24,
+    });
     let machine = |no_color| usual_startup().env("NO_COLOR", no_color);
     let (_, plain) = eac(&usual_startup());
 

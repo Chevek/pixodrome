@@ -26,6 +26,7 @@ use crate::driver_module::{is_missing, write_nothing_allowed, write_rest};
 use crate::end_of_life;
 use crate::flatpaks::Flatpaks;
 use crate::follow::{Followed, write_why};
+use crate::license;
 use crate::remote;
 use crate::restart;
 use crate::resume;
@@ -114,13 +115,7 @@ pub fn confirm_and_apply(
     let files = if confirmed {
         downloaded_file::leave_out(situation, output)?
     } else {
-        downloaded_file::ask(
-            situation,
-            &unchanged,
-            session.input,
-            session.executor,
-            output,
-        )?
+        downloaded_file::ask(situation, &unchanged, &mut session, output)?
     };
     let to_run = flow::still_to_run(plan, &files);
     let needs_root = to_run.iter().any(Step::needs_root);
@@ -196,6 +191,8 @@ pub fn run_application(
             write_progress(output, styles, situation.catalogue, event, in_progress)
         });
     });
+    // What was prepared from a file goes before a restart can be proposed.
+    drop(in_session);
     let written = followed.written();
     let exit = exit_after(&ending);
     // The exit code matters more than an output that cannot be written.
@@ -1025,6 +1022,8 @@ pub fn styled_outcome(
         | Outcome::PartsMissing { .. }
         | Outcome::Skipped { .. }
         | Outcome::FileNotGiven
+        | Outcome::LicenseNotAccepted
+        | Outcome::LicenseNotShown { .. }
         | Outcome::NotNeeded { .. } => Style::Warning,
         Outcome::Failed { .. } => Style::Failed,
     };
@@ -1070,6 +1069,11 @@ fn outcome(catalogue: &Catalogue, id: &str, outcome: &Outcome) -> String {
         Outcome::FileNotGiven => {
             "skipped: only you can download the file that it needs, and none was given".into()
         }
+        Outcome::LicenseNotAccepted => "skipped: you did not accept its license".into(),
+        Outcome::LicenseNotShown { reason } => format!(
+            "skipped: its license cannot be shown, so you could not accept it: {}",
+            license::why(reason)
+        ),
         Outcome::NotNeeded { left_out } => {
             let left_out = titles(left_out);
             format!("skipped: it only comes for what is left out: {left_out}")

@@ -1158,3 +1158,36 @@ fn refuses_a_page_that_a_browser_cannot_trust_and_names_that_find_nothing() {
         );
     }
 }
+
+/// What a license adds to [`FILE`].
+const LICENSE: &str = "space_needed = \"\"\nprepare_file = \"\"\n\
+                       accepted_license = \"~/.local/share/launcher/license.txt\"\n";
+
+#[test]
+fn a_license_says_how_to_read_it_and_where_its_accepted_text_stays() {
+    assert_eq!(violations(&with_a_file(&format!("{FILE}{LICENSE}"))), []);
+    let fields = ["space_needed", "prepare_file", "accepted_license"];
+    for line in LICENSE.lines() {
+        let others = fields.iter().filter(|field| !line.starts_with(**field));
+        let missing = others.map(|field| {
+            let field = field.to_string();
+            of("launcher", Rule::MissingField { field })
+        });
+        assert_eq!(
+            violations(&with_a_file(&format!("{FILE}{line}"))),
+            Vec::from_iter(missing)
+        );
+    }
+}
+
+#[test]
+fn a_license_comes_with_a_downloaded_file_only() {
+    let refused = ["space_needed", "prepare_file", "accepted_license"].map(|field| {
+        let field = field.into();
+        of("launcher", Rule::FileFieldOutsideGuidedStep { field })
+    });
+    for guided in ["guided = \"mok-screen\"\n", ""] {
+        let source = with_a_file(&format!("{guided}{LICENSE}"));
+        assert_eq!(violations(&source), refused);
+    }
+}

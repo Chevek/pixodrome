@@ -266,7 +266,7 @@ fn commands_in_terminal(commands: &str, columns: usize, no_color: Option<&str>) 
     let machine = FakeMachine::fedora("45", "GNOME")
         .file(INSTALLED, &catalogue)
         .env("NO_COLOR", no_color);
-    let terminal = Some(Terminal { columns });
+    let terminal = Some(Terminal { columns, rows: 24 });
     let output = command_in(terminal, &["plan", "--commands"], &machine).1;
     let (_, view) = output.split_once("   What the commands do: ").unwrap();
     let (view, _) = view.split_once("Would not be applied").unwrap();
@@ -424,7 +424,12 @@ fn tells_titles_states_and_warnings_apart_at_a_glance() {
             .pci(&[("0x10de", "0x1004", "0x030000")])
             .env("NO_COLOR", no_color)
     };
-    let terminal = || Some(Terminal { columns: 10_000 });
+    let terminal = || {
+        Some(Terminal {
+            columns: 10_000,
+            rows: 24,
+        })
+    };
 
     let (_, styled, _) = command_in(terminal(), &["plan"], &machine(None));
 
@@ -455,7 +460,12 @@ fn tells_titles_states_and_warnings_apart_at_a_glance() {
 #[test]
 fn styles_an_error_only_in_a_terminal_and_never_the_json() {
     let machine = FakeMachine::fedora("43", "GNOME").env("NO_COLOR", None);
-    let terminal = || Some(Terminal { columns: 10_000 });
+    let terminal = || {
+        Some(Terminal {
+            columns: 10_000,
+            rows: 24,
+        })
+    };
     let (_, _, plain) = command(&["plan"], &machine);
     let (_, _, styled) = command_in(terminal(), &["plan"], &machine);
     assert!(
@@ -508,7 +518,10 @@ fn names_the_scripts_that_the_commands_call_and_shows_them_whole() {
     assert_eq!((exit, errors.as_str()), (Exit::Success, ""));
     assert_eq!(output, SCRIPT);
 
-    let terminal = Some(Terminal { columns: 40 });
+    let terminal = Some(Terminal {
+        columns: 40,
+        rows: 24,
+    });
     let (_, output, _) = command_in(terminal, &["script", "signed-driver"], &machine);
     assert!(
         output.contains("\n\u{1b}[1mdnf\u{1b}[0m install"),
@@ -563,7 +576,12 @@ fn every_command_and_script_keeps_its_text_once_styled() {
             scripts.push(name);
         }
     }
-    let wide = || Some(Terminal { columns: 10_000 });
+    let wide = || {
+        Some(Terminal {
+            columns: 10_000,
+            rows: 24,
+        })
+    };
     let (_, plan, _) = command(&["plan", "--commands"], &machine);
     for line in plan.lines() {
         if let Some((_, name)) = line.split_once("pixodrome-cli script ") {
@@ -1882,7 +1900,10 @@ fn a_terminal_gets_the_same_words_on_lines_that_fit() {
         .secure_boot(false, None)
         .env("NO_COLOR", Some("1"));
     let (_, whole, _) = command(&["plan"], &machine);
-    let terminal = Some(Terminal { columns: 60 });
+    let terminal = Some(Terminal {
+        columns: 60,
+        rows: 24,
+    });
     let (_, output, _) = command_in(terminal, &["plan"], &machine);
     let words = |text: &str| -> Vec<String> { text.split_whitespace().map(Into::into).collect() };
     assert_eq!(words(&output), words(&whole));

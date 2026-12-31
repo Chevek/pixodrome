@@ -19,6 +19,7 @@ mod former_fedora_kernel;
 mod held_back;
 mod json;
 mod kept_kernel;
+mod license;
 mod other_desktops;
 mod remote;
 mod requirement;
@@ -86,7 +87,7 @@ Only for apply:
                     If system updates must come first, or if this is not known,
                     nothing is done and the exit code is 10.
                     Software whose file only you can download is left out,
-                    with what only comes for it
+                    with what only comes for it: --yes accepts no license
   --resume          take the choices saved before a restart, show what has
                     changed since, then ask as usual. Goes alone
   --forget          only forget these choices. Goes alone
@@ -159,6 +160,8 @@ pub struct Session<'a> {
 pub struct Terminal {
     /// How many characters fit on a line.
     pub columns: usize,
+    /// How many lines fit on the screen.
+    pub rows: usize,
 }
 
 enum Request {
@@ -203,7 +206,7 @@ pub fn run(
     output: &mut dyn Write,
     errors: &mut dyn Write,
 ) -> io::Result<Exit> {
-    let Some(Terminal { columns }) = session.terminal else {
+    let Some(Terminal { columns, .. }) = session.terminal else {
         return run_unwrapped(arguments, machine, session, output, errors);
     };
     let mut output = Wrapped::new(output, columns);
@@ -380,6 +383,7 @@ fn show_and_apply(
     output: &mut dyn Write,
     errors: &mut dyn Write,
 ) -> io::Result<Result<Exit, Failure>> {
+    flow::remove_left(machine);
     let styles = Styles::new(session.terminal.is_some(), machine);
     let wanted = match choices {
         ApplyChoices::Given(choices) => {

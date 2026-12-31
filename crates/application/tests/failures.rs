@@ -100,6 +100,8 @@ fn summary(report: &Report) -> Vec<String> {
             Outcome::Failed { .. } => format!("{id}: failed"),
             Outcome::Skipped { failed } => format!("{id}: skipped, {}", failed.join(" ")),
             Outcome::FileNotGiven => format!("{id}: file-not-given"),
+            Outcome::LicenseNotAccepted => format!("{id}: license-not-accepted"),
+            Outcome::LicenseNotShown { .. } => format!("{id}: license-not-shown"),
             Outcome::NotNeeded { left_out } => format!("{id}: not-needed, {}", left_out.join(" ")),
             Outcome::NotStarted => format!("{id}: not-started"),
             Outcome::AlreadyDone => format!("{id}: already-done"),

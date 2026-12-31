@@ -84,7 +84,9 @@ pub use default_kernel::{
 pub use detections::{
     Answer, Brand, Detection, FORMER_LOCAL_KEY, LOCAL_KEY, LocalKey, NO_LOCAL_KEY, known_local_key,
 };
-pub use downloaded_file::{DownloadedFile, FileRefusal, FoundFile, GuidedStep};
+pub use downloaded_file::{
+    DownloadedFile, FileRefusal, FoundFile, GuidedStep, LICENSE_TEXT, License, Space,
+};
 pub use driver_module::{
     DRIVER_ELSEWHERE_CHECK, DRIVER_MODULE_CHECK, DRIVER_MODULE_KERNELS, DRIVER_SIGNATURE_CHECK,
     REBUILD_DRIVER,

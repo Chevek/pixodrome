@@ -4,7 +4,7 @@
 
 use crate::states::{LIMIT, interpret};
 use crate::user_data::quoted;
-use crate::{Machine, State, UndeterminedReason};
+use crate::{DataPath, Machine, State, UndeterminedReason};
 
 /// What part of a modification only the user can do.
 #[derive(Debug)]
@@ -25,6 +25,53 @@ pub struct DownloadedFile {
     /// Succeeds if `$DOWNLOADED_FILE` is this file; otherwise prints why, for the user. Only reads
     /// it.
     pub check: String,
+    /// To accept before anything is installed, if it comes with this file.
+    pub license: Option<License>,
+}
+
+/// The license of software, inside the file that the user has downloaded. Reading it may first
+/// take gigabytes out of this file.
+#[derive(Debug)]
+pub struct License {
+    /// Prints how many bytes the preparation and the installation take in the home directory. Has
+    /// `$DOWNLOADED_FILE`, and only reads.
+    pub space_needed: String,
+    /// Has `$DOWNLOADED_FILE`, and leaves the text in `$PREPARED_FOLDER`, as [`LICENSE_TEXT`].
+    /// What else it leaves there is for the commands of the session.
+    pub prepare: String,
+    /// Where the commands of the session keep the text that the user has accepted.
+    pub accepted: DataPath,
+}
+
+/// The whole text of a license, in UTF-8, in the folder of its preparation.
+pub const LICENSE_TEXT: &str = "license.txt";
+
+/// What a preparation and its installation take, in bytes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Space {
+    pub needed: u64,
+    pub free: u64,
+}
+
+impl License {
+    /// What it takes with the file at this full path, and what is free. `None` if one of them is
+    /// not known.
+    pub fn space(&self, path: &str, machine: &dyn Machine) -> Option<Space> {
+        let bytes = |script: &str| {
+            let output = machine.run(script, LIMIT).ok()?;
+            let answered = output.code == Some(0);
+            answered.then(|| output.stdout.trim().parse().ok())?
+        };
+        Some(Space {
+            needed: bytes(&with_file(path, &self.space_needed))?,
+            free: bytes(&format!("{SCRIPT} free"))?,
+        })
+    }
+}
+
+/// This script of the catalogue, for the file at this full path.
+fn with_file(path: &str, script: &str) -> String {
+    format!("export DOWNLOADED_FILE={}\n{script}", quoted(path))
 }
 
 /// Whether a browser can be sent there: nothing else than an address, that nobody can change on
@@ -92,8 +139,7 @@ impl DownloadedFile {
         if !path.starts_with('/') || path.contains('\0') {
             return Err(FileRefusal::Absent);
         }
-        let path = quoted(path);
-        let result = machine.run(&format!("{SCRIPT} judge {path}"), LIMIT);
+        let result = machine.run(&format!("{SCRIPT} judge {}", quoted(path)), LIMIT);
         match result.as_ref().map(|output| output.code) {
             Ok(Some(10)) => return Err(FileRefusal::Absent),
             Ok(Some(11)) => return Err(FileRefusal::NotAFile),
@@ -104,7 +150,7 @@ impl DownloadedFile {
                 _ => return not_checked(UndeterminedReason::CheckNotRun),
             },
         }
-        let script = format!("export DOWNLOADED_FILE={path}\n{}", self.check);
+        let script = with_file(path, &self.check);
         let mut printed = String::new();
         let result = machine.run(&script, LIMIT);
         let result = result.inspect(|output| printed.clone_from(&output.stdout));

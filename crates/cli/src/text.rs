@@ -282,14 +282,26 @@ impl<'a> Entry<'a> {
                 GuidedStep::MokScreen => "this one will need an action from you".into(),
                 GuidedStep::DownloadedFile(file) => format!(
                     "you download its file yourself, and Pixodrome asks for it just before \
-                     applying. Official page: {}",
+                     applying{}. Official page: {}",
+                    if file.license.is_some() {
+                        ", then shows its license, which you accept or not"
+                    } else {
+                        ""
+                    },
                     file.page
                 ),
             };
             writeln!(output, "   {guided}: {action}")?;
         }
         if let Some(display) = self.commands {
-            Steps::from(modification).write(output, display)?;
+            let steps = Steps::from(modification);
+            // A repair needs neither the file nor its license.
+            let steps = if self.is_incomplete {
+                steps.without_preparation()
+            } else {
+                steps
+            };
+            steps.write(output, display)?;
         }
         Ok(())
     }

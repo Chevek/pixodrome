@@ -284,14 +284,20 @@ pub enum Outcome {
         /// first. Raw, like [`Event::Output`], and empty if they said nothing.
         messages: Vec<String>,
     },
-    /// Not run, because it needs what these left undone: they failed, or were
-    /// [`Self::FileNotGiven`].
+    /// Not run, because it needs what these left undone: they failed, or lacked something that only
+    /// the user can give, see [`Self::lacks_the_user`].
     Skipped { failed: Vec<String> },
     /// Not run: it needs a file that only the user can download, and that was not given. Comes from
     /// the interface itself, as root never has such a file.
     FileNotGiven,
-    /// Not run: it is only applied on demand, and all that needs it is left out with these, which
-    /// were [`Self::FileNotGiven`]. Comes from the interface too.
+    /// Not run: its file was given, but the user did not accept the license that comes in it. Comes
+    /// from the interface too.
+    LicenseNotAccepted,
+    /// Not run: its file was given, but its license could not be shown, so nobody could accept it.
+    /// Comes from the interface too.
+    LicenseNotShown { reason: LicenseProblem },
+    /// Not run: it is only applied on demand, and all that needs it is left out with these, see
+    /// [`Self::lacks_the_user`]. Comes from the interface too.
     NotNeeded { left_out: Vec<String> },
     /// The application ended before it, after a request to stop or a failure.
     NotStarted,
@@ -305,9 +311,31 @@ impl Outcome {
     pub(crate) fn was_run(&self) -> bool {
         !matches!(
             self,
-            Self::Skipped { .. } | Self::FileNotGiven | Self::NotNeeded { .. } | Self::NotStarted
+            Self::Skipped { .. } | Self::NotNeeded { .. } | Self::NotStarted
+        ) && !self.lacks_the_user()
+    }
+
+    /// Whether it was not run because of what only the user can give, and that it does not have.
+    /// What needs it is skipped, and what only comes for it is left out.
+    pub(crate) fn lacks_the_user(&self) -> bool {
+        matches!(
+            self,
+            Self::FileNotGiven | Self::LicenseNotAccepted | Self::LicenseNotShown { .. }
         )
     }
+}
+
+/// Why the license of software could not be shown. Nothing was installed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(tag = "code", rename_all = "kebab-case")]
+pub enum LicenseProblem {
+    /// The disk has not enough room to prepare the file and to install this software, in bytes.
+    /// Nothing was prepared.
+    NoSpace { needed: u64, free: u64 },
+    /// The file could not be prepared, or nothing could tell what this takes.
+    NotPrepared,
+    /// It was prepared, but its license is missing, empty or not a text.
+    Unreadable,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]

@@ -1,5 +1,6 @@
 //! The file that only the user can download: one question for each, just before the one about the
-//! application, once the system is up to date. Nothing is asked after them.
+//! application, once the system is up to date. Only its license may be asked about after it, see
+//! `license.rs`.
 //!
 //! The answer is not saved: after a restart, the question comes again.
 
@@ -39,7 +40,7 @@ pub fn file_questions<'a>(plan: &Plan<'a>) -> Vec<FileQuestion<'a>> {
     let files = GivenFiles::for_plan(plan);
     let steps = plan.steps_to_run().into_iter();
     steps
-        .filter(|step| files.lacks(step))
+        .filter(|step| files.why_not(step).is_some())
         .filter_map(|step| {
             let Step::Modification(modification) = step else {
                 return None;
@@ -94,7 +95,8 @@ impl FileQuestion<'_> {
             self.refused.extend(proposed);
             return Err(refusal);
         }
-        files.give(&self.modification.id, path);
+        let has_license = self.file.license.is_some();
+        files.give(&self.modification.id, path, has_license);
         Ok(())
     }
 }

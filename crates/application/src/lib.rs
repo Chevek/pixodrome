@@ -38,6 +38,7 @@ mod log_file;
 pub mod mok;
 mod next_steps;
 mod own_unit;
+mod prepared;
 mod request;
 mod restart;
 mod rules;
@@ -55,10 +56,12 @@ mod user;
 pub use apply::apply;
 pub use background::DriverBuild;
 pub use control::{HISTORY, PROOF};
-pub use event::{Event, FORMAT, FailureReason, Outcome, RefusalReason, Report, StepReport};
+pub use event::{
+    Event, FORMAT, FailureReason, LicenseProblem, Outcome, RefusalReason, Report, StepReport,
+};
 pub use executor::{Commands, Executor, Hold, LOGS, Output, RootSystem};
 pub use firmware::{FIRMWARE_UPDATES, FirmwareUpdate, firmware_updates};
-pub use in_session::{GivenFiles, InSession, SessionExecutor, UserSession};
+pub use in_session::{GivenFiles, InSession, SessionExecutor, StepFile, UserSession};
 pub use inherited::forget_inherited;
 pub use log::Log;
 pub use log_file::LogFile;

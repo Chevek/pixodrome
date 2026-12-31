@@ -232,7 +232,10 @@ fn does_not_restart_without_the_firmware_settings_that_were_asked_for() {
 
 /// What Ctrl+C writes during the request.
 fn interrupted(firmware_is_undone: Option<bool>, desktop: Option<RestartingDesktop>) -> String {
-    let terminal = Some(Terminal { columns: 40 });
+    let terminal = Some(Terminal {
+        columns: 40,
+        rows: 24,
+    });
     let interrupted = Interrupted {
         firmware_is_undone,
         desktop,
