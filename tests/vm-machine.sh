@@ -14,7 +14,7 @@ stop() {
         rm -f "$pid"
     done
 }
-trap 'stop; tmux -S "$PIXODROME_VM_DIRECTORY/terminals" kill-server 2> /dev/null || true; rm -rf "$work"' EXIT
+trap 'stop; [[ ! -e $work/home/.trial/pid ]] || kill "$(< "$work/home/.trial/pid")" 2> /dev/null || true; tmux -S "$PIXODROME_VM_DIRECTORY/terminals" kill-server 2> /dev/null || true; rm -rf "$work"' EXIT
 memory() { echo "MemAvailable: $(($1 * 1048576)) kB" > "$PIXODROME_MEMINFO"; }
 export PIXODROME_MEMINFO="$work/meminfo"
 memory 30
@@ -154,6 +154,43 @@ case "$*" in
     *) PS1='$ ' exec bash --norc --noprofile -i ;;
 esac
 END
+# In its session, the command runs in a terminal that this test makes, and "type" is a file.
+cp "$work/bin/ssh" "$work/ssh"
+mkdir "$work/home"
+cat > "$work/bin/ssh" <<'END'
+#!/usr/bin/bash
+# As the real one: its last arguments are one command for a shell.
+while [[ $1 != *@* ]]; do shift; done
+shift
+exec env HOME="${CALLS%/*}/home" bash -c "$*"
+END
+cat > "$work/bin/systemd-run" <<'END'
+#!/usr/bin/bash
+mkfifo "$HOME/typed"
+setsid python3 -I ~/.trial/run.py <> "$HOME/typed" > /dev/null 2>&1 &
+END
+printf '#!/usr/bin/bash\necho WAYLAND_DISPLAY=x\n' > "$work/bin/systemctl"
+chmod +x "$work/bin/systemd-run" "$work/bin/systemctl"
+answer() { printf '%s' "$1" > "$work/home/typed"; }
+machine terminal-open $name 'read -p "First? [y/N] " a; echo "<$a>"
+printf "10%%\r100%%\n\e[1mbold\e[0m\n"; read -p "Second? [y/N] " b; echo "last <$b>"; exit 3'
+expect "a question of the terminal is read" "$(machine terminal-read $name '\[y/N\] *$' 10)" "First? [y/N]"
+expect "a question that was read is not found again" \
+    "$(machine terminal-read $name '\[y/N\] *$' 1)" "
+this has not been written: \[y/N\] *$"
+answer $'\n'
+expect "the next question is, with what comes before it" "$(machine terminal-read $name 'Second' 10 | paste -sd '|')" \
+    "<>|100%|bold|Second? [y/N]"
+answer $'y\n'
+SECONDS=0
+expect "a text that never comes is not waited for after the end" \
+    "$(machine terminal-read $name absent 30 | paste -sd '|') $((SECONDS < 15))" "y|last <y>|ended with code 3|this has not been written: absent 1"
+expect "it can still be read" "$(machine terminal-read $name 'ended with code' 5 | tail -n 1)" "ended with code 3"
+rm "$work/home/typed"
+expect "terminal still waits for the end, with its code" "$( (machine terminal $name 'echo here; exit 4'; echo " $?") | tr -d '\r')" $'here\n 4'
+mv "$work/ssh" "$work/bin/ssh"
+rm "$work/bin/systemctl"
+
 machine ssh-open $name
 machine ssh-type $name $'read -p "Your code? " code\n'
 machine ssh-read $name 'code\? *$' 10 > /dev/null

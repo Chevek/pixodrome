@@ -17,6 +17,13 @@
 #   machine.sh login MACHINE                waits for it, then opens the session of the user
 #   machine.sh terminal MACHINE COMMAND     in a terminal of the open session: shows here what
 #                                           it writes, and ends with its code
+#   machine.sh terminal-open MACHINE COMMAND    the same, without waiting for its end: to answer
+#                                           what it asks, by "type"
+#   machine.sh terminal-read MACHINE [TEXT [SECONDS]]
+#                                           shows what it has written since the last
+#                                           "terminal-read", once this extended regexp (of
+#                                           Python) is in it, 60 s at most. Its end writes
+#                                           "ended with code N"
 #   machine.sh ssh-open MACHINE             opens a real terminal by SSH, as the user, kept here
 #   machine.sh ssh-type MACHINE TEXT        types it there; $'\n' is Enter
 #   machine.sh ssh-read MACHINE [TEXT [SECONDS]]
@@ -489,8 +496,7 @@ login() {
 
 # Not by SSH alone, which is another trial: Pixodrome would not be in this desktop, and pkexec
 # would ask for the password in the terminal.
-# What it asks is answered by "type", from elsewhere: this waits for its end.
-terminal() {
+terminal_open() {
     parse "${1:-}"
     [[ ${2:-} && $# -eq 2 ]] || usage
     has_session 0 || die "no session is open: machine.sh login $machine"
@@ -518,12 +524,71 @@ if [[ $1 == gnome ]]; then window=(ptyxis --new-window --maximize -- bash -c "$r
 systemd-run --user --quiet --collect "${window[@]}"
 for _ in {1..100}; do [[ ! -e ~/.trial/output ]] || break; sleep 0.2; done
 [[ -e ~/.trial/output ]] || { echo "the terminal does not open" >&2; exit 1; }
+END
+}
+
+terminal() {
+    terminal_open "$@"
+    remote test bash -s <<'END'
 tail -n +1 -f ~/.trial/output & tail=$!
 while kill -0 "$(< ~/.trial/pid)" 2> /dev/null; do sleep 0.5; done
 sleep 1.5
 kill $tail
 [[ -e ~/.trial/code ]] || { echo "the terminal was closed before the end" >&2; exit 1; }
 exit "$(< ~/.trial/code)"
+END
+}
+
+# What was already shown is never searched again: an answer typed since then would otherwise be
+# taken for the one to the question before.
+terminal_read() {
+    parse "${1:-}"
+    [[ $# -le 3 && ${3:-60} =~ ^[0-9]+$ ]] || usage
+    remote test "python3 -I - $(printf '%q ' "${2:-}" "${3:-60}")" <<'END' || exit 1
+import os, re, sys, time
+wanted, seconds = re.compile(sys.argv[1], re.M), int(sys.argv[2])
+os.chdir(os.path.expanduser("~"))
+if not os.path.exists(".trial/output"):
+    sys.exit("first: machine.sh terminal-open")
+try:
+    shown = int(open(".trial/shown").read())
+except FileNotFoundError:
+    shown = 0
+
+def is_running():
+    try:
+        os.kill(int(open(".trial/pid").read()), 0)
+        return True
+    except ProcessLookupError:
+        return False
+
+def written(ended):
+    with open(".trial/output", "rb") as output:
+        output.seek(shown)
+        data = output.read()
+    text = data.decode(errors="replace")
+    text = re.sub(r"\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[@-Z\\^_=>]|[()].)", "", text)
+    # A progress bar writes its line again and again: the last time counts.
+    text = "\n".join(line.rstrip("\r").rpartition("\r")[2].rstrip() for line in text.split("\n"))
+    if ended:
+        code = open(".trial/code").read() if os.path.exists(".trial/code") else "unknown: the terminal was closed"
+        text = f"{text.rstrip()}\nended with code {code}"
+    return shown + len(data), text.strip("\n")
+
+end = time.monotonic() + seconds
+while True:
+    # In this order: what it writes just before its end is not missed.
+    ended = not is_running()
+    place, text = written(ended)
+    found = wanted.search(text)
+    if found or ended or time.monotonic() >= end:
+        break
+    time.sleep(0.3)
+print(text)
+if not found:
+    sys.exit(f"this has not been written: {sys.argv[1]}")
+with open(".trial/shown", "w") as file:
+    file.write(str(place))
 END
 }
 
@@ -722,7 +787,7 @@ case $action in
     ssh) connect "$@" ;;
     type) type_text "$@" ;;
     wait) wait_login "$@" ;;
-    ssh-open | ssh-type | ssh-read) "${action/-/_}" "$@" ;;
+    ssh-open | ssh-type | ssh-read | terminal-open | terminal-read) "${action/-/_}" "$@" ;;
     update | start | pixodrome | card | screenshot | boot | mok | selinux | key | click | login | terminal | reset | list | delete) "$action" "$@" ;;
     *) usage ;;
 esac
