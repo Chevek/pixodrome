@@ -194,8 +194,8 @@ pub struct Modification {
     pub check_reports_updates: bool,
     /// One plain sentence: what all its commands do.
     pub summary: String,
-    /// Run as root.
-    pub commands: String,
+    /// Run as root. `None` if root has nothing to do.
+    pub commands: Option<String>,
     /// The packages that its root commands may remove, or replace by one of
     /// another name. A final `*` stands for the end of a name. DNF may remove no
     /// other (docs/adr/0007).
@@ -237,8 +237,8 @@ pub struct Modification {
 pub struct Uninstall {
     /// One plain sentence: what its commands do.
     pub summary: String,
-    /// Run as root.
-    pub commands: String,
+    /// Run as root. `None` if root has nothing to do.
+    pub commands: Option<String>,
     /// The packages that leave. The same as [`Modification::removes`]: a package that needs one of
     /// them, and that is not here, blocks the transaction.
     pub removes: Vec<String>,
@@ -289,12 +289,20 @@ impl<'a> Step<'a> {
         }
     }
 
-    /// Run as root.
-    pub fn commands(&self) -> &'a str {
+    /// Run as root. `None` if root has nothing to do.
+    pub fn commands(&self) -> Option<&'a str> {
         match self {
-            Self::Modification(modification) => &modification.commands,
-            Self::Leftover(_, action) => &action.commands,
-            Self::Uninstall(_, uninstall) => &uninstall.commands,
+            Self::Modification(modification) => modification.commands.as_deref(),
+            Self::Leftover(_, action) => Some(&action.commands),
+            Self::Uninstall(_, uninstall) => uninstall.commands.as_deref(),
+        }
+    }
+
+    /// Run in the session of the user, without root, once those of root have succeeded.
+    pub fn user_commands(&self) -> Option<&'a str> {
+        match self {
+            Self::Modification(modification) => modification.user_commands.as_deref(),
+            Self::Leftover(..) | Self::Uninstall(..) => None,
         }
     }
 
@@ -706,7 +714,7 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         check_without_root: fields.optional("check_without_root"),
         check_reports_updates: fields.optional("check_reports_updates").unwrap_or_default(),
         summary: fields.required("summary").unwrap_or_default(),
-        commands: fields.required("commands").unwrap_or_default(),
+        commands: fields.required("commands"),
         removes: fields.package_names("removes"),
         user_commands: fields.optional("user_commands"),
         takes_effect,
@@ -758,7 +766,7 @@ fn read_uninstall(is_software: bool, fields: &mut Fields) -> Option<Uninstall> {
     }
     Some(Uninstall {
         summary: fields.required("uninstall_summary").unwrap_or_default(),
-        commands: fields.required("uninstall_commands").unwrap_or_default(),
+        commands: fields.required("uninstall_commands"),
         removes: fields.package_names("uninstall_removes"),
         check_open: fields.optional("check_open"),
     })

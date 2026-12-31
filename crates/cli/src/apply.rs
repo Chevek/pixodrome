@@ -148,7 +148,7 @@ pub fn run_application(
     output.flush()?;
 
     let in_session = InSession {
-        modifications: plan.retained.iter().map(|r| r.modification).collect(),
+        steps: plan.steps_to_run(),
         machine: situation.machine,
         executor: session.executor,
     };

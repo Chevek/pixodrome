@@ -38,7 +38,7 @@ use pixodrome_application::{
 };
 use pixodrome_engine::{
     CommandOutput, EXPECTED_RESTART, FORMER_LOCAL_KEY, LOCAL_KEY, Machine, Modification,
-    NO_LOCAL_KEY,
+    NO_LOCAL_KEY, Step,
 };
 use restarts::Restarts;
 use serde_json::{Value, json};
@@ -409,6 +409,14 @@ impl FakeComputer {
         self
     }
 
+    /// What the root commands of this modification do, if it has some.
+    pub fn when_applied(self, modification: &Modification, execution: Execution) -> Self {
+        match &modification.commands {
+            Some(script) => self.when_run(script, execution),
+            None => self,
+        }
+    }
+
     /// What these commands do in the session of alice.
     pub fn when_run_in_session(mut self, script: &str, execution: Execution) -> Self {
         self.session_executions
@@ -416,10 +424,10 @@ impl FakeComputer {
         self
     }
 
-    /// The side of alice, for these modifications.
-    pub fn in_session<'a>(&'a self, modifications: &[&'a Modification]) -> InSession<'a> {
+    /// The side of alice, for these steps.
+    pub fn in_session<'a>(&'a self, steps: &[Step<'a>]) -> InSession<'a> {
         InSession {
-            modifications: modifications.to_vec(),
+            steps: steps.to_vec(),
             machine: &self.machine,
             executor: self,
         }

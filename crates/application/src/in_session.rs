@@ -8,9 +8,9 @@
 use std::io;
 use std::process::{Command, Stdio};
 
-use pixodrome_engine::{Machine, Modification, UndeterminedReason};
+use pixodrome_engine::{Machine, Modification, State, Step, UndeterminedReason};
 
-use crate::apply::{outcome_of, run_script};
+use crate::apply::{outcome_of, run_script, uninstalled};
 use crate::control::Problem;
 use crate::executor::follow;
 use crate::{Event, FailureReason, Outcome, Output, Report};
@@ -55,8 +55,9 @@ impl SessionExecutor for UserSession {
 
 /// What [`crate::session::apply`] needs to finish in the session.
 pub struct InSession<'a> {
-    /// Those of the plan, from the installed catalogue.
-    pub modifications: Vec<&'a Modification>,
+    /// Those of the application, from the installed catalogue:
+    /// [`pixodrome_engine::Plan::steps_to_run`].
+    pub steps: Vec<Step<'a>>,
     /// Read with the rights of the user.
     pub machine: &'a dyn Machine,
     pub executor: &'a dyn SessionExecutor,
@@ -71,11 +72,9 @@ impl InSession<'_> {
             if step.outcome != Outcome::SessionPending {
                 continue;
             }
-            let mut modifications = self.modifications.iter();
-            let Some((modification, script)) = modifications
-                .find(|modification| modification.id == step.id)
-                .and_then(|m| Some((m, m.user_commands.as_deref()?)))
-            else {
+            let mut steps = self.steps.iter();
+            let known = steps.find(|known| known.id() == step.id);
+            let Some((known, script)) = known.and_then(|k| Some((k, k.user_commands()?))) else {
                 continue;
             };
             let id = || step.id.clone();
@@ -88,7 +87,7 @@ impl InSession<'_> {
                     let result = self.executor.execute_in_session(script, &mut on_line);
                     result.map_err(|_| Problem::NotRun)
                 },
-                || self.verify(modification),
+                || self.verify(known),
                 &mut |event| listener(Told::Event(event)),
             );
             listener(Told::Event(&Event::StepFinished {
@@ -98,17 +97,29 @@ impl InSession<'_> {
         }
     }
 
-    fn verify(&self, modification: &Modification) -> Result<Outcome, FailureReason> {
+    fn verify(&self, step: &Step) -> Result<Outcome, FailureReason> {
+        let run = |script: &str, limit| self.machine.run(script, limit);
+        match step {
+            Step::Uninstall(software, _) => uninstalled(self.state(software)),
+            Step::Modification(modification) => {
+                let outcome = outcome_of(self.state(modification))?;
+                if outcome == Outcome::Applied && modification.extensions_are_off(&run) {
+                    return Ok(Outcome::ExtensionsOff);
+                }
+                Ok(outcome)
+            }
+            // Its commands are for root, and so is its check after them.
+            Step::Leftover(..) => outcome_of(None),
+        }
+    }
+
+    /// The state of this modification now, or `None` without a check.
+    fn state(&self, modification: &Modification) -> Option<State> {
         if modification.check_needs_root {
             let reason = UndeterminedReason::NeedsRoot;
-            return Ok(Outcome::Unconfirmed { reason });
+            return Some(State::Undetermined { reason });
         }
-        let run = |script: &str, limit| self.machine.run(script, limit);
-        let outcome = outcome_of(modification.verify(&run))?;
-        if outcome == Outcome::Applied && modification.extensions_are_off(&run) {
-            return Ok(Outcome::ExtensionsOff);
-        }
-        Ok(outcome)
+        modification.verify(&|script, limit| self.machine.run(script, limit))
     }
 }
 

@@ -15,7 +15,7 @@ use crate::suitability::is_relevant;
 use crate::{
     ActionKind, Analysis, Answer, Catalogue, ContraryOption, Desktop, Detection, Disposition,
     EndOfLife, ExpectedRestart, FormerFedoraKernel, KeptKernel, KernelReplacement, Leftover, Mode,
-    Modification, OwnAction, RefusedKernels, SecureBoot, State, UndeterminedReason,
+    Modification, OwnAction, RefusedKernels, SecureBoot, State, Step, UndeterminedReason,
     UnfinishedDriver,
 };
 
@@ -68,16 +68,25 @@ pub struct Plan<'a> {
     pub leftovers: Vec<PlannedLeftover<'a>>,
 }
 
-impl Plan<'_> {
-    /// What an application of this plan has to run, by identifier and in order:
-    /// the modifications, then the leftovers that have their own commands.
-    pub fn ids_to_run(&self) -> Vec<&str> {
+impl<'a> Plan<'a> {
+    /// What an application of this plan has to run, in order: the modifications, then the
+    /// leftovers that have their own commands.
+    pub fn steps_to_run(&self) -> Vec<Step<'a>> {
         let retained = self.retained.iter().filter(|retained| retained.to_run());
         let leftovers = self.leftovers.iter().filter(|planned| planned.to_run());
+        let leftovers = leftovers.filter_map(|planned| {
+            let leftover = planned.leftover;
+            Some(Step::Leftover(leftover, leftover.own_action()?))
+        });
         retained
-            .map(|retained| retained.modification.id.as_str())
-            .chain(leftovers.map(|planned| planned.leftover.id.as_str()))
+            .map(|retained| Step::Modification(retained.modification))
+            .chain(leftovers)
             .collect()
+    }
+
+    /// The same, by identifier.
+    pub fn ids_to_run(&self) -> Vec<&'a str> {
+        self.steps_to_run().iter().map(Step::id).collect()
     }
 }
 

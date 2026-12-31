@@ -296,8 +296,9 @@ pub(crate) fn start(
             channel.send(event);
             if let Event::StepStarted { id, .. } = event
                 && let Some(step) = steps.iter().find(|step| step.id() == id)
+                && let Some(commands) = step.commands()
             {
-                channel.log_commands(step.commands());
+                channel.log_commands(commands);
             }
         },
     );

@@ -81,7 +81,7 @@ impl UninstallRequest {
         on_event: &mut dyn FnMut(&Event),
     ) -> Ending {
         let in_session = InSession {
-            modifications: Vec::new(),
+            steps: Vec::new(),
             machine,
             executor,
         };
