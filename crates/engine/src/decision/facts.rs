@@ -12,7 +12,7 @@ use super::{
 use crate::driver_module::DriverSignature;
 use crate::role::LeftoverRole;
 use crate::states::{Presence, Signer};
-use crate::suitability::may_have_its_hardware;
+use crate::suitability::{may_have_its_hardware, suits};
 use crate::{Analysis, Answer, Detection, State, UndeterminedReason, UnfinishedDriver};
 
 impl Facts {
@@ -269,14 +269,17 @@ impl Source<'_> {
     fn cachyos(&self, local_key: LocalKey) -> InstalledCachyos {
         let signed = self.signed(local_key);
         let variants = [Variant::Lto, Variant::Gcc, Variant::Lts];
-        let suits = |variant: &&Variant| {
-            let entry = self.entries.get(Step::InstallCachyos(**variant));
-            may_have_its_hardware(entry, self.analysis)
+        let is_for_this_computer = |variant: &&Variant| {
+            suits(
+                self.entries.get(Step::InstallCachyos(**variant)),
+                self.analysis,
+            )
         };
         let is_there = |variant: &&Variant| self.has(Step::InstallCachyos(**variant));
         let mut installed = variants.iter().filter(is_there);
         // Next to the one for this computer, another one does not matter.
-        if let Some(&variant) = installed.clone().find(suits).or_else(|| installed.next()) {
+        let best = installed.clone().find(is_for_this_computer);
+        if let Some(&variant) = best.or_else(|| installed.next()) {
             return InstalledCachyos::Ours { variant, signed };
         }
         let leftover = self.entries.leftover(LeftoverRole::OtherCachyos);

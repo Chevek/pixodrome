@@ -482,6 +482,50 @@ fn a_driver_that_does_not_work_makes_the_factory_keys_wait() {
     assert_eq!(too_early(&plan), expected);
 }
 
+/// Secure Boot accepts the driver that is there, but this plan changes it: the factory keys wait for
+/// what comes, which is judged once the computer has restarted. Not if the user refuses that change.
+#[test]
+fn a_driver_that_this_plan_changes_makes_the_factory_keys_wait() {
+    let catalogue = catalogue();
+    let accepted = |machine: FakeMachine| machine.command(DRIVER_SIGNATURE_CHECK, 0, "");
+    for (card, driver) in [(RTX_5090, SIGNED), (GTX_1070, "nvidia-signed-580xx")] {
+        let old = accepted(machine(&catalogue, card, None, &[UBLUE]));
+        let old = old.command(&check(&catalogue, driver), 10, "");
+        let updated = plan(&catalogue, &old, &[]);
+        assert_eq!(to_run(&updated), [driver]);
+        let pending = because(&[(driver, NotReadyReason::RestartFirst)]);
+        assert_eq!(too_early(&updated), pending);
+        says_to_restore(&plan_without(&catalogue, &old, &[], &[driver]));
+    }
+    for (card, driver) in [(RTX_5090, DRIVER), (GTX_1070, "nvidia-driver-580xx")] {
+        let mut modifications = catalogue.modifications.iter();
+        let in_place = modifications.find(|m| m.id == driver).unwrap();
+        let incomplete = accepted(confirmed(&catalogue, card, &[]))
+            .command(DRIVER_KEY_CHECK, 0, "")
+            .command(&check(&catalogue, driver), 1, "")
+            .command(in_place.check_in_place.as_ref().unwrap(), 0, "");
+        let repaired = plan(&catalogue, &incomplete, &[]);
+        assert_eq!(to_run(&repaired), [driver]);
+        let pending = because(&[(driver, NotReadyReason::RestartFirst)]);
+        assert_eq!(too_early(&repaired), pending);
+    }
+}
+
+/// Two CachyOS kernels are there, both signed by the local key, and the user asks for the one that this
+/// computer would not get by itself: nothing is left to do, so nothing keeps the factory keys away.
+#[test]
+fn a_second_kernel_that_is_there_already_does_not_keep_the_factory_keys_away() {
+    let catalogue = catalogue();
+    let gcc = "kernel-cachyos-gcc";
+    let there = [LTO, gcc, LOCAL_SIGNING, DEFAULT, DRIVER];
+    let machine = confirmed(&catalogue, RTX_5090, &there)
+        .command(DRIVER_KEY_CHECK, 0, "")
+        .command(DRIVER_SIGNATURE_CHECK, 0, "");
+    let plan = plan(&catalogue, &machine, &[gcc]);
+    assert_eq!(to_run(&plan), [""; 0]);
+    says_to_restore(&plan);
+}
+
 /// A driver of RPM Fusion: only the kernel tells whether Secure Boot accepts it.
 #[test]
 fn a_leftover_driver_is_judged_by_its_signature() {

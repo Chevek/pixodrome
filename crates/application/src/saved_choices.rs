@@ -174,7 +174,7 @@ fn is_id(id: &str) -> bool {
 
 /// What is still to do or to confirm after this application, by identifier. `None` if
 /// nothing is: there is no reason to offer to resume. Empty if only the settings of the
-/// firmware remain.
+/// firmware remain, now or at the pass that follows the restart.
 pub(crate) fn remaining(steps: &NextSteps, report: &Report) -> Option<Vec<String>> {
     let is_left = |outcome: &Outcome| {
         matches!(
@@ -193,6 +193,7 @@ pub(crate) fn remaining(steps: &NextSteps, report: &Report) -> Option<Vec<String
     ids.extend(waiting.cloned());
     let to_confirm = steps.earlier_mok_screen.is_some()
         || steps.firmware.is_some()
+        || steps.is_ready_after_restart()
         || steps.eac_entry_later.is_some();
     (!ids.is_empty() || to_confirm).then_some(ids)
 }

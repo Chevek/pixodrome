@@ -94,14 +94,14 @@ impl<'a> Explained<'_, 'a, '_> {
                 let id = self.follower.id(Step::AddEacEntry);
                 (Place::Games, Warning::OtherUnknownKey { id })
             }
-            Note::RestoreFactoryKeys => {
+            Note::RestoreFactoryKeys if self.awaited().is_empty() => {
                 let warning = Warning::TurnSecureBootBackOn {
                     erases: self.former_key(),
                     refused: self.refused(),
                 };
                 (Place::FactoryKeys, warning)
             }
-            Note::NotReadyForFactoryKeys => {
+            Note::RestoreFactoryKeys | Note::NotReadyForFactoryKeys => {
                 let warning = Warning::NotReadyForSecureBoot {
                     modifications: self.not_ready(),
                     refused: self.refused(),

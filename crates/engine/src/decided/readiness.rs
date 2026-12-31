@@ -1,6 +1,6 @@
-//! In Setup Mode, what the factory keys wait for. The decision says whether they can come back: only
-//! what this computer already is counts, never what the plan does, as it may fail, or its restart may
-//! show something else. This names what is not ready. See docs/adr/0008.
+//! In Setup Mode, what the factory keys wait for. The decision says whether what this computer already
+//! is lets them come back. What the plan does never helps, as it may fail, or its restart may show
+//! something else: the keys wait for it. This names what is not ready. See docs/adr/0008.
 
 use super::explained::{DRIVERS, Explained, key_of};
 use crate::decision::{
@@ -193,7 +193,7 @@ impl Explained<'_, '_, '_> {
 
     /// What the next start needs, or the MOK screen asks for, and that only counts afterwards: in this
     /// plan, or since an earlier application.
-    fn awaited(&self) -> Vec<String> {
+    pub(super) fn awaited(&self) -> Vec<String> {
         let follower = self.follower;
         let expected = follower.analysis.expected_restart.as_ref();
         let expected =

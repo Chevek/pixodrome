@@ -4883,20 +4883,23 @@ fn violations(
             ExcludedReason::Refused => refused(id),
             ExcludedReason::NotSelected => {
                 // The enrolled key only came with the kernel that is there: the user chooses the driver.
-                let has_kernel = retained.iter().any(|one| one.is_cachyos());
+                let brings_kernel = retained.iter().any(|one| one.is_cachyos());
+                let is_there =
+                    |one: &Entry| one.is_cachyos() && simulated.applied.contains(&one.id);
+                let has_kernel = brings_kernel || catalogue.iter().any(is_there);
                 let has_its_key = one.keys().contains(&MOK) && is_retained(MOK) && has_kernel;
                 // A driver that is there, or perhaps, is only replaced on request.
                 let is_driver = one.text("choice") == Some("nvidia")
                     && (is_there_or_perhaps(id)
                         || !simulated.drivers_besides(one, catalogue).is_empty());
-                // Neither goes with both.
+                // Neither goes with both. What needs a kernel asks for one too.
                 let is_kernel = |id: &String| {
                     let one = catalogue.iter().find(|one| one.id == *id);
                     one.is_some_and(|one| one.is_cachyos())
                 };
                 let goes_with_none = one.text("choice") == Some("nvidia")
                     && added(EAC)
-                    && choices.added.iter().any(is_kernel);
+                    && (brings_kernel || choices.added.iter().any(is_kernel));
                 // The kernel of Fedora starts by default already, which this removal needs.
                 let leaves_its_place =
                     id == CACHYOS_DEFAULT && refused(FEDORA) && is_retained(REMOVAL);
@@ -5497,21 +5500,18 @@ fn is_ready_for_the_factory_keys(plan: &Plan, catalogue: &[Entry], simulated: &S
     // RPM Fusion has one for the older cards too.
     let has_no_card =
         !may_have_nvidia(simulated) && simulated.facts["gpu-nvidia-too-old"] == Some(false);
-    // Without the list of the cards, the plan does not say it of some.
-    let is_unseen = |one: &Entry| {
-        let mut excluded = plan.excluded.iter();
-        may_have_its_hardware(one, simulated)
-            && excluded.any(|x| x.modification.id == one.id && x.state.is_none())
-    };
-    let all_seen = !catalogue.iter().filter(drivers).any(is_unseen);
+    // Next to a card that is unknown, nothing tells whether the driver that is there is the right one.
+    let is_card_known = ["gpu-nvidia-current", "gpu-nvidia-580xx"]
+        .iter()
+        .all(|name| simulated.facts[name].is_some());
     // One that is there for certain is the one in use.
     let there = catalogue.iter().filter(drivers).find(|one| is_there(one));
     let driver_starts = has_no_card
         || if let Some(there) = there {
-            all_seen && signed(there)
+            is_card_known && signed(there)
         } else if simulated.shows(RPM_FUSION) {
             let is_certain = simulated.is_certain(RPM_FUSION);
-            all_seen && is_certain && simulated.driver_accepted == Some(true)
+            is_card_known && is_certain && simulated.driver_accepted == Some(true)
         } else {
             let mut others = catalogue.iter().filter(drivers);
             !others.any(|one| {
@@ -5883,6 +5883,11 @@ fn try_machines<'c>(
                 let machine = match facts("personal-key") {
                     Some(true) => machine.personal_key(),
                     _ => machine,
+                };
+                // What is said of Secure Boot before it is on cannot count on this answer.
+                let machine = match on {
+                    true => machine,
+                    false => machine.command(DRIVER_SIGNATURE_CHECK, 126, ""),
                 };
                 self::analysis(&machine, catalogue)
             });

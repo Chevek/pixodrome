@@ -199,7 +199,7 @@ Secure Boot est inactif, mais à réactiver. Tout démarre encore, même ce que 
 
 1. la clé locale a signé tous les noyaux CachyOS de `/boot`, ou celui de Fedora est par défaut et le menu de démarrage en tient compte ;
 2. Secure Boot accepterait le pilote NVIDIA en place, s'il y en a un ;
-3. rien de ce dont le démarrage a besoin n'attend un redémarrage ou l'écran MOK ;
+3. rien de ce dont le démarrage a besoin n'attend un redémarrage ou l'écran MOK, ni ne reste à appliquer dans ce plan : la mise à jour ou la réparation d'un pilote déjà accepté fait donc attendre aussi (31/12/2026). Ce que l'utilisateur refuse ne compte pas, ni une mise à jour dont la recherche est restée sans réponse ;
 4. Secure Boot accepterait le noyau en cours (`pixodrome-signatures kernel`), donc l'ordinateur vient de démarrer sur un noyau accepté ;
 5. aucun noyau d'un autre programme ne serait refusé (`pixodrome-signatures others`), ou celui de Fedora est par défaut, comme au point 1. Sans root, rien ne dit lequel démarre : celui de Fedora en cours ne suffit pas (29/12/2026).
 
@@ -316,7 +316,7 @@ Pour désactiver, rien. Pour activer, `precautions` cherche ce que Secure Boot r
 
 1. **Un noyau refusé est installé** : `kernel-fedora-default` d'abord, puis les étapes dans le firmware aussitôt.
 2. **Un pilote NVIDIA autre que « Protected Games »**, ou celui de RPM Fusion : la clé d'Universal Blue et « Protected Games » d'abord, avec le retrait de la clé d'`akmods` si une clé inconnue est enrôlée. Il faut alors **redémarrer normalement, accepter la clé à l'écran MOK, puis relancer Pixodrome** : le firmware n'est proposé qu'à ce second passage.
-3. **Une ancienne clé personnelle est dans le firmware** : ce qu'elle a signé convient, noyau CachyOS sans carte NVIDIA ou pilote en place. Pour le reste, les points 1 et 2 valent.
+3. **Une ancienne clé personnelle est dans le firmware** : ce qu'elle a signé convient, noyau CachyOS sans carte NVIDIA ou pilote en place. Pour le reste, les points 1 et 2 valent, y compris pour un pilote incomplet : sans module compilé, `pixodrome-driver-key check` ne trouve rien à refuser, ce qui n'est pas une signature, et sa réparation signe avec la clé locale (31/12/2026).
 4. **La clé locale est enrôlée** : elle a signé « Performance » et les noyaux CachyOS, qui restent. Rien n'est à préparer. Si une autre clé a signé ce pilote, le point 2 vaut, avec le noyau Fedora par défaut s'il y a un noyau CachyOS : « Protected Games » ne va pas avec lui.
 
 Dans chacun de ces cas, le redémarrage dans le firmware **n'est pas** proposé :
