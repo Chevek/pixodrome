@@ -251,6 +251,19 @@ fn only_software_comes_with_what_it_needs() {
     assert_eq!(with("tools", needs), refused());
 }
 
+#[test]
+fn only_software_says_that_it_needs_a_module() {
+    let with = |fields: &str| {
+        let fields = format!("default = false\nneeds_module = true\n{fields}");
+        violations(&catalogue(&[("camera", "optional", &fields)]))
+    };
+    assert_eq!(with(&format!("category = \"software\"\n{UNINSTALL}")), []);
+    assert_eq!(
+        with("category = \"tools\""),
+        [of("camera", Rule::ModuleOutsideSoftware)]
+    );
+}
+
 /// The least that software says of its uninstallation.
 const UNINSTALL: &str = "uninstall_summary = \"\"\nuninstall_commands = \"\"";
 
@@ -688,6 +701,46 @@ fn a_leftover_is_only_replaced_on_request_by_its_own_group() {
         message.to_string(),
         "1 error\n- leftover lha: `replaced_on_request_by` names `steam`, which is not another \
          member of the same `choice` group"
+    );
+}
+
+/// Otherwise nothing would ever read these fields.
+#[test]
+fn another_form_is_one_of_software() {
+    let source = |fields: &str| {
+        let software = "[[modification]]\nid = \"studio\"\nmode = \"optional\"\ndefault = false\n\
+                        category = \"software\"\ntitle = \"\"\nwindows = \"\"\nsummary = \"\"\n\
+                        commands = \"\"\nuninstall_summary = \"\"\nuninstall_commands = \"\"\n";
+        with_leftovers(&[]) + software + &format!("[[leftover]]\n{}\n{fields}\n", bare("lha"))
+    };
+    for named in [
+        "counts_as = \"studio\"",
+        "replaced_on_request_by = [\"studio\"]",
+        "conflicts = [\"studio\"]",
+    ] {
+        assert_eq!(violations(&source(named)), [], "{named}");
+        let removed = source(&format!("{named}\nremoved_with = \"rm\""));
+        assert_eq!(violations(&removed), [], "{named}");
+    }
+    let outside = |field: &str| {
+        let field = field.into();
+        leftover("lha", Rule::OtherFormOutsideSoftware { field })
+    };
+    for (fields, field) in [
+        ("counts_as = \"steam\"", "counts_as"),
+        ("removed_with = \"rm\"", "removed_with"),
+        (
+            "conflicts = [\"steam\"]\nremoved_with = \"rm\"",
+            "removed_with",
+        ),
+    ] {
+        assert_eq!(violations(&source(fields)), [outside(field)], "{fields}");
+    }
+    let message = load_catalogue(&source("counts_as = \"steam\"")).unwrap_err();
+    assert_eq!(
+        message.to_string(),
+        "1 error\n- leftover lha: `counts_as` is only for another form of software, and this \
+         leftover names none"
     );
 }
 
