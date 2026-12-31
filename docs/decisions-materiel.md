@@ -10,7 +10,7 @@ Ce que Pixodrome décide selon la carte graphique, le noyau et l'état de Secure
 | Explorer un ordinateur précis, dans un navigateur | `tools/decision-map.py --page DOSSIER`, puis ouvrir `index.html` (demande Graphviz) |
 | Voir ce qu'une décision changerait, avant de la coder | copier `modifications.toml`, changer la copie, puis `tools/decision-map.py --compare COPIE` |
 
-`tools/check.sh` échoue si un seul des 48 941 plans simulés change, même sans effet sur un dessin (empreinte : `73feec0751a1`), ou si un nom du code n'a pas de définition. Il ne vérifie pas le sens des phrases écrites à la main : les relire alors. Pourquoi ces choix, et ce qui a été écarté : [`recherche-decisions-materiel.md`](../documentations/recherche-decisions-materiel.md).
+`tools/check.sh` échoue si un seul des 48 941 plans simulés change, même sans effet sur un dessin (empreinte : `f0941b5a24d2`), ou si un nom du code n'a pas de définition. Il ne vérifie pas le sens des phrases écrites à la main : les relire alors. Pourquoi ces choix, et ce qui a été écarté : [`recherche-decisions-materiel.md`](../documentations/recherche-decisions-materiel.md).
 
 ## L'idée en une minute
 
@@ -537,7 +537,7 @@ flowchart TD
 | --- | --- | --- | --- |
 | Décisions possibles pour un ordinateur neuf, sans demande | 21 | 8 | 8 |
 | Combinaisons d'avertissements, mêmes situations que ce jour-là | 230 | 106 | 99 |
-| Combinaisons d'avertissements, avec les situations ajoutées depuis | — | — | 182 |
+| Combinaisons d'avertissements, avec les situations ajoutées depuis | — | — | 180 |
 
 - **Décision** : les pilotes, clés, noyaux et entrée EAC à appliquer. Une ancienne clé personnelle ne compte pas : elle n'est pas sur un ordinateur neuf.
 - **Les mêmes situations que ce jour-là** : sans la clé locale reconnue, le noyau gardé, ni CachyOS et « Performance » demandés ensemble. Celles qui ne changeaient aucun nombre, comme la marque de l'ordinateur, ne sont plus simulées. La troisième ligne les ajoute : elle n'a pas de mesure d'avant à laquelle se comparer.
@@ -549,8 +549,8 @@ Nombre de résultats différents selon la carte, toutes situations comprises :
 | --- | --- | --- |
 | AMD | 35 | 19 |
 | Intel depuis 2020 (Tiger Lake, Arc) | 35 | 19 |
-| NVIDIA série 580 (GTX 750 à 10) | 90 | 115 |
-| NVIDIA actuelle (GTX 16, RTX) | 94 | 115 |
+| NVIDIA série 580 (GTX 750 à 10) | 90 | 114 |
+| NVIDIA actuelle (GTX 16, RTX) | 94 | 114 |
 
 ## Tous les paramètres
 

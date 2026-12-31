@@ -11,8 +11,8 @@ use pixodrome_application::flow::{
 use pixodrome_application::session::{self, Ending, NotRestarted, Restart};
 use pixodrome_application::{DriverBuild, Outcome, Report, StepReport};
 use pixodrome_engine::{
-    Choices, ExpectedRestart, INSTALLED_CATALOGUE, KeptKernel, Machine, Plan, StartingKernel,
-    Warning, analyse, load_catalogue,
+    Choices, ExpectedRestart, INSTALLED_CATALOGUE, KeptKernel, Machine, NotReady, NotReadyReason,
+    Plan, StartingKernel, Warning, analyse, load_catalogue,
 };
 use rustix::process::geteuid;
 
@@ -431,7 +431,14 @@ pub fn in_setup_mode_the_firmware_only_comes_after_a_normal_restart() {
             let remaining = ids(remaining);
             Remaining::Choices(ChoicesOutcome::Saved { remaining })
         };
-        let expected = [Remaining::RestartBeforeSecureBoot, saved_with(&[])];
+        let not_ready = Warning::NotReadyForSecureBoot {
+            modifications: vec![NotReady {
+                id: "kernel".into(),
+                reason: NotReadyReason::RestartFirst,
+            }],
+            refused: None,
+        };
+        let expected = [Remaining::NotReadyForSecureBoot(not_ready), saved_with(&[])];
         assert_eq!(first.remaining, expected);
         assert_eq!(first.questions, [Question::Restart(During::Nothing)]);
         let restart = first.restart_request(YES).unwrap();

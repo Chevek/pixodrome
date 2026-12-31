@@ -2,8 +2,8 @@
 //! order for every interface.
 
 use pixodrome_engine::{
-    ExpectedRestart, Machine, MokScreen, OlderKernelPossible, Plan, StartingKernel, State,
-    TakesEffect, UndeterminedReason, Warning, signs_what_waits,
+    ExpectedRestart, Machine, MokScreen, NotReadyReason, OlderKernelPossible, Plan, StartingKernel,
+    State, TakesEffect, UndeterminedReason, Warning, signs_what_waits,
 };
 
 use crate::session::Restart;
@@ -247,6 +247,21 @@ impl<'a> NextSteps<'a> {
             earlier_mok_screen,
             gives_new_mok_code,
         }
+    }
+
+    /// In Setup Mode, Secure Boot is to be turned back on, now or later.
+    pub(crate) fn changes_secure_boot(&self) -> bool {
+        self.firmware.is_some() || self.not_ready.is_some()
+    }
+
+    /// In Setup Mode, the restart is all that the factory keys wait for: the next pass can tell to
+    /// restore them.
+    pub(crate) fn is_ready_after_restart(&self) -> bool {
+        let Some(Warning::NotReadyForSecureBoot { modifications, .. }) = self.not_ready else {
+            return false;
+        };
+        let mut reasons = modifications.iter().map(|not_ready| not_ready.reason);
+        reasons.all(|reason| reason == NotReadyReason::RestartFirst)
     }
 }
 

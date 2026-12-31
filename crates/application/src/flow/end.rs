@@ -280,7 +280,7 @@ fn what_remains(machine: &dyn Machine, steps: &NextSteps, report: &Report) -> Ve
     let about_kernels = about_kernels.into_iter().flatten().cloned();
     remaining.extend(about_kernels.map(Remaining::Kernel));
     remaining.extend(report.driver_build.clone().map(Remaining::DriverBuild));
-    let awaits_restart = !steps.after_restart.is_empty() || steps.firmware.is_some();
+    let awaits_restart = !steps.after_restart.is_empty() || steps.changes_secure_boot();
     if !steps.unfinished.is_empty() && awaits_restart {
         let ids = owned(&steps.unfinished);
         remaining.push(Remaining::Unfinished { ids });
@@ -322,13 +322,14 @@ fn afterwards(plan: &Plan, report: &Report) -> impl Iterator<Item = Remaining> {
 
 fn secure_boot(steps: &NextSteps, report: &Report) -> Option<Remaining> {
     let is_unsafe = !steps.unfinished.is_empty() || report.driver_build.is_some();
-    if let (Some(not_ready), false) = (steps.not_ready, is_unsafe) {
+    if is_unsafe && steps.changes_secure_boot() {
+        return Some(Remaining::FinishBeforeSecureBoot);
+    }
+    if let Some(not_ready) = steps.not_ready {
         return Some(Remaining::NotReadyForSecureBoot(not_ready.clone()));
     }
     let firmware = steps.firmware?;
-    Some(if is_unsafe {
-        Remaining::FinishBeforeSecureBoot
-    } else if !steps.after_restart.is_empty() {
+    Some(if !steps.after_restart.is_empty() {
         Remaining::RestartBeforeSecureBoot
     } else {
         Remaining::TurnSecureBootBackOn(firmware.clone())
