@@ -99,7 +99,8 @@ impl During {
 }
 
 /// What became of the choices. `remaining` is what is still to do or to confirm after the
-/// restart, by identifier: empty if only the settings of the firmware remain.
+/// restart, by identifier: empty if only the settings of the firmware remain, now or at the pass that
+/// follows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChoicesOutcome {
     /// Nothing remains after this restart.

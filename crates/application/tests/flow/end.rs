@@ -475,6 +475,28 @@ pub fn in_setup_mode_nothing_leads_to_the_firmware_before_all_is_finished() {
     assert_proposes_no_restart(&end);
 }
 
+/// Nothing is left to apply, but the restart did not come: this pass prepared nothing, so it says
+/// nothing new of the firmware, and takes nothing away from what an earlier one saved.
+#[test]
+fn in_setup_mode_a_pass_before_the_restart_changes_nothing_to_what_was_saved() {
+    let computer = in_setup_mode("KDE").when_run("install tool", Execution::fails(1));
+    end(&computer, &choices(&["tool"], &["fonts"]));
+    let earlier = saved(&computer);
+    assert_eq!(earlier.as_ref().unwrap().remaining, ["tool"]);
+    end(&computer, &choices(&[], &["fonts"]));
+    assert_eq!(saved(&computer), earlier);
+
+    let computer = in_setup_mode("KDE").when_run("install kernel", Execution::fails(1));
+    end(&computer, &choices(&["key"], &["fonts"]));
+    let then = end(&computer, &choices(&["key"], &["kernel", "fonts"]));
+    let about_firmware = |remaining: &Remaining| *remaining == Remaining::FinishBeforeSecureBoot;
+    assert!(
+        !then.remaining.iter().any(about_firmware),
+        "{:?}",
+        then.remaining
+    );
+}
+
 /// The computers and the choices whose end proposes each restart, with what the choices wait for.
 fn with_a_restart(name: &str) -> [(FakeComputer, Choices, Awaited); 2] {
     let ready = in_setup_mode(name);

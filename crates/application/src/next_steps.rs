@@ -249,14 +249,18 @@ impl<'a> NextSteps<'a> {
         }
     }
 
-    /// In Setup Mode, Secure Boot is to be turned back on, now or later.
-    pub(crate) fn changes_secure_boot(&self) -> bool {
-        self.firmware.is_some() || self.not_ready.is_some()
+    /// In Setup Mode, whether the end speaks of turning Secure Boot back on. What an earlier
+    /// application waits for was told at its own end.
+    pub(crate) fn leads_to_secure_boot(&self) -> bool {
+        self.firmware.is_some() || self.not_ready.is_some() && self.expected.is_none()
     }
 
-    /// In Setup Mode, the restart is all that the factory keys wait for: the next pass can tell to
-    /// restore them.
+    /// In Setup Mode, the restart is all that the factory keys wait for since this application: the
+    /// next pass can tell to restore them.
     pub(crate) fn is_ready_after_restart(&self) -> bool {
+        if self.expected.is_some() {
+            return false;
+        }
         let Some(Warning::NotReadyForSecureBoot { modifications, .. }) = self.not_ready else {
             return false;
         };
