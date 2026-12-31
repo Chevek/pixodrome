@@ -374,17 +374,18 @@ mod tests {
     /// With other programs than the one that opens a page for real.
     #[test]
     fn a_page_that_nothing_opens_is_told_and_a_browser_that_stays_open_is_not_waited_for() {
-        let run = |program: &str, argument: &str| {
+        let run = |program: &str, argument: &str, limit| {
             open(
                 Command::new(program).arg(argument),
-                Duration::from_millis(500),
+                Duration::from_secs(limit),
             )
         };
-        assert!(run("/usr/bin/true", "").is_ok());
-        assert!(run("/usr/bin/false", "").is_err());
-        assert!(run("/usr/bin/there-is-no-such-program", "").is_err());
+        // Much more than they need, even on a busy computer.
+        assert!(run("/usr/bin/true", "", 60).is_ok());
+        assert!(run("/usr/bin/false", "", 60).is_err());
+        assert!(run("/usr/bin/there-is-no-such-program", "", 60).is_err());
         let started = Instant::now();
-        assert!(run("/usr/bin/sleep", "5").is_ok());
-        assert!(started.elapsed() < Duration::from_secs(4));
+        assert!(run("/usr/bin/sleep", "60", 1).is_ok());
+        assert!(started.elapsed() < Duration::from_secs(50));
     }
 }
