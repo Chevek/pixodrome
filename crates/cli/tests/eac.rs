@@ -7,8 +7,8 @@ mod fake_machine;
 use std::io::ErrorKind;
 
 use fake_machine::{FakeMachine, unknown_mok};
-use pixodrome_application::SessionExecutor;
 use pixodrome_application::session::{Asked, Helper, Restarter};
+use pixodrome_application::{SessionExecutor, StepFile};
 use pixodrome_cli::{Exit, Session, Terminal, run};
 use pixodrome_engine::CommandOutput;
 use serde_json::{Value, json};
@@ -30,7 +30,16 @@ impl SessionExecutor for NoHelper {
     fn execute_step(
         &self,
         script: &str,
-        _: Option<&str>,
+        _: Option<StepFile>,
+        on_line: &mut dyn FnMut(&str),
+    ) -> std::io::Result<Option<i32>> {
+        self.execute_in_session(script, on_line)
+    }
+
+    fn prepare(
+        &self,
+        script: &str,
+        _: StepFile,
         on_line: &mut dyn FnMut(&str),
     ) -> std::io::Result<Option<i32>> {
         self.execute_in_session(script, on_line)

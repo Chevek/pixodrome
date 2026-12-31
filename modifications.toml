@@ -34,7 +34,7 @@
 # conflicts    modifications incompatibles
 # choice       groupe dont une seule modification peut être retenue
 # on_demand    appliquée seulement si une modification retenue la requiert. Si l'utilisateur ne
-#              donne pas le fichier d'un logiciel, ce que lui seul requiert est sauté avec lui, mais
+#              donne pas le fichier d'un logiciel, ou refuse sa licence, ce que lui seul requiert est sauté avec lui, mais
 #              seulement avec ce champ : le mettre à ce qui ne sert qu'à un logiciel
 # notice       avertissement affiché avant le choix
 # windows      équivalent dans l'univers Windows
@@ -128,6 +128,19 @@
 #              fichier, sans jamais le lancer. Sinon, sa dernière ligne dit pourquoi, en anglais,
 #              sans majuscule ni point : "it is not complete". user_commands a la même variable, et
 #              peut venir bien plus tard, une fois root passé : échouer si le fichier n'y est plus
+#
+# Si ce fichier contient une licence, à montrer et à faire accepter avant « Appliquer ». Les trois
+# champs suivants vont ensemble. Sans accord, la modification est sautée comme sans fichier :
+# space_needed  mêmes règles que check, avec $DOWNLOADED_FILE : écrit un nombre d'octets, ce que
+#              prennent ensemble la préparation et l'installation dans le dossier personnel.
+#              Pixodrome compare à la place libre, et le dit avant de commencer
+# prepare_file  bash -e, exécuté dans la session, sans root et sans limite de temps, avec
+#              $DOWNLOADED_FILE et $PREPARED_FOLDER, un dossier neuf. Y laisse le texte entier de
+#              la licence, en UTF-8, dans license.txt, et ce que user_commands réemploiera :
+#              elles ont la même variable. Pixodrome supprime ce dossier après l'application, un
+#              refus ou une interruption. Ce qui est écrit s'affiche, mais ne va dans aucun journal
+# accepted_license  où user_commands gardent license.txt, avec le logiciel : chemin complet, ou
+#              qui commence par ~/. Le même texte n'est pas redemandé
 #
 # Seulement pour un logiciel, qui a toujours le premier, et au moins l'un des deux suivants
 # (docs/adr/0013) :

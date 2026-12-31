@@ -12,8 +12,8 @@ use std::io::ErrorKind;
 use fake_machine::{
     EAC_ENTRY_BLOCKED, FakeMachine, LOCAL_CERTIFICATE, enrolled_local_key, unknown_mok,
 };
-use pixodrome_application::SessionExecutor;
 use pixodrome_application::session::{Asked, Helper, Restarter};
+use pixodrome_application::{SessionExecutor, StepFile};
 use pixodrome_cli::{Exit, Session, Terminal, run};
 use pixodrome_engine::{
     CommandOutput, EXPECTED_RESTART, FORMER_KEY_KERNELS_CHECK, FORMER_LOCAL_KEY, LOCAL_KEY,
@@ -38,7 +38,16 @@ impl SessionExecutor for NoHelper {
     fn execute_step(
         &self,
         script: &str,
-        _: Option<&str>,
+        _: Option<StepFile>,
+        on_line: &mut dyn FnMut(&str),
+    ) -> std::io::Result<Option<i32>> {
+        self.execute_in_session(script, on_line)
+    }
+
+    fn prepare(
+        &self,
+        script: &str,
+        _: StepFile,
         on_line: &mut dyn FnMut(&str),
     ) -> std::io::Result<Option<i32>> {
         self.execute_in_session(script, on_line)

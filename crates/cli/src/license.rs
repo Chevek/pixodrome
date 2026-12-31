@@ -29,7 +29,7 @@ pub fn ask(
     let not_shown = |problem: &LicenseProblem, output: &mut dyn Write| {
         let why = format!("The license of {title} cannot be shown: {}.", why(problem));
         let why = styles.paint_label(Style::Failed, &why);
-        writeln!(output, "{why} Without it, {title} is not installed.")
+        writeln!(output, "{why} {title} is left out.")
     };
     let preparation = match question.license(machine, files) {
         None => return Ok(()),

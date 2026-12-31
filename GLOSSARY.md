@@ -34,7 +34,7 @@ _En anglais_: optional
 _Avoid_: extra, bonus
 
 **Sur demande**:
-Se dit d'une modification qui ne vient jamais seule : une autre modification retenue la requiert, comme une clé dont un pilote a besoin. Si tout ce qui la requiert est sauté faute de **fichier à télécharger**, elle l'est aussi.
+Se dit d'une modification qui ne vient jamais seule : une autre modification retenue la requiert, comme une clé dont un pilote a besoin. Si tout ce qui la requiert est sauté faute de **fichier à télécharger**, ou d'accord à sa licence, elle l'est aussi.
 _En anglais_: on demand (`on_demand`)
 _Avoid_: automatique, cachée
 
@@ -62,6 +62,11 @@ _Avoid_: étape manuelle
 Fichier que seul l'utilisateur peut prendre sur la page officielle d'un logiciel, comme l'AppImage d'un lanceur de jeux. Pixodrome le vérifie sans le lancer, mais rien ne prouve son origine. Il ne va jamais à l'**assistant root**. Sans lui, la modification est sautée, avec ce qui ne vient que pour elle.
 _En anglais_: downloaded file
 _Avoid_: installeur, pièce jointe
+
+**Préparation d'un fichier**:
+Ce que Pixodrome sort d'un **fichier à télécharger** avant « Appliquer », pour y lire la licence. Elle peut prendre des gigaoctets et plusieurs minutes, dans un dossier de l'utilisateur supprimé après l'installation, un refus ou une interruption.
+_En anglais_: preparation of a file (`prepare_file`, `$PREPARED_FOLDER`)
+_Avoid_: extraction, décompression
 
 **Convertisseur**:
 Programme séparé, « Pixodrome Converter », qui vient et repart avec DaVinci Resolve. Il convertit une vidéo **avant le montage**, vers un format que la version gratuite de Resolve lit, ou **après le montage**, vers un format à partager. L'original n'est jamais modifié.

@@ -10,7 +10,7 @@ Pour une vraie session, un vrai démarrage ou Secure Boot : [`tests/vm/README.md
 |---|---|
 | Commandes du catalogue, scripts de `system/` qu'elles appellent | `leftovers.sh [44\|45] [CAS]` |
 | Contrôle des transactions DNF (ADR 0007) | `dnf-actions.sh` |
-| Application d'un plan : assistant root, `pkexec`, journal | `apply.sh` |
+| Application d'un plan : assistant root, `pkexec`, journal ; fichier à télécharger et sa licence, Ctrl+C et fermeture du terminal compris | `apply.sh`, deux minutes et demie par version |
 | Listes que l'assistant root refuse : noyau, pilote, clés, avec le vrai catalogue | `refusals.sh` |
 | Arrêt et interruption d'une application, avec ou sans étape de root ; application par une vraie session SSH, avec et sans bureau installé | `stop.sh` |
 | Redémarrage demandé par SSH, à côté de vraies sessions GNOME et KDE sans écran ; mot de passe de systemd | `restart.sh`, trois minutes par version |

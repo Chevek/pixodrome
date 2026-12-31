@@ -77,7 +77,8 @@ Chaque modification a son titre, son équivalent Windows, sa raison, son état, 
 | 5. Mises à jour à installer | il y en a | taille, place manquante (qui arrête tout), Flatpak mis à jour sans attendre, puis : les installer d'abord ? Sur une connexion limitée, une seconde question | `update.rs`, `update_conditions.rs`, `flatpaks.rs` |
 | 5. Préparation | accord donné | mot de passe, puis chaque phase, le module NVIDIA compilé d'avance, les paquets en attente, le résumé de la transaction | `update.rs`, `held_back.rs` |
 | 5. Prête | la préparation a réussi | paquets qui partent, batterie, puis : redémarrer maintenant pour installer ? **Sans oui, tout est annulé**, sauf les Flatpak. Viennent alors les étapes 10 et 11, et l'application se fait au retour | `update.rs` |
-| 6. Fichier à télécharger | le système est à jour, et ce plan installe ce dont seul l'utilisateur peut prendre le fichier | une question par fichier, voir [ci-dessous](#le-fichier-à-télécharger). Puis ce qui est laissé de côté sans lui. C'est la dernière question avant « Appliquer » | `crates/application/src/flow/downloaded_file.rs` et `left_out.rs` ; `downloaded_file.rs`, `ask` |
+| 6. Fichier à télécharger | le système est à jour, et ce plan installe ce dont seul l'utilisateur peut prendre le fichier | une question par fichier, voir [ci-dessous](#le-fichier-à-télécharger). S'il contient une licence, elle vient juste après lui. Puis ce qui est laissé de côté sans lui. Rien d'autre n'est demandé avant « Appliquer » | `crates/application/src/flow/downloaded_file.rs` et `left_out.rs` ; `downloaded_file.rs`, `ask` |
+| 6. Licence | le fichier vient d'être accepté, et ce logiciel déclare une licence | la place nécessaire et la place libre, puis la préparation du fichier, le texte entier, et l'accord, voir [ci-dessous](#la-licence) | `crates/application/src/flow/license.rs` et `prepared.rs` ; `license.rs`, `ask` |
 | 6. Clé à confirmer, à distance | ce plan peut demander une clé, et la session est [à distance](#à-distance) | avant la question, et aussi avec `--yes`, sans bloquer : le prochain démarrage attendra quelqu'un à l'écran MOK. Appliquer reste possible | `crates/application/src/flow/remote.rs` ; `remote.rs`, `warn_of_mok_screen` |
 | 6. Confirmation | le système est à jour, et il reste quelque chose à exécuter | « Appliquer N changements ? » N ne compte pas ce qui est laissé de côté. Après le oui, vérifier qu'aucune mise à jour n'a été programmée entre-temps | `apply.rs` |
 
@@ -90,6 +91,20 @@ Chaque modification a son titre, son équivalent Windows, sa raison, son état, 
 5. Ne rien demander si le fichier est déjà à sa place, et qu'il ne manque que le reste, comme l'entrée de menu : le plan dit que le logiciel est incomplet, et « Appliquer » le répare, même avec `--yes`.
 
 Sans fichier, ce logiciel est sauté avec ce qui en dépend, le bilan le dit, et le reste continue. **Rien n'est installé pour un logiciel sauté** : une modification [sur demande](../GLOSSARY.md) que lui seul requiert, comme ses bibliothèques, est laissée de côté avec lui, et le texte et le bilan la nomment. Elle est appliquée si autre chose dans le plan la requiert. Une modification qui n'est pas « sur demande » est toujours appliquée. S'il ne reste rien, « Appliquer » n'est pas demandé : le bilan vient tout de suite. S'il ne reste rien pour root, aucun mot de passe n'est demandé. La mise à jour préalable, elle, vient avant cette question, donc avant de le savoir, sauf avec `--yes`, qui ne donne jamais de fichier : elle n'est alors pas exigée. Le chemin n'est pas retenu : après un redémarrage pour des mises à jour, la question revient.
+
+### La licence
+
+Seulement pour un logiciel qui en déclare une, une fois son fichier accepté. Pixodrome l'installe sans lancer l'installeur de l'éditeur : il doit donc montrer lui-même cette licence ([ADR 0013](../docs/adr/0013-seuls-les-logiciels-se-desinstallent.md)).
+
+1. **Dire la place nécessaire et la place libre avant de commencer.** Si elle manque, rien n'est préparé.
+2. Annoncer la préparation : la licence peut être au fond du fichier, et l'en sortir prend de quelques secondes à plusieurs minutes. Aucune limite de temps ; l'utilisateur peut l'interrompre.
+3. Montrer le texte entier, sans caractère de contrôle, puis demander l'accord. Accepter est un geste explicite, qu'une touche frappée d'avance ne fait pas : `pixodrome-cli` demande le mot `accept` en entier.
+4. Ne rien demander si l'utilisateur a déjà accepté exactement ce texte, gardé avec le logiciel : le dire. Ni pour une réparation, qui n'a pas besoin du fichier.
+5. Une licence que rien ne permet de montrer n'est jamais acceptée d'office : dire pourquoi, et sauter le logiciel.
+
+Sans accord, le logiciel est sauté comme sans fichier, avec les mêmes règles. Le bilan dit que c'est faute d'accord, ou pourquoi la licence n'a pas pu être montrée.
+
+**Rien ne reste de la préparation** après l'installation, un refus, un « non » à « Appliquer », un mot de passe refusé, Ctrl+C ou une fenêtre fermée. Si l'ordinateur s'est éteint, elle est supprimée au passage suivant, quoi que l'utilisateur applique. Un autre Pixodrome ouvert garde la sienne.
 
 ## L'application et la suite
 
@@ -149,6 +164,7 @@ Une interface garde le même défaut : la touche Entrée, une fenêtre fermée o
 | Installer les mises à jour, réessayer, redémarrer pour elles | non | non posée : rien n'est fait, code de sortie 10. L'application continue si le système est à jour mais pas redémarré, s'il ne reste que des paquets en attente, ou si nos mises à jour datent de moins de 24 heures |
 | Télécharger sur une connexion limitée | non | jamais atteinte |
 | Quel fichier téléchargé | aucun : continuer sans ce logiciel, même si un fichier est proposé | non posée : il est sauté, avec ce qui ne vient que pour lui, et rien ne s'ouvre |
+| Accepter une licence | non : continuer sans ce logiciel | jamais acceptée : sans fichier, ce logiciel est déjà sauté |
 | Appliquer | non | oui, sauf une réparation du pilote qui annulerait une mise à jour programmée : code 10 |
 | Désinstaller un logiciel | non | oui, le mot de passe reste demandé s'il en faut un |
 | Code MOK noté | non, donc pas de redémarrage | posée quand même |

@@ -307,8 +307,7 @@ fn without_enough_space_nothing_is_prepared() {
                file and install it, 5.0 GiB free";
     assert!(
         output.contains(&format!(
-            "The license of Video Editor cannot be shown: {why}. Without it, Video Editor is not \
-             installed.\n"
+            "The license of Video Editor cannot be shown: {why}. Video Editor is left out.\n"
         )),
         "{output}"
     );
