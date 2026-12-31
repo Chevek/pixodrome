@@ -55,6 +55,8 @@ mkdir "$work/tools"
 is "without the tools that read it" "fails: 127" "$(PATH="$work/tools" answer judge "$zip")"
 
 store="$HOME/.local/share/pixodrome"
+copy="$store/davinci-resolve-projects"
+in_store() { (cd "$store" && find . -mindepth 1 -maxdepth 1 -printf '%P\n' | sort | xargs); }
 folder="$store/davinci-resolve"
 program="$folder/resolve/bin/resolve"
 launcher="$folder/launcher"
@@ -64,7 +66,7 @@ prepared="$store/prepared-1-0"
 no_space="there is not enough free space in your home directory
 fails: 1"
 # What the files of Resolve are once they are unpacked, with their rights.
-tree() { (cd "$1" && find . -type f -printf '%m %P ' -exec sha256sum {} \; -o -printf '%y %m %P %l\n' | sed 's# \./.*##' | sort); }
+tree() { (cd "$1" && { find . -type f -printf '%m %P\n' -o -printf '%y %m %P %l\n' && find . -type f -exec sha256sum {} +; } | sort); }
 unsquashfs -no-xattrs -no-progress -quiet -d "$work/reference" -o "$("$here/system/pixodrome-appimage" "$run")" "$run" > /dev/null
 reference="$(tree "$work/reference")"
 # Everything of the home directory, but not the downloads.
@@ -139,6 +141,11 @@ prepare "$run" > /dev/null
 is "a disk that is full" "Unpacking DaVinci Resolve
 $no_space" "$(PATH="$work/tools:$PATH" install)"
 rm "$work/tools/unsquashfs"
+printf '#!/usr/bin/bash\necho "cp: error writing: No space left on device" >&2\nexit 1\n' > "$work/tools/cp"
+chmod +x "$work/tools/cp"
+prepare "$run" > /dev/null
+is "a disk that is full from the start" "$no_space" "$(PATH="$work/tools:$PATH" install)"
+rm "$work/tools/cp"
 is "nothing of all this is left" "" "$(home)"
 
 prepare "$zip" > /dev/null
@@ -245,7 +252,9 @@ prepare "$zip" > /dev/null
 install > /dev/null
 is "installed again, the color tables of the user are back" "mine mine" \
     "$(cat "$tables/Mes LUT/soir d'été.cube" "$tables/ACES/two.cube" | xargs)"
-is "and those of Resolve are the same" "$reference" "$(tree "$folder/resolve" | grep -v -e 'Mes LUT' -e two.cube)"
+is "and those of Resolve are the same, with no other one" "$reference" "$(tree "$folder/resolve" | grep -v -e 'Mes LUT' -e 'two.cube\( \|$\)')"
+is "the projects are copied before a version that may change them" "project" \
+    "$(cat "$copy/Resolve Project Library/Resolve Projects/Project.db")$(answer copied)"
 is "and the projects" project "$(cat "$projects/Resolve Project Library/Resolve Projects/Project.db")"
 
 # Its program was deleted, and only the file repairs that.
@@ -255,7 +264,7 @@ prepare "$run" > /dev/null
 install > /dev/null
 is "another one takes its place" "yes yes" "$(state)"
 is "with the color tables" mine "$(cat "$tables/ACES/two.cube")"
-is "nothing of the former one is left" davinci-resolve "$(ls -A "$store")"
+is "nothing of the former one is left" "davinci-resolve davinci-resolve-projects" "$(in_store)"
 # An update: a more recent file among the downloads, whatever is there beside.
 sed -i '$a XDG_DOWNLOAD_DIR="$HOME/Mes téléchargements"' "$HOME/.config/user-dirs.dirs"
 rm "$zip" "$run"
@@ -271,12 +280,27 @@ is "with the file of the version that is there" "" "$(answer installed)"
 head -c 4000 "$work/21.2.zip" > "$downloads/DaVinci_Resolve_21.2_Linux.zip"
 is "with older ones, Studio, and a part of a recent one" "" "$(answer installed)"
 rm "$downloads/DaVinci_Resolve_21.2_Linux.zip"
-for file in "$work/21.2.zip" "$work/21.10.run"; do
-    cp "$file" "$downloads/DaVinci_Resolve_new_Linux.${file##*.}"
-    is "with a more recent one: ${file##*/}" "fails: 10" "$(answer installed)"
-    is "and an entry that is missing" "fails: 10" "$(mv "$entry" "$work/entry"; answer installed; mv "$work/entry" "$entry")"
-    rm "$downloads/DaVinci_Resolve_new_Linux.${file##*.}"
+for name in "DaVinci_Resolve_21.2_Linux.zip" "DaVinci_Resolve_21.2_Linux(1).zip" "DaVinci_Resolve_21.10_Linux.run" \
+    "DaVinci_Resolve_21.10_Linux (2).run"; do
+    cp "$work/$(cut -d _ -f 3 <<< "$name").${name##*.}" "$downloads/$name"
+    is "with a more recent one: $name" "fails: 10" "$(answer installed)"
+    rm "$downloads/$name"
 done
+cp "$work/21.2.zip" "$downloads/DaVinci_Resolve_21.2_Linux.zip"
+rm "$entry"
+is "a missing entry comes before the update" "fails: 1" "$(answer installed)"
+is "so it is repaired without the file, and the update is told the next time" "fails: 10" "$(answer install '')$(answer installed)"
+rm "$downloads/DaVinci_Resolve_21.2_Linux.zip"
+# The same names as in the question of Pixodrome.
+mkdir "$work/names"
+cp "$here"/system/pixodrome-{appimage,davinci-resolve,davinci-resolve-launcher} "$work/names/"
+# shellcheck disable=SC2016  # for the tool itself
+printf '#!/usr/bin/bash\nprintf "%%s\\n" "${@:2}" > "%s/names/asked"\n' "$work" > "$work/names/pixodrome-downloaded-file"
+chmod +x "$work/names/pixodrome-downloaded-file"
+"$work/names/pixodrome-davinci-resolve" installed
+is "it looks for the file names of the catalogue" "$(python3 -I -c 'import sys, tomllib
+for one in tomllib.load(open(sys.argv[1], "rb"))["modification"]:
+    if one["id"] == "davinci-resolve": print(*one["file_names"], sep="\n")' "$here/modifications.toml")" "$(cat "$work/names/asked")"
 refused "the version that is there" "it is DaVinci Resolve 21.0.4, which is already installed" "$older"
 refused "an older .zip file" "it is DaVinci Resolve 20.3.2, older than the 21.0.4 that is installed: your projects may not open with it" \
     "$downloads/DaVinci_Resolve_20.3.2_Linux.zip"
@@ -284,13 +308,14 @@ rm "$downloads"/*
 run="$older"
 
 # It is installed in place of the former one, once the projects are copied.
-copy="$store/davinci-resolve-projects" big="$work/Big: disk/Projets"
+big="$work/Big: disk/Projets" list="$projects/configs/.dblist"
 content() { unsquashfs -no-xattrs -no-progress -quiet -d "$2" -o "$("$here/system/pixodrome-appimage" "$1")" "$1" > /dev/null; tree "$2"; }
 recent="$(content "$work/21.10.run" "$work/reference-21.10")"
 # What Resolve holds, without what the user added.
-of_resolve() { tree "$folder/resolve" | grep -v -e 'Mes LUT' -e two.cube -e '\.license'; }
-printf '%s\n' "Local Database:$projects/Resolve Project Library:*:::DISK" "Big disk:$big:*:::DISK" \
-    "Unplugged:$work/none/Projets:*:::DISK" > "$projects/configs/.dblist"
+of_resolve() { tree "$folder/resolve" | grep -v -e 'Mes LUT' -e 'two.cube\( \|$\)' -e '\.license'; }
+# The libraries that Resolve shows.
+known() { printf '%s\n' "Local Database:$projects/Resolve Project Library:*:::DISK" "$@" > "$list"; }
+known "Big disk:$big:*:::DISK"
 mkdir -p "$big/Resolve Projects" "$folder/resolve/.license"
 echo big > "$big/Resolve Projects/Project.db"
 echo clip > "$big/not a project.mov"
@@ -299,11 +324,11 @@ head -c 5000000 /dev/zero > "$projects/Resolve Project Library/Resolve Projects/
 needed="$("$script" space "$work/21.10.run")" taken="$(du -s --block-size=1 "$work/reference-21.10" | cut -f 1)"
 is "the space for an update has the copy of the projects" yes "$([[ $needed -ge $((taken + 5000000)) ]] && echo yes || echo "$needed")"
 rm "$projects/Resolve Project Library/Resolve Projects/Settings"
-settings="$(tree "$projects/configs")"
-in_store() { (cd "$store" && find . -mindepth 1 -maxdepth 1 -printf '%P\n' | sort | xargs); }
+# From the installation above.
+before_update="$(tree "$copy")"
 unchanged() {
     is "$1: the former version is whole, and opens" "yes yes $reference" "$(state) $(of_resolve)"
-    is "$1: nothing else is there" "davinci-resolve" "$(ls -A "$store")"
+    is "$1: the former copy too, and nothing else is there" "davinci-resolve davinci-resolve-projects $before_update" "$(in_store) $(tree "$copy")"
 }
 prepare "$work/21.10.run" > /dev/null
 "$program" -c 'kill -STOP $$' &
@@ -314,15 +339,50 @@ fails: 1" "$(install)"
 kill -KILL "$pid"
 wait "$pid" 2> /dev/null || true
 unchanged "open"
-chmod 000 "$big/Resolve Projects/Project.db"
+
+# All of them can be copied, or there is no update.
+cannot() {
+    echo "your projects must be copied first, and these project libraries cannot be: $1. Connect the disk that is missing. If a library no longer exists, or is on a server, save what you need of it yourself, then remove it from the list in the Project Manager of DaVinci Resolve
+fails: 10"
+}
+unplugged="$work/none/Projets"
+known "Big disk:$big:*:::DISK" "Unplugged:$unplugged:*:::DISK" "Office:192.0.2.1:base:::POSTGRESQL"
+both="$(cannot '"Unplugged" (not found), "Office" (on a server)')"
+is "libraries that cannot be copied" "$both" "$(answer judge "$work/21.10.run")"
+is "the .zip file too" "$both" "$(answer judge "$work/21.2.zip")"
+cp "$work/21.2.zip" "$downloads/DaVinci_Resolve_21.2_Linux.zip"
+is "the update is told all the same" "fails: 10" "$(answer installed)"
+rm "$downloads/DaVinci_Resolve_21.2_Linux.zip"
+refused "a file of the version that is there says so first" "it is DaVinci Resolve 21.0.4, which is already installed" "$older"
 prepare "$work/21.10.run" > /dev/null
-is "projects that cannot be copied" "Unpacking DaVinci Resolve
-a project library cannot be reached: it is not copied
+is "a disk that was unplugged since" "Unpacking DaVinci Resolve
+$both" "$(install)"
+unchanged "unplugged"
+rm "$entry"
+is "a repair needs none of them" "yes yes" "$(answer install '')$(state)"
+known "Unplugged:$unplugged:*:::DISK"
+mkdir -p "$unplugged"
+is "the empty folder where a disk goes" "$(cannot '"Unplugged" (not found)')" "$(answer judge "$work/21.10.run")"
+rmdir "$unplugged"
+known
+mv "$projects/Resolve Project Library" "$work/library"
+is "Resolve was never opened" "" "$(answer judge "$work/21.10.run")"
+ln -s "$unplugged" "$projects/Resolve Project Library"
+is "its own library, on a disk that is not there" "$(cannot '"Local Database" (not found)')" "$(answer judge "$work/21.10.run")"
+rm "$projects/Resolve Project Library"
+mv "$work/library" "$projects/Resolve Project Library"
+known "Big disk:$big:*:::DISK"
+# root reads everything.
+if [[ $EUID != 0 ]]; then
+    chmod 000 "$big/Resolve Projects/Project.db"
+    prepare "$work/21.10.run" > /dev/null
+    is "projects that cannot be copied" "Unpacking DaVinci Resolve
 Copying your projects
-your projects could not be copied, so DaVinci Resolve is not updated
+your projects could not be copied, so this version of DaVinci Resolve is not installed
 fails: 1" "$(install)"
-chmod 600 "$big/Resolve Projects/Project.db"
-unchanged "not copied"
+    chmod 600 "$big/Resolve Projects/Project.db"
+    unchanged "not copied"
+fi
 # shellcheck disable=SC2016  # for the tool itself
 printf '#!/usr/bin/bash\n[[ "$*" != *"/projects/"* ]] || { echo "cp: No space left on device" >&2; exit 1; }\nexec /usr/bin/cp "$@"\n' > "$work/tools/cp"
 chmod +x "$work/tools/cp"
@@ -330,43 +390,72 @@ prepare "$work/21.10.run" > /dev/null
 is "no room for the copy of the projects" "$no_space" "$(PATH="$work/tools:$PATH" install | tail -n 2)"
 rm "$work/tools/cp"
 unchanged "no room"
-is "no copy is said" "fails: 1" "$(answer copied)"
 
-"$here/tests/fake-resolve" "$downloads/DaVinci_Resolve_21.10_Linux.zip" 21.10 "" "You may use this newer software."
-prepare "$downloads/DaVinci_Resolve_21.10_Linux.zip" > /dev/null
+# Since the installation above, the user has removed a color table, and changed two of them. The new
+# version has its own one.cube.
+rm -r "$tables/Mes LUT"
+echo changed > "$tables/ACES/two.cube"
+echo my one > "$tables/ACES/one.cube"
+sed -i '\#^LUT/ACES/one.cube$#d' "$folder/resolve/filelist.txt"
+settings="$(tree "$projects/configs")"
+newer="$downloads/DaVinci_Resolve_21.10_Linux.zip"
+"$here/tests/fake-resolve" "$newer" 21.10 "" "You may use this newer software."
+prepare "$newer" > /dev/null
 is "it is updated" "Unpacking DaVinci Resolve
-a project library cannot be reached: it is not copied
-Copying your projects" "$(install)"
+Copying your projects" "$(install | tail -n 2)"
 is "nothing more to do" "" "$(answer installed)"
-rm "$downloads"/*
+rm "$newer"
 is "all the new version, and nothing of the former one" "$(sed '/License.html/d' <<< "$recent")" "$(of_resolve | sed '/License.html/d')"
 is "its license" "1. You may use this newer software." "$(tail -n 1 "$folder/license.txt")"
 is "its icon" "icon 21.10" "$(tail -n 1 "$folder/icon.png")"
-is "the color tables and .license of the user" "mine mine serial" \
-    "$(cat "$tables/Mes LUT/soir d'été.cube" "$tables/ACES/two.cube" "$folder/resolve/.license/file" | xargs)"
+is "the color tables of the user, as they were" "./ACES/one.cube ./ACES/two.cube ./Film Looks.cube changed" \
+    "$(cd "$tables" && find . -type f | sort | paste -s -d ' ') $(cat "$tables/ACES/two.cube")"
+is "the one that would take the place of another stays with the projects" "my one" "$(cat "$kept/ACES/one.cube")"
+is "their .license" serial "$(cat "$folder/resolve/.license/file")"
 is "their settings" "$settings" "$(tree "$projects/configs")"
 is "a copy of the projects, for them alone" "700 project big" \
     "$(stat -c %a "$copy") $(cat "$copy/Resolve Project Library/Resolve Projects/Project.db" "$copy/Projets/Resolve Projects/Project.db" | xargs)"
 is "which is said" "" "$(answer copied)"
+is "with nothing that was left out" "fails: 1" "$(answer not-copied)"
 is "of nothing else" 2 "$(find "$copy" -type f | wc -l)"
 is "and nothing is left" "davinci-resolve davinci-resolve-projects" "$(in_store)"
 refused "the former version" "it is DaVinci Resolve 21.0.4, older than the 21.10 that is installed: your projects may not open with it" "$older"
-echo changed > "$projects/Resolve Project Library/Resolve Projects/Project.db"
-rm -r "$big"
-"$here/tests/fake-resolve" "$work/21.11.run" 21.11
-prepare "$work/21.11.run" > /dev/null
-install > /dev/null
-is "after another update, only the last copy stays" "changed davinci-resolve davinci-resolve-projects" "$(cat "$copy"/*/*/Project.db) $(in_store)"
+rm "$entry"
+is "a repair does not say that it copied them" "fails: 1" "$(answer install '')$(answer copied)"
 is "it is removed after an update" "" "$(answer remove)"
-is "but not the copy of the projects" "changed davinci-resolve-projects" "$(cat "$copy"/*/*/Project.db) $(in_store)"
-rm -r "$store"
+is "but not the copy of the projects" "davinci-resolve-projects" "$(in_store)"
+
+# Installed again, when no Resolve can change the list of libraries: it says what is not copied, and
+# the former copy of that stays, whatever has its name now.
+echo changed > "$projects/Resolve Project Library/Resolve Projects/Project.db"
+mkdir -p "$work/second/Projets"
+echo other > "$work/second/Projets/Project.db"
+mv "$big" "$work/unplugged"
+known "Big disk:$big:*:::DISK" "Other:$work/second/Projets:*:::DISK" "Office:192.0.2.1:base:::POSTGRESQL"
+prepare "$work/21.10.run" > /dev/null
+is "installed again without all of its libraries" 'Unpacking DaVinci Resolve
+Copying your projects
+These project libraries are not copied: "Big disk" (not found), "Office" (on a server)' "$(install)"
+is "which is said" '"Big disk" (not found), "Office" (on a server)' "$(answer copied)$(answer not-copied)"
+is "all that can be is copied, and the rest is as it was" "Projets 2/Resolve Projects/Project.db:big
+Projets/Project.db:other
+Resolve Project Library/Resolve Projects/Project.db:changed" "$(cd "$copy" && grep -r . | sort)"
+"$script" remove
+rm "$work/second/Projets/Project.db"
+mv "$projects/Resolve Project Library" "$work/library"
+prepare "$work/21.10.run" > /dev/null
+install > /dev/null
+is "without anything to copy, the former copy stays, and is not said" "3 fails: 1" "$(find "$copy" -type f | wc -l) $(answer copied)"
+mv "$work/library" "$projects/Resolve Project Library"
+"$script" remove
+rm -r "$copy"
 
 "$script" remove
 rm -r "$projects" "$HOME/.config" "$HOME/Mes vidéos" "$HOME/Papiers"
 
 # Killed before each command that it runs, one after the other: Resolve is whole, or it is not there.
 mkdir "$work/killing"
-for tool in cat chmod cmp comm cp cut dirname find flock grep head mkdir mv od realpath rm rmdir sed sort stat sync tr unsquashfs; do
+for tool in cat chmod cmp comm cp cut dirname find flock grep head ls mkdir mv od realpath rm rmdir sed sort stat sync tr unsquashfs; do
     # shellcheck disable=SC2016  # for the tool itself
     printf '#!/usr/bin/bash\nread -r left < "$LEFT"\necho $((left - 1)) > "$LEFT"\n((left > 0)) || kill -KILL 0\nexec /usr/bin/%s "$@"\n' "$tool" > "$work/killing/$tool"
     chmod +x "$work/killing/$tool"
@@ -405,34 +494,52 @@ done
 is "killed $count times while it was installed, it is whole or absent, and the next time ends it" "yes yes" "$(state)"
 rm -r "$prepared"
 
-# The same for an update: the former one, or the new one, always in its menu entry. The copy of the
-# projects is always the whole of one of them.
+# The same for four updates in a row, each one killed everywhere: the former version, or the new one,
+# always in its menu entry. The copy of the projects is always the whole of one of them. What a kill
+# leaves is there for the next one.
 library="$projects/Resolve Project Library/Resolve Projects"
-mkdir -p "$library"
-echo now > "$library/Project.db"
+mkdir -p "$library" "$work/ready"
 "$script" remove
 prepare "$run" > /dev/null
 install > /dev/null
-mkdir -p "$copy/Resolve Project Library/Resolve Projects"
-echo before > "$copy/Resolve Project Library/Resolve Projects/Project.db"
-prepare "$work/21.10.run" > /dev/null
-mv "$store" "$work/former"
-count=0
-while
-    rm -rf "$store"
-    cp -a "$work/former" "$store"
-    killed_before "$count" install "$prepared"
-do
-    left="$(tree "$folder/resolve")"
-    [[ $left == "$reference" || $left == "$recent" ]] || { echo "FAIL killed after $count commands: a part is missing"; exit 1; }
-    entry_opens "an update killed after $count commands"
-    [[ $(cat "$copy"/*/*/Project.db) == @(before|now) ]] || { echo "FAIL killed after $count commands: no copy"; exit 1; }
-    [[ $left == "$reference" || $(cat "$copy"/*/*/Project.db) == now ]] || { echo "FAIL updated before the copy"; exit 1; }
-    count=$((count + 1))
+former="$reference" count=0
+for update in 1 2 3 4; do
+    version="21.$((9 + update))"
+    "$here/tests/fake-resolve" "$work/$version.run" "$version"
+    recent="$(content "$work/$version.run" "$work/new-$version")"
+    mkdir "$work/ready/$version"
+    "$script" prepare "$work/$version.run" "$work/ready/$version"
+    echo "before $version" > "$library/Project.db"
+    # Pixodrome left one there, before the first version of all this was published.
+    [[ $update != 3 ]] || mkdir -p "$folder/projects/Resolve Project Library"
+    mv "$store" "$work/former-$version"
+    cp -a "$work/former-$version" "$store"
+    copied="$(cat "$copy"/*/*/Project.db 2> /dev/null || true)" cut=0
+    while killed_before "$cut" install "$work/ready/$version"; do
+        when="update $update killed after $cut commands"
+        left="$(tree "$folder/resolve")"
+        [[ $left == "$former" || $left == "$recent" ]] || { echo "FAIL $when: a part is missing"; exit 1; }
+        entry_opens "$when"
+        there="$(cat "$copy"/*/*/Project.db 2> /dev/null || true)"
+        [[ $there == "$copied" || $there == "before $version" ]] || { echo "FAIL $when: no copy"; exit 1; }
+        if [[ $left == "$recent" ]]; then
+            [[ $there == "before $version" ]] || { echo "FAIL $when: updated before the copy"; exit 1; }
+            rm -r "$store"
+            cp -a "$work/former-$version" "$store"
+        fi
+        cut=$((cut + 1)) count=$((count + 1))
+    done
+    is "update $update: killed $cut times, one of the two versions is whole, and the next time ends it" "yes yes $recent" \
+        "$(state) $(tree "$folder/resolve")"
+    is "update $update: a single copy of the projects, and nothing else" "before $version
+copy.txt icon.png launcher license.txt resolve
+davinci-resolve davinci-resolve-projects" "$(cat "$copy"/*/*/Project.db)
+$(find "$folder" -mindepth 1 -maxdepth 1 -printf '%P\n' | sort | xargs)
+$(in_store)"
+    former="$recent"
 done
-is "killed $count times while it was updated, one of the two versions is whole, and the next time ends it" "yes yes $recent now" \
-    "$(state) $(tree "$folder/resolve") $(cat "$copy"/*/*/Project.db)"
-rm -r "$prepared" "$copy" "$projects" "$folder"
+[[ $count -gt 200 ]] || { echo "FAIL killed only $count times"; exit 1; }
+rm -r "$copy" "$projects" "$folder"
 prepare "$run" > /dev/null
 install > /dev/null
 is "and no big file is forgotten" davinci-resolve "$(ls -A "$store")"

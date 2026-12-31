@@ -18,18 +18,33 @@ pub struct Notice {
     /// A sentence. For an uninstallation, it is true before it and after it.
     pub says: String,
     /// Succeeds if it concerns this computer. Absent: it always does. Same rules as
-    /// [`Modification::check`].
+    /// [`Modification::check`]. The last line that it prints takes the place of `{}` in `says`: raw,
+    /// it can name what belongs to the user.
     pub check: Option<String>,
 }
 
 /// Those that concern this computer. Without an answer, a notice could be false: it is left out.
 pub fn notices_here(notices: &[Notice], machine: &dyn Machine) -> Vec<String> {
-    let concerns = |notice: &&Notice| {
-        let check = notice.check.as_deref();
-        check.is_none_or(|script| interpret(machine.run(script, LIMIT), false) == State::Done)
+    let said = |notice: &Notice| {
+        let Some(check) = &notice.check else {
+            return Some(notice.says.clone());
+        };
+        let mut printed = String::new();
+        let result = machine.run(check, LIMIT);
+        let result = result.inspect(|output| printed.clone_from(&output.stdout));
+        let concerns = interpret(result, false) == State::Done;
+        concerns.then(|| {
+            let last = last_line(&printed).unwrap_or_default();
+            notice.says.replace("{}", last)
+        })
     };
-    let notices = notices.iter().filter(concerns);
-    notices.map(|notice| notice.says.clone()).collect()
+    notices.iter().filter_map(said).collect()
+}
+
+/// What a script says at the end, if it says something.
+pub(crate) fn last_line(printed: &str) -> Option<&str> {
+    let mut lines = printed.lines().map(str::trim);
+    lines.rfind(|line| !line.is_empty())
 }
 
 impl Catalogue {
