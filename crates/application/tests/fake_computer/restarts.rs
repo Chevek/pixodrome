@@ -5,8 +5,8 @@ use std::io;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use pixodrome_application::session::{Restart, Restarter};
-use pixodrome_engine::{CommandOutput, Machine, OPEN_DESKTOP_CHECK};
+use pixodrome_application::session::{Asked, Restart, Restarter};
+use pixodrome_engine::{CommandOutput, Desktop, Machine, OPEN_DESKTOP_CHECK};
 
 use super::FakeComputer;
 
@@ -42,10 +42,19 @@ struct State {
     accepted: Vec<Restart>,
     asked: Vec<&'static str>,
     opens_firmware: bool,
-    /// Whether the program knows that it must undo that if it is interrupted.
-    is_known: bool,
+    /// What the program knows that it asked for, if it is interrupted now.
+    waited_for: Option<Asked>,
     /// How many more times KDE says that it is still closing the session.
     closing: u32,
+}
+
+impl State {
+    /// Otherwise Ctrl+C would say nothing of the restart that may still come, or name another place
+    /// where to cancel it.
+    fn assert_waits_for(&self, desktop: Option<Desktop>) {
+        let known = self.waited_for.expect("Ctrl+C would say nothing");
+        assert_eq!(known.desktop.map(|asked| asked.desktop), desktop);
+    }
 }
 
 fn ended(code: i32, stdout: &str, stderr: &str) -> io::Result<CommandOutput> {
@@ -126,8 +135,8 @@ impl FakeComputer {
 }
 
 impl Restarter for FakeComputer {
-    fn opens_firmware(&self, opens: bool) {
-        self.restarts.state.lock().unwrap().is_known = opens;
+    fn waits_for(&self, asked: Option<Asked>) {
+        self.restarts.state.lock().unwrap().waited_for = asked;
     }
 
     fn run(&self, command: &[&str]) -> io::Result<CommandOutput> {
@@ -165,7 +174,8 @@ impl Restarter for FakeComputer {
                 )
             }
             Some("org.freedesktop.login1.Manager.SetRebootToFirmwareSetup true") => {
-                assert!(state.is_known, "Ctrl+C would leave it");
+                let known = state.waited_for.expect("Ctrl+C would leave it");
+                assert!(known.opens_firmware, "Ctrl+C would leave it");
                 state.opens_firmware = true;
                 ended(0, "()\n", "")
             }
@@ -191,6 +201,7 @@ impl Restarter for FakeComputer {
             ) => ended(0, &format!("(<{}>,)\n", state.opens_firmware), ""),
             Some("org.gnome.SessionManager.Reboot") if absent("GNOME") => ended(1, "", ABSENT),
             Some("org.gnome.SessionManager.Reboot") => {
+                state.assert_waits_for(Some(Desktop::Gnome));
                 state.asked.push("GNOME");
                 match fake.desktop {
                     DesktopAnswer::Restarts => {
@@ -216,6 +227,7 @@ impl Restarter for FakeComputer {
             Some("org.kde.Shutdown.logoutAndReboot") if absent("KDE") => ended(1, "", ABSENT),
             // It answers at once, then closes the applications.
             Some("org.kde.Shutdown.logoutAndReboot") => {
+                state.assert_waits_for(Some(Desktop::Kde));
                 state.asked.push("KDE");
                 state.closing = 2;
                 ended(0, "()\n", "")
@@ -243,6 +255,7 @@ impl Restarter for FakeComputer {
             Some(call) => panic!("unexpected call: {call}"),
             None if words[0] == "/usr/bin/sleep" => ended(0, "", ""),
             None => {
+                state.assert_waits_for(None);
                 state.asked.push("systemd");
                 match command.as_str() {
                     "/usr/bin/systemctl reboot" => {}

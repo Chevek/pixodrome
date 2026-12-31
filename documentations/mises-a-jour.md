@@ -230,6 +230,8 @@ Un utilisateur connecté par SSH partage le bus D-Bus de son bureau (`/run/user/
 
 `org.kde.Shutdown` est lancé par D-Bus dès qu'on l'appelle, même KDE fermé ; `org.gnome.SessionManager` ne l'est pas. Avant d'appeler KDE depuis une autre session, Pixodrome vérifie donc encore `org.kde.ksmserver` : l'utilisateur a pu fermer KDE pendant la question.
 
+Depuis une console devant l'ordinateur, le bureau ouvert sur une autre console n'est pas la session active. polkit y demande un mot de passe pour redémarrer (`allow_inactive` vaut `auth_admin_keep`) [lu, Fedora 45]. Ce que GNOME et KDE affichent alors, et ce qu'ils font sans réponse, reste à essayer : Pixodrome dit seulement qu'un mot de passe peut être demandé, et que l'ordinateur peut redémarrer sans réponse.
+
 Dans la session d'un autre bureau, rien n'est cherché : ses propres applications seraient fermées sans avertissement.
 
 Essayé avec de vraies sessions GNOME et KDE sans écran, SSH et le vrai `pixodrome-cli` : `tests/containers/restart.sh`, Fedora 44 et 45, 31/12/2026.

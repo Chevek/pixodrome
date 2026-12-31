@@ -23,6 +23,7 @@ pub use pixodrome_engine::is_remote_session;
 pub use plan::{Planned, plan};
 pub use remote::OnSite;
 pub use restart::{
-    ChoicesOutcome, During, RestartReason, RestartRequest, RestartingDesktop, restarting_desktop,
+    ChoicesOutcome, During, RestartReason, RestartRequest, RestartingDesktop, Screen,
+    restarting_desktop,
 };
 pub use resume::{Changes, LeftOut, Resumed};

@@ -8,7 +8,7 @@ use std::io::ErrorKind;
 
 use fake_machine::{FakeMachine, unknown_mok};
 use pixodrome_application::SessionExecutor;
-use pixodrome_application::session::{Helper, Restarter};
+use pixodrome_application::session::{Asked, Helper, Restarter};
 use pixodrome_cli::{Exit, Session, Terminal, run};
 use pixodrome_engine::CommandOutput;
 use serde_json::{Value, json};
@@ -29,7 +29,7 @@ impl SessionExecutor for NoHelper {
 }
 
 impl Restarter for NoHelper {
-    fn opens_firmware(&self, _: bool) {}
+    fn waits_for(&self, _: Option<Asked>) {}
 
     fn run(&self, _: &[&str]) -> std::io::Result<CommandOutput> {
         panic!("the computer must not restart");

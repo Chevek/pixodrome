@@ -3,8 +3,10 @@
 
 use std::io::{self, Write};
 
-use pixodrome_application::flow::{During, RestartReason, RestartRequest, restarting_desktop};
-use pixodrome_application::session::{NotRestarted, Restarter};
+use pixodrome_application::flow::{
+    During, RestartReason, RestartRequest, RestartingDesktop, Screen, restarting_desktop,
+};
+use pixodrome_application::session::{Interrupted, NotRestarted, Restarter};
 use pixodrome_engine::{Desktop, Machine};
 
 use crate::Terminal;
@@ -54,7 +56,7 @@ impl Notes {
 /// of the applications, unless the desktop lets the user save them, and where else to look.
 pub fn closing(machine: &dyn Machine) -> String {
     match restarting_desktop(machine) {
-        Some(asked) if asked.is_elsewhere => {
+        Some(asked) if asked.screen != Screen::OfThisSession => {
             format!(
                 ", also in {}, open on this computer",
                 desktop(asked.desktop)
@@ -81,6 +83,52 @@ pub fn prepare(
     Ok(request)
 }
 
+/// From a console, to the desktop that the user has open on another one. Its number is not known.
+const GO_TO_DESKTOP: &str = "To go there, press Ctrl+Alt with F1, F2 or another function key.";
+
+/// What the user must know before this desktop is asked: where, then what it does.
+fn what_the_desktop_does(asked: RestartingDesktop) -> String {
+    let name = desktop(asked.desktop);
+    let place = match asked.screen {
+        Screen::OfThisSession => String::new(),
+        Screen::OtherConsole => format!(
+            "The request goes to {name}, which you have open on another console of this computer: \
+             what it asks shows there, not here. {GO_TO_DESKTOP}"
+        ),
+        Screen::Distant => format!(
+            "The request goes to {name}, which you have open: what it asks shows on the screen of \
+             this computer, not here."
+        ),
+    };
+    let asks = match asked.desktop {
+        Desktop::Gnome => {
+            "GNOME may name the applications that have unsaved work, and ask you to confirm."
+        }
+        Desktop::Kde => {
+            "KDE Plasma may close your applications first, and they may ask you to save your work."
+        }
+    };
+    let without_answer = match (asked.screen, asked.desktop) {
+        (Screen::OtherConsole, _) => {
+            "It may also ask for a password, and may restart even without an answer"
+        }
+        (_, Desktop::Gnome) => "Without an answer, it restarts after a minute",
+        (_, Desktop::Kde) => "Without an answer, it restarts after two minutes",
+    };
+    let cancel = match asked.desktop {
+        Desktop::Gnome => ".",
+        Desktop::Kde => ": only its notification can cancel that.",
+    };
+    let without_answer = format!("{without_answer}{cancel}");
+    let own_terminal = match (asked.screen, asked.desktop) {
+        (Screen::OfThisSession, Desktop::Kde) => {
+            "If the terminal warns that pixodrome-cli is still running, close it anyway."
+        }
+        _ => "",
+    };
+    sentences(&[&place, asks, &without_answer, own_terminal])
+}
+
 /// Asks the desktop or systemd to restart, and says so if it does not.
 pub fn restart(
     situation: &Situation,
@@ -90,51 +138,21 @@ pub fn restart(
 ) -> io::Result<()> {
     let notes = Notes::new(request);
     // The desktop may close this terminal: the user must know before what it asks.
-    let asked = request.desktop.map(|asked| asked.desktop);
-    let is_elsewhere = request.desktop.is_some_and(|asked| asked.is_elsewhere);
-    let where_it_asks = match asked {
-        Some(asked) if is_elsewhere => format!(
-            "The request goes to {}, which you have open: what it asks shows on the screen of this \
-             computer, not here.",
-            desktop(asked)
-        ),
-        _ => String::new(),
-    };
-    let what_comes = match asked {
-        None => "All your applications are closed.",
-        Some(Desktop::Gnome) => {
-            "GNOME may name the applications that have unsaved work, and ask you to confirm. \
-             Without an answer, it restarts after a minute."
-        }
-        Some(Desktop::Kde) => {
-            "KDE Plasma may close your applications first, and they may ask you to save your work. \
-             Without an answer, it restarts after two minutes: only its notification can cancel \
-             that."
-        }
-    };
-    let own_terminal = match asked {
-        Some(Desktop::Kde) if !is_elsewhere => {
-            "If the terminal warns that pixodrome-cli is still running, close it anyway."
-        }
-        _ => "",
-    };
-    let told = [
-        "Restarting.",
-        notes.during,
-        &where_it_asks,
-        what_comes,
-        own_terminal,
-    ];
-    let told = sentences(&told);
+    let what_comes = request.desktop.map_or_else(
+        || "All your applications are closed.".into(),
+        what_the_desktop_does,
+    );
+    let told = sentences(&["Restarting.", notes.during, &what_comes]);
     writeln!(output, "\n{told}")?;
     output.flush()?;
     match request.send(restarter) {
         Ok(()) => Ok(()),
         Err(NotRestarted::Cancelled) => {
-            let place = asked.map_or("this session", desktop);
-            let cancelled = format!(
-                "Not restarted: it was cancelled in {place}, or an application prevented it."
-            );
+            // Only a desktop says so.
+            let place = request.desktop.map(|asked| desktop(asked.desktop));
+            let place = place.map(|name| format!(" in {name}")).unwrap_or_default();
+            let cancelled =
+                format!("Not restarted: it was cancelled{place}, or an application prevented it.");
             let later = "Do it when you are ready.";
             let told = sentences(&[&cancelled, notes.waiting, later, notes.undo]);
             writeln!(output, "\n{told}")
@@ -172,26 +190,43 @@ fn sentences(all: &[&str]) -> String {
     told.join(" ")
 }
 
-/// Says, after Ctrl+C, what remains of the restart into the settings of the firmware that
-/// the desktop or systemd was asked for. `is_undone`: the next restart no longer opens them.
+/// Says, after Ctrl+C, what remains of the restart that the desktop or systemd was asked for. Says
+/// nothing of a normal one if the user sees what the desktop asks.
 pub fn interrupted(
     errors: &mut dyn Write,
     terminal: Option<Terminal>,
-    machine: &dyn Machine,
-    is_undone: bool,
+    interrupted: &Interrupted,
 ) -> io::Result<()> {
-    let settings = if is_undone {
-        "Interrupted: the next restart does not open the firmware settings."
-    } else {
-        "Interrupted, but the next restart may still open the firmware settings."
-    };
-    let restart = match restarting_desktop(machine) {
-        Some(_) => {
-            "Your desktop may still restart this computer: to prevent that, cancel it there."
+    let elsewhere = interrupted.desktop.and_then(|asked| {
+        let how = match asked.screen {
+            Screen::OfThisSession => return None,
+            Screen::OtherConsole => format!("there. {GO_TO_DESKTOP}"),
+            Screen::Distant => "on the screen of this computer.".into(),
+        };
+        let name = desktop(asked.desktop);
+        Some(format!(
+            "{name} may still restart this computer: to prevent that, cancel it {how}"
+        ))
+    });
+    let told = match (interrupted.firmware_is_undone, elsewhere) {
+        (None, None) => return Ok(()),
+        (None, Some(elsewhere)) => sentences(&["Interrupted.", &elsewhere]),
+        (Some(is_undone), elsewhere) => {
+            let settings = if is_undone {
+                "Interrupted: the next restart does not open the firmware settings."
+            } else {
+                "Interrupted, but the next restart may still open the firmware settings."
+            };
+            let restart = elsewhere.as_deref().unwrap_or(match interrupted.desktop {
+                Some(_) => {
+                    "Your desktop may still restart this computer: to prevent that, cancel it \
+                     there."
+                }
+                None => "The request may still restart this computer now.",
+            });
+            sentences(&[settings, restart])
         }
-        None => "The request may still restart this computer now.",
     };
-    let told = sentences(&[settings, restart]);
     let columns = terminal.map_or(usize::MAX, |terminal| terminal.columns);
     writeln!(Wrapped::new(errors, columns), "\n{told}")
 }

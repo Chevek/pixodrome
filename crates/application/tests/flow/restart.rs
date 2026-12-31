@@ -7,10 +7,10 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use pixodrome_application::flow::{
-    Awaited, ChoicesOutcome, During, RestartReason, RestartRequest, RestartingDesktop,
+    Awaited, ChoicesOutcome, During, RestartReason, RestartRequest, RestartingDesktop, Screen,
     restarting_desktop,
 };
-use pixodrome_application::session::{NotRestarted, Restart, Restarter};
+use pixodrome_application::session::{Asked, NotRestarted, Restart, Restarter};
 use pixodrome_engine::CommandOutput;
 
 use crate::fake_computer::FakeComputer;
@@ -68,7 +68,7 @@ fn keeps_the_choices_and_tells_what_comes_then_restarts() {
             let computer = computer(name);
             let asked = RestartingDesktop {
                 desktop,
-                is_elsewhere: false,
+                screen: Screen::OfThisSession,
             };
             assert_eq!(restarting_desktop(&computer.machine), Some(asked));
             let request = request(&computer, reason);
@@ -128,11 +128,13 @@ fn systemd_restarts_a_session_without_gnome_nor_kde() {
 }
 
 /// A console or SSH, on this computer where the user has a session of this desktop open.
-fn from_elsewhere(open: &str, installed: &[&str]) -> FakeComputer {
-    let machine = FakeMachine::fedora("45", "GNOME")
-        .env("XDG_CURRENT_DESKTOP", None)
-        .with_desktops(installed)
-        .with_open_desktop(open);
+fn from_elsewhere(open: &str, installed: &[&str], screen: Screen) -> FakeComputer {
+    let machine = FakeMachine::fedora("45", "GNOME").env("XDG_CURRENT_DESKTOP", None);
+    let machine = match screen {
+        Screen::Distant => machine.by_ssh(),
+        _ => machine,
+    };
+    let machine = machine.with_desktops(installed).with_open_desktop(open);
     FakeComputer::new(machine)
 }
 
@@ -141,16 +143,19 @@ fn from_elsewhere(open: &str, installed: &[&str]) -> FakeComputer {
 fn a_console_or_ssh_asks_the_desktop_that_the_user_has_open() {
     for (desktop, name) in DESKTOPS {
         for installed in [&["gnome", "plasma"][..], &["gnome"], &["plasma"]] {
-            for (reason, during, awaited) in SITUATIONS {
-                let computer = from_elsewhere(name, installed);
+            // By SSH, the firmware is out of reach: remote.rs.
+            let here = SITUATIONS.map(|situation| (Screen::OtherConsole, situation));
+            let remote = SITUATIONS.map(|situation| (Screen::Distant, situation));
+            for (screen, (reason, during, awaited)) in here.iter().chain(&remote[1..]) {
+                let computer = from_elsewhere(name, installed, *screen);
                 let asked = RestartingDesktop {
                     desktop,
-                    is_elsewhere: true,
+                    screen: *screen,
                 };
                 assert_eq!(restarting_desktop(&computer.machine), Some(asked));
-                let request = request(&computer, reason);
-                assert_eq!((request.desktop, request.during), (Some(asked), during));
-                assert_eq!(saved(&computer).unwrap().awaited, awaited);
+                let request = request(&computer, *reason);
+                assert_eq!((request.desktop, request.during), (Some(asked), *during));
+                assert_eq!(saved(&computer).unwrap().awaited, *awaited);
 
                 request.send(&computer).unwrap();
                 assert_eq!(computer.asked_to_restart(), [name]);
@@ -163,8 +168,8 @@ fn a_console_or_ssh_asks_the_desktop_that_the_user_has_open() {
 #[test]
 fn a_restart_cancelled_in_the_desktop_open_elsewhere_is_not_a_failure() {
     for (_, name) in DESKTOPS {
-        let computer =
-            from_elsewhere(name, &["gnome", "plasma"]).desktop_answering(DesktopAnswer::Cancelled);
+        let computer = from_elsewhere(name, &["gnome", "plasma"], Screen::Distant)
+            .desktop_answering(DesktopAnswer::Cancelled);
         let request = request(&computer, RestartReason::PreparedUpdates);
         let result = request.send(&computer);
         assert!(matches!(result, Err(NotRestarted::Cancelled)), "{result:?}");
@@ -178,7 +183,7 @@ fn a_restart_cancelled_in_the_desktop_open_elsewhere_is_not_a_failure() {
 #[test]
 fn a_desktop_closed_since_the_question_is_not_asked() {
     for (_, name) in DESKTOPS {
-        let computer = from_elsewhere(name, &["gnome", "plasma"]);
+        let computer = from_elsewhere(name, &["gnome", "plasma"], Screen::OtherConsole);
         let request = request(&computer, RestartReason::PreparedUpdates);
         computer.machine.close_desktop();
         request.send(&computer).unwrap();
@@ -259,8 +264,8 @@ impl Restarter for SlowDesktop {
         self.computer.run(command)
     }
 
-    fn opens_firmware(&self, opens: bool) {
-        Restarter::opens_firmware(&*self.computer, opens);
+    fn waits_for(&self, asked: Option<Asked>) {
+        self.computer.waits_for(asked);
     }
 }
 
