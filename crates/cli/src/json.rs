@@ -14,14 +14,14 @@ use pixodrome_application::flow::{Kept, Uninstallation};
 use pixodrome_application::session::Ending;
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, CatalogueError, ChoiceError, ContraryOption, DataFound,
-    Detection, EacCheck, EacCondition, EacState, EacSubject, EndOfLife, Excluded, ExcludedReason,
-    ExpectedRestart, FOLLOW_DEFAULT_KERNEL, FaultyModule, FormerFedoraKernel, KeptKernel,
-    KernelReplacement, LIST_ENROLLED_KEYS, LeftInPlaceReason, Leftover, LeftoverOutcome,
-    Modification, ModuleSignature, NotReadyReason, OLDER_KERNEL_ROOM, OlderKernelPossible,
-    OutOfSpace, Place, Plan, PlannedLeftover, REBUILD_OTHER_MODULES, REMOVE_REFUSED_KERNELS,
-    REMOVE_SUPERSEDED_KERNEL, Refusal, RefusedKernels, Retained, RetainedReason, Rule,
-    SHOW_DEFAULT_ENTRY, SUPPORTED_FEDORA, SecureBoot, State, UndeterminedReason, UnfinishedDriver,
-    Violation, Warning,
+    Detection, DownloadedFile, EacCheck, EacCondition, EacState, EacSubject, EndOfLife, Excluded,
+    ExcludedReason, ExpectedRestart, FOLLOW_DEFAULT_KERNEL, FaultyModule, FormerFedoraKernel,
+    GuidedStep, KeptKernel, KernelReplacement, LIST_ENROLLED_KEYS, LeftInPlaceReason, Leftover,
+    LeftoverOutcome, Modification, ModuleSignature, NotReadyReason, OLDER_KERNEL_ROOM,
+    OlderKernelPossible, OutOfSpace, Place, Plan, PlannedLeftover, REBUILD_OTHER_MODULES,
+    REMOVE_REFUSED_KERNELS, REMOVE_SUPERSEDED_KERNEL, Refusal, RefusedKernels, Retained,
+    RetainedReason, Rule, SHOW_DEFAULT_ENTRY, SUPPORTED_FEDORA, SecureBoot, State,
+    UndeterminedReason, UnfinishedDriver, Violation, Warning,
 };
 use serde_json::{Map, Value, json};
 
@@ -392,6 +392,10 @@ fn violation(violation: &Violation) -> Value {
         Rule::RootNeedsSession { field, id } => {
             json!({ "code": "root-needs-session", "field": field, "id": id })
         }
+        Rule::DownloadedFileForRoot => json!({ "code": "downloaded-file-for-root" }),
+        Rule::FileFieldOutsideGuidedStep { field } => {
+            json!({ "code": "file-field-outside-guided-step", "field": field })
+        }
         Rule::CheckPendingWithoutRestart => {
             json!({ "code": "check-pending-without-restart" })
         }
@@ -530,7 +534,8 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         "windows": windows,
         "notice": notice,
         "source": source,
-        "guided": guided,
+        "guided": guided.is_some(),
+        "guided_step": guided.as_ref().map(guided_step),
         "requires": requires,
         "requires_any": requires_any,
         "requires_if_secure_boot": signed_by.as_slice(),
@@ -545,6 +550,18 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         "state": state,
         "to_run": to_run,
     })
+}
+
+fn guided_step(step: &GuidedStep) -> Value {
+    match step {
+        GuidedStep::MokScreen => json!({ "code": "mok-screen" }),
+        // Its check only serves the flow.
+        GuidedStep::DownloadedFile(DownloadedFile {
+            page,
+            names,
+            check: _,
+        }) => json!({ "code": "downloaded-file", "page": page, "names": names }),
+    }
 }
 
 pub fn leftover(planned: &PlannedLeftover) -> Value {

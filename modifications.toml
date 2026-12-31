@@ -93,7 +93,19 @@
 # check_extensions_off  seulement avec user_commands : mêmes règles que check, mais
 #              réussit si l'utilisateur a désactivé toutes les extensions GNOME.
 #              Lancé après check : le bilan le dit, et ce choix ne change pas
-# guided       demande une action de l'utilisateur
+# guided       étape guidée (voir GLOSSARY.md), ce que seul l'utilisateur peut faire :
+#              "mok-screen"      : confirmer une clé à l'écran MOK, au démarrage suivant
+#              "downloaded-file" : télécharger un fichier, demandé juste avant « Appliquer ».
+#              Sans lui, la modification est sautée, avec ce qui la requiert. Les trois champs
+#              suivants vont avec, tous obligatoires, et user_commands sans commands : root ne
+#              reçoit jamais ce fichier (docs/adr/0013)
+# file_page    adresse de la page officielle, en https://, ouverte dans le navigateur
+# file_names   motifs de bash pour le nom du fichier, sans tenir compte des majuscules :
+#              ["Launcher*.AppImage"]. Le plus récent du dossier Téléchargements est proposé
+# check_file   mêmes règles que check : réussit si $DOWNLOADED_FILE, un chemin complet, est ce
+#              fichier, sans jamais le lancer. Sinon, sa dernière ligne dit pourquoi, en anglais,
+#              sans majuscule ni point : "it is not complete". user_commands a la même variable, et
+#              peut venir bien plus tard, une fois root passé : échouer si le fichier n'y est plus
 #
 # Seulement pour un logiciel, qui a toujours le premier, et au moins l'un des deux suivants
 # (docs/adr/0013) :
@@ -279,7 +291,7 @@ when = ["secure-boot"]
 # Pour ce qu'elle signe : le pilote « Performance », et le noyau CachyOS, qui exige ce processeur.
 when_any = ["gpu-nvidia-current", "gpu-nvidia-580xx", "cpu-x86-64-v2"]
 conflicts = ["nvidia-signed", "nvidia-signed-580xx", "akmods-key-removal", "eac-boot-entry"]
-guided = true
+guided = "mok-screen"
 title = "Secure Boot Key of This Computer (MOK)"
 notice = "Games that use Easy Anti-Cheat v2 refuse to start while this key is enrolled. At the next start, a blue screen in English, the MOK screen, asks for a code: Pixodrome creates it, shows it as soon as it needs it, and again at the end. Write it down or take a photo of it. If another program already asked for something on that screen, its request is cancelled: ask that program for it again."
 windows = "Driver signature enforcement"
@@ -333,7 +345,7 @@ role = "enrol-universal-blue-key"
 mode = "auto"
 category = "security"
 on_demand = true
-guided = true
+guided = "mok-screen"
 title = "Secure Boot Key of Universal Blue (MOK)"
 notice = "The NVIDIA driver for protected games cannot load with Secure Boot until this key is enrolled. At the next start, a blue screen in English, the MOK screen, asks for a code: Pixodrome creates it, shows it as soon as it needs it, and again at the end. Write it down or take a photo of it. If another program already asked for something on that screen, its request is cancelled: ask that program for it again."
 windows = "Driver signature enforcement"
@@ -507,7 +519,7 @@ when = ["gpu-nvidia-current", "secure-boot-available"]
 when_none = ["unknown-mok"]
 requires = ["terra"]
 conflicts = ["secure-boot-mok", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
-guided = true
+guided = "mok-screen"
 title = "NVIDIA Driver: Protected Games"
 notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and driver updates arrive together, a little later. Downloads about 800 MB. Removes akmods and kernel-devel-matched, tools that build drivers on this computer, even if you installed them yourself, unless something else needs them. If its key is not enrolled yet, at the next start a blue screen in English, the MOK screen, asks for a code: Pixodrome creates it, shows it as soon as it needs it, and again at the end. Write it down or take a photo of it. If another program already asked for something on that screen, its request is cancelled: ask that program for it again."
 windows = "GeForce driver"
@@ -558,7 +570,7 @@ when = ["gpu-nvidia-580xx", "secure-boot-available"]
 when_none = ["unknown-mok"]
 requires = ["terra"]
 conflicts = ["secure-boot-mok", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
-guided = true
+guided = "mok-screen"
 title = "NVIDIA Driver for GTX 900 and 10 Series: Protected Games"
 notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and driver updates arrive together, a little later. Downloads about 800 MB. Removes akmods and kernel-devel-matched, tools that build drivers on this computer, even if you installed them yourself, unless something else needs them. If its key is not enrolled yet, at the next start a blue screen in English, the MOK screen, asks for a code: Pixodrome creates it, shows it as soon as it needs it, and again at the end. Write it down or take a photo of it. If another program already asked for something on that screen, its request is cancelled: ask that program for it again."
 windows = "GeForce driver (legacy)"
@@ -952,7 +964,7 @@ when = ["secure-boot-available", "unknown-mok", "removable-mok"]
 requires = ["kernel-fedora-default"]
 requires_if_nvidia = ["nvidia-signed", "nvidia-signed-580xx"]
 conflicts = ["secure-boot-mok", "kernel-cachyos-local-signing"]
-guided = true
+guided = "mok-screen"
 title = "Remove the Secure Boot Key of This Computer (MOK)"
 notice = """
 At the next start, a blue screen in English, the MOK screen, asks you to confirm with a code: Pixodrome \

@@ -267,6 +267,7 @@ pub(crate) fn waits(outcome: &Outcome) -> Option<bool> {
         | Outcome::SessionPending
         | Outcome::Failed { .. }
         | Outcome::Skipped { .. }
+        | Outcome::FileNotGiven
         | Outcome::NotStarted
         // Nothing says that it succeeded.
         | Outcome::Other(_) => None,

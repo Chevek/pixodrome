@@ -649,7 +649,7 @@ Nombre de résultats différents selon la carte, toutes situations comprises :
 | `on_demand` | ne vient que si une autre en a besoin |
 | `needed_to_start` | si elle échoue, aucun redémarrage n'est proposé |
 | `takes_effect` | effet au redémarrage, ou à la prochaine session |
-| `guided` | demande une action de l'utilisateur |
+| `guided` | ce que seul l'utilisateur peut faire : confirmer une clé à l'écran MOK, ou télécharger un fichier |
 | `commands` | commandes exécutées en root |
 | `user_commands` | commandes exécutées dans la session |
 | `removes` | paquets que ses commandes peuvent retirer ; tout autre retrait bloque |
@@ -801,6 +801,7 @@ Champs et conduite à tenir : [`plan-json.md`](plan-json.md).
 | `pixodrome-build-place` | dit où compiler le module, et la place qu'il faut | `pixodrome-driver-kernel`, `pixodrome-driver-module`, `pixodrome-module-build` |
 | `pixodrome-local-key` | laisse à tous une copie du certificat de la clé locale, jamais de sa partie secrète | l'assistant root, le catalogue |
 | `pixodrome-local-key-removal` | demande la suppression de la clé locale, une fois que rien n'a plus besoin d'elle | le catalogue |
+| `pixodrome-downloaded-file` | cherche dans le dossier Téléchargements le fichier que seul l'utilisateur peut télécharger, sans jamais le lancer | le parcours, juste avant « Appliquer » |
 | `pixodrome-user-data` | dit où sont les données de l'utilisateur pour un logiciel, et leur taille | le moteur, avant une désinstallation |
 
 ## Ce que cette carte ne montre pas

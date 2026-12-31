@@ -33,7 +33,16 @@ fn a_step_is_out_of_reach_of_the_ctrl_c_of_the_terminal() {
     };
     let mut lines = Vec::new();
     let mut on_line = |line: &str| lines.push(line.to_owned());
-    let code = UserSession.execute_step("cat /proc/$$/stat; exit 4", &mut on_line);
+    let code = UserSession.execute_step("cat /proc/$$/stat; exit 4", None, &mut on_line);
     assert_eq!(code.unwrap(), Some(4));
     assert_ne!(group(&lines[0]), group(&interface));
+}
+
+#[test]
+fn a_step_finds_the_downloaded_file_in_its_environment() {
+    let mut lines = Vec::new();
+    let mut on_line = |line: &str| lines.push(line.to_owned());
+    let path = "/home/alice/T\u{e9}l\u{e9}chargements/it's $(this) one";
+    let code = UserSession.execute_step("echo \"$DOWNLOADED_FILE\"", Some(path), &mut on_line);
+    assert_eq!((code.unwrap(), lines), (Some(0), vec![path.to_owned()]));
 }
