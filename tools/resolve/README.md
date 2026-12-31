@@ -21,7 +21,7 @@ Environ cinq minutes, et 15 Go sur le disque. Fedora 44 et 45 peuvent tourner en
 | `libraries` | aucune bibliothèque ni aucun symbole ne manque. **Un paquet oublié dans le catalogue échoue**, même si les outils de l'essai l'ont apporté ensuite | 1 s |
 | `export` | ouverture par l'entrée de menu, import, montage et export, à la souris ; l'image et le son du résultat sont mesurés. Ce que Resolve a chargé vient aussi du catalogue | 1 min |
 | `reinstall` | Resolve ouvert n'est pas désinstallé ; fermé, il part et le projet reste ; réinstallé, il ouvre ce projet et l'exporte | 1 min 50 |
-| `install` | donne un autre fichier à Pixodrome, dans le même conteneur | 1 min |
+| `install` | donne un autre fichier à Pixodrome, dans le même conteneur, puis comme `libraries`. Resolve doit d'abord y être désinstallé : Pixodrome ne sait pas encore mettre à jour | 1 min |
 | `formats` | ce que Resolve lit et exporte, par un script ; `formats 45 v` ou `a` pour les images ou les sons seulement | 1 min 40 |
 | `titles` | un titre dans chaque langue de Pixodrome ; l'image `titles.png` est à regarder | 1 min |
 | `open`, puis `do` | rien : laisse Resolve ouvert, pour le piloter | 35 s |
@@ -32,7 +32,7 @@ Images et résultats : `target/resolve/VERSION`. `apply.txt` et `uninstall.txt` 
 
 ## Quelle version de Resolve
 
-**La 21.0.4**, tant que le but n'est pas d'essayer une version précise (décision du mainteneur, 31/12/2026) : c'est la dernière essayée dont la version gratuite accepte un script. `formats` et `titles` en ont besoin. `libraries` et `export` marchent aussi avec la 21.2.2.
+**La 21.0.4**, tant que le but n'est pas d'essayer une version précise (décision du mainteneur, 31/12/2026) : c'est la dernière essayée dont la version gratuite accepte un script. `formats` et `titles` en ont besoin. Les autres commandes marchent aussi avec la 21.2.2.
 
 ## Piloter Resolve
 
