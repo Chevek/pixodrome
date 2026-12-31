@@ -32,6 +32,7 @@ pub struct Restarts {
     /// What prevents `systemctl reboot`, if something does.
     pub systemd_refuses: bool,
     pub firmware_refuses: bool,
+    pub keeps_firmware_request: bool,
     state: Mutex<State>,
 }
 
@@ -73,6 +74,13 @@ impl FakeComputer {
     /// This firmware cannot be asked to open its settings.
     pub fn without_firmware_settings(mut self) -> Self {
         self.restarts.firmware_refuses = true;
+        self
+    }
+
+    /// Nothing can undo the request for the settings of the firmware: polkit wants a password for it
+    /// from a remote session.
+    pub fn keeping_the_firmware_request(mut self) -> Self {
+        self.restarts.keeps_firmware_request = true;
         self
     }
 
@@ -148,6 +156,18 @@ impl Restarter for FakeComputer {
                 assert!(state.is_known, "Ctrl+C would leave it");
                 state.opens_firmware = true;
                 ended(0, "()\n", "")
+            }
+            // As systemd 262 declares it in its polkit policy, read on 31/12/2026: from a session
+            // that is not in front of the computer.
+            Some("org.freedesktop.login1.Manager.SetRebootToFirmwareSetup false")
+                if fake.keeps_firmware_request =>
+            {
+                ended(
+                    1,
+                    "",
+                    "Error: GDBus.Error:org.freedesktop.DBus.Error.InteractiveAuthorizationRequired: \
+                     Interactive authentication required.\n",
+                )
             }
             Some("org.freedesktop.login1.Manager.SetRebootToFirmwareSetup false") => {
                 state.opens_firmware = false;

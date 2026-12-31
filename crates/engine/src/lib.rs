@@ -15,7 +15,8 @@
 //! list that it receives, which may not come from [`compute_plan`].
 //!
 //! [`session_desktop`] tells whether the session is one of a desktop that can restart the
-//! computer: the one of the analysis may only be installed.
+//! computer: the one of the analysis may only be installed. [`is_remote_session`] tells whether the
+//! user is away from it.
 //!
 //! Apart from the plan, [`check_eac`] tells what the startup in progress has of the
 //! conditions of Easy Anti-Cheat v2, from the first operation only.
@@ -51,6 +52,7 @@ mod local_key_removal;
 mod machine;
 mod plan;
 mod precautions;
+mod remote_session;
 mod resolution;
 mod review;
 mod role;
@@ -105,6 +107,7 @@ pub use plan::{
     compute_plan,
 };
 pub use precautions::{Obstacle, Precautions, precautions};
+pub use remote_session::{REMOTE_SESSION_CHECK, is_remote_session};
 pub use review::{Objection, objections};
 pub use role::{LeftoverRole, Role};
 pub use secure_boot::{

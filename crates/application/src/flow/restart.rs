@@ -1,7 +1,7 @@
 //! The restart, in two steps, as the desktop may close the interface at once: the choices
 //! are saved and what comes is told, then the desktop is asked, or systemd without one.
 
-use pixodrome_engine::{Choices, Desktop, Machine, session_desktop};
+use pixodrome_engine::{Choices, Desktop, Machine, is_remote_session, session_desktop};
 
 use crate::desktop_restart::{NotRestarted, Restart, Restarter, restart};
 use crate::saved_choices::{Awaited, SavedChoices};
@@ -133,6 +133,7 @@ pub struct RestartRequest {
     restart: Restart,
     /// Who is asked: [`restarting_desktop`]. `None` for systemd.
     pub desktop: Option<Desktop>,
+    is_remote: bool,
     pub during: During,
     pub choices: ChoicesOutcome,
 }
@@ -142,7 +143,8 @@ impl RestartRequest {
     /// restart, so that no answer loses them. For [`RestartReason::ChangedPackages`], only
     /// after a yes: without this restart, the application goes on.
     ///
-    /// **Refuses nothing.** It does not check that the user has a code that waits for the MOK
+    /// **Refuses nothing**, except the settings of the firmware from a remote session, with
+    /// [`Self::is_out_of_reach`]. It does not check that the user has a code that waits for the MOK
     /// screen, that what the next start needs has succeeded, nor that no driver is being built:
     /// only [`super::End::restart_request`] does. Until these restarts have their own checks here
     /// (docs/feuille-de-route.md, second part of the flow), the interface has to make sure of it.
@@ -159,6 +161,7 @@ impl RestartRequest {
             reason: Some(reason),
             restart: reason.restart(),
             desktop: restarting_desktop(machine),
+            is_remote: is_remote_session(machine),
             during,
             choices: ChoicesOutcome::new(machine, during, choices, Some(remaining)),
         }
@@ -177,9 +180,17 @@ impl RestartRequest {
             reason: None,
             restart,
             desktop: restarting_desktop(machine),
+            is_remote: is_remote_session(machine),
             during,
             choices: ChoicesOutcome::new(machine, during, choices, remaining),
         }
+    }
+
+    /// Whether [`Self::send`] refuses it, whatever the user answers: it opens the settings of the
+    /// firmware, which nobody could leave from a remote session. To ask nothing then, and to say
+    /// that this is to be done in front of the computer.
+    pub fn is_out_of_reach(&self) -> bool {
+        self.is_remote && self.restart == Restart::FirmwareSettings
     }
 
     /// Asks for the restart: only after the user has said yes. The only way to restart, for
@@ -189,6 +200,6 @@ impl RestartRequest {
     /// may take minutes to save the documents. A window calls it from a thread of its own,
     /// with a clone, to stay responsive. The desktop may close the interface before that.
     pub fn send(&self, restarter: &dyn Restarter) -> Result<(), NotRestarted> {
-        restart(restarter, self.desktop, self.restart)
+        restart(restarter, self.desktop, self.restart, self.is_remote)
     }
 }

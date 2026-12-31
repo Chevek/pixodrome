@@ -343,6 +343,11 @@ Bureau où Pixodrome est essayé : GNOME ou KDE Plasma. Un autre bureau n'est pa
 _En anglais_: tested desktop
 _Avoid_: bureau pris en charge, bureau supporté, bureau accepté
 
+**Session à distance**:
+Session ouverte depuis un autre ordinateur, par SSH par exemple. L'utilisateur n'y voit ni l'**écran MOK** ni les réglages du firmware. Une console ou un bureau ouverts sur place n'en sont pas une.
+_En anglais_: remote session
+_Avoid_: session SSH seule, connexion externe
+
 **Parcours**:
 Tout ce qu'une interface montre et demande, de l'ouverture de Pixodrome au retour après le redémarrage. Il est le même pour toutes, mais son ordre n'est imposé qu'à partir de « Appliquer ».
 _En anglais_: flow

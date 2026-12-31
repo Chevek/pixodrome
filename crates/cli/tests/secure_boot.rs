@@ -641,6 +641,20 @@ fn protected_games_then_its_key_come_before_secure_boot() {
     }
 }
 
+/// The plan before the question about Secure Boot asks for no key: only what comes first does.
+#[test]
+fn from_another_computer_the_key_that_comes_first_is_announced_too() {
+    let applied = ["check fonts", "check fast-kernel", "check fast-driver"];
+    let computer = computer_with(|machine| nvidia(machine).by_ssh(), &applied);
+    let (_, output) = apply(&computer, &[], "c\ny\ny\nn\n");
+    let (before, end) = output.split_once(AGREE).unwrap();
+    let warning = "Warning: this session is remote, and this plan may ask to confirm a key.";
+    assert!(before.contains(warning), "{before}");
+    let question = "Will you be in front of this computer when it restarts? [y/N] ";
+    assert!(end.contains(question), "{end}");
+    assert_eq!(computer.restarts(), []);
+}
+
 const REAL_CATALOGUE: &str = include_str!("../../../modifications.toml");
 
 /// Secure Boot was turned on after the CachyOS kernel, on a computer with this card.

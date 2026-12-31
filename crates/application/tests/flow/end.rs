@@ -81,7 +81,7 @@ commands = "set fedora"
 "#;
 
 /// Everything is to do, and succeeds.
-fn computer(desktop: &str) -> FakeComputer {
+pub fn computer(desktop: &str) -> FakeComputer {
     with_machine(FakeMachine::fedora("45", desktop))
 }
 
@@ -106,6 +106,7 @@ fn with_machine(machine: FakeMachine) -> FakeComputer {
 /// The user says yes to everything.
 pub const YES: Answers = Answers {
     code_is_noted: true,
+    is_in_front: true,
     restart: true,
 };
 
@@ -417,12 +418,12 @@ fn choices_that_cannot_be_forgotten_are_told_too() {
     assert_eq!(end.questions, [Question::Restart(During::Nothing)]);
 }
 
-fn in_setup_mode(desktop: &str) -> FakeComputer {
+pub fn in_setup_mode(desktop: &str) -> FakeComputer {
     with_machine(FakeMachine::fedora("45", desktop).setup_mode(None))
 }
 
 #[test]
-fn in_setup_mode_the_firmware_only_comes_after_a_normal_restart() {
+pub fn in_setup_mode_the_firmware_only_comes_after_a_normal_restart() {
     for (_, name) in DESKTOPS {
         let computer = in_setup_mode(name);
         let first = end(&computer, &choices(&[], &["fonts"]));
@@ -455,7 +456,7 @@ fn in_setup_mode_the_firmware_only_comes_after_a_normal_restart() {
 }
 
 #[test]
-fn in_setup_mode_nothing_leads_to_the_firmware_before_all_is_finished() {
+pub fn in_setup_mode_nothing_leads_to_the_firmware_before_all_is_finished() {
     let computer = in_setup_mode("KDE").when_run("install kernel", Execution::fails(1));
     let end = end(&computer, &choices(&[], &[]));
     let ids = ids(&["kernel"]);

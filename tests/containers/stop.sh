@@ -76,6 +76,9 @@ summary = "Suits every computer."
 check = "test -e /everywhere"
 commands = "touch /everywhere"
 takes_effect = "restart"
+# It may ask for a key, but does not: only the warning comes.
+check_pending = "false"
+mok_request = "false"
 
 [[modification]]
 id = "gnome-only"
@@ -204,6 +207,7 @@ apply_by_ssh() {
     test -e /everywhere
     grep -F "all your applications will be closed at once, without asking you anything" /root/sentences
     refute grep -F "Restarting." /root/sentences
+    grep -F "Warning: this session is remote, and this plan may ask to confirm a key." /root/sentences
 }
 inhibitors() { systemd-inhibit --list --no-legend --no-pager; }
 finished_alone() {
@@ -303,6 +307,28 @@ END' || fail "the container cannot be prepared"
         again; cp $catalogue /root/; cp /root/desktops.toml $catalogue
         "${by_ssh[@]}" env > /root/environment; refute grep XDG_CURRENT_DESKTOP /root/environment
         apply_by_ssh gnome; test -e /gnome-only; refute grep -F "installed. This plan" /root/sentences'
+    # sudo and su forget the variable of SSH: logind still knows.
+    expect "by SSH, logind and SSH each tell that the session is remote, and nobody else" '
+        remote="loginctl show-session auto --property=Remote --value"
+        grep "^SSH_CONNECTION=." /root/environment
+        [[ $("${by_ssh[@]}" $remote) == yes ]]
+        refute grep yes <<< "$("${as_alice[@]}" $remote 2>&1)"
+        rm /everywhere
+        "${by_ssh[@]}" env -u SSH_CONNECTION pixodrome-cli apply --yes < /dev/null > /root/output 2>&1
+        tr -s "[:space:]" " " < /root/output | grep -F "Warning: this session is remote"'
+    # logind then reads and writes a file in place of the variable of the firmware. A restart would
+    # end this container, and every case after this one.
+    expect "by SSH, a request for the firmware that logind keeps prevents the restart" '
+        firmware=/run/systemd/reboot-to-firmware-setup dropin=/run/systemd/system/systemd-logind.service.d
+        mkdir -p $dropin; printf "[Service]\nEnvironment=SYSTEMD_REBOOT_TO_FIRMWARE_SETUP=1\n" > $dropin/test.conf
+        systemctl daemon-reload; systemctl restart systemd-logind; touch $firmware
+        printf "y\n" | "${by_ssh[@]}" pixodrome-cli apply --yes > /root/output 2>&1; tail -n 20 /root/output
+        tr -s "[:space:]" " " < /root/output > /root/sentences
+        grep -F "its next start would open the firmware settings" /root/sentences
+        test -e $firmware
+        # The command that it gives, without sudo.
+        $(grep -oE "busctl call .* b false" /root/sentences); refute test -e $firmware
+        rm -r $dropin; systemctl daemon-reload; systemctl restart systemd-logind'
     expect "by SSH without any desktop, it has what suits every computer, and says so" '
         apply_by_ssh; refute test -e /gnome-only
         grep -F "neither GNOME nor KDE Plasma is installed. This plan has what suits every computer" /root/sentences'

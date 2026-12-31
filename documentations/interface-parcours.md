@@ -74,6 +74,7 @@ Chaque modification a son titre, son équivalent Windows, sa raison, son état, 
 | 5. Mises à jour à installer | il y en a | taille, place manquante (qui arrête tout), Flatpak mis à jour sans attendre, puis : les installer d'abord ? Sur une connexion limitée, une seconde question | `update.rs`, `update_conditions.rs`, `flatpaks.rs` |
 | 5. Préparation | accord donné | mot de passe, puis chaque phase, le module NVIDIA compilé d'avance, les paquets en attente, le résumé de la transaction | `update.rs`, `held_back.rs` |
 | 5. Prête | la préparation a réussi | paquets qui partent, batterie, puis : redémarrer maintenant pour installer ? **Sans oui, tout est annulé**, sauf les Flatpak. Viennent alors les étapes 10 et 11, et l'application se fait au retour | `update.rs` |
+| 6. Clé à confirmer, à distance | ce plan peut demander une clé, et la session est [à distance](#à-distance) | avant la question, et aussi avec `--yes`, sans bloquer : le prochain démarrage attendra quelqu'un à l'écran MOK. Appliquer reste possible | `crates/application/src/flow/remote.rs` ; `remote.rs`, `warn_of_mok_screen` |
 | 6. Confirmation | le système est à jour | « Appliquer N changements ? » Après le oui, vérifier qu'aucune mise à jour n'a été programmée entre-temps | `apply.rs` |
 
 ## L'application et la suite
@@ -86,11 +87,29 @@ Chaque modification a son titre, son équivalent Windows, sa raison, son état, 
 | 7. Arrêt demandé | la modification en cours se termine, rien d'autre ne commence. Ne pas éteindre avant le bilan | `apply.rs`, `Event::StopRequested` |
 | 8. Bilan | le résultat de chaque modification, les derniers messages d'un échec, « tout n'est pas appliqué » s'il le faut, et où sont les journaux | `apply.rs`, `write_report` |
 | 9. Ce qui reste | redémarrage attendu et pour quoi ; étape suivante de Secure Boot, de l'entrée EAC ou du pilote qui attend une clé ; noyau que Secure Boot refuserait ; menu de démarrage qui ignore le noyau par défaut, si le pilote ou le choix concerné vient d'être lancé ; ancien noyau gardé pour le pilote NVIDIA ; **ne pas redémarrer** si un pilote se compile encore, ou si ce dont le démarrage dépend a échoué ; fermer la session si cela suffit. Dans l'ordre de la liste [Après le bilan](../docs/evenements-json.md#après-le-bilan). Dire aussi ce qui n'a pas pu être enregistré, sans rien empêcher | `crates/application/src/flow/end.rs`, qui le décide ; `apply.rs`, `write_remaining` |
-| 9. Étapes dans le firmware | seulement si le redémarrage vers le firmware est proposé, juste avant la question. En Setup Mode, « restaurer les clés d'usine » n'est dit qu'une fois l'ordinateur prêt, jamais dans le même passage que ce qui attend un redémarrage ([règle](secure-boot.md#le-setup-mode)) | `firmware.rs` |
-| 9. Choix retenus | seulement si un redémarrage est proposé et qu'il reste quelque chose à faire ou à confirmer. Sans question : ils sont gardés 30 jours, comment les reprendre, comment les abandonner. Avant les questions qui suivent, donc aucune réponse ne les perd ([règle](mises-a-jour.md#choix-retenus-rappel-et-reprise)). Oubliés d'eux-mêmes une fois qu'ils ont servi | `crates/application/src/flow/end.rs`, qui les retient ou les oublie ; `resume.rs`, `write_outcome` |
+| 9. Étapes dans le firmware | seulement si le redémarrage vers le firmware est proposé, juste avant la question, ou à distance, sans la question. En Setup Mode, « restaurer les clés d'usine » n'est dit qu'une fois l'ordinateur prêt, jamais dans le même passage que ce qui attend un redémarrage ([règle](secure-boot.md#le-setup-mode)) | `firmware.rs` |
+| 9. Choix retenus | seulement si un redémarrage est proposé, ou s'il ne l'est pas seulement parce que la session est à distance, et qu'il reste quelque chose à faire ou à confirmer. Sans question : ils sont gardés 30 jours, comment les reprendre, comment les abandonner. Avant les questions qui suivent, donc aucune réponse ne les perd ([règle](mises-a-jour.md#choix-retenus-rappel-et-reprise)). Oubliés d'eux-mêmes une fois qu'ils ont servi | `crates/application/src/flow/end.rs`, qui les retient ou les oublie ; `resume.rs`, `write_outcome` |
 | 9. Écran MOK | le code de nouveau, les étapes de cet écran en anglais, quoi faire s'il est perdu, puis : l'avez-vous noté ? Sans oui, pas de redémarrage. Le code d'une application précédente est à retrouver. Un code inutile est à oublier. Un code incertain est à redemander en relançant : aucun redémarrage n'est alors proposé ([chaque cas](../docs/evenements-json.md#le-code-mok)) | `crates/application/src/flow/code.rs`, qui le décide sans connaître le code ; `apply.rs`, `write_code_advice`, `confirm_code` |
+| 9. Être devant l'ordinateur | à distance, si l'écran MOK peut venir : serez-vous devant l'ordinateur à son redémarrage ? Sans oui, pas de redémarrage | `crates/application/src/flow/end.rs` ; `remote.rs`, `confirm_presence` |
 | 10. Redémarrage | enregistrer son travail, puis : redémarrer, redémarrer dans le firmware, ou pas maintenant. Sans GNOME ni KDE dans la session, dire **avant la question** que toutes les applications seront fermées sans rien demander, ici comme à l'étape 5. Dire avant que GNOME redémarre seul après une minute, et KDE après deux. Annuler dans le bureau n'est pas un échec. Le parcours refuse un redémarrage qui n'est pas proposé, ou dont le code MOK n'est pas noté | `crates/application/src/flow/end.rs`, `restart_request` ; `apply.rs`, `confirm_restart` ; `restart.rs` ; la demande, `crates/application/src/flow/restart.rs` |
 | 11. Retour | un nouveau terminal affiche une ligne de rappel. Ouvrir Pixodrome refait tout le parcours, depuis l'étape 2 | `resume.rs`, `write_reminder` |
+
+## À distance
+
+Deux moments, avant le démarrage de Fedora, demandent d'être devant l'ordinateur : l'**écran MOK**, où il s'arrête et attend sans compte à rebours, et les **réglages du firmware**. Depuis un autre ordinateur, on ne pourrait plus le joindre (décision du mainteneur, 31/12/2026).
+
+**La session est distante** si logind l'indique (`Remote`) ou si la variable `SSH_CONNECTION` existe : l'un suffit, car `sudo` et `su` perdent la variable, et une connexion peut ne pas ouvrir de session. Une console et un bureau ouverts sur place ne le sont pas.
+
+| | Ce qui change |
+|---|---|
+| Firmware | ce redémarrage n'est jamais proposé, ni à la fin, ni après la question sur Secure Boot, et le parcours le refuse. Les étapes restent montrées, avec le conseil de les faire sur place, et les choix sont retenus. Le plan qui nomme ces étapes donne le même conseil |
+| Clé que ce plan peut demander | un avertissement avant « Appliquer », puis une question avant le redémarrage |
+| Clé qu'une application précédente a demandée | la même question avant des mises à jour, à installer ou déjà programmées, avant tout téléchargement ; un rappel juste avant de redémarrer. Sans oui, rien n'est changé : relancer plus tard. Avec `--yes`, si une mise à jour est déjà programmée, un avertissement, car l'utilisateur redémarrera sans Pixodrome |
+| Demande de firmware restée en attente, faite par quelqu'un d'autre | un redémarrage normal l'annule. À distance, logind peut le refuser : l'ordinateur ne redémarre alors pas, et la commande qui l'annule est donnée |
+
+- L'avertissement avant « Appliquer » dit « peut demander » : seul root sait si Secure Boot accepte déjà la clé. La question avant le redémarrage, elle, ne vient que si une demande attend.
+- Essayé par une vraie session SSH, en conteneur, sur Fedora 44 le 31/12/2026 : `loginctl show-session auto` répond `yes`, même sans la variable.
+- **Limite connue** : un `tmux` ouvert sur place puis repris par SSH peut passer inaperçu, car ses programmes gardent la session et les variables du départ.
 
 ## Les questions et leur réponse par défaut
 
@@ -103,6 +122,7 @@ Une interface garde le même défaut : la touche Entrée, une fenêtre fermée o
 | Télécharger sur une connexion limitée | non | jamais atteinte |
 | Appliquer | non | oui, sauf une réparation du pilote qui annulerait une mise à jour programmée : code 10 |
 | Code MOK noté | non, donc pas de redémarrage | posée quand même |
+| Être devant l'ordinateur, à distance | non, donc pas de redémarrage | posée quand même |
 | Redémarrer | non | posée quand même |
 
 ## Décidé pour les interfaces

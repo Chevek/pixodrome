@@ -1,9 +1,9 @@
 //! Before the system updates, whose restart brings the MOK screen if a request still waits for it:
 //! the code to have, and what to do without it.
 
-use pixodrome_engine::{Machine, Plan};
+use pixodrome_engine::{Machine, Plan, is_remote_session};
 
-use super::CodeAdvice;
+use super::{Answers, CodeAdvice};
 use crate::next_steps::{NextSteps, without_application};
 use crate::update::scheduled::scheduled;
 
@@ -15,6 +15,9 @@ pub struct CodeBeforeUpdates {
     /// [`CodeAdvice::AskAgain`]: nothing to ask, as no answer allows this restart.
     /// [`CodeAdvice::LeaveScreen`]: only to show.
     pub advice: CodeAdvice,
+    /// The session is remote, and the restart brings that screen: once the user has the code, if
+    /// it is asked for, to ask too whether the user will be in front of the computer.
+    pub needs_presence: bool,
     /// Whether this plan asks for what waits again, with a new code.
     will_ask: bool,
     can_ask_again: bool,
@@ -32,6 +35,9 @@ pub enum UpdatesNext {
     /// Neither: root refuses any application while an update is scheduled. The user has to cancel
     /// it, then to run Pixodrome again.
     CancelScheduled,
+    /// Neither, for now: nobody would be in front of the computer, which waits on the MOK screen.
+    /// What waits for that screen is not lost. To run Pixodrome again once someone can be there.
+    OnceInFront,
     /// Neither: this plan gives no new code. The user has to follow [`CodeBeforeUpdates::advice`].
     FollowAdvice,
 }
@@ -59,19 +65,27 @@ impl CodeBeforeUpdates {
         });
         let can_ask_again = will_ask || steps.gives_new_mok_code;
         let advice = CodeAdvice::new(plan, &steps, &report, can_ask_again, before_secure_boot)?;
+        // No answer allows the restart otherwise.
+        let needs_presence =
+            advice.allows_restart() && advice.may_bring_screen() && is_remote_session(machine);
         Some(Self {
             advice,
+            needs_presence,
             will_ask,
             can_ask_again,
             is_scheduled: scheduled(machine).is_some(),
         })
     }
 
-    /// `code_is_noted`: whether the user says to have the code. Without an answer, it is no.
-    pub fn next(&self, code_is_noted: bool) -> UpdatesNext {
-        let is_ready = !self.advice.holds_restart() || code_is_noted;
+    /// The restart itself is not asked for yet: [`Answers::restart`] changes nothing here.
+    pub fn next(&self, answers: Answers) -> UpdatesNext {
+        let is_ready = !self.advice.holds_restart() || answers.code_is_noted;
         if self.advice.allows_restart() && is_ready {
-            UpdatesNext::Updates
+            if self.needs_presence && !answers.is_in_front {
+                UpdatesNext::OnceInFront
+            } else {
+                UpdatesNext::Updates
+            }
         } else if self.is_scheduled && self.can_ask_again {
             UpdatesNext::CancelScheduled
         } else if self.will_ask {

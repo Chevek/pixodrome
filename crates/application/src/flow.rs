@@ -10,6 +10,7 @@ mod before_updates;
 mod code;
 mod end;
 mod plan;
+mod remote;
 mod restart;
 mod resume;
 
@@ -18,6 +19,8 @@ pub use crate::saved_choices::{Awaited, SavedChoices};
 pub use before_updates::{CodeBeforeUpdates, UpdatesNext};
 pub use code::{CodeAdvice, LostCode};
 pub use end::{Answers, End, EndInputs, Question, Remaining, RestartRefusal};
+pub use pixodrome_engine::is_remote_session;
 pub use plan::{Planned, plan};
+pub use remote::OnSite;
 pub use restart::{ChoicesOutcome, During, RestartReason, RestartRequest, restarting_desktop};
 pub use resume::{Changes, LeftOut, Resumed};

@@ -9,16 +9,18 @@ use pixodrome_engine::{
 };
 
 use crate::eac::{MAKE_ENTRY_AGAIN, REMOVE_OPTIONS};
+use crate::remote::FORGET_FIRMWARE;
 use crate::update::SHOW_UPDATES;
 
 /// The commands that a text tells to run. Pasted in two parts, they would do something
 /// else: they stay whole, even if the terminal then cuts them, which a copy ignores.
-const WHOLE: [&str; 14] = [
+const WHOLE: [&str; 15] = [
     REMOVE_REFUSED_KERNELS,
     REMOVE_SUPERSEDED_KERNEL,
     FOLLOW_DEFAULT_KERNEL,
     SHOW_DEFAULT_ENTRY,
     "systemctl reboot --firmware-setup",
+    FORGET_FIRMWARE,
     "systemctl status 'akmods@*'",
     REBUILD_DRIVER,
     "pixodrome-cli apply --add eac-boot-entry",
