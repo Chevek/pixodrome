@@ -668,6 +668,16 @@ pub fn write_code_advice(
         (CodeAdvice::AskAgain { is_earlier: false }, Some(code)) => {
             write_uncertain_code(output, styles, plan, code)
         }
+        (CodeAdvice::LeaveScreen, _) => writeln!(
+            output,
+            "\n{}, choose \"Continue boot\": it would ask for a code that nobody can be sure of. \
+             Nothing needs that key while Secure Boot is off, and Pixodrome asks for it again, with \
+             a new code, once it is needed.",
+            styles.paint(
+                Style::Action,
+                "If a blue screen in English comes at the next start"
+            )
+        ),
         (CodeAdvice::AskAgain { .. }, _) => writeln!(
             output,
             "\n{}: run this command again with {}. It cancels the \

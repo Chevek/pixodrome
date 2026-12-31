@@ -1,13 +1,26 @@
 //! The code of the MOK screen before the updates, whose restart brings that screen.
 
 use pixodrome_application::MokRequest;
-use pixodrome_application::flow::{CodeAdvice, CodeBeforeUpdates, LostCode, UpdatesNext, plan};
-use pixodrome_engine::{Choices, INSTALLED_CATALOGUE, Machine, analyse, load_catalogue};
+use pixodrome_application::flow::{
+    CodeAdvice, CodeBeforeUpdates, During, LostCode, Question, Remaining, UpdatesNext, plan,
+};
+use pixodrome_engine::{
+    Choices, EXPECTED_RESTART, INSTALLED_CATALOGUE, Machine, analyse, load_catalogue,
+};
 
 use crate::code::{computer, with_secure_boot};
 use crate::end::end;
 use crate::fake_computer::{Execution, FakeComputer, Other};
 use crate::support::{DESKTOPS, choices};
+
+/// As after an application whose request failed, while the earlier one still waits.
+fn make_uncertain(computer: &FakeComputer) {
+    let expected = computer.machine.read_file(EXPECTED_RESTART).unwrap();
+    let uncertain = expected.replace("\"code_is_certain\":true", "\"code_is_certain\":false");
+    assert_ne!(uncertain, expected);
+    let machine = &computer.machine;
+    machine.change_file(EXPECTED_RESTART, Ok(uncertain.as_bytes()));
+}
 
 /// What an interface asks before the updates that come before this plan.
 fn before_updates(computer: &FakeComputer, choices: &Choices) -> Option<CodeBeforeUpdates> {
@@ -74,6 +87,50 @@ fn a_plan_that_gives_no_new_code_does_not_come_first() {
     end(&computer, &driver);
     let code = before_updates(&computer, &driver).unwrap();
     assert_eq!(code.advice, find(LostCode::KeyLater));
+    assert_eq!(code.next(false), UpdatesNext::FollowAdvice);
+    // To cancel the updates would give nothing either.
+    let computer = computer.with_an_update_of(Other::Discover);
+    let code = before_updates(&computer, &driver).unwrap();
+    assert_eq!(code.next(false), UpdatesNext::FollowAdvice);
+}
+
+/// To run Pixodrome again would never give another, and nothing needs it.
+#[test]
+fn an_uncertain_code_that_nothing_needs_prevents_no_restart() {
+    let computer = with_secure_boot(false, "GNOME");
+    let driver = choices(&["driver"], &[]);
+    end(&computer, &driver);
+    make_uncertain(&computer);
+    let code = before_updates(&computer, &driver).unwrap();
+    assert_eq!(code.advice, CodeAdvice::LeaveScreen);
+    assert_eq!(code.next(false), UpdatesNext::Updates);
+
+    let end = end(&computer, &driver);
+    assert!(
+        end.remaining
+            .contains(&Remaining::MokCode(CodeAdvice::LeaveScreen))
+    );
+    assert_eq!(end.questions, [Question::Restart(During::Nothing)]);
+}
+
+/// With Secure Boot, that code may be the one of a driver.
+#[test]
+fn an_uncertain_code_stays_in_the_way_with_secure_boot() {
+    let computer = computer("GNOME");
+    end(&computer, &choices(&[], &[]));
+    make_uncertain(&computer);
+    let code = before_updates(&computer, &choices(&[], &["key"])).unwrap();
+    assert_eq!(code.advice, CodeAdvice::AskAgain { is_earlier: true });
+    assert_eq!(code.next(true), UpdatesNext::FollowAdvice);
+}
+
+/// The driver also asks for keys, but may find them accepted: only what gave the code gives
+/// another for sure.
+#[test]
+fn only_what_gave_the_code_comes_first() {
+    let computer = computer("GNOME");
+    end(&computer, &choices(&[], &[]));
+    let code = before_updates(&computer, &choices(&["driver"], &["key"])).unwrap();
     assert_eq!(code.next(false), UpdatesNext::FollowAdvice);
 }
 

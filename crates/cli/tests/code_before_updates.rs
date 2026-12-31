@@ -158,6 +158,7 @@ fn an_update_already_scheduled_waits_for_the_code_too() {
         let (exit, output) = apply(&computer, &[], "n\ny\ny\n");
         let (_, after) = output.split_once(HAS_CODE).unwrap();
         assert!(after.contains(how), "{after}");
+        assert!(!output.contains("Your choices are saved"), "{output}");
         assert!(!after.contains("[y/N]"), "{after}");
         assert_eq!((exit, computer.restarts()), (Exit::NothingApplied, vec![]));
         assert_eq!(computer.executed(), executed);

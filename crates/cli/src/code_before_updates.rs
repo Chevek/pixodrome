@@ -22,21 +22,25 @@ pub fn check(
         return Ok(UpdatesNext::Updates);
     };
     let styles = situation.styles;
-    let has_code = if matches!(code.advice, CodeAdvice::Find { .. }) {
-        writeln!(
-            output,
-            "\nSystem updates are waiting, and this computer restarts to install them."
-        )?;
-        write_code_advice(output, styles, plan, None, &code.advice)?;
-        confirm_code(None, session.input, output, styles)?
-    } else {
-        writeln!(
-            output,
-            "\n{}: system updates are waiting, but the restart that installs them may show a blue \
-             screen, and nothing says which code it would ask for.",
-            styles.paint(Style::Warning, "Warning")
-        )?;
-        false
+    let has_code = match &code.advice {
+        CodeAdvice::AskAgain { .. } => {
+            writeln!(
+                output,
+                "\n{}: system updates are waiting, but the restart that installs them may show a \
+                 blue screen, and nothing says which code it would ask for.",
+                styles.paint(Style::Warning, "Warning")
+            )?;
+            false
+        }
+        advice => {
+            writeln!(
+                output,
+                "\nSystem updates are waiting, and this computer restarts to install them."
+            )?;
+            write_code_advice(output, styles, plan, None, advice)?;
+            matches!(advice, CodeAdvice::Find { .. })
+                && confirm_code(None, session.input, output, styles)?
+        }
     };
     let next = code.next(has_code);
     match next {

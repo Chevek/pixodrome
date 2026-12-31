@@ -23,7 +23,8 @@ use crate::{Exit, Session};
 pub enum Requirement {
     /// The application may start.
     Met,
-    /// Updates wait: nothing is applied before them.
+    /// Updates wait: nothing is applied before them, unless that alone gives a new code for the
+    /// MOK screen.
     UpdatesFirst,
     /// The command ends there.
     Ends(Exit),

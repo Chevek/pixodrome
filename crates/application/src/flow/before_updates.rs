@@ -3,7 +3,7 @@
 
 use pixodrome_engine::{Machine, Plan};
 
-use super::{CodeAdvice, LostCode};
+use super::CodeAdvice;
 use crate::next_steps::{NextSteps, without_application};
 use crate::update::scheduled::scheduled;
 
@@ -13,8 +13,11 @@ use crate::update::scheduled::scheduled;
 pub struct CodeBeforeUpdates {
     /// [`CodeAdvice::Find`]: to show, then to ask whether the user has this code.
     /// [`CodeAdvice::AskAgain`]: nothing to ask, as no answer allows this restart.
+    /// [`CodeAdvice::LeaveScreen`]: only to show.
     pub advice: CodeAdvice,
-    gives_new_code: bool,
+    /// Whether this plan asks for what waits again, with a new code.
+    will_ask: bool,
+    can_ask_again: bool,
     is_scheduled: bool,
 }
 
@@ -39,34 +42,39 @@ impl CodeBeforeUpdates {
     pub fn new(machine: &dyn Machine, plan: &Plan, before_secure_boot: bool) -> Option<Self> {
         let report = without_application(plan, machine);
         let steps = NextSteps::new(plan, &report);
-        steps
-            .earlier_mok_screen
-            .filter(|screen| !screen.requests.is_empty())?;
-        let to_run = plan.ids_to_run();
-        let gives_new_code = plan.retained.iter().any(|retained| {
-            let modification = retained.modification;
-            modification.mok_request.is_some() && to_run.contains(&modification.id.as_str())
-        });
-        let mut advice = CodeAdvice::new(&steps, &report, before_secure_boot)?;
-        if let CodeAdvice::Find { if_lost, .. } = &mut advice
-            && gives_new_code
-        {
-            *if_lost = LostCode::AskedAgain;
+        let screen = steps.earlier_mok_screen?;
+        if screen.requests.is_empty() {
+            return None;
         }
+        let to_run = plan.ids_to_run();
+        let will_ask = plan.retained.iter().any(|retained| {
+            let modification = retained.modification;
+            let id = &modification.id;
+            // With a certain code, what gave it: another one may find its key already accepted.
+            // Otherwise, nobody knows which one failed.
+            let gave_code = steps.expected.is_some_and(|e| e.modifications.contains(id));
+            modification.mok_request.is_some()
+                && to_run.contains(&id.as_str())
+                && (gave_code || !screen.code_is_certain)
+        });
+        let can_ask_again = will_ask || steps.gives_new_mok_code;
+        let advice = CodeAdvice::new(plan, &steps, &report, can_ask_again, before_secure_boot)?;
         Some(Self {
             advice,
-            gives_new_code,
+            will_ask,
+            can_ask_again,
             is_scheduled: scheduled(machine).is_some(),
         })
     }
 
     /// `code_is_noted`: whether the user says to have the code. Without an answer, it is no.
     pub fn next(&self, code_is_noted: bool) -> UpdatesNext {
-        if code_is_noted && self.advice.allows_restart() {
+        let is_ready = !self.advice.holds_restart() || code_is_noted;
+        if self.advice.allows_restart() && is_ready {
             UpdatesNext::Updates
-        } else if self.is_scheduled {
+        } else if self.is_scheduled && self.can_ask_again {
             UpdatesNext::CancelScheduled
-        } else if self.gives_new_code {
+        } else if self.will_ask {
             UpdatesNext::ApplyFirst
         } else {
             UpdatesNext::FollowAdvice

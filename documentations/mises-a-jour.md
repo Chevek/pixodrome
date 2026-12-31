@@ -24,7 +24,7 @@ Preuves : **[conteneur]**, essayé dans des conteneurs Fedora 44 et 45 ; **[VM X
 
 Tout ce qui s'arrête avant l'armement laisse un démarrage ordinaire. C'est la règle qui explique l'ordre des étapes.
 
-Exception : si le noyau en cours n'a pas le module du pilote NVIDIA installé, seule la réparation du pilote est permise, et elle passe **avant** les mises à jour, qui pourraient amener un autre noyau sans module (`is_missing`, `crates/cli/src/driver_module.rs`).
+Exception : si le noyau en cours n'a pas le module du pilote NVIDIA installé, seule la réparation du pilote est permise, et elle passe **avant** les mises à jour, qui pourraient amener un autre noyau sans module (`is_missing`, `crates/cli/src/driver_module.rs`). De même si l'utilisateur n'a plus le [code MOK](../docs/evenements-json.md#le-code-mok-avant-les-mises-à-jour) d'une demande qui attend, car seule une application en redonne un.
 
 ## Diagnostiquer
 

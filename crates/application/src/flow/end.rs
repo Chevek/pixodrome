@@ -146,7 +146,13 @@ impl End {
             None => forget_if_served(machine, inputs, report),
             Some(_) => Ok(()),
         };
-        let code = CodeAdvice::new(&steps, report, before_secure_boot);
+        let code = CodeAdvice::new(
+            plan,
+            &steps,
+            report,
+            steps.gives_new_mok_code,
+            before_secure_boot,
+        );
         let is_allowed = code.as_ref().is_none_or(CodeAdvice::allows_restart);
         let restart = steps.restart.filter(|_| is_allowed).map(|restart| {
             RestartRequest::after_application(machine, desktop, restart, choices, to_resume)

@@ -139,13 +139,13 @@ pub fn comes_first(
          your work before. Then run this command again: Pixodrome looks at what remains."
     )?;
     warn_if_on_battery(situation.machine, styles, output)?;
+    if code_before_updates::check(situation, session, output)? != UpdatesNext::Updates {
+        return Ok(Requirement::Ends(Exit::NothingApplied));
+    }
     // Before the question: this update comes first, even if the user restarts later.
     let is_ours = waiting == Waiting::Ours;
     let reason = RestartReason::ScheduledUpdate { is_ours };
     let request = restart::prepare(situation, reason, situation.ids_to_run(), output)?;
-    if code_before_updates::check(situation, session, output)? != UpdatesNext::Updates {
-        return Ok(Requirement::Ends(Exit::NothingApplied));
-    }
     let question = "Restart now to install it? [y/N]";
     if !asks(output, styles, question, session.input)? {
         writeln!(
