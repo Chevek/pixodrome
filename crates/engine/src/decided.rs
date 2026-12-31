@@ -16,6 +16,7 @@ use crate::plan::Settled;
 use crate::resolution::{Resolution, Selection};
 use crate::role::{LeftoverRole, Role};
 use crate::secure_boot::{RefusedKernels, installed_kernels};
+use crate::software_conflicts::in_the_way;
 use crate::software_module::ModuleObstacle;
 use crate::states::Presence;
 use crate::suitability::{
@@ -392,7 +393,7 @@ impl<'a, 'i> Follower<'a, 'i> {
         let (without_additions, _) = resolution.preselect(alone);
 
         let mut first = entries(&next);
-        first.extend(self.awaiting_signature(&selection, &first));
+        first.extend(self.software_for_later(&selection, &first));
         let next_pass = (!first.is_empty() && !is_repair)
             .then(|| self.next_pass(&followed, &first, &selection));
         let wanted = match &next_pass {
@@ -526,9 +527,10 @@ impl<'a, 'i> Follower<'a, 'i> {
         decision.later.iter().filter(is_next).copied().collect()
     }
 
-    /// The software whose module the local key is to sign once it is confirmed. `next`: what does not
-    /// come in this pass either, perhaps the kernel that would have this module.
-    fn awaiting_signature(
+    /// The software that also waits for this key: it is to sign its module, or the driver that keeps it
+    /// out only leaves then. `next`: what does not come in this pass either, perhaps the kernel that
+    /// would have this module.
+    fn software_for_later(
         &self,
         selection: &Selection<'a>,
         next: &[&'a Modification],
@@ -538,7 +540,10 @@ impl<'a, 'i> Follower<'a, 'i> {
         };
         let awaits = |m: &&Modification| {
             let obstacle = ModuleObstacle::of(m, self.catalogue, self.analysis, comes);
-            obstacle == Some(ModuleObstacle::AwaitsKey) && self.analysis.state(m).to_run()
+            let is_there = |m: &Modification| self.analysis.is_applied(m);
+            let is_kept_out = !in_the_way(m, self.catalogue, comes, is_there).is_empty();
+            (obstacle == Some(ModuleObstacle::AwaitsKey) || !next.is_empty() && is_kept_out)
+                && self.analysis.state(m).to_run()
         };
         selection.modifications().filter(awaits).collect()
     }

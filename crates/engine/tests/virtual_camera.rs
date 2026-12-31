@@ -357,6 +357,29 @@ fn waits_for_the_key_of_the_same_plan() {
     assert_eq!(key_first(&next), None);
 }
 
+/// The driver "Protected Games" stays until this key is confirmed, and would take the camera away: root
+/// refuses both together, whatever kernel starts.
+#[test]
+fn waits_for_the_driver_that_it_cannot_be_with_to_leave() {
+    let catalogue = catalogue();
+    let applied = [
+        "terra",
+        "nvidia-signed",
+        "universal-blue-key",
+        CACHYOS_DEFAULT,
+    ];
+    let machine = having(
+        &catalogue,
+        machine(RTX_5090).secure_boot(true, None),
+        &applied,
+    );
+    let plan = plan(&catalogue, &machine, &choices(&[OBS, "nvidia-driver"], &[]));
+    let (waiting, kept) = key_first(&plan).unwrap();
+    assert!(waiting.contains(&"nvidia-driver".into()) && waiting.contains(&CAMERA.into()));
+    assert!(kept.contains(&"nvidia-signed".into()));
+    assert_eq!(refusals(&catalogue, &machine, &plan.ids_to_run()), []);
+}
+
 /// The key that this driver needs did not come: it is still to do, whatever waits for it.
 #[test]
 fn hides_nothing_of_a_driver_without_its_key() {

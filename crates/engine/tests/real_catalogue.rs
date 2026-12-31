@@ -4732,6 +4732,12 @@ fn violations(
                     listed.contains(&name.as_str()) && simulated.facts[name.as_str()] == answer
                 })
         };
+        // Its rival only leaves once the driver that waits takes its place.
+        let is_kept_out = catalogue.iter().any(|other| {
+            in_conflict(one, other)
+                && simulated.applied.contains(&other.id)
+                && kept.contains(&other.id)
+        });
         let reasons = || std::iter::once(&excluded.reason).chain(&excluded.other_reasons);
         let is_there_or_perhaps =
             |id: &str| simulated.applied.contains(id) || simulated.unknown.contains(id);
@@ -4791,7 +4797,8 @@ fn violations(
                         || !lifted(one, catalogue, simulated).is_empty())
                     && !refused(id)
                     && (!one.needs_module()
-                        || simulated.module(is_retained, false) == Module::AwaitsKey)
+                        || simulated.module(is_retained, false) == Module::AwaitsKey
+                        || is_kept_out)
                     && excluded.other_reasons.is_empty()
             }
             ExcludedReason::KeyOnRequest { key } => {
