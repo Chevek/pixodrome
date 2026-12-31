@@ -91,7 +91,7 @@ try_version() {
 import re, sys
 text = open(sys.argv[1]).read()
 entries = re.split(r"(?m)^(?=\[\[)", text)
-wanted = [e for e in entries if re.search(r"(?m)^user_commands = ", e)]
+wanted = [e for e in entries if re.search(r"(?m)^check_extensions_off = ", e)]
 assert len(wanted) == 3
 print("format = 1\n\n" + "".join(re.split(r"(?m)^# ──", e)[0] for e in wanted))
 ' "$here/modifications.toml" > "$work/catalogue.toml"
