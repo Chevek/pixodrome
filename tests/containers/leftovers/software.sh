@@ -69,6 +69,16 @@ case_obs_studio() {
     obs_studio_is_there
     expect_plan "leftover $flatpak" absent
     expect "both settings are as before" "$settings | cmp - /root/settings" "$obs"
+
+    # The one of a user alone counts as installed.
+    prepare "flatpak uninstall --system --noninteractive $obs
+        flatpak remote-add --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+        flatpak install --user --noninteractive --no-deps flathub $obs"
+    expect_plan "leftover obs-studio-user" left-in-place
+    expect_plan "state obs-studio" "done"
+    prepare "flatpak uninstall --user --noninteractive $obs"
+    expect_plan "leftover obs-studio-user" absent
+    expect_plan "state obs-studio" to-do
 }
 
 obs_studio_stays() {
