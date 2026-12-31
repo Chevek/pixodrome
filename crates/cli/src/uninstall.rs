@@ -230,7 +230,7 @@ fn kept(kept: &[Kept]) -> String {
         .iter()
         .map(|kept| match kept {
             Kept::Data => "your own files and settings",
-            Kept::Libraries => "the libraries that came with it, even if nothing else needs them",
+            Kept::Libraries => "the other packages that came with it, such as libraries, even if nothing else needs them",
         })
         .collect();
     kept.join(", and ")

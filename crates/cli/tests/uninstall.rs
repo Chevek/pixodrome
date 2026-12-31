@@ -68,8 +68,8 @@ Game Store (game)
    As administrator:
        remove game
    Packages that leave, if they are there: game, game-menu. If any other one would leave too, nothing is done.
-   What stays: your own files and settings, and the libraries that came with it, even if nothing \
-else needs them.
+   What stays: your own files and settings, and the other packages that came with it, such as \
+libraries, even if nothing else needs them.
 ";
 const QUESTION: &str = "\nUninstall Game Store? [y/N] ";
 
@@ -93,8 +93,8 @@ Uninstalling Game Store
 
 Report:
 - Game Store (game): uninstalled
-  Still on this computer: your own files and settings, and the libraries that came with it, even \
-if nothing else needs them.
+  Still on this computer: your own files and settings, and the other packages that came with it, \
+such as libraries, even if nothing else needs them.
 "
     );
     // Nothing comes after the logs: no restart is proposed.
