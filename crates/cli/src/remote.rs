@@ -45,8 +45,8 @@ pub fn write_firmware_of_plan(
 pub fn write_firmware(output: &mut dyn Write, styles: Styles) -> io::Result<()> {
     writeln!(
         output,
-        "\n{}: do this in front of this computer. Pixodrome does not restart it into the firmware \
-         settings from here, as you could no longer reach it.",
+        "\n{}: only someone in front of this computer can use the firmware settings. Pixodrome does \
+         not restart it into them from here, as you could no longer reach it.",
         styles.paint(Style::Warning, "This session is remote")
     )
 }

@@ -215,7 +215,7 @@ Toujours par `flow::RestartRequest`, après un oui, pour que le bureau laisse en
 - Konsole demande s'il faut fermer la fenêtre où `pixodrome-cli` attend. C'est le prix pour pouvoir dire qu'un redémarrage a été annulé. Le texte affiché avant en prévient.
 - GNOME : si Logiciels a préparé des mises à jour, sa fenêtre propose de les installer, case cochée. Si DNF en a armé, le bouton devient « Redémarrer et installer les mises à jour », et annuler les laisse armées.
 - **Firmware** : `SetRebootToFirmwareSetup` de logind, puis la demande au bureau. logind garde ce choix. Il est effacé après une annulation, après `Ctrl+C`, et avant tout redémarrage normal demandé par Pixodrome. La fermeture du terminal ne l'efface pas : KDE ferme Konsole pendant un redémarrage voulu. Un redémarrage depuis le menu du bureau peut alors encore ouvrir le firmware.
-- **Firmware, à distance** : jamais ([règle](interface-parcours.md#à-distance)). Pour effacer un choix laissé par quelqu'un d'autre, `org.freedesktop.login1.policy` demande un mot de passe (`allow_any` vaut `auth_admin_keep`), que `gdbus` ne peut pas demander dans un terminal [lu, Fedora 45]. Si l'effacement échoue, Pixodrome ne redémarre donc pas.
+- **Firmware, à distance** : jamais ([règle](interface-parcours.md#à-distance)). Pour effacer un choix laissé par quelqu'un d'autre, `org.freedesktop.login1.policy` demande un mot de passe (`allow_any` vaut `auth_admin_keep`), que `gdbus` ne demande pas dans un terminal : par SSH, l'effacement a échoué, et Pixodrome n'a pas redémarré (conteneur Fedora 44, 31/12/2026, avec un fichier de logind à la place de la variable du firmware).
 
 Essayé [VM P] : GNOME et KDE, Fedora 44 et 45.
 

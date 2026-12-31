@@ -108,6 +108,7 @@ Deux moments, avant le démarrage de Fedora, demandent d'être devant l'ordinate
 | Demande de firmware restée en attente, faite par quelqu'un d'autre | un redémarrage normal l'annule. À distance, logind peut le refuser : l'ordinateur ne redémarre alors pas, et la commande qui l'annule est donnée |
 
 - L'avertissement avant « Appliquer » dit « peut demander » : seul root sait si Secure Boot accepte déjà la clé. La question avant le redémarrage, elle, ne vient que si une demande attend.
+- Essayé par une vraie session SSH, en conteneur, sur Fedora 44 le 31/12/2026 : `loginctl show-session auto` répond `yes`, même sans la variable.
 - **Limite connue** : un `tmux` ouvert sur place puis repris par SSH peut passer inaperçu, car ses programmes gardent la session et les variables du départ.
 
 ## Les questions et leur réponse par défaut

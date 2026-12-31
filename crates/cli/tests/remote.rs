@@ -57,8 +57,8 @@ Not restarted. Run this command again once you can be in front of this computer:
 kept until the next start.
 ";
 const FIRMWARE: &str = "
-This session is remote: do this in front of this computer. Pixodrome does not restart it into the firmware settings \
-from here, as you could no longer reach it.
+This session is remote: only someone in front of this computer can use the firmware settings. Pixodrome does not \
+restart it into them from here, as you could no longer reach it.
 ";
 
 /// In front of the computer.
