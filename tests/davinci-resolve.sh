@@ -57,6 +57,7 @@ is "without the tools that read it" "fails: 127" "$(PATH="$work/tools" answer ju
 store="$HOME/.local/share/pixodrome"
 folder="$store/davinci-resolve"
 program="$folder/resolve/bin/resolve"
+launcher="$folder/launcher"
 entry="$HOME/.local/share/applications/pixodrome-davinci-resolve.desktop"
 projects="$HOME/.local/share/DaVinciResolve"
 prepared="$store/prepared-1-0"
@@ -144,6 +145,7 @@ prepare "$zip" > /dev/null
 is "it is installed" "Unpacking DaVinci Resolve" "$(install)"
 all="./.local/share/applications/pixodrome-davinci-resolve.desktop
 ./.local/share/pixodrome/davinci-resolve/icon.png
+./.local/share/pixodrome/davinci-resolve/launcher
 ./.local/share/pixodrome/davinci-resolve/license.txt"
 is "all is there, and nothing else" "$all" "$(home)"
 is "it is seen" "yes yes" "$(state)"
@@ -156,15 +158,18 @@ is "the menu entry" "[Desktop Entry]
 Type=Application
 Name=DaVinci Resolve
 Comment=Edit videos, correct their colors and mix their sound
-Exec=\"$program\"
-TryExec=$program
+Exec=\"$launcher\"
+TryExec=$launcher
 Icon=$folder/icon.png
 Terminal=false
 Categories=AudioVideo;AudioVideoEditing;Video;
 StartupWMClass=resolve" "$(cat "$entry")"
 is "its icon" "icon 21.0.4" "$(tail -n 1 "$folder/icon.png")"
 
-for missing in "$entry" "$folder/icon.png"; do
+# tests/davinci-resolve-launcher.sh tells on which card.
+is "its launcher opens it" "opened with: it works" "$("$launcher" -c 'echo "opened with: $1"' - "it works")"
+
+for missing in "$entry" "$folder/icon.png" "$launcher"; do
     rm "$missing"
     is "missing: ${missing##*/}" "no yes" "$(state)"
     is "it is repaired without the file" "" "$(answer install '')"
@@ -173,6 +178,13 @@ done
 sed -i 's#^TryExec=.*#TryExec=/home/before/resolve#' "$entry"
 is "an entry for a home directory that was renamed" "no yes" "$(state)"
 is "that is repaired too" "yes yes" "$(answer install '')$(state)"
+sed -i "s#$launcher#$program#" "$entry"
+is "an entry from before the launcher" "no yes" "$(state)"
+is "that is repaired without the file" "yes yes $launcher" \
+    "$(answer install '')$(state) $(sed -n 's/^TryExec=//p' "$entry")"
+echo "# before" >> "$launcher"
+is "a launcher that Pixodrome has improved since" "no yes" "$(state)"
+is "the new one takes its place" "yes yes" "$(answer install '')$(state)"
 
 is "it is not open" "fails: 1" "$(answer open)"
 # Stopped, and never ended by itself. By another way to the same folder, as on a computer whose home

@@ -142,7 +142,7 @@ use_card() {
 
 # Reads the options, and has the screen and the microphone ready.
 get_ready() {
-    local mic=yes card=0
+    local mic=yes card=none
     while [[ $# -gt 0 ]]; do
         case "$1" in
             --no-microphone) mic=no ;;

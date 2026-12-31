@@ -34,6 +34,8 @@ folder="$store/davinci-resolve"
 software="$folder/resolve"
 program="$software/bin/resolve"
 icon="$folder/icon.png"
+# What the menu entry runs: a copy, which stays there without Pixodrome.
+launcher="$folder/launcher" its_source="${0%/*}/pixodrome-davinci-resolve-launcher"
 # A copy that is not finished, or one that leaves. Pixodrome removes what has such a name, once it is
 # not locked, each time that the user comes to apply something: crates/application/src/prepared.rs.
 new="$store/prepared-davinci-resolve"
@@ -144,7 +146,8 @@ prepare() {
 is_kept() { [[ -x $program && -f $program ]]; }
 # The user may have changed the rest of the entry.
 is_installed() {
-    is_kept && [[ -r $entry ]] && grep -qxF "TryExec=$program" "$entry" &&
+    is_kept && [[ -r $entry ]] && grep -qxF "TryExec=$launcher" "$entry" &&
+        [[ -x $launcher ]] && cmp -s "$its_source" "$launcher" &&
         { ! grep -qxF "Icon=$icon" "$entry" || [[ -s $icon ]]; }
 }
 
@@ -228,14 +231,17 @@ write_entry() {
         # That of any video editor, from the theme of the desktop.
         shown=applications-multimedia
     fi
+    cp "$its_source" "$launcher.new"
+    chmod 755 "$launcher.new"
+    mv -fT "$launcher.new" "$launcher"
     mkdir -p "$menu"
     cat > "$entry.new" <<END
 [Desktop Entry]
 Type=Application
 Name=DaVinci Resolve
 Comment=Edit videos, correct their colors and mix their sound
-Exec="$program"
-TryExec=$program
+Exec="$launcher"
+TryExec=$launcher
 Icon=$shown
 Terminal=false
 Categories=AudioVideo;AudioVideoEditing;Video;
