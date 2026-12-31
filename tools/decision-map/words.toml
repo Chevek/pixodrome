@@ -137,6 +137,7 @@ cachyos = "utiliser CachyOS"
 performance = "pilote « Performance »"
 "performance+mok" = "« Performance » avec la clé locale"
 "cachyos+performance" = "CachyOS et « Performance »"
+obs = "OBS Studio"
 
 # Un seul nom pour plusieurs valeurs, quand toutes mènent au même endroit : les plus grands
 # groupes d'abord.
@@ -199,6 +200,8 @@ kernel-cachyos-lts = "CachyOS LTS"
 entry = "entrée EAC"
 entry-later = "entrée EAC au passage suivant"
 no-entry = "pas d'entrée EAC"
+camera = "OBS Studio et sa caméra virtuelle"
+no-camera = "OBS Studio seul"
 
 # Les couleurs de la page, vert sinon : en rouge, l'image reste mais quelque chose est perdu ;
 # en orange, l'utilisateur doit choisir, ou agir.
@@ -235,6 +238,13 @@ title = "L'entrée EAC vient-elle ?"
 question = "entry"
 where = { driver = "none", kernel = "fedora", wish = "nothing" }
 order = ["card", "firmware", "mok", "protections", "processor"]
+
+[[drawing]]
+name = "camera"
+title = "OBS Studio est demandé : sa caméra virtuelle vient-elle ?"
+question = "camera"
+where = { wish = "obs" }
+order = ["firmware", "driver", "kernel", "card", "mok", "processor", "protections"]
 
 [[drawing]]
 name = "driver-in-place"
@@ -465,6 +475,14 @@ blocked = "sans le noyau Fedora par défaut ni, avec NVIDIA, le pilote signé, e
 text = "la clé locale : créée par akmods, enrôlée par l'écran MOK"
 comes = "Secure Boot actif ou à réactiver, et « Performance » ou CachyOS demandé ; gardée si elle est déjà là"
 blocked = "« Protected Games », entrée EAC, suppression de cette clé"
+[modification.obs-studio]
+text = "OBS Studio, pour filmer ou diffuser l'écran"
+comes = "seulement sur demande"
+blocked = "rien"
+[modification.obs-virtual-camera]
+text = "caméra virtuelle d'OBS Studio : un module du noyau, compilé sur l'ordinateur et que rien ne signe"
+comes = "avec OBS Studio, sauf refus"
+blocked = "Secure Boot actif, en Setup Mode ou inconnu ; « Protected Games » en place ou demandé ; un noyau CachyOS. OBS Studio vient quand même"
 [modification.cuda]
 text = "calcul sur carte NVIDIA (OpenCL, outils CUDA)"
 comes = "avec « Performance »"
@@ -565,6 +583,7 @@ role = "l'étape de la décision que cette entrée réalise : installer ce pilot
 conflicts = "modifications incompatibles"
 choice = "groupe dont une seule peut être retenue : les pilotes NVIDIA"
 on_demand = "ne vient que si une autre en a besoin"
+selected_with = "vient d'office avec ce logiciel, sauf refus"
 needed_to_start = "si elle échoue, aucun redémarrage n'est proposé"
 takes_effect = "effet au redémarrage, ou à la prochaine session"
 guided = "ce que seul l'utilisateur peut faire : confirmer une clé à l'écran MOK, ou télécharger un fichier"
@@ -626,6 +645,7 @@ first-of-group = "elle est la première possible de son groupe"
 chosen = "l'utilisateur l'a demandée"
 required-by = "une demande de l'utilisateur en a besoin"
 needed-by = "une modification retenue en a besoin"
+selected-with = "un logiciel retenu l'apporte, tant que l'utilisateur ne la refuse pas"
 refused-kernels = "Secure Boot refuse le noyau CachyOS installé"
 
 [excluded]
@@ -688,6 +708,7 @@ nvidia-free-driver = "la carte NVIDIA reste sur nouveau, le pilote libre"
 nvidia-key-missing = "Secure Boot refuse le pilote en place ; voici les solutions"
 applied-incompatible = "une modification déjà là est incompatible avec le plan, et reste. Jamais pour un noyau, un pilote ou une clé"
 applied-kept = "une modification déjà là ne convient plus, et reste. Même exception"
+software-lost = "un logiciel installé part avec un pilote demandé, ou ne sert plus avec Secure Boot"
 applied-refused = "l'utilisateur refuse une modification déjà là : elle reste"
 installed-software-refused = "l'utilisateur refuse un logiciel déjà là : il reste, et se désinstalle à part"
 leftover-incompatible = "une demande est incompatible avec quelque chose de déjà installé"
@@ -711,6 +732,9 @@ caller = "le catalogue"
 [script."pixodrome-default-kernel"]
 text = "met par défaut un noyau qui a son module et que Secure Boot accepte"
 caller = "DNF, l'installation de chaque noyau, le catalogue, `pixodrome-driver-kernel`, `pixodrome-nvidia-signed`"
+[script."pixodrome-camera"]
+text = "installe la caméra virtuelle d'OBS Studio, compile son module, dit ce qui lui manque, et la retire"
+caller = "le catalogue, `pixodrome-nvidia-signed`"
 [script."pixodrome-nouveau"]
 text = "au démarrage, lance nouveau si le module NVIDIA n'est pas chargé"
 caller = "le démarrage de l'ordinateur"

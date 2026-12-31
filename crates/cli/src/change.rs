@@ -8,7 +8,7 @@ use pixodrome_application::flow::{RestartReason, is_remote_session};
 use pixodrome_application::{GivenFiles, background};
 use pixodrome_engine::{
     Analysis, Answer, Catalogue, Choices, Detection, KernelRefusal, Obstacle, Precautions,
-    SecureBootState, Warning, precautions, refused_kernels,
+    SecureBootState, Warning, lost_with_secure_boot, precautions, refused_kernels,
 };
 
 use crate::apply::{
@@ -98,6 +98,7 @@ pub fn prepare(
         return Ok(Exit::NothingApplied);
     }
     write_refused_kernels(situation, inputs, output)?;
+    write_stopped_software(situation, inputs, output)?;
     let before = precautions(
         inputs.catalogue,
         inputs.analysis,
@@ -284,6 +285,26 @@ fn write_refused_kernels(
              It stays installed."
         ),
     };
+    let warning = situation.styles.paint_label(Style::Warning, &warning);
+    writeln!(output, "\n{warning}")
+}
+
+/// The plan before Secure Boot says nothing of what comes after.
+fn write_stopped_software(
+    situation: &Situation,
+    inputs: &Inputs,
+    output: &mut dyn Write,
+) -> io::Result<()> {
+    let stopped = lost_with_secure_boot(inputs.catalogue, inputs.analysis);
+    let stopped: Vec<_> = stopped.map(|software| software.id.as_str()).collect();
+    if stopped.is_empty() {
+        return Ok(());
+    }
+    let warning = format!(
+        "Warning: Secure Boot would stop this: {}. No key of this computer signs its module. The \
+         rest works as before.",
+        stopped.join(", ")
+    );
     let warning = situation.styles.paint_label(Style::Warning, &warning);
     writeln!(output, "\n{warning}")
 }

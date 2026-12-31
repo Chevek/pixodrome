@@ -184,6 +184,8 @@ pub struct Modification {
     pub category: Option<String>,
     /// Whether an optional modification is selected at first.
     pub default: bool,
+    /// Software that brings this one with it, unless the user refuses it.
+    pub selected_with: Option<String>,
     /// The group of which only one modification can be retained.
     pub choice: Option<String>,
     /// Applied only if a retained modification requires it.
@@ -499,6 +501,10 @@ pub enum Rule {
     SoftwareSelectedAtFirst {
         field: String,
     },
+    /// Only software comes with other software, that its `requires` names.
+    SelectedWithoutNeed {
+        id: String,
+    },
     /// Pixodrome uninstalls each software that it installs.
     SoftwareWithoutUninstallation,
     /// Only software may be there in another form: this field says something of one.
@@ -628,6 +634,11 @@ impl fmt::Display for Rule {
             Self::SoftwareSelectedAtFirst { field } => write!(
                 f,
                 "`{field}` would select it at first, but only the user adds software"
+            ),
+            Self::SelectedWithoutNeed { id } => write!(
+                f,
+                "`selected_with` names {id}, but only software comes with other software, that \
+                 its `requires` must name too"
             ),
             Self::SoftwareWithoutUninstallation => write!(
                 f,
@@ -801,6 +812,7 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         mode: mode.unwrap_or(Mode::Auto),
         category,
         default: fields.optional("default").unwrap_or_default(),
+        selected_with: fields.optional("selected_with"),
         choice: fields.optional("choice"),
         on_demand: fields.optional("on_demand").unwrap_or_default(),
         desktops: fields.list("desktops"),
@@ -838,6 +850,12 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         check_extensions_off: fields.optional("check_extensions_off"),
         uninstall,
     };
+    if let Some(id) = &modification.selected_with
+        && !(modification.is_software() && modification.requires.contains(id))
+    {
+        let id = id.clone();
+        fields.refuse(Rule::SelectedWithoutNeed { id });
+    }
     if modification.is_software() {
         if mode.is_some_and(|mode| mode != Mode::Optional) {
             fields.refuse(Rule::SoftwareNotOptional);

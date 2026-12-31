@@ -44,10 +44,10 @@ fake rpm 'packages="'"$root"'/packages"
 case "$1" in
     -E) echo 45 ;;
     -e) # As rpm: akmods needs the headers, and a module that it builds needs akmods.
-        for name in "${@:3}"; do grep -q "^$name-[0-9]" "$packages" || exit 1; done
+        for name in "${@:3}"; do grep -q "^$name\(-[0-9]\|$\)" "$packages" || exit 1; done
         while read -r p; do
             [[ " ${*:3} " != *" kernel-devel-matched "* || $p != akmods-* || " ${*:3} " == *" akmods "* ]] || exit 1
-            [[ " ${*:3} " != *" akmods "* || $p != akmod-* ]] || exit 1
+            [[ " ${*:3} " != *" akmods "* || $p != akmod-* || " ${*:3} " == *" $p "* ]] || exit 1
         done < "$packages" ;;
     -qp) for file in "${@: 4}"; do file="${file##*/}"; [[ $file != kmod-nvidia-* ]] || file=kmod-nvidia-1-1; echo "${file%-*-*}"; done ;;
     -q) [[ ${!#} != nvidia-driver ]] || { sed -n "s/^nvidia-driver-\([0-9][0-9.]*\)-.*/\1/p" "$packages" | grep .; exit; }
@@ -72,8 +72,9 @@ elif [[ "$1 $2" == "versionlock add" ]]; then
     for p in "${@:3}"; do echo "${p%-*-*} ${p#"${p%-*-*}-"}" >> "$locks"; done
     exit
 fi
+[[ $1 != repoquery ]] || { echo User; exit; }
 if [[ $1 == remove ]]; then
-    for name in "${@:2}"; do sed -i "/^$name-[0-9]/d" "$packages"; done
+    for name in "${@:2}"; do sed -i "/^$name\(-[0-9]\|$\)/d" "$packages"; done
     exit
 fi
 failures="$(cat "$root/failures")"
@@ -177,9 +178,15 @@ printf '%s\n' "${builder[@]}" >> "$root/packages"
 signed=$kernel run 0 install open
 expect "they leave too if an older version of Pixodrome installed this driver" \
     '[[ $(left) == "kernel-devel-matched akmods" && $(transactions | wc -l) == 1 ]]'
-printf '%s\n' "${builder[@]}" akmod-v4l2loopback-0.15-1.fc45.x86_64 >> "$root/packages"
+printf '%s\n' "${builder[@]}" akmod-VirtualBox-7.2-1.fc45.x86_64 >> "$root/packages"
 signed=$kernel run 0 install open
 expect "they stay for another module" '[[ -z $(left) ]]'
+# This driver does without akmods: the plan says that the virtual camera leaves with it.
+camera=({,akmod-}v4l2loopback-0.15.4-1.fc45.x86_64 kmod-v4l2loopback-7.3.9-300.fc45.x86_64-0.15.4-1.fc45.x86_64)
+installed "${builder[@]}" "${camera[@]}" "${others[@]}"
+run 0 install open
+expect "the virtual camera leaves, then what built its module" \
+    '[[ $(left) == "$(printf "%s\n" "${camera[*]}" "kernel-devel-matched akmods")" && $(transactions | head -1) == do* ]]'
 printf '%s\n' "${builder[1]}" "${others[@]}" > "$root/packages"
 signed=$kernel run 0 install open
 expect "the headers leave alone without akmods" '[[ $(left) == kernel-devel-matched ]]'

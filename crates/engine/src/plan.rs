@@ -15,8 +15,8 @@ use crate::suitability::is_relevant;
 use crate::{
     ActionKind, Analysis, Answer, Catalogue, ContraryOption, Desktop, Detection, Disposition,
     EndOfLife, ExpectedRestart, FormerFedoraKernel, KeptKernel, KernelReplacement, Leftover, Mode,
-    Modification, OwnAction, RefusedKernels, SecureBoot, State, Step, UndeterminedReason,
-    UnfinishedDriver,
+    Modification, OwnAction, RefusedKernels, SecureBoot, SoftwareLoss, State, Step,
+    UndeterminedReason, UnfinishedDriver,
 };
 
 /// What the user decided, by identifier.
@@ -340,6 +340,9 @@ pub enum Warning {
     AppliedRefused { id: String },
     /// The same for software: it stays too, but its own action can uninstall it.
     InstalledSoftwareRefused { id: String },
+    /// This installed software leaves with this plan, or does nothing with Secure Boot. In place of
+    /// the ones above.
+    SoftwareLost { id: String, cause: SoftwareLoss },
 }
 
 /// The plan runs this driver, which is built on this computer. If it cannot be for a recent kernel,
@@ -473,6 +476,10 @@ pub enum RetainedReason {
     /// Applied for these retained modifications, and not by itself.
     NeededBy {
         modifications: Vec<String>,
+    },
+    /// It completes this software, which the plan retains.
+    SelectedWith {
+        software: String,
     },
     MadeForDesktop(Desktop),
     /// These detections make it useful.
@@ -829,6 +836,11 @@ pub(crate) fn tell<'a>(
                     .filter(|_| repair.is_some_and(|repair| repair.id == modification.id)) =>
                 {
                     RetainedReason::RefusedKernels(refused.clone())
+                }
+                _ if let Some(software) = selection.software_behind(modification) => {
+                    RetainedReason::SelectedWith {
+                        software: software.into(),
+                    }
                 }
                 _ if modification.on_demand
                     || !resolution.is_preselected(modification)

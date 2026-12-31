@@ -382,6 +382,9 @@ fn violation(violation: &Violation) -> Value {
         Rule::SoftwareSelectedAtFirst { field } => {
             json!({ "code": "software-selected-at-first", "field": field })
         }
+        Rule::SelectedWithoutNeed { id } => {
+            json!({ "code": "selected-without-need", "id": id })
+        }
         Rule::SoftwareWithoutUninstallation => {
             json!({ "code": "software-without-uninstallation" })
         }
@@ -500,6 +503,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         on_demand,
         requires,
         requires_any,
+        selected_with,
         signed_by,
         requires_if_nvidia,
         conflicts,
@@ -550,6 +554,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         "guided_step": guided.as_ref().map(guided_step),
         "requires": requires,
         "requires_any": requires_any,
+        "selected_with": selected_with,
         "requires_if_secure_boot": signed_by.as_slice(),
         "requires_if_nvidia": requires_if_nvidia,
         "conflicts": conflicts,
@@ -956,6 +961,9 @@ pub fn warning(warning: &Warning) -> Value {
         Warning::InstalledSoftwareRefused { id } => {
             json!({ "code": "installed-software-refused", "id": id })
         }
+        Warning::SoftwareLost { id, cause } => {
+            json!({ "code": "software-lost", "id": id, "cause": cause })
+        }
     }
 }
 
@@ -988,6 +996,9 @@ pub fn retained_reason(reason: &RetainedReason) -> Value {
         }
         RetainedReason::NeededBy { modifications } => {
             json!({ "code": "needed-by", "modifications": modifications })
+        }
+        RetainedReason::SelectedWith { software } => {
+            json!({ "code": "selected-with", "software": software })
         }
         RetainedReason::MadeForDesktop(desktop) => {
             json!({ "code": "made-for-desktop", "desktop": desktop })

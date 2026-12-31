@@ -16,6 +16,8 @@
 # desktops     bureaux concernés (absent = tous)
 # requires     modifications à appliquer avant ; requires_any : au moins une ;
 #              une indispensable ne peut dépendre que d'indispensables
+# selected_with  seulement un logiciel, et un logiciel que son requires cite : retenu avec lui, sauf
+#              refus. Sans lui, le plan n'en dit rien, sauf s'il est déjà là
 # requires_if_nvidia  avec une carte NVIDIA pour laquelle un pilote existe, ou une
 #              carte que rien ne permet de reconnaître, au moins une de celles-ci
 # role         l'étape de la décision du noyau, du pilote et de la clé que cette entrée réalise
@@ -536,7 +538,7 @@ category = "graphics"
 when = ["gpu-nvidia-current", "secure-boot-available"]
 when_none = ["unknown-mok"]
 requires = ["terra"]
-conflicts = ["secure-boot-mok", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
+conflicts = ["secure-boot-mok", "kernel-cachyos-gcc", "kernel-cachyos-lts", "obs-virtual-camera"]
 guided = "mok-screen"
 title = "NVIDIA Driver: Protected Games"
 notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and driver updates arrive together, a little later. Downloads about 800 MB. Removes akmods and kernel-devel-matched, tools that build drivers on this computer, even if you installed them yourself, unless something else needs them. If its key is not enrolled yet, at the next start a blue screen in English, the MOK screen, asks for a code: Pixodrome creates it, shows it as soon as it needs it, and again at the end. Write it down or take a photo of it. If another program already asked for something on that screen, its request is cancelled: ask that program for it again."
@@ -567,7 +569,8 @@ printf '%s\n' "$code" | /usr/libexec/pixodrome/pixodrome-mok --enroll /usr/share
 '''
 # Ceux de RPM Fusion, puis ceux de Terra dont le nom porte la série, et ceux que nvidia-driver-common
 # réunit pour la série actuelle. akmods et kernel-devel-matched, qui ont compilé l'ancien pilote,
-# feraient refuser la montée de version de Fedora (documentations/recherche-montee-de-version.md).
+# feraient refuser la montée de version de Fedora (documentations/recherche-montee-de-version.md) :
+# la caméra virtuelle d'OBS, qu'ils compilent, part avec eux.
 removes = [
     "xorg-x11-drv-nvidia*", "akmod-nvidia*", "kmod-nvidia*", "libnvidia-cfg-580xx",
     "libnvidia-fbc-580xx", "libnvidia-gpucomp-580xx", "libnvidia-ml-580xx",
@@ -575,6 +578,7 @@ removes = [
     "nvidia-modprobe-*", "nvidia-persistenced-580xx", "nvidia-settings-*",
     "nvidia-xconfig-580xx", "xorg-x11-nvidia-580xx",
     "libnvidia-cfg", "libnvidia-gpucomp", "libnvidia-ml", "akmods", "kernel-devel-matched",
+    "v4l2loopback*", "akmod-v4l2loopback", "kmod-v4l2loopback*",
 ]
 
 [[modification]]
@@ -587,7 +591,7 @@ category = "graphics"
 when = ["gpu-nvidia-580xx", "secure-boot-available"]
 when_none = ["unknown-mok"]
 requires = ["terra"]
-conflicts = ["secure-boot-mok", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
+conflicts = ["secure-boot-mok", "kernel-cachyos-gcc", "kernel-cachyos-lts", "obs-virtual-camera"]
 guided = "mok-screen"
 title = "NVIDIA Driver for GTX 900 and 10 Series: Protected Games"
 notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and driver updates arrive together, a little later. Downloads about 800 MB. Removes akmods and kernel-devel-matched, tools that build drivers on this computer, even if you installed them yourself, unless something else needs them. If its key is not enrolled yet, at the next start a blue screen in English, the MOK screen, asks for a code: Pixodrome creates it, shows it as soon as it needs it, and again at the end. Write it down or take a photo of it. If another program already asked for something on that screen, its request is cancelled: ask that program for it again."
@@ -625,7 +629,7 @@ removes = [
     "nvidia-modprobe-*", "nvidia-persistenced-580xx", "nvidia-settings-*",
     "nvidia-xconfig-580xx", "xorg-x11-nvidia-580xx",
     "nvidia-driver-common", "nvidia-xconfig", "xorg-x11-nvidia", "akmods",
-    "kernel-devel-matched",
+    "kernel-devel-matched", "v4l2loopback*", "akmod-v4l2loopback", "kmod-v4l2loopback*",
 ]
 
 [[modification]]
@@ -778,6 +782,7 @@ default = false
 category = "kernel"
 when = ["cpu-x86-64-v3"]
 when_none = ["gpu-nvidia-current", "gpu-nvidia-580xx"]
+conflicts = ["obs-virtual-camera"]
 title = "CachyOS Kernel"
 windows = "No equivalent: Windows only has the kernel of Microsoft"
 notice = "May improve responsiveness when the processor is very busy. No gain in frames per second is demonstrated. If Secure Boot is off, open Pixodrome before you turn it on: otherwise, this kernel no longer starts. With Secure Boot, this kernel protects itself less than the one of Fedora: a program that runs as administrator can still change it while it runs. This source also replaces akmods, the tool of Fedora that builds drivers on this computer, with its own version, which this kernel needs."
@@ -806,7 +811,7 @@ default = false
 category = "kernel"
 when = ["cpu-x86-64-v3", "gpu-nvidia-current"]
 when_none = ["gpu-nvidia-580xx"]
-conflicts = ["nvidia-signed", "nvidia-signed-580xx"]
+conflicts = ["nvidia-signed", "nvidia-signed-580xx", "obs-virtual-camera"]
 title = "CachyOS Kernel"
 windows = "No equivalent: Windows only has the kernel of Microsoft"
 notice = "May improve responsiveness when the processor is very busy. No gain in frames per second is demonstrated. If Secure Boot is off, open Pixodrome before you turn it on: otherwise, this kernel no longer starts. With Secure Boot, this kernel protects itself less than the one of Fedora: a program that runs as administrator can still change it while it runs."
@@ -832,7 +837,7 @@ default = false
 category = "kernel"
 when = ["cpu-x86-64-v2"]
 when_any = ["cpu-x86-64-v2-only", "gpu-nvidia-580xx"]
-conflicts = ["nvidia-signed", "nvidia-signed-580xx"]
+conflicts = ["nvidia-signed", "nvidia-signed-580xx", "obs-virtual-camera"]
 title = "CachyOS Kernel"
 windows = "No equivalent: Windows only has the kernel of Microsoft"
 notice = "May improve responsiveness when the processor is very busy. No gain in frames per second is demonstrated. If Secure Boot is off, open Pixodrome before you turn it on: otherwise, this kernel no longer starts. With Secure Boot, this kernel protects itself less than the one of Fedora: a program that runs as administrator can still change it while it runs."
@@ -1645,17 +1650,22 @@ removes = [
     "obs-studio-plugin-vaapi", "obs-studio-plugin-vkcapture", "obs-studio-plugin-vlc-video",
     "obs-studio-plugin-webkitgtk", "obs-studio-plugin-x264",
 ]
-uninstall_summary = "Removes OBS Studio, what it needs to capture the image of a game, and all its plugins, even those that you added yourself."
-# OBS Studio en dernier : si la bibliothèque ne part pas, il est encore là, et la désinstallation
-# peut être relancée. Flatpak retire ses greffons avec lui.
+uninstall_summary = "Removes OBS Studio, what it needs to capture the image of a game, all its plugins, even those that you added yourself, and its virtual camera, even if another app also uses it."
+# OBS Studio en dernier : si la caméra ou la bibliothèque ne part pas, il est encore là, et la
+# désinstallation peut être relancée. Flatpak retire ses greffons avec lui. 3 : un autre paquet a
+# besoin de la caméra, qui reste.
 # La bibliothèque reste avec le greffon de Fedora, qui l'emploie sans l'exiger.
 uninstall_commands = '''
+/usr/libexec/pixodrome/pixodrome-camera remove || [ $? = 3 ]
 if ! rpm -q obs-studio-plugin-vkcapture; then
     dnf remove -y obs-studio-plugin-vkcapture-hook-libs
 fi
 flatpak uninstall --system --noninteractive --app com.obsproject.Studio
 '''
-uninstall_removes = ["obs-studio-plugin-vkcapture-hook-libs"]
+uninstall_removes = [
+    "obs-studio-plugin-vkcapture-hook-libs",
+    "v4l2loopback*", "akmod-v4l2loopback", "kmod-v4l2loopback*", "akmods", "kernel-devel-matched",
+]
 check_open = '''
 pgrep -x obs
 '''
@@ -1666,6 +1676,39 @@ user_data = [
 [modification.afterwards]
 explanation = "OBS Studio can capture the image of a game directly. In Steam, open the Properties of the game and paste this line in its Launch Options. Then add a Game Capture source in OBS Studio. Never do this for a game with an anti-cheat: it could ban you. Once OBS Studio is uninstalled, the line does nothing."
 line = "env OBS_VKCAPTURE=1 %command%"
+
+# Le module v4l2loopback de Terra, compilé ici pour le noyau de Fedora (docs/adr/0004,
+# documentations/recherche-logiciels.md). Rien ne le signe : pas encore avec Secure Boot. Le pilote
+# « Protected Games » se passe d'akmods, et l'emporterait. Un noyau CachyOS a déjà son module.
+[[modification]]
+id = "obs-virtual-camera"
+mode = "optional"
+default = false
+category = "software"
+selected_with = "obs-studio"
+when_none = ["secure-boot"]
+requires = ["terra", "obs-studio"]
+conflicts = ["nvidia-signed", "nvidia-signed-580xx", "kernel-cachyos-lto", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
+title = "Virtual Camera for OBS Studio"
+notice = "Not available yet with Secure Boot, with the NVIDIA driver \"Protected Games\" or with a CachyOS kernel. If you turn Secure Boot on or choose this driver later, this camera stops working. The rest of OBS Studio does not need it."
+windows = "OBS Virtual Camera"
+summary = "Lets other apps, such as a video call, use the image of OBS Studio as a webcam. Installs v4l2loopback, an addition to the Linux kernel, builds it on this computer for the kernel that starts by default, and loads it at each startup."
+takes_effect = "restart"
+source = "https://github.com/v4l2loopback/v4l2loopback"
+check = '''
+rpm -q akmod-v4l2loopback
+'''
+check_parts = '''
+/usr/libexec/pixodrome/pixodrome-camera missing
+'''
+commands = '''
+/usr/libexec/pixodrome/pixodrome-camera install
+'''
+uninstall_summary = "Removes this virtual camera, even if another app also uses it, and akmods, the tool that built it, unless something else needs it. OBS Studio stays."
+uninstall_commands = '''
+/usr/libexec/pixodrome/pixodrome-camera remove
+'''
+uninstall_removes = ["v4l2loopback*", "akmod-v4l2loopback", "kmod-v4l2loopback*", "akmods", "kernel-devel-matched"]
 
 [[modification]]
 id = "openrgb"
@@ -1931,6 +1974,7 @@ replaced_by = "amd-codecs"
 [[leftover]]
 id = "other-cachyos-kernel"
 role = "other-cachyos"
+conflicts = ["obs-virtual-camera"]
 title = "Other CachyOS Kernel"
 explanation = "A CachyOS kernel that Pixodrome does not install, or whose main package was removed. It stays in the startup menu, and may no longer receive updates."
 check = '''

@@ -302,6 +302,9 @@ unneeded_module_builders() {
 }
 remove_module_builders() {
     local packages
+    # The virtual camera of OBS Studio comes from akmods, and only lasts as long as it.
+    "${0%/*}/pixodrome-camera" remove ||
+        echo "pixodrome-nvidia-signed: the virtual camera of OBS Studio stays, with what builds it" >&2
     read -ra packages <<< "$(unneeded_module_builders)"
     [[ ${#packages[@]} -eq 0 ]] || dnf remove -y --setopt=clean_requirements_on_remove=False "${packages[@]}" ||
         echo "pixodrome-nvidia-signed: DNF may refuse the next version of Fedora as long as these packages are there: ${packages[*]}" >&2

@@ -33,7 +33,8 @@ KERNELS = ["kernel-cachyos-lto", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
 WITHOUT_KEYS = {"bios", "no-secure-boot"}
 MOK = ["none", "unknown", "local"]
 # What was not simulated on the day of the first measures, to compare with the same computers.
-ADDED = [("mok", "local"), ("kernel", "kept"), ("kernel", "unfinished"), ("wish", "cachyos+performance")]
+ADDED = [("mok", "local"), ("kernel", "kept"), ("kernel", "unfinished"), ("wish", "cachyos+performance"),
+         ("wish", "obs")]
 KEYS = ["universal-blue-key", "secure-boot-mok", "akmods-key-removal"]
 
 
@@ -142,6 +143,9 @@ class Plan:
             return "entry"
         return "entry-later" if "eac-entry-later" in self.warnings else "no-entry"
 
+    def camera(self):
+        return "camera" if "obs-virtual-camera" in self.retained else "no-camera"
+
     def summary(self):
         return (self.driver(), self.keys(), self.kernel(), self.entry())
 
@@ -236,14 +240,14 @@ def missing_words(answers):
     scripts = {path.name for path in (ROOT / "system").iterdir() if path.is_file()} - {"pixodrome-gnome-extension"}
     expected = {
         "detection": set(re.findall(r'serde\(rename = "([a-z0-9-]+)"\)', source)),
-        "modification": {m["id"] for m in entries["modification"] if m.get("category") in CATEGORIES} | {"terra", "ntsync"},
+        "modification": {m["id"] for m in entries["modification"] if m.get("category") in CATEGORIES} | {"terra", "ntsync", "obs-studio", "obs-virtual-camera"},
         "field": {field for kind in ("modification", "leftover") for entry in entries[kind] for field in entry},
         "warning": codes_of("warning") | codes_of("older_kernel"),
         "retained": codes_of("retained_reason"),
         "excluded": codes_of("excluded_reason"),
         "state": codes_of("state"),
         "script": scripts,
-        "answer": {part for plan in answers.plans for name in plan.summary() for part in name.split("+")},
+        "answer": {part for plan in answers.plans for name in (*plan.summary(), plan.camera()) for part in name.split("+")},
     }
     for kind, names in expected.items():
         for name in sorted(names - set(WORDS[kind])):
@@ -290,7 +294,8 @@ def overview(answers):
 
 
 def wishes(answers, card):
-    kinds = answers.values["wish"]
+    # OBS Studio changes nothing here: its camera has its own drawing.
+    kinds = [wish for wish in answers.values["wish"] if wish != "obs"]
     rows = [["Firmware", "Clé MOK", *(WORDS["axis"]["wish"]["values"][wish] for wish in kinds)]]
     for firmware in answers.values["firmware"]:
         for mok in MOK:

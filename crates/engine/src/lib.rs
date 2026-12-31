@@ -63,6 +63,7 @@ mod role;
 mod secure_boot;
 mod session_desktop;
 mod setup_mode;
+mod software_conflicts;
 mod states;
 mod suitability;
 mod unfinished_driver;
@@ -124,6 +125,7 @@ pub use secure_boot::{
 };
 pub use session_desktop::session_desktop;
 pub use setup_mode::{KERNEL_IN_USE_CHECK, OTHER_KERNELS_CHECK};
+pub use software_conflicts::{SoftwareLoss, lost_with_secure_boot};
 pub use states::{RunCheck, State, UndeterminedReason};
 pub use unfinished_driver::{OutOfSpace, UNFINISHED_DRIVER_CHECK, UnfinishedDriver};
 pub use uninstall::{UninstallNotice, uninstall_notices, uninstall_objections};
