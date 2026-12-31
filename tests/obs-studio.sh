@@ -56,7 +56,12 @@ case "$1" in
         exit "$missing"
         ;;
     -qa) for package in "${@:4}"; do grep -x "$package" "$FAKES/packages" || true; done ;;
-    -e) [[ $2 == --test && ! -e $FAKES/needed ]] ;;
+    -e)
+        [[ $2 == --test && ! -e $FAKES/needed ]] || exit 1
+        # Each other package of this name, except the library, needs it.
+        printf '%s\n' "${@:3}" > "$FAKES/leaving"
+        ! grep '^obs-studio' "$FAKES/packages" | grep -v hook-libs | grep -qvxFf "$FAKES/leaving"
+        ;;
     *) exit 99 ;;
 esac
 END
@@ -160,6 +165,15 @@ is "OBS Studio of Flathub comes first, then the packages leave" \
 dnf remove obs-studio obs-studio-libs obs-studio-plugin-vkcapture" "$(applied | head -n 2)"
 is "only the library that captures games is left" "rpm $library.x86_64 $library.i686" "$(xargs < "$work/packages")"
 is "nothing is missing" "" "$(field check)$(field check_parts)"
+
+# All those that need it on Fedora 44 and 45, from Fedora, RPM Fusion and Terra (dnf repoquery).
+start package
+of_fedora=(obs-studio obs-studio-{devel,libs}
+    obs-studio-plugin-{browser,distroav,droidcam,pwvideo,vaapi,vkcapture,vlc-video,webkitgtk,x264})
+printf '%s\n' rpm "${of_fedora[@]}" > "$work/packages"
+is "all its plugins leave with it, those of RPM Fusion too" "dnf remove ${of_fedora[*]}" \
+    "$(applied | sed -n 2p)"
+is "nothing of it is left" "rpm $library.x86_64 $library.i686" "$(xargs < "$work/packages")"
 
 start package
 echo "install --system --noninteractive flathub $obs" > "$work/unreachable"

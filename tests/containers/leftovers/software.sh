@@ -2,7 +2,8 @@
 # The case of leftovers.sh about software that is there in another form than the one of the catalogue.
 # To source, not to run.
 
-# The OBS Studio of Fedora, as packages then as a Flatpak, with its real plugins: that of Flathub takes
+# The OBS Studio of Fedora, as packages then as a Flatpak, with its real plugins, two of them from RPM
+# Fusion: that of Flathub takes
 # its place on request, and only once it is there. OBS Studio is never started.
 case_obs_studio() {
     local obs=com.obsproject.Studio library=obs-studio-plugin-vkcapture-hook-libs
@@ -13,7 +14,8 @@ case_obs_studio() {
     start "$AMD"
     podman cp "$here/system/pixodrome-flatpak-from" "$container:/usr/libexec/pixodrome/"
     prepare "dnf install -y flatpak dbus-daemon
-        dnf install -y obs-studio obs-studio-plugin-{browser,droidcam,pwvideo,vaapi,vkcapture,vlc-video,webkitgtk}
+        $(rpmfusion free); $(rpmfusion nonfree)
+        dnf install -y obs-studio{,-devel} obs-studio-plugin-{browser,distroav,droidcam,pwvideo,vaapi,vkcapture,vlc-video,webkitgtk,x264}
         flatpak remote-add --system --if-not-exists fedora oci+https://registry.fedoraproject.org
         install -D <(echo package) /root/.config/obs-studio/scenes
         install -D <(echo flatpak) /root/.var/app/$obs/config/obs-studio/scenes"
@@ -34,7 +36,7 @@ case_obs_studio() {
     reachable_flathub
 
     apply obs-studio
-    expect_removed obs-studio{,-libs,-plugin-{browser,droidcam,pwvideo,vaapi,vkcapture,vlc-video,webkitgtk}}.x86_64
+    expect_removed obs-studio{,-devel,-libs,-plugin-{browser,distroav,droidcam,pwvideo,vaapi,vkcapture,vlc-video,webkitgtk,x264}}.x86_64
     expect_installed "$library"
     obs_studio_is_there
     expect_plan "leftover $package" absent

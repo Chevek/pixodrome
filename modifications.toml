@@ -1597,12 +1597,13 @@ rpm -q obs-studio-plugin-vkcapture-hook-libs.x86_64 obs-studio-plugin-vkcapture-
 # Celui de Fedora ne part qu'une fois celui de Flathub là, ce que dit seule son origine relue :
 # --reinstall peut ne rien remplacer et réussir. Il part avant les greffons : s'il échoue, il en
 # manque, et relancer ces commandes le retire. « rpm -e --test » ne retire rien, et refuse si un
-# autre paquet a besoin des siens. Un greffon de Fedora empêche celui de Flathub de venir.
+# autre paquet a besoin des siens, dont deux greffons de RPM Fusion, distroav et x264. Un greffon
+# Flatpak de Fedora empêche celui de Flathub de venir.
 commands = '''
 rpm -q rpm || exit 126
 old=
 if rpm -q obs-studio; then
-    old="$(rpm -qa --qf '%{name}\n' obs-studio obs-studio-libs obs-studio-plugin-{browser,droidcam,pwvideo,vaapi,vkcapture,vlc-video,webkitgtk})"
+    old="$(rpm -qa --qf '%{name}\n' obs-studio obs-studio-{devel,libs} obs-studio-plugin-{browser,distroav,droidcam,pwvideo,vaapi,vkcapture,vlc-video,webkitgtk,x264})"
     rpm -e --test $old
 fi
 from_fedora=0
@@ -1624,9 +1625,10 @@ done
 dnf install -y --setopt=install_weak_deps=False obs-studio-plugin-vkcapture-hook-libs.x86_64 obs-studio-plugin-vkcapture-hook-libs.i686 || true
 '''
 removes = [
-    "obs-studio", "obs-studio-libs", "obs-studio-plugin-browser", "obs-studio-plugin-droidcam",
-    "obs-studio-plugin-pwvideo", "obs-studio-plugin-vaapi", "obs-studio-plugin-vkcapture",
-    "obs-studio-plugin-vlc-video", "obs-studio-plugin-webkitgtk",
+    "obs-studio", "obs-studio-devel", "obs-studio-libs", "obs-studio-plugin-browser",
+    "obs-studio-plugin-distroav", "obs-studio-plugin-droidcam", "obs-studio-plugin-pwvideo",
+    "obs-studio-plugin-vaapi", "obs-studio-plugin-vkcapture", "obs-studio-plugin-vlc-video",
+    "obs-studio-plugin-webkitgtk", "obs-studio-plugin-x264",
 ]
 uninstall_summary = "Removes OBS Studio, what it needs to capture the image of a game, and all its plugins, even those that you added yourself."
 # OBS Studio en dernier : si la bibliothèque ne part pas, il est encore là, et la désinstallation
