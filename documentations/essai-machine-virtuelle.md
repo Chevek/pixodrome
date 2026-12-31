@@ -21,6 +21,7 @@ Ailleurs : [les résultats déjà obtenus](resultats-machine-virtuelle.md), [ce 
 | Options de démarrage contraires, `grubby`, TuneD | L, O |
 | Clé MOK inconnue, clé d'`akmods` | N |
 | Redémarrage demandé au bureau, ou vers le firmware | P |
+| Console, SSH, autre bureau, session fermée de force | AE |
 | Mise à jour déjà programmée par Discover | Q, S |
 | Mise à jour préalable, `--resume`, rappel dans le terminal | R |
 | Module NVIDIA compilé avant le redémarrage, réparation du module | T |
@@ -461,3 +462,37 @@ Machine : `44-kde-secure-boot`, ou l'avant-dernière version acceptée.
 5. Facultatif, sur une machine neuve ou une copie, avec `card … nvidia` : « Protected Games » et `akmod-v4l2loopback` de RPM Fusion (à ajouter à `includepkgs` des deux dépôts), puis la montée par Discover ou par Logiciels. Remettre la carte après chaque démarrage :
    - DNF refuse la montée. Discover et Logiciels retirent le module, `akmods` et `kernel-devel-matched`, mais ni le noyau verrouillé ni le pilote.
    - L'ordinateur démarre sur le noyau verrouillé. Le plan prévient qu'il est resté sur l'ancienne version ; `apply`, puis un redémarrage, et l'avertissement a disparu.
+
+## AE. Console, SSH et Xfce
+
+Machines : `44-gnome-secure-boot` et `45-gnome-secure-boot`, puis `44-kde-secure-boot` et `45-kde-off`. Ouvrir une console ou un terminal SSH : [`tests/vm/README.md`](../tests/vm/README.md#par-ssh-ou-depuis-une-console). Aux étapes 1 à 3, le vrai catalogue ; ensuite, un catalogue réduit à trois modifications : une pour tous avec `takes_effect = "restart"`, une avec `desktops = ["gnome"]`, une avec `desktops = ["kde"]`. Après chaque étape, aucun refus de SELinux.
+
+1. **SSH, sans ouvrir de session graphique**, machines GNOME. `pixodrome-cli plan`, puis `apply --add kernel-cachyos-lto` :
+   - les modifications GNOME (`gsconnect`, `appindicator`) sont dans le plan, sans avertissement sur le bureau ;
+   - avant « Apply », il prévient que l'ordinateur s'arrêtera sur l'écran bleu ;
+   - le mot de passe est demandé dans le terminal. Pendant l'application, `/proc/PID/cgroup` de `pixodrome-helper` nomme `system.slice/pixodrome-helper-PID.scope`.
+   - « Will you be in front of this computer when it restarts? » : `n` ne redémarre pas. Relancer, `y`, puis `y` : `systemctl` demande un second mot de passe, et l'ordinateur redémarre.
+2. Confirmer la clé à l'écran MOK, dans la fenêtre de la machine. Puis `apply --resume`, par SSH sur l'une, depuis la **console** sur l'autre :
+   - en console, ni avertissement à distance, ni second mot de passe pour redémarrer.
+   - Le noyau CachyOS démarre.
+3. Ouvrir la session GNOME :
+   - `gnome-extensions info` dit que les deux extensions sont actives.
+4. **GNOME ouvert**, `apply` par SSH, puis redémarrer :
+   - la demande s'affiche dans GNOME, et le terminal le dit. L'annuler : « cancelled in GNOME ».
+   - `Ctrl+C` dans le terminal pendant l'attente : il dit que GNOME peut encore redémarrer, et GNOME le fait après une minute.
+   - Écran verrouillé (`loginctl lock-session`) : la demande s'affiche par-dessus. Échap l'annule, même pour rallumer l'écran.
+5. La même chose depuis la console `tty3`, GNOME ouvert sur `tty2` :
+   - aucun mot de passe pour redémarrer. Sans réponse, une minute.
+6. **Session GNOME ordinaire** : `apply` avec `terminal`, puis redémarrer :
+   - fenêtre de mot de passe, textes et redémarrage comme dans l'essai P, sans rien sur une autre console ni un autre ordinateur.
+7. **Fin forcée pendant DNF.** Catalogue de deux modifications : la première installe un petit paquet dont `%pre` attend 15 secondes, la seconde crée un fichier. Pendant ces 15 secondes, `loginctl terminate-user test`, en root. Depuis la console, SSH et un terminal du bureau :
+   - DNF finit, `rpm -V` ne dit rien, et le journal donne la seconde comme `not-started`.
+8. **Xfce** : `dnf install @xfce-desktop`, puis « Session Xfce » dans le menu de l'écran de connexion. `plan` avec le vrai catalogue, puis `apply` avec le réduit :
+   - l'avertissement dit que Xfce n'est pas testé, et nomme GNOME. Aucune modification GNOME.
+   - La question dit que les applications seront fermées sans rien demander, et `systemctl` redémarre sans mot de passe.
+9. **Machines KDE** : étapes 1 (sans la clé), 4, 5, 6 et 7. Pour 4 et 5, un texte non enregistré dans KWrite (`kwrite FICHIER`), sinon KDE redémarre aussitôt :
+   - KWrite et la notification de KDE s'affichent. Seule la notification annule. Sans réponse, deux minutes.
+   - Écran verrouillé : rien ne s'y voit avant de le déverrouiller, et le terminal en prévient par SSH.
+10. **Clé et mises à jour, par SSH** : demander une clé, répondre `n` à « Will you be in front… », vieillir `less` et `vim-minimal` (`dnf --repo=fedora downgrade`), déplacer `/var/lib/pixodrome/update.json`, puis `apply --resume` :
+   - les étapes de l'écran MOK, le code et la présence sont demandés avant tout téléchargement ; un rappel précède le redémarrage.
+   - L'écran MOK vient d'abord, puis les mises à jour s'installent.

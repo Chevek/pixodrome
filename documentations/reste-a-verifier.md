@@ -1,6 +1,6 @@
 # Ce qui reste à vérifier
 
-La seule liste de ce qui n'a pas encore été essayé dans Pixodrome, rangée par matériel nécessaire. À lire avant d'écrire « vérifié », avant de publier, ou quand un nouveau matériel est disponible. État au 30/12/2026.
+La seule liste de ce qui n'a pas encore été essayé dans Pixodrome, rangée par matériel nécessaire. À lire avant d'écrire « vérifié », avant de publier, ou quand un nouveau matériel est disponible. État au 31/12/2026.
 
 Pas ici : les pistes pour des fonctions futures, dans « Reste à essayer » ou « À essayer » de [`recherche-configuration-par-noyau.md`](recherche-configuration-par-noyau.md), [`recherche-noyaux-signes.md`](recherche-noyaux-signes.md), [`recherche-relance-apres-redemarrage.md`](recherche-relance-apres-redemarrage.md) et [`recherche-mises-a-jour.md`](recherche-mises-a-jour.md), et de [`interface-tui.md`](interface-tui.md) pour la TUI.
 
@@ -92,9 +92,9 @@ En machine virtuelle ou en conteneur :
 
 - Une étape qui échoue après avoir enregistré sa demande de clé, sans rien d'autre qui attende un redémarrage : Pixodrome s'en souvient, prévient de l'écran MOK et applique avant les mises à jour. Vu sur l'ordinateur simulé seulement (31/12/2026, PR nº 198).
 - Un code MOK incertain, ou une mise à jour déjà programmée, alors qu'une demande de clé attend : ce que dit Pixodrome n'est vu que sur l'ordinateur simulé (31/12/2026). Le reste est [vérifié en machine virtuelle](resultats-machine-virtuelle.md#tableau).
-- Par SSH, une clé à confirmer : l'avertissement, la question avant le redémarrage, puis l'écran MOK qui attend sur la machine. Avant des mises à jour aussi. Vu sur l'ordinateur simulé seulement (31/12/2026).
-- Par SSH, GNOME ou KDE ouvert mais **écran verrouillé** : la demande de redémarrage s'y affiche-t-elle ? Sans écran verrouillé, vu en conteneur. Et l'annuler dans KDE, comme dans l'essai P : seul GNOME l'a été.
-- Depuis une console, GNOME ou KDE ouvert sur une autre (GNOME sur tty2, `apply` sur tty3) : la demande s'y affiche-t-elle, avec un mot de passe, et que se passe-t-il sans réponse ? Puis Ctrl+C pendant cette attente, dans la console et par SSH.
+- Par SSH, une clé demandée avant des mises à jour, sur Fedora 45 : fait sur Fedora 44 seulement (essai AE, étape 10).
+- GNOME ou KDE ouvert, mais **un autre utilisateur** devant l'écran, ou l'écran de connexion : `apply` par SSH, puis redémarrer. Le bureau peut alors demander un mot de passe, qui ne se verrait pas. Rien d'essayé.
+- GNOME **et** KDE installés sur la même machine, par SSH et en console : vu en conteneur et sur l'ordinateur simulé seulement.
 - Un bureau ouvert depuis un autre ordinateur (Bureau à distance) : si logind le dit `Remote`.
 - Choix retenus sans question avant le redémarrage pour une mise à jour de Discover (essai Q, étape 2), puis repris. Fait en conteneur seulement ; pour nos mises à jour, vu en machine virtuelle le 31/12/2026.
 - « Performance » à la place d'un autre pilote, Secure Boot actif : manquer l'écran MOK, retrouver le même pilote, puis confirmer la clé et finir avec `apply --resume`.
