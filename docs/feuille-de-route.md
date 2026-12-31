@@ -76,6 +76,7 @@ Spec : [ticket nº 214](https://github.com/Chevek/pixodrome/issues/214), avec le
   - Le système lance son installeur en root, avec un mot de passe à part. L'assistant root ne reçoit jamais ce fichier ; il fait les paquets avant, la réparation après. À confirmer par l'essai.
   - Avec lui viennent les mises à jour que personne d'autre ne fait : Pixodrome annonce la version à son ouverture, ouvre la page de l'éditeur, installe le fichier que l'utilisateur a téléchargé, puis refait la réparation. Si l'utilisateur a mis à jour sans Pixodrome, il répare aussi.
 - **OBS Studio de Fedora** (décision du mainteneur, 31/12/2026) : `uninstall obs-studio` le désinstalle aussi, en paquet ou en Flatpak, car l'utilisateur n'a pas à savoir d'où vient son logiciel. Celui de Flathub installé pour un seul utilisateur (`--user`) est seulement expliqué.
+- **GStreamerVaapi** (décision du mainteneur, 31/12/2026) : ce greffon d'OBS reste dans la liste. Il ne fait planter OBS que sans le dossier `/dev/dri/by-path`, donc dans nos conteneurs. Pas de ticket chez son auteur.
 - **Lanceur d'Epic Games** : l'AppImage officielle, pas le paquet non vérifié de Flathub. À revoir si Epic publie un RPM ou un Flatpak vérifié.
 
 ## 6. Noyau OGC, et mises à jour hors dépôts
