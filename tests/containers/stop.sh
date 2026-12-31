@@ -45,6 +45,7 @@ summary = "Takes a few seconds, then installs a package."
 check = "rpm -q tree"
 commands = '''
 systemd-inhibit --list --no-legend --no-pager > /root/inhibitors 2>&1 || true
+cat /proc/self/cgroup > /root/unit
 touch /root/begun
 sleep 3
 dnf install -y tree
@@ -59,6 +60,26 @@ windows = "None"
 summary = "Must not start after a stop."
 check = "test -e /next"
 commands = "touch /next"
+END
+
+# In place of the one of Fedora: its transaction lasts long enough to be interrupted.
+cat > "$work/tree.spec" <<'END'
+Name: tree
+Version: 99
+Release: 1
+Summary: Test
+License: MIT
+BuildArch: noarch
+%description
+Test
+%install
+mkdir -p %{buildroot}/usr/share/slow-tree
+echo whole > %{buildroot}/usr/share/slow-tree/file
+%pre
+touch /root/in-transaction
+sleep 5
+%files
+/usr/share/slow-tree
 END
 
 # terminal.py ACTION COMMAND...: the command in a terminal, and this action once
@@ -135,11 +156,14 @@ END
 cat > "$work/lib.sh" <<'END'
 as_alice=(runuser -u alice -- env NO_COLOR=1 HOME=/home/alice XDG_CURRENT_DESKTOP=GNOME XDG_RUNTIME_DIR=/run/user/1000)
 apply=("${as_alice[@]}" pixodrome-cli apply --yes)
+by_ssh=(ssh -i /root/key -o StrictHostKeyChecking=no -o BatchMode=yes alice@localhost
+    env NO_COLOR=1 XDG_CURRENT_DESKTOP=GNOME)
 in_terminal() { timeout 300 python3 /root/terminal.py "$@" 2>&1 | tee /root/output; }
 # pgrep only knows the first 15 characters of a name.
 helper_ended() { for _ in {1..100}; do pgrep -x pixodrome-helpe > /dev/null || return 0; sleep 0.2; done; false; }
-begun() { for _ in {1..300}; do ! test -e /root/begun || return 0; sleep 0.1; done; false; }
-again() { helper_ended; rm -f /root/begun /root/ended /next; ! rpm -q tree || rpm -e tree; }
+appears() { for _ in {1..300}; do ! test -e "$1" || return 0; sleep 0.1; done; false; }
+begun() { appears /root/begun; }
+again() { helper_ended; rm -f /root/{begun,ended,unit,in-transaction} /next; ! rpm -q tree || rpm -e tree; }
 # "! command" would not end a script run with "bash -e".
 refute() { if "$@"; then echo "succeeds: $*"; return 1; fi; }
 # The helper refuses a user without a desktop: runuser plays the display manager.
@@ -160,6 +184,8 @@ finished_alone() {
     helper_ended
     cat /root/inhibitors
     grep -q "^Pixodrome .*shutdown:sleep:handle-lid-switch.* block" /root/inhibitors
+    # Outside the session of alice, from wherever it was started.
+    cat /root/unit; grep -E "/system[.]slice/pixodrome-helper-[0-9]+[.]scope$" /root/unit
     test -e /root/ended; rpm -q tree; refute test -e /next
     [[ -z $(inhibitors) ]]
 }
@@ -171,17 +197,24 @@ try_version() {
     # Outside of a container, root may always read the environment of alice.
     wait_for_memory "Fedora $version" || fail "the memory is short"
     prepare_image "$version" "dnf upgrade -y --refresh
-        dnf install -y $(requirements) systemd dbus-broker python3 procps-ng util-linux" || fail "the image cannot be prepared"
+        dnf install -y $(requirements) systemd dbus-broker python3 procps-ng util-linux \
+            openssh-server openssh-clients rpm-build" || fail "the image cannot be prepared"
     podman run --detach --rm --systemd=always --cap-add=SYS_PTRACE --name "$container" "$image" \
         bash -c 'until test -e /root/ready; do sleep 0.2; done; exec /usr/sbin/init' >> "$work/log" 2>&1 ||
         fail "the container cannot start"
     podman cp "$rpm" "$container:/root/pixodrome.rpm"
     podman cp "$work/lib.sh" "$container:/root/lib.sh"
     podman cp "$work/terminal.py" "$container:/root/terminal.py"
+    podman cp "$work/tree.spec" "$container:/root/tree.spec"
     # The unit of polkit has a sandbox that a rootless container cannot set up. Nothing is
     # applied before the updates of the system.
-    inside 'dnf upgrade -y --refresh; dnf install -y /root/pixodrome.rpm systemd dbus-broker python3 procps-ng util-linux
+    inside 'dnf upgrade -y --refresh; dnf install -y /root/pixodrome.rpm systemd dbus-broker python3 procps-ng util-linux \
+            openssh-server openssh-clients rpm-build
+        rpmbuild -bb --quiet --define "_rpmdir /root/repo" /root/tree.spec
         useradd -G wheel alice; echo alice:the-password | chpasswd
+        ssh-keygen -q -t ed25519 -N "" -f /root/key
+        install -d -o alice -g alice -m 700 /home/alice/.ssh
+        install -o alice -g alice -m 600 /root/key.pub /home/alice/.ssh/authorized_keys
         cat > /etc/systemd/system/polkit.service <<END
 [Service]
 Type=notify-reload
@@ -200,7 +233,7 @@ END' || fail "the container cannot be prepared"
         for _ in {1..100}; do
             ! systemctl is-active systemd-logind || break; sleep 0.2
         done
-        systemctl start polkit; log_into_gnome; systemctl start user@1000' || fail "logind and polkit do not start"
+        systemctl start polkit sshd; log_into_gnome; systemctl start user@1000' || fail "logind and polkit do not start"
     inotify_is_taken
 
     expect "Ctrl+C lets the step end, says so, and starts nothing else" '
@@ -231,6 +264,15 @@ END' || fail "the container cannot be prepared"
         begun; systemctl stop user@1000; refute pgrep -x pixodrome-cli; refute test -e /root/ended
         finished_alone; log_into_gnome; systemctl start user@1000'
 
+    expect "so does a session by SSH that is ended by force in the middle of a transaction of DNF" '
+        again; catalogue=/usr/share/pixodrome/modifications.toml; cp $catalogue /root/
+        sed -i "s|dnf install -y tree|dnf install -y /root/repo/noarch/tree-99-1.noarch.rpm|" $catalogue
+        "${by_ssh[@]}" pixodrome-cli apply --yes > /root/output 2>&1 & appears /root/in-transaction
+        loginctl terminate-user alice; wait || true; cat /root/output
+        refute pgrep -x pixodrome-cli; refute test -e /root/ended; refute rpm -q tree
+        finished_alone; rpm -q tree-99; rpm -V tree
+        mv /root/modifications.toml $catalogue; log_into_gnome; systemctl start user@1000'
+
     expect "a second application is refused, sleep and shutdown too, and the first one goes on" '
         again
         "${apply[@]}" > /root/first 2>&1 & begun
@@ -252,6 +294,16 @@ END' || fail "the container cannot be prepared"
         flock --nonblock /run/pixodrome.lock true
         # Its step goes on alone, up to the first command that writes to it.
         for _ in {1..100}; do pgrep -f "^/usr/bin/bash -p -e -c" || break; sleep 0.2; done'
+    expect "if it cannot leave the session, it warns and goes on" '
+        again; mv /usr/bin/busctl /root/
+        printf "#!/usr/bin/bash\necho no systemd >&2; exit 1\n" > /usr/bin/busctl
+        chmod +x /usr/bin/busctl
+        "${apply[@]}" > /root/output 2>&1; tail -n 40 /root/output
+        grep -F "did not let Pixodrome run apart from your session (no systemd)" /root/output
+        grep -F "do not log out and do not close this session" /root/output
+        refute grep pixodrome-helper /root/unit
+        grep -F -- "- Next Step (next): applied" /root/output
+        mv -f /root/busctl /usr/bin/'
     expect "if sleep cannot be blocked, it warns and goes on" '
         again; mv /usr/bin/systemd-inhibit /root/
         printf "#!/usr/bin/bash\necho no lock >&2; exit 1\n" > /usr/bin/systemd-inhibit
