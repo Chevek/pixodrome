@@ -12,6 +12,7 @@ use crate::apply::{
     styled_outcome, write_logs, write_progress,
 };
 use crate::commands::{Display, Steps, write_text};
+use crate::follow::{Followed, write_why};
 use crate::json::{UninstallResult, write_uninstallation};
 use crate::style::{Style, Styles};
 use crate::update_conditions::size;
@@ -105,67 +106,45 @@ pub fn run(
     writeln!(output)?;
     output.flush()?;
 
-    // Once started, it goes on even if nobody reads the output.
-    let (mut written, mut in_progress) = (Ok(()), None);
-    let mut on_event = |event: &Event| {
-        match event {
-            Event::StepStarted { id, .. } => in_progress = Some(id.clone()),
-            Event::StepFinished { .. } => in_progress = None,
-            _ => {}
-        }
-        if written.is_ok() {
-            let told = match event {
-                Event::StepStarted { .. } => {
-                    let title = format!("Uninstalling {title}");
-                    writeln!(output, "{}", styles.paint(Style::Entry, &title))
-                }
-                Event::StepFinished { id, outcome } => {
-                    let outcome = outcome_of(styles, &catalogue, id, outcome);
-                    writeln!(output, "   Result: {outcome}\n")
-                }
-                event => write_progress(output, styles, &catalogue, event, in_progress.as_deref()),
-            };
-            written = told.and_then(|()| output.flush());
-        }
-    };
+    let mut followed = Followed::new(output);
     let (helper, executor) = (session.helper, session.executor);
-    let ending = request.send(helper, machine, executor, copy, &mut on_event);
+    let ending = request.send(helper, machine, executor, copy, &mut |event| {
+        followed.tell(event, |output, in_progress| match event {
+            Event::StepStarted { .. } => {
+                let title = format!("Uninstalling {title}");
+                writeln!(output, "{}", styles.paint(Style::Entry, &title))
+            }
+            Event::StepFinished { id, outcome } => {
+                let outcome = outcome_of(styles, &catalogue, id, outcome);
+                writeln!(output, "   Result: {outcome}\n")
+            }
+            event => write_progress(output, styles, &catalogue, event, in_progress),
+        });
+    });
+    let written = followed.written();
     // The exit code matters more than an output that cannot be written.
     let _ = written.and_then(|()| match &ending {
-        Ending::Finished(report) => {
-            write_report(
-                output,
-                styles,
-                &display,
-                &catalogue,
-                &uninstallation,
-                report,
-            )?;
-            write_logs(
-                output,
-                copy_path.as_deref(),
-                uninstallation.needs_root(),
-                "Log of this uninstallation",
-            )
-        }
+        Ending::Finished(report) => write_report(
+            output,
+            styles,
+            &display,
+            &catalogue,
+            &uninstallation,
+            report,
+        ),
         other => {
-            let style = match other {
-                Ending::Dismissed => Style::Warning,
-                _ => Style::Failed,
-            };
-            let why = error_styles.paint_label(style, &without_report(other, &uninstallation));
-            writeln!(errors, "{why}")?;
-            match other {
-                Ending::Interrupted => write_logs(
-                    output,
-                    copy_path.as_deref(),
-                    uninstallation.needs_root(),
-                    "Log of this uninstallation",
-                ),
-                _ => Ok(()),
-            }
+            let why = without_report(other, &uninstallation);
+            write_why(other, &why, error_styles, errors)
         }
     });
+    if matches!(ending, Ending::Finished(_) | Ending::Interrupted) {
+        let _ = write_logs(
+            output,
+            copy_path.as_deref(),
+            uninstallation.needs_root(),
+            "Log of this uninstallation",
+        );
+    }
     Ok(Ok(exit_after(&ending)))
 }
 

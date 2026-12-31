@@ -21,7 +21,7 @@ use crate::apply::{not_run, outcome_of, run_script, uninstalled};
 use crate::control::Problem;
 use crate::executor::follow;
 use crate::helper::SaysTheEnd;
-use crate::in_order::{Performer, run_in_order};
+use crate::in_order::{Performer, is_there, run_in_order};
 use crate::{Event, FORMAT, FailureReason, Outcome, Output, Report, Stop, StopRequest};
 
 /// Changes what belongs to the user, without root. An application has its own thread, hence
@@ -344,10 +344,7 @@ impl Work<'_> {
 
 impl Performer for Work<'_> {
     fn has(&self, id: &str) -> bool {
-        let mut modifications = self.session.modifications.iter();
-        let modification = modifications.find(|modification| modification.id == id);
-        let state = modification.and_then(|m| self.session.state(m));
-        state.is_some_and(|state| state.is_applied())
+        is_there(id, self.session.modifications, |m| self.session.state(m))
     }
 
     fn cannot_run(&self, step: &Step) -> Option<Outcome> {
