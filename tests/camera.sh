@@ -18,7 +18,9 @@ expect() { if eval "$2"; then echo "ok   $1"; else fail "$1"; fi; }
 fake pgrep 'exit 1'
 fake grubby '[[ -s $root/default ]] && echo "/boot/vmlinuz-$(cat "$root/default")"'
 fake modinfo '[[ $1 == -k ]] && grep -qx "$2" "$root/modules"'
-fake modprobe 'echo "modprobe $*" >> "$root/log"; exit 1'
+# Without the package of the module, modprobe no longer finds it, even in memory: rmmod does.
+fake modprobe 'grep -q "^kmod-v4l2loopback" "$root/packages" && /usr/bin/rm -f "$root/loaded"'
+fake rmmod '[[ ! -e $root/in-use && $1 == v4l2loopback ]] && /usr/bin/rm "$root/loaded"'
 # akmods succeeds even if it built nothing.
 fake akmods 'echo "akmods $*" >> "$root/log"
 [[ -e $root/broken ]] || { echo "$2" >> "$root/modules"; echo "kmod-v4l2loopback-$2-0.15.4-1.fc44.x86_64" >> "$root/packages"; }'
@@ -45,7 +47,7 @@ printf '%s\n' "akmod-v4l2loopback akmods" "akmod-nvidia akmods" "akmods kernel-d
 
 # A computer with these packages, whose akmods came with another package.
 computer() {
-    rm -f "$root"/boot/* "$root"/{broken,offline} "$root/var/lib/pixodrome"/*
+    rm -f "$root"/boot/* "$root"/{broken,offline,loaded,in-use} "$root/var/lib/pixodrome"/*
     touch "$root/boot/vmlinuz-$old" "$root/boot/vmlinuz-$kernel" "$root/boot/vmlinuz-0-rescue-0123"
     echo "$kernel" > "$root/default"; echo Dependency > "$root/reason"; : > "$root/modules"; : > "$root/log"
     printf '%s\n' "kernel-core-${kernel%.x86_64}.x86_64" "$@" > "$root/packages"
@@ -103,10 +105,16 @@ camera=({,akmod-}v4l2loopback-0.15.4-1.fc44.x86_64 v4l2loopback-akmod-modules-0.
 builders=(akmods-0.6.2-14.fc44.noarch kernel-devel-matched-7.3.11-200.fc44.x86_64)
 left() { grep -v '^kernel-core' "$root/packages" || true; }
 computer "${camera[@]}" "${builders[@]}"
+touch "$root/loaded"
 run 0 remove
 expect "it leaves with what built it" '[[ -z $(left) ]]'
 expect "and nothing else leaves" '! asked "dnf remove" | grep -v clean_requirements_on_remove=False'
-expect "its module leaves the memory, if nothing uses it" '[[ $(asked modprobe) == "-r v4l2loopback" ]]'
+expect "its module leaves the memory" '[[ ! -e $root/loaded ]]'
+
+computer "${camera[@]}" "${builders[@]}"
+touch "$root/loaded" "$root/in-use"
+run 0 remove
+expect "it leaves too while an app uses it" '[[ -z $(left) ]]'
 
 computer "${camera[@]}" "${builders[@]}" akmod-nvidia-620.85.02-1.fc44.x86_64
 run 0 remove

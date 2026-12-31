@@ -81,8 +81,9 @@ remove() {
     }
     reason="$(dnf repoquery --installed --qf '%{reason}\n' akmods < /dev/null)" || reason=""
     dnf remove -y --setopt=clean_requirements_on_remove=False "${packages[@]}"
-    # If an app still uses it, it only leaves the memory at the next start.
-    modprobe -r "$module" 2> /dev/null || true
+    # Not modprobe, which no longer finds it. If an app still uses it, it only leaves the memory at
+    # the next start.
+    rmmod "$module" 2> /dev/null || true
     [[ $reason == Dependency ]] || return 0
     rpm -e --test kernel-devel-matched akmods 2> /dev/null || return 0
     dnf remove -y --setopt=clean_requirements_on_remove=False kernel-devel-matched akmods
