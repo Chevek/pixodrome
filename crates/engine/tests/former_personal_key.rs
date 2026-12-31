@@ -353,6 +353,22 @@ fn what_it_signed_is_ready_for_secure_boot() {
     }
 }
 
+/// Its module is perhaps not built: nothing is refused then, which is no signature. What repairs it signs
+/// with the local key, which Secure Boot does not have yet.
+#[test]
+fn an_incomplete_driver_is_not_ready_for_secure_boot() {
+    let catalogue = catalogue();
+    let off = |machine: FakeMachine| machine.secure_boot(false, None);
+    let mut modifications = catalogue.modifications.iter();
+    let driver = modifications.find(|m| m.id == DRIVER).unwrap();
+    let machine = with_key(&catalogue, RTX_5090, off, &[])
+        .command(driver.check.as_ref().unwrap(), 1, "")
+        .command(driver.check_in_place.as_ref().unwrap(), 0, "")
+        .command(driver.check_signer.as_ref().unwrap(), 0, "");
+    let first = before_secure_boot(&catalogue, &machine).unwrap();
+    assert!(first.contains(&SIGNED_DRIVER.into()), "{first:?}");
+}
+
 /// It signs nothing new: next to a kernel that it signed, another one waits for the local key.
 #[test]
 fn a_new_kernel_needs_the_local_key() {

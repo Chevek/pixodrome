@@ -196,8 +196,11 @@ pub(crate) fn driver_to_prepare<'a>(
         if applied.is_driver_for_secure_boot() {
             return Ok(Some(applied));
         }
+        // What repairs an incomplete one signs with the local key only, and without its module, no
+        // signature is refused.
         let has_its_key = facts_of(catalogue, analysis).is_some_and(|facts| {
-            facts.keys.local == LocalKey::Enrolled || facts.keys.personal == Answer::Yes
+            facts.keys.local == LocalKey::Enrolled
+                || facts.keys.personal == Answer::Yes && !analysis.is_incomplete(applied)
         });
         if has_its_key && analysis.signer(applied) == Some(Signer::Accepted) {
             return Ok(None);
