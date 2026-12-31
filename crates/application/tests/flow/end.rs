@@ -5,10 +5,13 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use pixodrome_application::flow::{
-    During, End, EndInputs, Kept, Remaining, RestartReason, RestartRequest, plan,
+    Answers, During, End, EndInputs, Kept, Question, Remaining, RestartReason, RestartRefusal,
+    RestartRequest, plan,
 };
 use pixodrome_application::session::{self, Ending, Restart};
-use pixodrome_application::{DriverBuild, NextPass, NextPassStart, Outcome, Report, StepReport};
+use pixodrome_application::{
+    DriverBuild, Event, NextPass, NextPassStart, Outcome, Report, StepReport,
+};
 use pixodrome_engine::{
     Choices, Desktop, ExpectedRestart, INSTALLED_CATALOGUE, KeptKernel, Machine, Plan,
     StartingKernel, Warning, analyse, load_catalogue,
@@ -101,17 +104,28 @@ fn with_machine(machine: FakeMachine) -> FakeComputer {
         .when_run("set fedora", applied("check fedora"))
 }
 
+/// The user says yes to everything.
+pub const YES: Answers = Answers {
+    code_is_noted: true,
+    restart: true,
+};
+
 /// Applies the plan of these choices, if it has something to run, then builds the end.
-fn end(computer: &FakeComputer, choices: &Choices) -> End {
-    end_of(computer, Some(choices))
+pub fn end(computer: &FakeComputer, choices: &Choices) -> End {
+    end_of(computer, Some(choices), false)
+}
+
+/// The same, for what only prepares the computer before the user turns Secure Boot on.
+pub fn end_before_secure_boot(computer: &FakeComputer, choices: &Choices) -> End {
+    end_of(computer, Some(choices), true)
 }
 
 /// The same, for the choices that were kept.
 fn end_of_resumption(computer: &FakeComputer) -> End {
-    end_of(computer, None)
+    end_of(computer, None, false)
 }
 
-fn end_of(computer: &FakeComputer, given: Option<&Choices>) -> End {
+fn end_of(computer: &FakeComputer, given: Option<&Choices>, before_secure_boot: bool) -> End {
     let machine = &computer.machine;
     let catalogue = machine.read_file(INSTALLED_CATALOGUE).unwrap();
     let catalogue = load_catalogue(&catalogue).unwrap();
@@ -129,10 +143,12 @@ fn end_of(computer: &FakeComputer, given: Option<&Choices>) -> End {
     let to_run = plan.ids_to_run();
     let modifications: Vec<_> = plan.retained.iter().map(|r| r.modification).collect();
     let in_session = computer.in_session(&modifications);
+    let mut gave_mok_code = false;
+    let mut listener = |event: &Event| gave_mok_code |= matches!(event, Event::MokCode { .. });
     let report = if to_run.is_empty() {
         None
     } else {
-        match session::apply(computer, &to_run, None, &in_session, &mut |_| {}) {
+        match session::apply(computer, &to_run, None, &in_session, &mut listener) {
             Ending::Finished(report) => Some(report),
             Ending::Interrupted => None,
             other => panic!("{other:?}"),
@@ -147,9 +163,17 @@ fn end_of(computer: &FakeComputer, given: Option<&Choices>) -> End {
             catalogue: &catalogue,
             desktop: analysis.desktop,
             is_resumed: given.is_none(),
-            before_secure_boot: false,
+            before_secure_boot,
+            gave_mok_code,
         },
     )
+}
+
+/// Nor does it give one to an interface that asks for it all the same.
+pub fn assert_proposes_no_restart(end: &End) {
+    assert_eq!(end.questions, []);
+    let refusal = end.restart_request(YES).unwrap_err();
+    assert_eq!(refusal, RestartRefusal::NotProposed);
 }
 
 #[test]
@@ -167,7 +191,10 @@ fn keeps_the_choices_then_proposes_the_restart() {
         // A window closed there loses nothing, and restarts nothing.
         assert_eq!(computer.asked_to_restart(), [""; 0]);
 
-        let restart = end.restart.unwrap();
+        assert_eq!(end.questions, [Question::Restart(During::Nothing)]);
+        let unanswered = end.restart_request(Answers::default());
+        assert_eq!(unanswered.unwrap_err(), RestartRefusal::NotAgreed);
+        let restart = end.restart_request(YES).unwrap();
         assert_eq!(restart.desktop, desktop);
         restart.send(&computer).unwrap();
         assert_eq!(computer.restarts(), [Restart::Normal]);
@@ -183,13 +210,13 @@ fn proposes_no_restart_if_a_step_that_it_needs_failed() {
             ids: ids(&["kernel"]),
         };
         assert_eq!(first.remaining, std::slice::from_ref(&unfinished));
-        assert!(first.restart.is_none());
+        assert_proposes_no_restart(&first);
 
         // Refusing it changes nothing: the next start still needs it.
         let again = end(&computer, &choices(&["key"], &["kernel"]));
         let expected = Remaining::RestartExpected { ids: ids(&["key"]) };
         assert_eq!(again.remaining, [expected, unfinished]);
-        assert!(again.restart.is_none());
+        assert_proposes_no_restart(&again);
         assert_eq!(saved(&computer), None);
     }
 }
@@ -203,7 +230,7 @@ fn proposes_no_restart_while_a_driver_may_be_missing() {
         let computer = computer("GNOME").building_a_driver(build);
         let after = end(&computer, &choices(&["key"], &["fonts"]));
         assert_eq!(after.remaining, [Remaining::DriverBuild(told)]);
-        assert!(after.restart.is_none());
+        assert_proposes_no_restart(&after);
         assert_eq!(saved(&computer), None);
 
         // Nor later, without anything to apply.
@@ -213,7 +240,7 @@ fn proposes_no_restart_while_a_driver_may_be_missing() {
             panic!("{:?}", later.remaining);
         };
         assert_eq!(expected, &Remaining::RestartExpected { ids });
-        assert!(later.restart.is_none());
+        assert_proposes_no_restart(&later);
     }
 }
 
@@ -225,12 +252,12 @@ fn without_anything_to_apply_the_expected_restart_is_proposed_again() {
         let again = end(&computer, &choices(&[], &[]));
         let ids = ids(&["kernel"]);
         assert_eq!(again.remaining, [Remaining::RestartExpected { ids }]);
-        again.restart.unwrap().send(&computer).unwrap();
+        again.restart_request(YES).unwrap().send(&computer).unwrap();
         assert_eq!(computer.restarts(), [Restart::Normal]);
 
         let last = end(&computer, &choices(&[], &[]));
         assert_eq!(last.remaining, []);
-        assert!(last.restart.is_none());
+        assert_proposes_no_restart(&last);
     }
 }
 
@@ -240,7 +267,7 @@ fn a_new_session_is_only_told_if_no_restart_opens_one() {
     let without_restart = end(&computer, &choices(&[], &["kernel"]));
     let ids = ids(&["fonts"]);
     assert_eq!(without_restart.remaining, [Remaining::NewSession { ids }]);
-    assert!(without_restart.restart.is_none());
+    assert_proposes_no_restart(&without_restart);
 }
 
 #[test]
@@ -271,12 +298,12 @@ fn a_resumption_that_fails_or_is_stopped_keeps_the_choices() {
 
     // Nothing waits for a restart any more, so none is proposed.
     let failed = end_of_resumption(&computer);
-    assert!(failed.restart.is_none());
+    assert_proposes_no_restart(&failed);
     assert_eq!(saved(&computer), kept);
 
     let computer = computer.stopped_from_the_start();
     let stopped = end_of_resumption(&computer);
-    assert!(stopped.restart.is_none());
+    assert_proposes_no_restart(&stopped);
     assert_eq!(saved(&computer), kept);
 }
 
@@ -291,7 +318,7 @@ fn a_resumption_that_ends_without_a_report_keeps_the_choices() {
     // Killed during the first step: whether the next start works is not known.
     let computer = computer.killed_after(2);
     let interrupted = end_of_resumption(&computer);
-    assert!(interrupted.restart.is_none());
+    assert_proposes_no_restart(&interrupted);
     assert_eq!(saved(&computer), kept);
 }
 
@@ -355,7 +382,7 @@ fn what_cannot_be_written_is_told_and_prevents_nothing() {
     };
     assert!(reason.contains("Is a directory"), "{reason}");
     assert_eq!(remaining, &["key"]);
-    end.restart.unwrap().send(&computer).unwrap();
+    end.restart_request(YES).unwrap().send(&computer).unwrap();
     assert_eq!(computer.restarts(), [Restart::Normal]);
 }
 
@@ -388,7 +415,7 @@ fn choices_that_cannot_be_forgotten_are_told_too() {
         panic!("{:?}", end.remaining);
     };
     assert!(reason.contains("Permission denied"), "{reason}");
-    assert!(end.restart.is_some());
+    assert_eq!(end.questions, [Question::Restart(During::Nothing)]);
 }
 
 fn in_setup_mode(desktop: &str) -> FakeComputer {
@@ -406,7 +433,8 @@ fn in_setup_mode_the_firmware_only_comes_after_a_normal_restart() {
         };
         let expected = [Remaining::RestartBeforeSecureBoot, kept(&[])];
         assert_eq!(first.remaining, expected);
-        let restart = first.restart.unwrap();
+        assert_eq!(first.questions, [Question::Restart(During::Nothing)]);
+        let restart = first.restart_request(YES).unwrap();
         assert_eq!(restart.during, During::Nothing);
         restart.send(&computer).unwrap();
 
@@ -416,7 +444,8 @@ fn in_setup_mode_the_firmware_only_comes_after_a_normal_restart() {
         };
         assert!(matches!(warning, Warning::TurnSecureBootBackOn { .. }));
         assert_eq!(last, &kept(&[]));
-        let restart = then.restart.unwrap();
+        assert_eq!(then.questions, [Question::Restart(During::OpensFirmware)]);
+        let restart = then.restart_request(YES).unwrap();
         assert_eq!(restart.during, During::OpensFirmware);
         restart.send(&computer).unwrap();
         assert_eq!(
@@ -436,7 +465,7 @@ fn in_setup_mode_nothing_leads_to_the_firmware_before_all_is_finished() {
         Remaining::Unfinished { ids },
     ];
     assert_eq!(end.remaining[..2], expected);
-    assert!(end.restart.is_none());
+    assert_proposes_no_restart(&end);
 }
 
 /// Every warning that the end repeats, which no computer has all at once.
@@ -505,6 +534,7 @@ fn what_remains_is_always_in_the_same_order() {
         desktop: Desktop::Gnome,
         is_resumed: false,
         before_secure_boot: false,
+        gave_mok_code: false,
     };
     let end = End::new(&computer.machine, &inputs);
     let next_pass = NextPass {

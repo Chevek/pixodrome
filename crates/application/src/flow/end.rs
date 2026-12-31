@@ -6,10 +6,10 @@ use std::io;
 use pixodrome_engine::{Catalogue, Choices, Desktop, Machine, Plan, State, Warning};
 
 use super::resume::state;
-use super::{Kept, RestartReason, RestartRequest};
+use super::{CodeAdvice, During, Kept, RestartReason, RestartRequest};
 use crate::{
-    DriverBuild, MokScreen, NextPass, NextSteps, Report, SavedChoices, kernel_choice,
-    saved_choices, without_application,
+    DriverBuild, NextPass, NextSteps, Report, SavedChoices, kernel_choice, saved_choices,
+    without_application,
 };
 
 /// What the interface knows once nothing more is to be applied.
@@ -28,6 +28,9 @@ pub struct EndInputs<'a> {
     pub is_resumed: bool,
     /// Whether the plan only prepared the computer for Secure Boot, off for now.
     pub before_secure_boot: bool,
+    /// Whether this application sent [`crate::Event::MokCode`]. The interface keeps the code
+    /// itself, to show it again.
+    pub gave_mok_code: bool,
 }
 
 /// Something to show at the end. A closed list: an interface that does not know one of them does
@@ -72,19 +75,38 @@ pub enum Remaining {
     NewSession { ids: Vec<String> },
     /// What became of the choices, if they are worth resuming after the restart.
     Choices(Kept),
+    /// What to do with the code of the MOK screen. The last one: a question may follow about it.
+    MokCode(CodeAdvice),
 }
 
-/// If the user loses the code of the MOK screen before the restart.
+/// A question of the end, to ask once all of [`End::remaining`] is shown. A closed list too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LostCode {
-    /// The same choices give a new one, with those that [`Warning::EacEntryLater`] adds, if any.
-    AskedAgain,
-    /// That screen can be left without the code: the key only counts with Secure Boot, off for
-    /// now.
-    KeyLater,
-    /// The same, but the user is about to turn Secure Boot on: the key is to be asked for again
-    /// before that.
-    KeyBeforeSecureBoot,
+pub enum Question {
+    /// Whether the user has the code that [`Remaining::MokCode`] is about. Without it, no
+    /// restart: [`Answers::code_is_noted`].
+    CodeIsNoted,
+    /// Whether to restart now, normally or into the settings of the firmware:
+    /// [`Answers::restart`].
+    Restart(During),
+}
+
+/// The answers of the user, by name. Without an answer, it is no.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Answers {
+    pub code_is_noted: bool,
+    pub restart: bool,
+}
+
+/// Why the end gives no restart to ask for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestartRefusal {
+    /// There is no reason to restart, or it is not safe yet: [`End::remaining`] says what
+    /// prevents it.
+    NotProposed,
+    /// The restart would lose what waits for the MOK screen.
+    CodeNotNoted,
+    /// The user did not say yes.
+    NotAgreed,
 }
 
 /// What an interface shows and asks at the end. Giving it up does nothing more: what is to be
@@ -94,13 +116,10 @@ pub enum LostCode {
 pub struct End {
     /// In the order to show it.
     pub remaining: Vec<Remaining>,
-    /// The restart to propose after that, never to ask for without an answer. `None` if there is
-    /// no reason to restart, or if it is not safe yet. What it kept is in [`Self::remaining`].
-    pub restart: Option<RestartRequest>,
-    /// The requests of an earlier application that wait for the MOK screen, with the code that it
-    /// gave. `None` if this one has its own code, which replaces that one.
-    pub earlier_mok_screen: Option<MokScreen>,
-    pub lost_code: LostCode,
+    /// In the order to ask them one by one, and to stop at the first no. All can be on one
+    /// screen too. Empty if no restart is proposed.
+    pub questions: Vec<Question>,
+    restart: Option<RestartRequest>,
 }
 
 impl End {
@@ -116,6 +135,7 @@ impl End {
             desktop,
             is_resumed: _,
             before_secure_boot,
+            gave_mok_code,
         } = *inputs;
         let report = report.map_or_else(
             || Cow::Owned(without_application(plan, machine)),
@@ -146,19 +166,33 @@ impl End {
         let kept = restart.as_ref().map(|restart| restart.kept.clone());
         let kept = kept.filter(|kept| *kept != Kept::NotNeeded);
         remaining.extend(kept.map(Remaining::Choices));
-        let lost_code = if before_secure_boot {
-            LostCode::KeyBeforeSecureBoot
-        } else if steps.gives_new_mok_code {
-            LostCode::AskedAgain
-        } else {
-            LostCode::KeyLater
-        };
+        let code = CodeAdvice::new(&steps, report, gave_mok_code, before_secure_boot);
+        let mut questions = Vec::new();
+        if let Some(restart) = &restart {
+            if code.as_ref().is_some_and(CodeAdvice::holds_restart) {
+                questions.push(Question::CodeIsNoted);
+            }
+            questions.push(Question::Restart(restart.during));
+        }
+        remaining.extend(code.map(Remaining::MokCode));
         Self {
             remaining,
+            questions,
             restart,
-            earlier_mok_screen: steps.earlier_mok_screen.cloned(),
-            lost_code,
         }
+    }
+
+    /// The restart to ask for, with [`RestartRequest::send`], if these answers allow it. What it
+    /// kept is already in [`Self::remaining`].
+    pub fn restart_request(&self, answers: Answers) -> Result<&RestartRequest, RestartRefusal> {
+        let request = self.restart.as_ref().ok_or(RestartRefusal::NotProposed)?;
+        if self.questions.contains(&Question::CodeIsNoted) && !answers.code_is_noted {
+            return Err(RestartRefusal::CodeNotNoted);
+        }
+        if !answers.restart {
+            return Err(RestartRefusal::NotAgreed);
+        }
+        Ok(request)
     }
 }
 
