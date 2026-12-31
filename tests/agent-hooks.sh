@@ -311,7 +311,8 @@ echo "ok   without a network, nothing is told"
 grep -q 'old-temporary-files.sh"\?$' <<< "$(command_of SessionStart 1)" || { echo "FAIL the former files are not looked for"; exit 1; }
 left="$work/sessions"
 mkdir -p "$left/former" "$left/small" "$left/open"
-head -c 3M /dev/zero | tee "$left/former/target" > "$left/open/target"
+# Not a whole number of MB: du rounds up, and some file systems also count the directory.
+head -c 2560K /dev/zero | tee "$left/former/target" > "$left/open/target"
 echo note > "$left/small/note"
 find "$left/former" "$left/small" -exec touch -d "2 days ago" {} +
 told="$("$here/.claude/hooks/old-temporary-files.sh" "$left" 2)"
