@@ -53,7 +53,8 @@ Application qui prépare Fedora pour le jeu, le multimédia et la création de c
 
 **Essayer**
 
-- Dans un conteneur, construire le RPM, comprendre un échec de la nuit : `tests/containers/README.md`
+- Dans un conteneur, construire le RPM, comprendre un échec de la nuit (`Containers`) : `tests/containers/README.md`
+- Un échec de `Random machines`, la nuit aussi : « Tests » dans `docs/architecture.md`
 - Dans une machine virtuelle : `tests/vm/README.md`, puis l'essai qui concerne le changement dans `documentations/essai-machine-virtuelle.md`
 - Avant de dire que quelque chose est vérifié : `documentations/reste-a-verifier.md`
 
