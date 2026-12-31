@@ -1582,12 +1582,11 @@ fn the_recall_of_a_restart_stands_out() {
         computer
     };
     let (output, _) = styled(uncertain, &["--yes"], "");
-    let again = "\n\u{1b}[7mBefore restarting\u{1b}[0m: run this command again with the options";
-    assert_shows(&output, &[again]);
-    // This code may not be the right one: having it is not enough.
-    for question in ["Do you still have this code?", "Restart now"] {
-        assert!(!output.contains(question), "{output}");
-    }
+    // The driver is there and needs no key for now: to run it again would give no other code.
+    let leave = "\n\u{1b}[7mIf a blue screen in English comes at the next start\u{1b}[0m, choose \
+                 \"Continue boot\"";
+    assert_shows(&output, &[leave, "\n\u{1b}[1mRestart now?\u{1b}[0m"]);
+    assert!(!output.contains("Do you still have this code?"), "{output}");
 
     let forgetful = || with_kernel().forgetting_restarts();
     let (output, _) = styled(forgetful, &["--yes"], "");
