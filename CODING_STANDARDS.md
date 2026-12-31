@@ -13,6 +13,8 @@ Concerne tout texte que l'utilisateur lit : les phrases de `crates/cli/src/` (su
 - **Quelqu'un qui vient de Windows le comprend** : un mot de Linux inévitable est expliqué (« the Linux kernel, the core of the system »).
 - **Il emploie les mots de `GLOSSARY.md`**, à la ligne « En anglais », et aucun de la ligne « Avoid ».
 - **Un message changé l'est aussi là où il est cité** : chercher l'ancien texte dans `documentations/`, `docs/` et `tests/`.
+- **Un avertissement du plan (`Warning`) ajouté, retiré ou remplacé garde juste la fin de l'application** : chercher qui le lit dans `crates/application/src/`, car il décide aussi du redémarrage proposé, du bilan et des choix gardés.
+  Exemple : « prêt » remplacé par « pas encore » faisait perdre les choix gardés, et taire « ne réactivez pas encore Secure Boot » après un échec.
 - **La mise en forme de `pixodrome-cli`** (couleurs, largeur, symboles) suit `documentations/interface-tui.md`.
 
 ## Tests rapides
