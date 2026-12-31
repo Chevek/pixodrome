@@ -19,7 +19,7 @@ l'ordinateur ───────┘            │
 ```
 
 - **Le moteur** (`crates/engine`) ne change jamais rien et n'a jamais besoin de root. Il lit l'ordinateur à travers `Machine`. Ses quatre opérations publiques sont en tête de `crates/engine/src/lib.rs`.
-- **L'application** (`crates/application`) contient tout ce qui change le système : derrière `Executor` en root, `Restarter` pour le redémarrage. Elle fournit `pixodrome-helper`, `pixodrome-transaction-check` et la bibliothèque que chaque interface appelle. Son module `flow` est le **parcours** : ce que toute interface montre et demande, dans quel ordre, et ce qui est retenu pour l'utilisateur ([ADR 0012](adr/0012-un-parcours-commun-que-chaque-interface-mene.md)). Il n'a encore que le plan, la reprise, la fin et le redémarrage.
+- **L'application** (`crates/application`) contient tout ce qui change le système : derrière `Executor` en root, `Restarter` pour le redémarrage. Elle fournit `pixodrome-helper`, `pixodrome-transaction-check` et la bibliothèque que chaque interface appelle. Son module `flow` est le **parcours** : ce que toute interface montre et demande, dans quel ordre, et ce qui est retenu pour l'utilisateur ([ADR 0012](adr/0012-un-parcours-commun-que-chaque-interface-mene.md)). Il est le seul accès au plan, à la reprise, à ce qui reste, aux choix retenus et au redémarrage. Les mises à jour d'abord et la question sur Secure Boot n'y sont pas encore.
 - **La commande** (`crates/cli`) met le plan en phrases ou en JSON. Aucune règle n'y vit : une future interface graphique doit donner le même plan.
 - **Une interface écrite en Rust appelle ces bibliothèques**, sans passer par le JSON : celui-ci sert aux autres programmes, et aux rapports de bogue.
 - **L'assistant root ne croit pas l'interface.** Il reçoit des identifiants, jamais une commande, et juge la liste avec `crates/engine/src/review.rs`.
@@ -128,6 +128,15 @@ Une série demande aussi ses listes de cartes, ses scripts et ses phrases : [Que
 3. Son étiquette dans `text.rs` : sans l'ajouter à la liste « Information », il s'affiche comme « Warning », et **le compilateur ne dit rien**.
 4. `crates/application/src/next_steps.rs`, puis `Remaining` dans `crates/application/src/flow/end.rs`, s'il doit revenir après l'application. Chaque interface ne compile alors plus tant qu'elle ne le montre pas.
 5. `crates/cli/tests/json.rs`, `crates/cli/tests/command.rs` pour le texte affiché, et `docs/plan-json.md`. `format` n'augmente pas pour un nouveau code.
+
+### Une question sur la fin, les choix retenus ou le redémarrage
+
+Elle s'écrit dans le parcours (`crates/application/src/flow/`), jamais dans une interface.
+
+1. **Où** : la fin, `Question` et `Answers` dans `end.rs` ; le code MOK, `CodeAdvice` dans `code.rs` ; ce que devient une reprise, `resume.rs` ; une nouvelle raison de redémarrer, `RestartReason` dans `restart.rs`. Une réponse dangereuse est refusée avec sa raison : `RestartRefusal`, dans `end.rs`.
+2. **Un test** dans `crates/application/tests/flow/`, qui appelle le parcours comme le ferait une fenêtre.
+3. **Les phrases et la lecture de la réponse** dans chaque interface : `finish` et `write_remaining` dans `crates/cli/src/apply.rs`, `restart.rs`, `resume.rs`. Le compilateur réclame une question ou un élément nouveau ; il ne dit rien pour une raison de redémarrer.
+4. [`evenements-json.md`](evenements-json.md#après-le-bilan) et [`interface-parcours.md`](../documentations/interface-parcours.md), avec la réponse par défaut.
 
 ### Une demande à l'assistant root
 

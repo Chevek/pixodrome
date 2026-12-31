@@ -5,13 +5,11 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use pixodrome_application::flow::{
-    Answers, During, End, EndInputs, Kept, Question, Remaining, RestartReason, RestartRefusal,
-    RestartRequest, plan,
+    Answers, Awaited, During, End, EndInputs, Kept, NextPass, NextPassStart, Question, Remaining,
+    RestartReason, RestartRefusal, RestartRequest, plan,
 };
-use pixodrome_application::session::{self, Ending, Restart};
-use pixodrome_application::{
-    DriverBuild, Event, NextPass, NextPassStart, Outcome, Report, StepReport,
-};
+use pixodrome_application::session::{self, Ending, NotRestarted, Restart};
+use pixodrome_application::{DriverBuild, Event, Outcome, Report, StepReport};
 use pixodrome_engine::{
     Choices, Desktop, ExpectedRestart, INSTALLED_CATALOGUE, KeptKernel, Machine, Plan,
     StartingKernel, Warning, analyse, load_catalogue,
@@ -19,6 +17,7 @@ use pixodrome_engine::{
 use rustix::process::geteuid;
 
 use crate::fake_computer::fake_machine::FakeMachine;
+use crate::fake_computer::restarts::DesktopAnswer;
 use crate::fake_computer::{Build, Execution, FakeComputer};
 use crate::support::{DESKTOPS, choices, ids, prevent_saving, saved};
 
@@ -252,6 +251,8 @@ fn without_anything_to_apply_the_expected_restart_is_proposed_again() {
         let again = end(&computer, &choices(&[], &[]));
         let ids = ids(&["kernel"]);
         assert_eq!(again.remaining, [Remaining::RestartExpected { ids }]);
+        // Nothing is worth resuming after it.
+        assert_eq!(saved(&computer), None);
         again.restart_request(YES).unwrap().send(&computer).unwrap();
         assert_eq!(computer.restarts(), [Restart::Normal]);
 
@@ -395,13 +396,12 @@ fn choices_that_cannot_be_forgotten_are_told_too() {
     let computer = computer("GNOME");
     computer.machine.change_command("check key", 0, "");
     end(&computer, &choices(&["key"], &["fonts"]));
-    let request = RestartReason::Application(Restart::Normal);
     RestartRequest::new(
         &computer.machine,
         Desktop::Gnome,
-        request,
+        RestartReason::ChangedPackages,
         &choices(&["key"], &["fonts"]),
-        Some(ids(&["key"])),
+        ids(&["key"]),
     );
     let directory = computer.saved_choices().parent().unwrap().to_owned();
     fs::set_permissions(&directory, fs::Permissions::from_mode(0o500)).unwrap();
@@ -466,6 +466,49 @@ fn in_setup_mode_nothing_leads_to_the_firmware_before_all_is_finished() {
     ];
     assert_eq!(end.remaining[..2], expected);
     assert_proposes_no_restart(&end);
+}
+
+/// The computers and the choices whose end proposes each restart, with what the choices wait for.
+fn with_a_restart(name: &str) -> [(FakeComputer, Choices, Awaited); 2] {
+    let ready = in_setup_mode(name);
+    ready.machine.change_command("check kernel", 0, "");
+    [
+        (computer(name), choices(&["key"], &[]), Awaited::Restart),
+        (ready, choices(&[], &["fonts"]), Awaited::Firmware),
+    ]
+}
+
+#[test]
+fn a_restart_that_the_desktop_does_not_do_loses_nothing() {
+    for (_, name) in DESKTOPS {
+        for (computer, choices, awaited) in with_a_restart(name) {
+            let computer = computer.desktop_answering(DesktopAnswer::Cancelled);
+            let end = end(&computer, &choices);
+            let result = end.restart_request(YES).unwrap().send(&computer);
+            assert!(matches!(result, Err(NotRestarted::Cancelled)), "{result:?}");
+            // Nobody else is asked.
+            assert_eq!(computer.asked_to_restart(), [name]);
+            assert_nothing_is_lost(&computer, awaited);
+        }
+        for (computer, choices, awaited) in with_a_restart(name) {
+            let computer = computer.refusing_to_restart();
+            let end = end(&computer, &choices);
+            let result = end.restart_request(YES).unwrap().send(&computer);
+            let Err(NotRestarted::Failed(why)) = result else {
+                panic!("{result:?}");
+            };
+            assert_eq!(why, "Operation inhibited by \"alice\"");
+            assert_nothing_is_lost(&computer, awaited);
+        }
+    }
+}
+
+fn assert_nothing_is_lost(computer: &FakeComputer, awaited: Awaited) {
+    assert_eq!(computer.restarts(), []);
+    assert!(!computer.next_restart_opens_firmware());
+    let kept = saved(computer).unwrap();
+    assert_eq!(kept.awaited, awaited);
+    assert_eq!(kept.has_restarted, Some(false));
 }
 
 /// Every warning that the end repeats, which no computer has all at once.

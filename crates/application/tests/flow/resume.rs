@@ -161,7 +161,7 @@ fn resumes_after_the_restart_what_was_kept_before_it() {
     let catalogue = catalogue();
     let given = choices(&["tool"], &["fonts"]);
     let reason = RestartReason::PreparedUpdates;
-    let remaining = Some(ids(&["tool"]));
+    let remaining = ids(&["tool"]);
     let machine = &computer.machine;
     let request = RestartRequest::new(machine, Desktop::Gnome, reason, &given, remaining);
     // The session is only opened again, or the user goes on without restarting.

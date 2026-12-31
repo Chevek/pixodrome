@@ -239,7 +239,7 @@ fn show_steps(
     write_change_steps(output, styles, situation.brand, &change)?;
     let remaining = prepared.unwrap_or_else(|| situation.ids_to_run());
     let reason = RestartReason::SecureBoot;
-    let request = restart::prepare(situation, reason, Some(remaining), output)?;
+    let request = restart::prepare(situation, reason, remaining, output)?;
     propose_restart(situation, &request, session, output)
 }
 

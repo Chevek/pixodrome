@@ -12,7 +12,8 @@
 //!   helper through [`session::Helper`], gives back its events, then runs the
 //!   commands of the session through [`SessionExecutor`].
 //!
-//! [`flow`] is what every interface shows and asks around that, and what it keeps.
+//! [`flow`] is what every interface shows and asks around that, and what it keeps: the only
+//! way to a plan, to what remains, to the kept choices and to a restart.
 //! [`update`] is the other action of the helper, before an application.
 //!
 //! The events are described in `docs/evenements-json.md`.
@@ -29,7 +30,7 @@ pub mod flow;
 pub mod helper;
 mod in_session;
 mod inherited;
-pub mod kernel_choice;
+mod kernel_choice;
 mod log;
 mod log_file;
 pub mod mok;
@@ -37,7 +38,7 @@ mod next_steps;
 mod request;
 mod restart;
 mod rules;
-pub mod saved_choices;
+mod saved_choices;
 mod secret;
 pub mod session;
 mod start;
@@ -58,9 +59,7 @@ pub use inherited::forget_inherited;
 pub use log::Log;
 pub use log_file::LogFile;
 pub use mok::{MokRequest, MokScreen};
-pub use next_steps::{NextPass, NextPassStart, NextSteps, without_application};
 pub use request::read_list;
-pub use saved_choices::{Awaited, SavedChoices};
 pub use secret::Secret;
 pub use stop::{Stop, StopRequest};
 pub use update::{UpdateOutcome, UpdatePhase, UpdateReport};

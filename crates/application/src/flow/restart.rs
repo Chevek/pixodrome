@@ -4,13 +4,12 @@
 use pixodrome_engine::{Choices, Desktop, Machine};
 
 use crate::desktop_restart::{NotRestarted, Restart, Restarter, restart};
-use crate::{Awaited, SavedChoices};
+use crate::saved_choices::{Awaited, SavedChoices};
 
-/// Why the computer is to restart.
+/// Why an interface makes the computer restart, apart from the end of an application: only
+/// [`super::End`] gives that restart, once the user has the code of the MOK screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RestartReason {
-    /// What an application changed, or what remains after it: [`super::End`] prepares it.
-    Application(Restart),
     /// The user turns Secure Boot on or off, in the settings of the firmware.
     SecureBoot,
     /// The updates that Pixodrome has just scheduled. The user has already agreed.
@@ -24,7 +23,6 @@ pub enum RestartReason {
 impl RestartReason {
     fn restart(self) -> Restart {
         match self {
-            Self::Application(restart) => restart,
             Self::SecureBoot => Restart::FirmwareSettings,
             Self::PreparedUpdates | Self::ScheduledUpdate { .. } | Self::ChangedPackages => {
                 Restart::Normal
@@ -40,12 +38,7 @@ impl RestartReason {
             Self::ScheduledUpdate { is_ours } => During::InstallsUpdates {
                 can_be_cancelled: is_ours,
             },
-            Self::Application(_) | Self::SecureBoot | Self::ChangedPackages => {
-                match self.restart() {
-                    Restart::Normal => During::Nothing,
-                    Restart::FirmwareSettings => During::OpensFirmware,
-                }
-            }
+            Self::SecureBoot | Self::ChangedPackages => During::of(self.restart()),
         }
     }
 }
@@ -69,6 +62,16 @@ pub enum During {
     },
 }
 
+impl During {
+    /// If this restart installs nothing.
+    fn of(restart: Restart) -> Self {
+        match restart {
+            Restart::Normal => Self::Nothing,
+            Restart::FirmwareSettings => Self::OpensFirmware,
+        }
+    }
+}
+
 /// What became of the choices. `remaining` is what is still to do or to confirm after the
 /// restart, by identifier: empty if only the settings of the firmware remain.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,12 +88,40 @@ pub enum Kept {
     },
 }
 
+impl Kept {
+    /// Keeps the choices, instead of the earlier ones.
+    fn new(
+        machine: &dyn Machine,
+        during: During,
+        choices: &Choices,
+        remaining: Option<Vec<String>>,
+    ) -> Self {
+        let Some(remaining) = remaining else {
+            return Self::NotNeeded;
+        };
+        let awaited = match during {
+            During::Nothing => Awaited::Restart,
+            During::OpensFirmware => Awaited::Firmware,
+            During::InstallsUpdates { .. } => Awaited::OfflineUpdate,
+        };
+        match SavedChoices::save(machine, awaited, &remaining, choices) {
+            Ok(()) => Self::Saved { remaining },
+            Err(error) => Self::NotSaved {
+                remaining,
+                reason: error.to_string(),
+            },
+        }
+    }
+}
+
 /// A restart that can be asked for. To show before that. Without [`Self::send`], nothing
 /// restarts, and the choices stay kept.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct RestartRequest {
-    pub reason: RestartReason,
+    /// `None` if [`super::End`] gave it.
+    pub reason: Option<RestartReason>,
+    restart: Restart,
     /// Who is asked: it lets the user save the documents, or cancel. Without an answer, it
     /// restarts after a while.
     pub desktop: Desktop,
@@ -103,37 +134,40 @@ impl RestartRequest {
     /// restart, so that no answer loses them. For [`RestartReason::ChangedPackages`], only
     /// after a yes: without this restart, the application goes on.
     ///
-    /// `remaining` is what the plan still has to do: before an application,
-    /// [`pixodrome_engine::Plan::ids_to_run`]. After one, [`super::End`] makes this request.
-    /// `None`: nothing is worth resuming.
+    /// `remaining` is what the plan still has to do: [`pixodrome_engine::Plan::ids_to_run`].
     pub fn new(
         machine: &dyn Machine,
         desktop: Desktop,
         reason: RestartReason,
         choices: &Choices,
+        remaining: Vec<String>,
+    ) -> Self {
+        let kept = Kept::new(machine, reason.during(), choices, Some(remaining));
+        Self {
+            reason: Some(reason),
+            restart: reason.restart(),
+            desktop,
+            during: reason.during(),
+            kept,
+        }
+    }
+
+    /// For [`super::End`] only, which refuses to give it before the code is noted. `remaining` is
+    /// `None` if nothing is worth resuming.
+    pub(super) fn after_application(
+        machine: &dyn Machine,
+        desktop: Desktop,
+        restart: Restart,
+        choices: &Choices,
         remaining: Option<Vec<String>>,
     ) -> Self {
-        let during = reason.during();
-        let awaited = match during {
-            During::Nothing => Awaited::Restart,
-            During::OpensFirmware => Awaited::Firmware,
-            During::InstallsUpdates { .. } => Awaited::OfflineUpdate,
-        };
-        let kept = match remaining {
-            None => Kept::NotNeeded,
-            Some(remaining) => match SavedChoices::save(machine, awaited, &remaining, choices) {
-                Ok(()) => Kept::Saved { remaining },
-                Err(error) => Kept::NotSaved {
-                    remaining,
-                    reason: error.to_string(),
-                },
-            },
-        };
+        let during = During::of(restart);
         Self {
-            reason,
+            reason: None,
+            restart,
             desktop,
             during,
-            kept,
+            kept: Kept::new(machine, during, choices, remaining),
         }
     }
 
@@ -144,6 +178,6 @@ impl RestartRequest {
     /// may take minutes to save the documents. A window calls it from a thread of its own,
     /// with a clone, to stay responsive. The desktop may close the interface before that.
     pub fn send(&self, restarter: &dyn Restarter) -> Result<(), NotRestarted> {
-        restart(restarter, self.desktop, self.reason.restart())
+        restart(restarter, self.desktop, self.restart)
     }
 }

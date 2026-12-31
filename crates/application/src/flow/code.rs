@@ -1,7 +1,8 @@
 //! The code of the MOK screen: what the user has to do with it before the restart. Its value
 //! never comes here: only the interface receives it, in [`crate::Event::MokCode`], and shows it.
 
-use crate::{MokRequest, NextSteps, Report};
+use crate::next_steps::NextSteps;
+use crate::{MokRequest, Report};
 
 /// What to do with the code. Without it, the requests are lost at the next start.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +47,13 @@ pub enum LostCode {
 }
 
 impl CodeAdvice {
+    /// After [`crate::session::Ending::Interrupted`], for an interface that then shows no
+    /// [`super::End`]: nothing says what was asked for. `None` if there was no code.
+    /// `gave_code`: [`super::EndInputs::gave_mok_code`].
+    pub fn without_report(gave_code: bool) -> Option<Self> {
+        gave_code.then_some(Self::AskAgain { is_earlier: false })
+    }
+
     /// `None` if there is no code to speak of. `gave_code`: [`super::EndInputs::gave_mok_code`].
     pub(super) fn new(
         steps: &NextSteps,
@@ -71,8 +79,8 @@ impl CodeAdvice {
                 Self::AskAgain { is_earlier: false }
             });
         }
-        if gave_code {
-            return Some(Self::AskAgain { is_earlier: false });
+        if let Some(advice) = Self::without_report(gave_code) {
+            return Some(advice);
         }
         let earlier = steps.earlier_mok_screen?;
         Some(if earlier.code_is_certain {

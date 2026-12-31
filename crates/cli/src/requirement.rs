@@ -238,7 +238,7 @@ fn propose_restart(
     }
     // Only now: without this restart, the application goes on.
     let reason = RestartReason::ChangedPackages;
-    let request = restart::prepare(situation, reason, Some(situation.ids_to_run()), output)?;
+    let request = restart::prepare(situation, reason, situation.ids_to_run(), output)?;
     restart::restart(situation, session.restarter, &request, output)?;
     Ok(Requirement::Ends(Exit::NothingApplied))
 }

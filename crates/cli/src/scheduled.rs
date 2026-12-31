@@ -142,7 +142,7 @@ pub fn comes_first(
     // Before the question: this update comes first, even if the user restarts later.
     let is_ours = waiting == Waiting::Ours;
     let reason = RestartReason::ScheduledUpdate { is_ours };
-    let request = restart::prepare(situation, reason, Some(situation.ids_to_run()), output)?;
+    let request = restart::prepare(situation, reason, situation.ids_to_run(), output)?;
     let question = "Restart now to install it? [y/N]";
     if !asks(output, styles, question, session.input)? {
         writeln!(

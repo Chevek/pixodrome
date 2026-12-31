@@ -32,7 +32,7 @@ impl Notes {
             return Self::default();
         };
         let (during, waiting) = match request.reason {
-            RestartReason::PreparedUpdates => (
+            Some(RestartReason::PreparedUpdates) => (
                 "The updates are installed before the login screen: do not turn off this computer.",
                 "The updates stay ready: the next restart installs them.",
             ),
@@ -54,7 +54,7 @@ impl Notes {
 pub fn prepare(
     situation: &Situation,
     reason: RestartReason,
-    remaining: Option<Vec<String>>,
+    remaining: Vec<String>,
     output: &mut dyn Write,
 ) -> io::Result<RestartRequest> {
     let (machine, choices) = (situation.machine, situation.choices);
