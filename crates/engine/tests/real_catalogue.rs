@@ -6112,7 +6112,7 @@ fn replaces_the_obs_studio_of_fedora_only_on_request() {
         assert_eq!(*outcome(&plan, id), LeftoverOutcome::Replaced { by });
         assert_eq!(plan.leftovers.len(), 1);
         let explanation = &plan.leftovers[0].leftover.explanation;
-        assert!(explanation.contains("this one leaves with its plugins"));
+        assert!(explanation.contains("quit this one first: it leaves with its plugins"));
         assert!(explanation.contains(settings), "{explanation}");
     }
     // Flatpak cannot tell where it comes from.

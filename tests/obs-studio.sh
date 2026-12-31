@@ -77,6 +77,11 @@ case "$1" in
         ;;
 esac
 END
+cat > "$work/bin/pgrep" <<'END'
+#!/usr/bin/bash
+[[ $* == "-x obs" ]] || exit 99
+exit "$(cat "$FAKES/open" 2> /dev/null || echo 1)"
+END
 chmod +x "$work"/bin/*
 library="obs-studio-plugin-vkcapture-hook-libs"
 printf '%s\n' rpm "$library.x86_64" "$library.i686" > "$work/packages"
@@ -136,7 +141,7 @@ is "RPM cannot read its packages: the library is not said to be missing" $'plugi
 
 # The computer as at first, with this OBS Studio of Fedora, or none.
 start() {
-    rm -rf "$installation"/{app,runtime}/* "$work"/{changes,needed,unreachable,too-old}
+    rm -rf "$installation"/{app,runtime}/* "$work"/{changes,needed,unreachable,too-old,open}
     echo rpm > "$work/packages"
     case "$1" in
         package) printf '%s\n' rpm obs-studio obs-studio-libs obs-studio-plugin-vkcapture > "$work/packages" ;;
@@ -197,6 +202,20 @@ start flatpak
 echo "install --system --noninteractive --reinstall flathub $obs" > "$work/too-old"
 is "Flatpak says that it succeeds, but keeps the one of Fedora" "flatpak --reinstall flathub $obs" "$(applied)"
 is "its plugins stay too" "2 fedora" "$(origins)"
+
+for kind in package flatpak; do
+    start "$kind"
+    echo 0 > "$work/open"
+    is "the one of Fedora is open: it says so ($kind)" \
+        "OBS Studio is open, perhaps without a window or by another user: quit it, then apply this again
+fails: 1" "$(field commands | tail -n 2)"
+    is "and nothing changes ($kind)" "" "$(applied)"
+    echo 3 > "$work/open"
+    is "nothing tells whether it is open: nothing changes ($kind)" "" "$(applied)"
+done
+start none
+echo 0 > "$work/open"
+is "there is nothing to replace: what is open does not matter" "flatpak flathub $obs" "$(applied | head -n 1)"
 
 start flatpak
 : > "$work/packages"

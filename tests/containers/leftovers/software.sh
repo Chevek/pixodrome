@@ -3,8 +3,8 @@
 # To source, not to run.
 
 # The OBS Studio of Fedora, as packages then as a Flatpak, with its real plugins, two of them from RPM
-# Fusion: that of Flathub takes
-# its place on request, and only once it is there. OBS Studio is never started.
+# Fusion: that of Flathub takes its place on request, and only once it is there. OBS Studio is never
+# started.
 case_obs_studio() {
     local obs=com.obsproject.Studio library=obs-studio-plugin-vkcapture-hook-libs
     local package=obs-studio-package flatpak=obs-studio-fedora-flatpak
@@ -13,7 +13,7 @@ case_obs_studio() {
     local all="flatpak list --system --columns=application,origin | grep '^$obs'"
     start "$AMD"
     podman cp "$here/system/pixodrome-flatpak-from" "$container:/usr/libexec/pixodrome/"
-    prepare "dnf install -y flatpak dbus-daemon
+    prepare "dnf install -y flatpak dbus-daemon procps-ng
         $(rpmfusion free); $(rpmfusion nonfree)
         dnf install -y obs-studio{,-devel} obs-studio-plugin-{browser,distroav,droidcam,pwvideo,vaapi,vkcapture,vlc-video,webkitgtk,x264}
         flatpak remote-add --system --if-not-exists fedora oci+https://registry.fedoraproject.org
@@ -31,6 +31,12 @@ case_obs_studio() {
     obs_studio_stays "another package needs it"
     expect "nothing came from Flathub" "refute eval \"$all\""
     prepare "rpm -e needs-obs"
+    # shellcheck disable=SC2016  # expanded in the container
+    prepare 'cp /usr/bin/sleep /root/obs; (exec /root/obs 1000 > /dev/null 2>&1) & sleep 0.5; pgrep -x obs'
+    obs_studio_stays "it is open"
+    grep -qxF "OBS Studio is open, perhaps without a window or by another user: quit it, then apply this again" "$work/log" ||
+        fail "the user is not told to quit it"
+    prepare "pkill -x obs"
     unreachable_flathub
     obs_studio_stays "Flathub cannot be reached"
     reachable_flathub
