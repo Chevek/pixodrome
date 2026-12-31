@@ -3517,6 +3517,8 @@ struct Simulated {
     known_to_root: BTreeSet<String>,
     /// The incomplete ones: still to do, so nothing can count on them.
     incomplete: BTreeSet<String>,
+    /// Those whose missing parts were lost since their commands ran.
+    lost: BTreeSet<String>,
     /// Those whose check gives no answer.
     unknown: BTreeSet<String>,
     /// Whether the firmware has the key that signed "Performance".
@@ -3632,9 +3634,14 @@ impl Simulated {
         }
     }
 
-    /// Whether it is there without its module: it comes back by itself.
+    /// Whether it is there without its module.
     fn lacks_its_module(&self, one: &Entry) -> bool {
         one.needs_module() && self.applied.contains(&one.id) && !self.done.contains(&one.id)
+    }
+
+    /// Whether a kernel or the key changed since: it then comes back by itself.
+    fn lost_its_module(&self, one: &Entry) -> bool {
+        self.lacks_its_module(one) && self.lost.contains(&one.id)
     }
 
     fn is_certain(&self, leftover: &str) -> bool {
@@ -3796,6 +3803,7 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
     let mut outdated = BTreeSet::new();
     let mut unknown = BTreeSet::new();
     let mut perhaps_incomplete = Vec::new();
+    let mut lost = BTreeSet::new();
     let mostly_done = random.one_in(4);
     let (signer, signature_accepted) = *random.pick(&[
         (0, Some(true)),
@@ -3879,6 +3887,13 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
             machine = machine.printing_command(parts, if missing { "a plugin\n" } else { "" });
             if missing && done.remove(&entry.id) {
                 outdated.insert(entry.id.clone());
+            }
+        }
+        if let Some(script) = entry.text("check_lost") {
+            let is_lost = with_software.one_in(2);
+            machine = machine.command(script, i32::from(!is_lost), "");
+            if is_lost {
+                lost.insert(entry.id.clone());
             }
         }
         if let Some(in_place) = entry.text("check_in_place") {
@@ -4005,6 +4020,7 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
         applied,
         known_to_root,
         incomplete,
+        lost,
         unknown,
         signature_accepted,
         driver_accepted,
@@ -4668,7 +4684,7 @@ fn violations(
             let is_there = !plan.retained[index].to_run();
             // Software whose module comes back stays with the one that it completes.
             let stays =
-                |id: &&str| simulated.lacks_its_module(one) && simulated.applied.contains(*id);
+                |id: &&str| simulated.lost_its_module(one) && simulated.applied.contains(*id);
             let mut candidates = candidates.iter();
             let satisfied = is_there || candidates.any(|id| before(id) || waits(id) || stays(id));
             check(satisfied, id, "no prerequisite before it");
@@ -4700,7 +4716,7 @@ fn violations(
                 && after_key.iter().any(|one| is_completed(one));
             let kept = id == MOK && (simulated.done.contains(MOK) || completes)
                 || id == FEDORA && !refused_kernels.is_empty()
-                || simulated.lacks_its_module(one)
+                || simulated.lost_its_module(one)
                 || one.text("selected_with").is_some_and(is_retained);
             let asked =
                 kept || added(id) || !choices.added.is_empty() && planned.iter().any(|o| needs(o));
@@ -4891,7 +4907,7 @@ fn violations(
                     || leaves_its_place)
                     && !added(id)
                     && !refused(id)
-                    && !simulated.lacks_its_module(one)
+                    && !simulated.lost_its_module(one)
             }
             ExcludedReason::OtherApplied { applied } => {
                 let other = entry(applied);

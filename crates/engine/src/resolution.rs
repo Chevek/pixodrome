@@ -418,10 +418,10 @@ impl<'a, 'i> Resolution<'a, 'i> {
     }
 
     /// Whether this installed software lost its module, or the signature of it: another kernel starts
-    /// by default, or the local key came since. It is given back without being asked for.
+    /// by default, or the local key came since. It is given back without being asked for. Not what is
+    /// missing for another reason, such as a build that fails: it would come at each plan, in vain.
     pub(crate) fn comes_back(&self, modification: &Modification) -> bool {
-        let state = self.analysis.state(modification);
-        modification.needs_module && matches!(state, State::PartsMissing { .. })
+        self.analysis.has_lost_parts(modification)
     }
 
     /// What prevents its module, unless it only waits for the local key: it is then selected, and

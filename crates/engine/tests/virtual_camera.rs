@@ -101,10 +101,13 @@ fn with_cachyos(catalogue: &Catalogue, machine: FakeMachine, applied: &[&str]) -
         .dir("/boot", &["vmlinuz-7.4.0-1.cachyos1.lto.fc45.x86_64"])
 }
 
-/// It is installed, but `pixodrome-camera missing` says that this is not there.
+/// It is installed, but `pixodrome-camera missing` says that this is not there, as another kernel or
+/// another key came since.
 fn lacking(machine: FakeMachine, missing: &str) -> FakeMachine {
-    let script = "\n/usr/libexec/pixodrome/pixodrome-camera missing\n";
-    machine.printing_command(script, missing)
+    let camera = "/usr/libexec/pixodrome/pixodrome-camera";
+    machine
+        .printing_command(&format!("\n{camera} missing\n"), missing)
+        .command(&format!("\n{camera} lost\n"), 0, "")
 }
 
 fn is_excluded(plan: &Plan, id: &str) -> bool {
@@ -468,6 +471,13 @@ fn comes_back_once_its_module_is_missing() {
 
         let refused = plan(&catalogue, &machine, &choices(&[], &[CAMERA]));
         assert_eq!(retained(&refused, CAMERA), None);
+
+        // Its build failed for this kernel, or Pixodrome never installed it: the user asks for it.
+        machine.change_command("\n/usr/libexec/pixodrome/pixodrome-camera lost\n", 1, "");
+        let stays = plan(&catalogue, &machine, &choices(&[], &[]));
+        assert_eq!(reasons(&stays, CAMERA), [ExcludedReason::NotSelected]);
+        let asked = plan(&catalogue, &machine, &choices(&[CAMERA], &[]));
+        assert!(asked.ids_to_run().contains(&CAMERA), "{missing}");
     }
     // Not where Secure Boot would refuse it.
     let refused = having(

@@ -107,6 +107,9 @@
 #              ligne en anglais par partie qui manque, comme un greffon, ou rien. Elle compte
 #              alors comme appliquée, le plan et le bilan nomment ces parties, et ses commandes
 #              les réessaient. Un échec : état indéterminé
+# check_lost   seulement avec check_parts : mêmes règles que check, lancé s'il manque des parties.
+#              Réussit si quelque chose a changé depuis ses commandes, comme le noyau par défaut :
+#              elle revient alors sans être demandée. Sinon, l'utilisateur l'ajoute pour réessayer
 # afterwards   { explanation = "…", line = "…" } : une ligne que l'utilisateur colle lui-même
 #              ailleurs, et ce qu'elle fait, en anglais. Montrées après le bilan si elle est là
 # guided       étape guidée (voir GLOSSARY.md), ce que seul l'utilisateur peut faire :
@@ -1736,6 +1739,9 @@ test -e /etc/modules-load.d/pixodrome-camera.conf || rpm -q akmod-v4l2loopback
 '''
 check_parts = '''
 /usr/libexec/pixodrome/pixodrome-camera missing
+'''
+check_lost = '''
+/usr/libexec/pixodrome/pixodrome-camera lost
 '''
 commands = '''
 /usr/libexec/pixodrome/pixodrome-camera install

@@ -238,6 +238,9 @@ pub struct Modification {
     /// Prints the parts that are missing, one on each line, once `check` has found it: its commands
     /// go on when one of them fails. Same rights as `check`.
     pub check_parts: Option<String>,
+    /// Succeeds if something changed since its commands last ran, that may explain why these parts are
+    /// missing: they then run again without being asked for. Same rights as `check`.
+    pub check_lost: Option<String>,
     /// One plain sentence: what all its commands do.
     pub summary: String,
     /// Run as root. `None` if root has nothing to do.
@@ -866,6 +869,7 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         check_without_root: fields.optional("check_without_root"),
         check_reports_updates: fields.optional("check_reports_updates").unwrap_or_default(),
         check_parts: fields.optional("check_parts"),
+        check_lost: fields.optional("check_lost"),
         summary: fields.required("summary").unwrap_or_default(),
         commands: fields.commands("commands", "user_commands"),
         removes: fields.package_names("removes"),
