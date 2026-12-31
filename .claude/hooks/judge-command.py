@@ -493,10 +493,33 @@ def publication(words, all_commands, text, cwd, repository):
         )
 
 
-def failed_on_github(number, cwd):
-    """The checks of this pull request that ended badly. Those that still run are not waited for."""
-    names = '[.[] | select(.bucket == "fail") | .name] | join(", ")'
-    return run("gh", "pr", "checks", *number, "--json", "name,bucket", "--jq", names, cwd=cwd)
+def github_agrees(number, cwd):
+    """Refuses if the checks of this pull request ended badly. Those that still run are only waited
+    for if the ones before them, on this branch, failed: nobody may have read it."""
+
+    def checks(bucket):
+        names = f'[.[] | select(.bucket == "{bucket}") | .name] | join(", ")'
+        return run("gh", "pr", "checks", *number, "--json", "name,bucket", "--jq", names, cwd=cwd)
+
+    if failed := checks("fail"):
+        refuse(
+            f"GitHub ended with a failure: {failed}. Read it (gh run view --log-failed), tell the maintainer, and "
+            "correct it on the branch. If the cause is outside of the project, gh run rerun --failed."
+        )
+    if not checks("pending"):
+        return
+    branch = run("gh", "pr", "view", *number, "--json", "headRefName", "--jq", ".headRefName", cwd=cwd)
+    last = (
+        'map(select(.conclusion != "cancelled" and .conclusion != "skipped")) | group_by(.workflowName) | map(.[0]) '
+        '| map(select(.conclusion == "failure" or .conclusion == "timed_out") | .workflowName) | join(", ")'
+    )
+    options = ("--status", "completed", "--limit", "20", "--json", "workflowName,conclusion", "--jq", last)
+    if failed := run("gh", "run", "list", "--branch", branch, *options, cwd=cwd):
+        refuse(
+            f"The last run of GitHub that ended on {branch} failed: {failed}. The one of the present commit still "
+            "runs. Read the failure (gh run view --log-failed), tell the maintainer, and correct it if that is not "
+            "done. Then let this run end: with run_in_background, gh run watch NUMBER --exit-status."
+        )
 
 
 CLOSES = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]+#(\d+)", re.IGNORECASE)
@@ -521,6 +544,8 @@ def merge(words, cwd):
     by_api = next((found for w in rest if (found := re.search(r"/pulls/(\d+)/merge$", w))), None)
     if by_api:
         number = [by_api[1]]
+    elif rest[:2] == ["pr", "ready"] and "--undo" not in rest:
+        return github_agrees(without_options(rest[2:], set())[:1], cwd)
     elif rest[:2] == ["pr", "merge"]:
         valued = {"-t", "--subject", "-b", "--body", "-F", "--body-file", "-A", "--author-email", "--match-head-commit"}
         number = without_options(rest[2:], valued)[:1]
@@ -538,11 +563,7 @@ def merge(words, cwd):
             "tools/check.sh has not passed on what this merge would give. On the branch of the pull request: merge "
             "origin/main if it has moved, commit everything, run tools/check.sh, push, then merge."
         )
-    if failed := failed_on_github(number, cwd):
-        refuse(
-            f"GitHub ended with a failure: {failed}. Read it (gh run view --log-failed), tell the maintainer, and "
-            "correct it on the branch. If the cause is outside of the project, gh run rerun --failed."
-        )
+    github_agrees(number, cwd)
     if closed := closed_untriaged(number, head, cwd):
         refuse(
             f"This merge would close tickets that still have needs-triage: {', '.join('#' + n for n in closed)}. If it "

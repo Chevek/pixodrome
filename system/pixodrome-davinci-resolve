@@ -163,10 +163,11 @@ has_update() {
     return 1
 }
 
-# The bytes that the files of this .run file take once unpacked.
+# The bytes that the files and the folders of this .run file take once unpacked. In ext4, each folder
+# takes one block at least.
 unpacked() {
     unsquashfs -o "$start" -lln "$1" |
-        awk '/^-/ { bytes += int(($3 + 4095) / 4096) * 4096 } END { printf "%.0f\n", bytes }'
+        awk '/^[-d]/ { bytes += int(($3 + 4095) / 4096) * 4096 } END { printf "%.0f\n", bytes }'
 }
 
 space() {

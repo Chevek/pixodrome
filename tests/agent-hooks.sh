@@ -25,13 +25,18 @@ mkdir "$work/bin"
 cat > "$work/bin/gh" <<E
 #!/usr/bin/bash
 case "\$*" in
+    "pr view"*headRefName*) echo topic ;;
     "pr view"*closingIssuesReferences*) jq -r "\${@: -1}" "$work/closes.json" ;;
     "pr view"*) echo $commit ;;
     "issue list --label needs-triage "*) printf '%s\n' 180 181 ;;
     "pr checks 3 "*) jq -r "\${@: -1}" "$work/checks.json" ;;
+    "run list --branch topic "*) jq -r "\${@: -1}" "$work/runs.json" ;;
 esac
 E
 echo '[{"name": "Fedora 44", "bucket": "pass"}, {"name": "Fedora 45", "bucket": "pending"}]' > "$work/checks.json"
+# The runs of GitHub on the branch, the last one first: "WORKFLOW CONCLUSION"...
+runs() { printf '%s\n' "$@" | jq -Rn '[inputs | split(" ") | {workflowName: .[0], conclusion: .[1]}]' > "$work/runs.json"; }
+runs "Checks success"
 closes() { echo "{\"closingIssuesReferences\": [$*]}" > "$work/closes.json"; }
 closes
 chmod +x "$work/bin/gh"
@@ -232,6 +237,23 @@ refused "gh pr merge 3 --merge --match-head-commit $commit"
 refused "gh api -X PUT repos/Chevek/pixodrome/pulls/3/merge"
 echo '[{"name": "Fedora 44", "bucket": "cancel"}, {"name": "Fedora 45", "bucket": "pass"}]' > "$work/checks.json"
 accepted "gh pr merge 3 --merge"
+# It still runs, after a failure that nobody read: on 31/12/2026, a merge followed six of them.
+echo '[{"name": "Fedora 44", "bucket": "pending"}]' > "$work/checks.json"
+runs "Checks cancelled" "Checks failure" "Checks success"
+refused "gh pr merge 3 --merge"
+refused "gh api -X PUT repos/Chevek/pixodrome/pulls/3/merge"
+refused "gh pr ready 3"
+accepted "gh pr ready 3 --undo"
+runs "Checks success" "Other success" "Checks failure"
+accepted "gh pr merge 3 --merge"
+accepted "gh pr ready 3"
+# This very content passed: what came before no longer counts.
+runs "Checks failure"
+echo '[{"name": "Fedora 44", "bucket": "pass"}]' > "$work/checks.json"
+accepted "gh pr merge 3 --merge"
+echo '[{"name": "Fedora 44", "bucket": "fail"}]' > "$work/checks.json"
+refused "gh pr ready 3"
+echo '[{"name": "Fedora 44", "bucket": "pass"}]' > "$work/checks.json"
 # What GitHub would close with it: "not fixed: #180" once closed a ticket that nobody had triaged.
 closes '{"number": 170}, {"number": 180}'
 refused "gh pr merge 3 --merge"
