@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::driver_module::is_driver;
 use crate::suitability::{is_relevant, may_have_its_hardware};
+use crate::user_data::remains;
 use crate::{Analysis, Catalogue, CommandOutput, Leftover, Machine, Modification, UnknownCode};
 
 /// Enough for a check that asks a registry over a slow network.
@@ -231,13 +232,17 @@ impl Modification {
         Some(look_for_parts(state, self.check_parts.as_deref(), run))
     }
 
-    /// The same for its uninstallation: what is only incomplete is there too, and its missing parts
-    /// do not matter.
+    /// The same for its uninstallation: what is only incomplete is there too, like what its commands
+    /// erase, even if nothing else recognises it any more. Its missing parts do not matter.
     pub fn verify_presence(&self, run: &RunCheck) -> Option<State> {
-        let state = self.verify_alone(run)?;
-        let in_place = self.check_in_place.as_deref();
-        let in_place = in_place.filter(|_| state == State::ToDo);
-        Some(in_place.map_or(state, |script| interpret(run(script, LIMIT), false)))
+        let mut state = self.verify_alone(run)?;
+        if let (State::ToDo, Some(script)) = (&state, &self.check_in_place) {
+            state = interpret(run(script, LIMIT), false);
+        }
+        if let (State::ToDo, Some(uninstall)) = (&state, &self.uninstall) {
+            state = remains(uninstall, run);
+        }
+        Some(state)
     }
 
     /// What its `check` alone answers.

@@ -163,7 +163,7 @@ Ce qui ne va pas dans la liste. `unknown` et `duplicate` cachent les autres.
 | `leftover-absent` | `id` | ce reste n'est pas sur la machine |
 | `leftover-undetermined` | `id`, `reason` | sa vérification n'a pas répondu. `reason` a les codes de [`state.reason`](plan-json.md#état-dune-modification) |
 | `not-software` | `id` | désinstallation : ce n'est pas un logiciel. Rien d'autre ne se désinstalle |
-| `not-installed` | `id` | désinstallation : ce logiciel n'est pas installé |
+| `not-installed` | `id` | désinstallation : ce logiciel n'est pas installé, et rien de ce que Pixodrome a rangé pour lui ne reste |
 | `installed-undetermined` | `id`, `reason` | désinstallation : rien ne dit s'il est installé. `reason` : comme `leftover-undetermined` |
 | `software-open` | `id` | désinstallation : il est ouvert, peut-être sans fenêtre ou par un autre utilisateur. Dire de le quitter |
 | `software-open-undetermined` | `id`, `reason` | désinstallation : rien ne dit s'il est ouvert |

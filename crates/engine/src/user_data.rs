@@ -9,7 +9,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use crate::states::{LIMIT, printed};
-use crate::{Machine, RunCheck, UndeterminedReason, Uninstall};
+use crate::{Machine, RunCheck, State, UndeterminedReason, Uninstall};
 
 const SCRIPT: &str = "/usr/libexec/pixodrome/pixodrome-user-data";
 
@@ -136,13 +136,27 @@ pub fn user_data(uninstall: &Uninstall, machine: &dyn Machine) -> Vec<DataFound>
     data
 }
 
+/// [`State::Done`] if something of what these commands erase is there, [`State::ToDo`] if not.
+pub(crate) fn remains(uninstall: &Uninstall, run: &RunCheck) -> State {
+    match erased(uninstall, run) {
+        Ok(places) if places.is_empty() => State::ToDo,
+        Ok(_) => State::Done,
+        Err(reason) => State::Undetermined { reason },
+    }
+}
+
+/// What these commands erase, and that is there.
+fn erased(uninstall: &Uninstall, run: &RunCheck) -> Result<Vec<Place>, UndeterminedReason> {
+    let erases: Vec<_> = uninstall.erases.iter().map(|path| &*path.0).collect();
+    look_for(&erases, LIMIT, run)
+}
+
 /// Where these commands would erase data of the user, or `None` if they would not.
 pub(crate) fn erased_data(
     uninstall: &Uninstall,
     run: &RunCheck,
 ) -> Result<Option<String>, UndeterminedReason> {
-    let erases: Vec<_> = uninstall.erases.iter().map(|path| &*path.0).collect();
-    let erases = look_for(&erases, LIMIT, run)?;
+    let erases = erased(uninstall, run)?;
     if erases.is_empty() {
         return Ok(None);
     }

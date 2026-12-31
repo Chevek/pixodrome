@@ -114,7 +114,7 @@ Une action à part, que l'utilisateur demande pour un seul logiciel, qu'il ait �
 
 | Étape | Ce qui est montré ou demandé |
 |---|---|
-| 1. Refus | avant toute question, avec sa raison : l'ordinateur n'est pas pris en charge ; ce n'est pas un logiciel ; il n'est pas installé, même en partie ; il est ouvert, à quitter d'abord ; une mise à jour est programmée, à installer d'abord en redémarrant, sauf si root n'a rien à retirer ; ses commandes effaceraient des données de l'utilisateur, à déplacer d'abord. Une vérification sans réponse refuse aussi |
+| 1. Refus | avant toute question, avec sa raison : l'ordinateur n'est pas pris en charge ; ce n'est pas un logiciel ; il n'est pas installé, même en partie, et rien de ce que Pixodrome a rangé pour lui ne reste ; il est ouvert, à quitter d'abord ; une mise à jour est programmée, à installer d'abord en redémarrant, sauf si root n'a rien à retirer ; ses commandes effaceraient des données de l'utilisateur, à déplacer d'abord. Une vérification sans réponse refuse aussi |
 | 2. Ce qui part | le titre, ce que font les commandes, ces commandes exactes, et les paquets qui partent |
 | 3. Ce qui reste | les fichiers et les réglages de l'utilisateur, avec l'emplacement et la taille de ceux qui sont là. Une taille longue à calculer est dite inconnue : elle ne retarde pas la question. Ne jamais proposer de les supprimer. Et les autres paquets venus avec lui, comme les bibliothèques, même si rien n'en a plus besoin. Puis ce que l'utilisateur ne devinerait pas (`uninstall_notices` du catalogue) : des raccourcis qui ne marcheront plus, un service qui reste |
 | 4. Question | « Désinstaller X ? » Entrée, une fenêtre fermée ou une absence de réponse : non |

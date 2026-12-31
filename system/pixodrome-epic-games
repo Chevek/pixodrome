@@ -151,7 +151,8 @@ install() {
 # The program that shows the files of an AppImage while it is open is the AppImage itself.
 is_open() {
     local real programs
-    real="$(realpath -e -- "$launcher" 2> /dev/null)" || return 1
+    # Its file may be gone since it was opened.
+    real="$(realpath -m -- "$launcher")"
     # Those of the other users cannot be read.
     programs="$(readlink /proc/[0-9]*/exe 2> /dev/null || true)"
     # It has replaced its own file since it was opened.
@@ -160,7 +161,7 @@ is_open() {
 
 remove() {
     take_turns
-    # First: without the AppImage, nothing would tell that the entry is still there.
+    # First: only what is in the folder tells that an entry in another menu is still there.
     rm -f "$entry" "$entry.new"
     list_links
     rm -rf "$folder"

@@ -261,7 +261,8 @@ pub struct Uninstall {
     /// Run in the session of the user, without root, once those of root have succeeded.
     pub user_commands: Option<String>,
     /// What its commands erase by themselves, with all that is inside: it is not uninstalled if data
-    /// of the user are there. Not what only DNF or Flatpak removes.
+    /// of the user are there. As long as some of it is there, it can be uninstalled, even if its check
+    /// no longer finds it. Not what only DNF or Flatpak removes.
     pub erases: Vec<DataPath>,
     /// What else the user must know. To say with [`uninstall_notices`](crate::uninstall_notices).
     pub notices: Vec<UninstallNotice>,

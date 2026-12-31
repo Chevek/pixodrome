@@ -131,6 +131,7 @@
 # uninstall_erases  fichiers et dossiers que ces commandes effacent elles-mêmes, avec tout leur
 #              contenu : si une donnée de user_data s'y trouve, ou si rien ne permet de le
 #              savoir, le logiciel n'est pas désinstallé. Pas ce que DNF ou Flatpak retire.
+#              Tant qu'il en reste, le logiciel se désinstalle, même si check ne le reconnaît plus
 #              Chemins complets, ou qui commencent par ~/, le dossier personnel
 # uninstall_notices  ce que l'utilisateur ne devinerait pas, dit avant la question puis au bilan :
 #              { says = "une phrase vraie avant et après" }. Avec check, mêmes règles que check,
