@@ -112,21 +112,19 @@ after a minute.
 ";
 const KDE_BY_SSH: &str = "
 Restarting. The request goes to KDE Plasma, which you have open: what it asks shows on the screen of this computer, \
-not here. KDE Plasma may close your applications first, and they may ask you to save your work. Without an answer, it \
-restarts after two minutes: only its notification can cancel that.
+not here. If that screen is locked, only unlocking it shows this. KDE Plasma may close your applications first, and they \
+may ask you to save your work. Without an answer, it restarts after two minutes: only its notification can cancel that.
 ";
-/// Without the delay: from a console, polkit wants a password for the desktop, which is not the
-/// session in front of the user.
 const GNOME_ON_ANOTHER_CONSOLE: &str = "
 Restarting. The request goes to GNOME, which you have open on another console of this computer: what it asks shows \
 there, not here. To go there, press Ctrl+Alt with F1, F2 or another function key. GNOME may name the applications that \
-have unsaved work, and ask you to confirm. It may also ask for a password, and may restart even without an answer.
+have unsaved work, and ask you to confirm. Without an answer, it restarts after a minute.
 ";
 const KDE_ON_ANOTHER_CONSOLE: &str = "
 Restarting. The request goes to KDE Plasma, which you have open on another console of this computer: what it asks shows \
 there, not here. To go there, press Ctrl+Alt with F1, F2 or another function key. KDE Plasma may close your \
-applications first, and they may ask you to save your work. It may also ask for a password, and may restart even \
-without an answer: only its notification can cancel that.
+applications first, and they may ask you to save your work. Without an answer, it restarts after two minutes: only its \
+notification can cancel that.
 ";
 
 #[test]
