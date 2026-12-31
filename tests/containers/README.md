@@ -37,7 +37,7 @@ Sans version, un script essaie les deux. Pour `release-upgrade.sh`, la version e
 | Clé locale, celle d'`akmods` ; noyau CachyOS avec Secure Boot | `akmods_cachyos`, `cachyos_local_key` |
 | Ancienne clé personnelle : passage à la clé locale | `former_personal_key`, `former_personal_key_driver` |
 | Noyau CachyOS et « Performance », tous deux signés par la clé locale | `cachyos_nvidia`, `cachyos_nvidia_580xx` |
-| Autres paquets et réglages | `lact`, `archive_formats`, `kernel_headers`, `intel_drivers`, `cachyos_settings`, `flathub` |
+| Autres paquets et réglages | `lact`, `virtual_camera` (module d'OBS Studio compilé, puis retiré), `archive_formats`, `kernel_headers`, `intel_drivers`, `cachyos_settings`, `flathub` |
 | Vérification qui ne peut pas répondre | `no_answer` |
 
 | Module NVIDIA compilé d'avance | Cas de `nvidia-update.sh` |

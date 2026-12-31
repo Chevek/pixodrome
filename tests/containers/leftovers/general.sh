@@ -63,7 +63,7 @@ case_virtual_camera() {
     install_kernel "kernel-core-$kernel kernel-modules-$kernel"
     expect_default "the only one" "$kernel"
     kernel+=.x86_64 headers="headers=/usr/src/kernels/$kernel/include/uapi/linux/videodev2.h"
-    choices=(--add $obs)
+    choices=(--add "$obs")
     expect_plan "retained $obs $camera" "$obs $camera"
     expect_plan "state $camera" to-do
     prepare "dnf install -y --setopt=install_weak_deps=False $library.{x86_64,i686}
