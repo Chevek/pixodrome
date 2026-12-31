@@ -87,7 +87,7 @@ Tout ce qui reste à y voir :
 - DisplayLink ou carte de capture, dans le contrôle EAC.
 - Caméra virtuelle d'OBS Studio : dans une application de visioconférence. Son module n'est vu que compilé, en conteneur (31/12/2026).
 - OBS Studio : la capture directe d'un jeu lancé par Steam, avec la ligne que donne Pixodrome.
-- OBS Studio avec ses greffons, dans une vraie session, avec une carte AMD, Intel ou NVIDIA : GStreamerVaapi l'a fait planter en conteneur ([`recherche-logiciels.md`](recherche-logiciels.md#obs-studio), 31/12/2026).
+- OBS Studio avec GStreamerVaapi, dans une vraie session, avec une carte AMD, Intel ou NVIDIA : il devrait s'ouvrir et enregistrer. Le plantage vu en conteneur vient du conteneur ; en machine virtuelle, aucun encodeur VAAPI ne met ce code à l'épreuve ([`recherche-logiciels.md`](recherche-logiciels.md#obs-studio), 31/12/2026).
 - Lanceur d'Epic Games, une fois un jeu protégé installé : le nom du service d'Easy Anti-Cheat (`systemctl list-unit-files '*nti*heat*'`), dont le bilan de la désinstallation dépend. Un jeu installé ailleurs que dans `~/Games` est-il montré avant elle ?
 
 ## Possible sans autre matériel

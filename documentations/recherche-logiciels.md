@@ -121,8 +121,12 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 - Déjà là : « is already installed », code 0. Là, mais venu d'un autre dépôt : code 1, rien ne change.
 - `flatpak info --system --show-origin ID` donne le dépôt. Son code 1 veut dire absent **ou** illisible : `system/pixodrome-flatpak-from` regarde aussi le dossier de l'installation.
 - Le nom du programme ouvert est `obs`, vu par `pgrep -x obs` depuis l'hôte, même lancé par un autre utilisateur. `flatpak ps`, lancé par root, ne le voit pas.
-- **GStreamerVaapi 0.4.2 a fait planter OBS 33.1.0 au démarrage** (« free(): invalid pointer »), à chaque fois, sur un PC AMD, Fedora 44 en conteneur, avec un écran virtuel. Il suffit à lui seul ; sans lui, OBS s'ouvre avec les sept autres ; avec lui, OBS s'ouvre aussi s'il ne voit pas la carte graphique. À confirmer dans une vraie session. OBS a déjà son propre encodage VAAPI.
-- Les sept autres n'empêchent pas OBS de s'ouvrir. WaylandHotkeys ne s'est pas chargé, l'écran virtuel étant en X11.
+- **GStreamerVaapi 0.4.2 fait planter OBS au démarrage s'il voit une carte graphique, mais pas le dossier `/dev/dri/by-path`** (« free(): invalid pointer »). C'est le cas dans un conteneur `--privileged`, pas sur un Fedora ordinaire : le greffon reste dans la liste.
+  - Prouvé, sur un PC AMD, Fedora 44 en conteneur, 31/12/2026 : la fonction `get_device_name` du greffon libère une liste jamais remplie (pile lue avec `gdb`). Sans ce dossier, OBS 33.1.0 plante toujours, sous X11 comme sous Wayland ; avec celui de l'ordinateur, `-v /dev/dri:/dev/dri:ro`, il s'ouvre toujours, et le greffon enregistre. À monter dans tout essai en conteneur qui ouvre OBS.
+  - Prouvé, sur des Fedora 44 KDE et 45 GNOME neuves, en machine virtuelle, 31/12/2026 : le dossier existe, le greffon se charge et OBS s'ouvre. Mais ces machines n'ont aucun encodeur VAAPI : la fonction en cause n'y est pas appelée.
+  - [D] Un vrai ordinateur n'est pas touché, quelle que soit la marque de sa carte : la règle `60-drm.rules` de systemd crée ce dossier, et ce code ne regarde pas la marque. OBS lancé dans Distrobox ou Toolbox pourrait l'être. À confirmer dans une vraie session, avec une vraie carte.
+  - Non signalé en amont, d'après une recherche du 31/12/2026. OBS a déjà son propre encodage VAAPI ; le greffon ajoute des réglages, aucun codec.
+- **Les huit greffons se chargent** dans une vraie session, d'après le journal d'OBS 33.1.0 : Fedora 45 GNOME et 44 KDE, Wayland, en machine virtuelle sans carte graphique, 31/12/2026. En X11, WaylandHotkeys ne se charge pas (conteneur).
 
 **Capture directe d'un jeu** (`obs-vkcapture`, [README](https://github.com/nowrep/obs-vkcapture)) : le greffon ne suffit pas, le jeu doit charger une bibliothèque.
 
