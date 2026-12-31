@@ -618,7 +618,7 @@ Les choix de l'utilisateur, gardés avant un redémarrage pour les reprendre apr
 | `saved_at` | secondes depuis 1970 |
 | `boot_id` | identifiant du démarrage : le rappel ne s'affiche que s'il a changé |
 | `awaited` | ce que les choix attendent : `restart`, `firmware` (réglages du firmware) ou `offline-update` (mise à jour préalable) |
-| `remaining` | identifiants de ce qui restait à faire ou à confirmer. Vide s'il ne restait que les réglages du firmware |
+| `remaining` | identifiants de ce qui restait à faire ou à confirmer. Vide s'il ne restait que les réglages du firmware, tout de suite ou, avec `restart`, au passage qui suit le redémarrage |
 | `added`, `refused` | les choix, par identifiant |
 
 Ni commande ni code MOK. L'utilisateur, ou un programme à lui, peut modifier ce fichier : seuls des identifiants de forme simple sont acceptés, et l'assistant juge la liste comme d'habitude.
