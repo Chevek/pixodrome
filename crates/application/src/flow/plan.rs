@@ -16,7 +16,8 @@ pub struct Planned<'a> {
 
 /// The plan for these choices. The only way to get one, for every interface: one that computed
 /// it alone would forget the default kernel that the user chose. To call again whenever the
-/// user changes a choice, with the choices of the user, and the same analysis.
+/// user changes a choice, with the same analysis. The kernel of Fedora by default, once
+/// unticked, must be among the refused ones: it would come back otherwise.
 pub fn plan<'a>(
     machine: &dyn Machine,
     catalogue: &'a Catalogue,

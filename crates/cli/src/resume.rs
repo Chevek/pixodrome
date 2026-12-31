@@ -3,11 +3,9 @@
 
 use std::io::{self, Write};
 
-use pixodrome_application::flow::Kept;
-use pixodrome_application::{Report, SavedChoices};
-use pixodrome_engine::{
-    Analysis, Catalogue, ChoiceError, Choices, Machine, Plan, State, Warning, compute_plan,
-};
+use pixodrome_application::Report;
+use pixodrome_application::flow::{Kept, Resumed, SavedChoices};
+use pixodrome_engine::{Choices, Machine, Plan, State};
 
 use crate::Exit;
 use crate::apply::Situation;
@@ -118,7 +116,7 @@ fn write_not_forgotten(
 /// asks for it, and only in an interactive shell.
 pub fn write_reminder(machine: &dyn Machine, output: &mut dyn Write) -> io::Result<()> {
     let saved = SavedChoices::read(machine);
-    if saved.is_some_and(|saved| saved.has_restarted == Some(true)) {
+    if saved.is_some_and(|saved| saved.reminder_is_due()) {
         writeln!(
             output,
             "Pixodrome can continue: pixodrome-cli apply --resume (or --forget to give up)"
@@ -154,49 +152,10 @@ fn listed(choices: &Choices) -> String {
     )
 }
 
-/// The saved choices that can still be followed, and why the others cannot.
-pub fn still_valid(
-    saved: &SavedChoices,
-    catalogue: &Catalogue,
-    analysis: &Analysis,
-) -> (Choices, Vec<String>) {
-    let mut choices = saved.choices.clone();
-    let mut left_out = Vec::new();
-    while let Err(error) = compute_plan(catalogue, analysis, &choices) {
-        let before = choices.added.len() + choices.refused.len();
-        match &error {
-            ChoiceError::Unknown { id } | ChoiceError::AddedAndRefused { id } => {
-                choices.added.retain(|added| added != id);
-                choices.refused.retain(|refused| refused != id);
-            }
-            ChoiceError::EssentialRefused { id } => choices.refused.retain(|r| r != id),
-            // What the user refused stays refused.
-            ChoiceError::PrerequisiteRefused { choice, .. } => {
-                choices.added.retain(|added| added != choice);
-            }
-            ChoiceError::Incompatible {
-                choices: [one, other],
-                ..
-            } => {
-                let is_added = choices.added.contains(other);
-                let dropped = if is_added { other } else { one };
-                choices.added.retain(|added| added != dropped);
-            }
-        }
-        left_out.push(choice_error(&error));
-        if choices.added.len() + choices.refused.len() == before {
-            // Nothing says which one to leave out.
-            choices = Choices::default();
-        }
-    }
-    (choices, left_out)
-}
-
 /// What is different from what was saved, to read before the plan.
 pub fn write_changes(
     saved: &SavedChoices,
-    left_out: &[String],
-    plan: &Plan,
+    resumed: &Resumed,
     styles: Styles,
     output: &mut dyn Write,
 ) -> io::Result<()> {
@@ -214,44 +173,21 @@ pub fn write_changes(
         Some(false) => writeln!(output, "- The computer has not restarted yet.")?,
         None => writeln!(output, "- Whether the computer has restarted is not known.")?,
     }
-    let to_run = plan.ids_to_run();
-    let mut to_do = Vec::new();
-    let (mut done, mut unknown, mut gone) = (Vec::new(), Vec::new(), Vec::new());
-    let mut later = Vec::new();
-    let waits = |id: &str| {
-        let mut warnings = plan.warnings.iter();
-        warnings.any(|warning| match warning {
-            Warning::LocalKeyFirst { waiting, .. } => waiting.iter().any(|waiting| waiting == id),
-            _ => false,
-        })
-    };
-    for id in saved.remaining.iter().map(String::as_str) {
-        let list = match (state(plan, id), to_run.contains(&id)) {
-            (Some(State::Done), _) => &mut done,
-            // Only root can tell, for example.
-            (Some(State::Undetermined { .. }), true) => &mut unknown,
-            (_, true) => &mut to_do,
-            _ if waits(id) => &mut later,
-            (_, false) => &mut gone,
-        };
-        list.push(id);
-    }
-    let is_new = |id: &&str| !saved.remaining.iter().any(|known| known == id);
-    let new: Vec<_> = to_run.iter().copied().filter(is_new).collect();
+    let changes = &resumed.changes;
     for (what, ids) in [
-        ("Done now", done),
-        ("Still to do", to_do),
-        ("Not known to be done", unknown),
-        ("To come later, see below", later),
-        ("Also in this plan now", new),
-        ("No longer in this plan", gone),
+        ("Done now", &changes.done),
+        ("Still to do", &changes.to_do),
+        ("Not known to be done", &changes.unknown),
+        ("To come later, see below", &changes.awaiting_key),
+        ("Also in this plan now", &changes.new),
+        ("No longer in this plan", &changes.gone),
     ] {
         if !ids.is_empty() {
             writeln!(output, "- {what}: {}.", ids.join(", "))?;
         }
     }
-    for why in left_out {
-        let line = format!("Left out: {why}.");
+    for left_out in &resumed.left_out {
+        let line = format!("Left out: {}.", choice_error(&left_out.reason));
         writeln!(output, "- {}", styles.paint_label(Style::Warning, &line))?;
     }
     writeln!(output)

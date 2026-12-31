@@ -1,24 +1,14 @@
 //! The plan: from the choices that an interface gives, with the default kernel that the user
 //! chose before.
 
-use std::fs;
-
 use pixodrome_application::flow::plan;
 use pixodrome_engine::{Catalogue, ChoiceError, Choices, analyse, load_catalogue};
 
 use crate::fake_computer::FakeComputer;
-use crate::support::{choices, computer, ids};
+use crate::support::{REAL_CATALOGUE, choices, computer, ids, keep_fedora};
 
-const REAL_CATALOGUE: &str = include_str!("../../../../modifications.toml");
 const FEDORA: &str = "kernel-fedora-default";
 const CACHYOS: &str = "kernel-cachyos-default";
-
-/// The user chose the kernel of Fedora during an earlier application.
-fn keep_fedora(computer: &FakeComputer) {
-    let path = computer.saved_choices().with_file_name("fedora-kernel");
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, "").unwrap();
-}
 
 /// The choices of the plan that an interface gets for these.
 fn followed(
