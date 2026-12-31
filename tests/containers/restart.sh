@@ -200,6 +200,11 @@ END
         shown "Save your work before restarting, also in GNOME, open on this computer."
         shown "The request goes to GNOME, which you have open"
         shown "Not restarted: it was cancelled in GNOME"; refute shown "Password:"'
+    # The request goes on without the command: it is cancelled, or the next case would come too late.
+    expect "by SSH, Ctrl+C while GNOME asks tells that it may still restart, and where to cancel it" '
+        apply "[y/N]:=y" "Without an answer=$(printf "\003")"
+        shown "Interrupted. GNOME may still restart this computer: to prevent that, cancel it on the screen"
+        sleep 3; by_ssh gjs /usr/share/escape.js; sleep 2'
     expect_restart "by SSH, GNOME restarts the computer after a minute without an answer" '
         by_ssh sleep infinity & log_in alice GNOME || true
         date +%s > /root/before; apply "[y/N]:=y"'
