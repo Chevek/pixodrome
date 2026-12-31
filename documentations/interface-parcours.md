@@ -58,7 +58,7 @@ Dans cet ordre (`text.rs`, `write_plan`) :
 8. Le reste de ce qui est écarté, avec toutes les raisons.
 9. Les restes, et ce que Pixodrome en fait.
 
-Chaque modification a son titre, son équivalent Windows, sa raison, son état, son avertissement (`notice`) s'il y en a un, et ses commandes exactes avec ce qu'elles font.
+Chaque modification a son titre, son équivalent Windows, sa raison, son état, ses avertissements (`notice`, puis `notice_here`, propre à cet ordinateur) s'il y en a, et ses commandes exactes avec ce qu'elles font.
 
 ## Du plan à la confirmation
 

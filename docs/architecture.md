@@ -35,7 +35,7 @@ Le point d'entrée pour chaque question.
 | Bureaux installés, que l'assistant root regarde seuls | `analyse_as_root` dans `crates/engine/src/analysis.rs` ; `crates/engine/src/installed_desktops.rs` ; tests, `crates/application/tests/refusals.rs` |
 | Fin de vie de Fedora : avertissement, puis refus | `crates/engine/src/end_of_life.rs`, `date.rs` ; phrases : `crates/cli/src/end_of_life.rs` ; tests : `crates/cli/tests/end_of_life.rs` |
 | Noyau resté sur l'ancienne version de Fedora, avec « Protected Games » | `crates/engine/src/former_fedora_kernel.rs`, qui interroge `system/pixodrome-nvidia-signed kernel` puis `check-image` ; phrase : `crates/cli/src/former_fedora_kernel.rs` ; tests : `tests/nvidia-signed-check.sh`, `former_fedora_kernel.rs` dans `crates/engine/tests/` et `crates/cli/tests/`, cas `protected_games` de `tests/containers/release-upgrade.sh` |
-| Ce que la machine contient (carte, firmware, clés, TPM) | `crates/engine/src/detections/` ; listes de cartes : `gpu_ids.rs`, généré par `tools/generate-gpu-ids.py` |
+| Ce que la machine contient (carte, firmware, clés, TPM) | `crates/engine/src/detections/` ; listes de cartes : `gpu_ids.rs`, généré par `tools/generate-gpu-ids.py`, et les puces AMD que ROCm accepte, dans `gpu.rs` |
 | Champs du catalogue et règles de validité | en-tête de `modifications.toml`, puis `crates/engine/src/catalogue.rs` |
 | « Déjà fait », « à faire », « indéterminé » | `crates/engine/src/states.rs` |
 | Pourquoi une modification est retenue ou écartée | `crates/engine/src/resolution.rs`, `suitability.rs` ; codes : `plan.rs` |

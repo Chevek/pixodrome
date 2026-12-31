@@ -116,10 +116,18 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 
 **Deux puces graphiques** (mesuré, 21.0.4) : même avec `DRI_PRIME=1`, qui choisit la carte de l'affichage, Resolve prend parfois pour **calculer** la petite puce du processeur. Avec `ROCR_VISIBLE_DEVICES=0`, il ne voit et ne prend que la grosse carte. Le numéro 0 n'est pas garanti sur un autre PC. Si l'affichage est dessiné par le processeur (rendu logiciel), Resolve reste à « Loading color page ».
 
+**Quelles cartes peuvent calculer ?** Resolve n'est proposé qu'avec l'une d'elles.
+
+- **NVIDIA** : avec un des quatre pilotes du catalogue. Tant que ce pilote attend sa clé, Resolve et ses paquets attendent aussi, sauf si une autre carte calcule.
+- **AMD** : si ROCm accepte la puce. Le pilote `amdgpu` donne sa version dans `/sys/class/kfd/kfd/topology/nodes/*/properties`, ligne `gfx_target_version`, lisible sans root. La liste des versions acceptées est dans [`device.cpp`](https://github.com/ROCm/clr/blob/rocm-7.2.2/rocclr/device/device.cpp), la même dans Fedora 44 et 45 : depuis les R9 285 et 380 (80001) jusqu'aux RX 9000 (120001). Kaveri et Hawaii (R9 290) sont refusées ; les puces plus anciennes n'ont aucune ligne. Détection : `gpu-amd-rocm`.
+  - Limites : sans pilote chargé (`nomodeset`), ou avec une puce plus récente que la liste, la réponse est « indéterminé », et ROCm ne vient pas. **Quand Fedora change de version de ROCm, relire ce fichier et la liste `ROCM` de `crates/engine/src/detections/gpu.rs`.**
+  - Acceptée par ROCm ne veut pas dire que Resolve marche bien avec : seule une carte récente a été essayée.
+- **Intel seule** : proposé avec un avertissement, car personne ne l'a essayé ici.
+
 **Langues et polices** (mesuré, 21.0.4)
 
 - Resolve contient sa police, Open Sans : un titre est identique avec et sans le paquet de Fedora. Il est correct en anglais, allemand, espagnol, français, polonais, portugais, russe et turc.
-- **En chinois, japonais et coréen, un titre n'est que des carrés vides** : Resolve ne change pas de police seul. Avec « Noto Sans CJK SC », « JP » ou « KR » choisie dans le titre, il est correct. Paquet : `default-fonts-cjk-sans`.
+- **En chinois, japonais et coréen, un titre n'est que des carrés vides** : Resolve ne change pas de police seul. Avec « Noto Sans CJK SC », « JP » ou « KR » choisie dans le titre, il est correct. Paquet : `default-fonts-cjk-sans`, déjà dans Fedora. Le bilan le dit donc à qui lit une de ces langues (`applied_notices`), avec le nom exact de la police, « TC » à Taïwan et « HK » à Hong Kong compris ; ces deux-là n'ont pas été essayées dans Resolve.
 - Interface : anglais, allemand, chinois simplifié, coréen, espagnol, français, italien, japonais, portugais, russe, thaï, vietnamien. **Ni polonais ni turc.**
 
 **Mise à jour**
@@ -137,7 +145,7 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 - Dans son propre dossier, il écrit `logs/` et crée des dossiers vides : ce dossier doit rester inscriptible. Ses fichiers sont ouverts à tous (666 et 777) : le dossier qui le contient est donc en 700 (mesuré).
 - **Savoir s'il est ouvert** : par le premier argument de `/proc/PID/cmdline`. La 21.2.2 cache `exe` même à son utilisateur, et son processus change de nom (mesuré).
 - [T] Une ancienne version, installée en root, a pu mettre la base de projets dans `/opt/resolve`. Ne jamais effacer ce dossier, ni `/var/BlackmagicDesign`, sans avoir regardé.
-- Pour une installation officielle dans `/opt/resolve` : [P] relancer l'installeur et choisir la désinstallation ; [T] ou `/opt/resolve/installer -u`, en root.
+- **Retirer une installation officielle de `/opt/resolve`** : `sudo /opt/resolve/installer -u` demande une confirmation, puis réussit (vérifié en conteneur, Fedora 45, 31/12/2026, avec l'installeur et les scripts de la 21.2.2). Il ne retire que ses propres fichiers : une table de couleurs ajoutée et une ancienne base de projets restent, donc le dossier `/opt/resolve` aussi. Pixodrome cherche donc `bin/resolve`, pas ce dossier. Il laisse cette installation en place, la compte comme installée, et donne cette commande.
 
 ## OBS Studio
 

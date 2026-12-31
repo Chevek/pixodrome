@@ -181,6 +181,88 @@ fn offers_opencl_only_to_the_intel_cards_of_its_runtime() {
     }
 }
 
+/// The nodes of this computer, by the version of their chip as the kernel writes it. 0 is the processor.
+fn rocm(versions: &[u32]) -> Answer {
+    let analysis = analyse(&machine(&[RADEON_RX_7900]).amd_chips(versions)).unwrap();
+    analysis.detection(Detection::GpuAmdRocm)
+}
+
+/// The versions come from `device.cpp` of ROCm 7.2.2 and from `kfd_device.c` of the kernel 7.3.
+#[test]
+fn offers_rocm_only_to_the_amd_chips_that_it_accepts() {
+    for (name, versions, expected) in [
+        (
+            "RX 7900 XTX, and the chip of a Ryzen",
+            &[0, 110_000, 100_306][..],
+            Yes,
+        ),
+        ("RX 480", &[0, 80_003], Yes),
+        ("RX 5700 XT", &[0, 100_100], Yes),
+        ("RX 9070 XT", &[0, 120_001], Yes),
+        ("R9 290", &[0, 70_001], No),
+        (
+            "R9 290, next to the chip of a Ryzen",
+            &[0, 70_001, 100_306],
+            Yes,
+        ),
+        // The kernel makes no node for the oldest ones.
+        ("HD 7850", &[0], No),
+        ("a chip newer than the list", &[0, 130_000], Undetermined),
+        (
+            "a chip that this ROCm does not know yet",
+            &[0, 110_504],
+            Undetermined,
+        ),
+        (
+            "a new one, next to the chip of a Ryzen",
+            &[0, 130_000, 100_306],
+            Yes,
+        ),
+        (
+            "a new one, next to an old one",
+            &[0, 130_000, 70_001],
+            Undetermined,
+        ),
+    ] {
+        assert_eq!(rocm(versions), expected, "{name}");
+    }
+
+    let catalogue = load_catalogue(include_str!("../../../modifications.toml")).unwrap();
+    for (versions, comes) in [(&[0, 110_000][..], true), (&[0], false)] {
+        let machine = machine(&[RADEON_RX_7900]).amd_chips(versions);
+        let analysis = analyse(&machine).unwrap();
+        let plan = compute_plan(&catalogue, &analysis, &Choices::default()).unwrap();
+        let retained = |id| plan.retained.iter().any(|r| r.modification.id == id);
+        assert_eq!(retained("rocm"), comes);
+        // The rest does not depend on it.
+        assert!(retained("amd-codecs") && retained("lact"));
+    }
+}
+
+#[test]
+fn never_says_that_rocm_refuses_a_card_that_it_cannot_judge() {
+    const NODES: &str = "/sys/class/kfd/kfd/topology/nodes";
+    const DRIVER: &str = "/sys/bus/pci/devices/0000:00:00.0/driver";
+    let rocm = |machine: &FakeMachine| {
+        let analysis = analyse(machine).unwrap();
+        analysis.detection(Detection::GpuAmdRocm)
+    };
+    let radeon = || machine(&[RADEON_RX_7900]);
+    let denied = ErrorKind::PermissionDenied;
+    // Started with nomodeset, for example.
+    let without_driver = radeon().unreadable_dir(DRIVER, ErrorKind::NotFound);
+    assert_eq!(rocm(&without_driver), Undetermined);
+    assert_eq!(rocm(&radeon().unreadable_dir(NODES, denied)), Undetermined);
+    let hidden = radeon().unreadable(&format!("{NODES}/1/properties"), denied);
+    assert_eq!(rocm(&hidden), Undetermined);
+    // Its driver works, and makes no such nodes.
+    let no_nodes = radeon().unreadable_dir(NODES, ErrorKind::NotFound);
+    assert_eq!(rocm(&no_nodes), No);
+
+    assert_eq!(rocm(&machine(&[RTX_5090])), No);
+    assert_eq!(rocm(&FakeMachine::fedora("45", "GNOME")), Undetermined);
+}
+
 #[test]
 fn finds_both_cards_of_a_laptop() {
     let machine = machine(&[

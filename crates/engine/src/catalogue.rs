@@ -188,6 +188,15 @@ pub enum ActionKind {
     Remove,
 }
 
+/// A warning about one of `requires_any`, such as the only graphics card that it could use.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NoticeIfOnly {
+    /// Said if the plan has this one, and none of the others.
+    pub id: String,
+    pub says: String,
+}
+
 #[derive(Debug)]
 pub struct Modification {
     pub id: String,
@@ -231,6 +240,8 @@ pub struct Modification {
     pub windows: String,
     /// Warning to read before choosing.
     pub notice: Option<String>,
+    /// The same, only on some computers: see [`NoticeIfOnly`].
+    pub notice_if_only: Option<NoticeIfOnly>,
     /// The page that documents it.
     pub source: Option<String>,
     /// The part of it that only the user can do.
@@ -875,6 +886,7 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         title: fields.required("title").unwrap_or_default(),
         windows: fields.required("windows").unwrap_or_default(),
         notice: fields.optional("notice"),
+        notice_if_only: fields.optional("notice_if_only"),
         source: fields.optional("source"),
         guided,
         check: fields.optional("check"),
@@ -904,6 +916,14 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
     {
         let id = id.clone();
         fields.refuse(Rule::SelectedWithoutNeed { id });
+    }
+    if let Some(NoticeIfOnly { id, .. }) = &modification.notice_if_only
+        && !modification.requires_any.contains(id)
+    {
+        fields.refuse(Rule::InvalidValue {
+            field: "notice_if_only".into(),
+            message: format!("`requires_any` does not name `{id}`"),
+        });
     }
     if modification.needs_module && !modification.is_software() {
         fields.refuse(Rule::ModuleOutsideSoftware);

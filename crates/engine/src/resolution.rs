@@ -849,10 +849,15 @@ impl<'a, 'i> Resolution<'a, 'i> {
         };
         let available = |id: &str| self.is_available(id, selection, on_request) || stays(id);
         let unmet = self.unmet_prerequisites(modification, &available);
-        reasons.extend(unmet.into_iter().map(|reason| match on_request {
+        let unmet = unmet.into_iter().map(|reason| match on_request {
             true => reason,
             false => self.with_its_key(reason, modification),
-        }));
+        });
+        // Asking for this software would not be enough: that comes first, so that nobody offers it.
+        let is_offered = |r: &ExcludedReason| *r == ExcludedReason::NotSelected;
+        let first = (reasons.iter().position(is_offered)).filter(|_| modification.is_software());
+        let place = first.unwrap_or(reasons.len());
+        reasons.splice(place..place, unmet);
         // To know before asking for it: this key takes a restart. What nobody asked for gives way to it.
         let is_open = selection
             .rivals(modification)

@@ -377,7 +377,10 @@ eac = "accepté en pratique"
 
 [detection.gpu-amd]
 text = "une carte AMD est là, quel que soit son âge"
-effect = "Mesa de Terra, ROCm, LACT. Aucune règle de noyau ni de clé"
+effect = "Mesa de Terra, LACT. Aucune règle de noyau ni de clé"
+[detection.gpu-amd-rocm]
+text = "le moteur de calcul d'AMD accepte sa puce (depuis 2014 environ) : c'est son pilote qui le dit, une fois chargé"
+effect = "ROCm, dont DaVinci Resolve a besoin"
 [detection.gpu-intel]
 text = "une carte Intel est là, quel que soit son âge"
 effect = "garde les pilotes vidéo Intel déjà installés, retirés sans carte Intel"
@@ -498,7 +501,7 @@ comes = "avec une carte AMD"
 blocked = "—"
 [modification.rocm]
 text = "calcul sur carte AMD (ROCm, HIP, OpenCL)"
-comes = "avec une carte AMD"
+comes = "avec une carte AMD que ROCm accepte"
 blocked = "—"
 [modification.intel-codecs]
 text = "décodage vidéo sur carte Intel"
@@ -571,6 +574,7 @@ category = "groupe à l'écran"
 source = "page officielle qui documente ce qui est fait"
 windows = "équivalent dans Windows"
 notice = "avertissement affiché avant le choix"
+notice_if_only = "un second avertissement, si le plan ne retient que celle-ci de `requires_any`"
 mode = "`essential` : toujours ; `auto` : d'office, refusable ; `optional` : au choix"
 default = "si elle est optionnelle : cochée au départ ou non"
 desktops = "bureaux concernés"

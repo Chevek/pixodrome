@@ -38,6 +38,8 @@
 #              donne pas le fichier d'un logiciel, ou refuse sa licence, ce que lui seul requiert est
 #              sauté avec lui, mais seulement avec ce champ : le mettre à ce qui ne sert qu'à un logiciel
 # notice       avertissement affiché avant le choix
+# notice_if_only  { id = "…", says = "…" } : un second avertissement, affiché de même, seulement si
+#              le plan retient cette modification de requires_any et aucune autre de la liste
 # windows      équivalent dans l'univers Windows
 # summary      une phrase simple qui dit ce que font toutes les commandes, à la
 #              fois root et session, pour quelqu'un qui vient de Windows
@@ -723,7 +725,7 @@ removes = ["mesa-va-drivers-freeworld", "mesa-vulkan-drivers-freeworld"]
 id = "rocm"
 mode = "auto"
 category = "graphics"
-when = ["gpu-amd"]
+when = ["gpu-amd-rocm"]
 title = "GPU Computing for AMD (ROCm, HIP, OpenCL)"
 windows = "AMD HIP SDK"
 summary = "Installs the AMD tools that let apps compute on the graphics card, and allows your account to use them."
@@ -1370,7 +1372,8 @@ category = "software"
 requires = ["davinci-resolve-packages"]
 requires_any = ["rocm", "cuda", "cuda-580xx", "nvidia-signed", "nvidia-signed-580xx", "intel-opencl"]
 title = "DaVinci Resolve"
-notice = "This is the free version. It reads neither H.264 nor H.265 video, nor AAC sound, which most phones, cameras and screen recorders make: such a video has no image, or is silent without any error. It cannot export an ordinary MP4 video either. Convert these videos before you edit them."
+notice = "It needs a graphics card that can compute, with its driver. This is the free version. It reads neither H.264 nor H.265 video, nor AAC sound, which most phones, cameras and screen recorders make: such a video has no image, or is silent without any error. It cannot export an ordinary MP4 video either. Convert these videos before you edit them."
+notice_if_only = { id = "intel-opencl", says = "On this computer, DaVinci Resolve could only use the Intel graphics card, and this is not tested: it may not open, or be very slow. You can try it, then uninstall it if it does not work." }
 windows = "DaVinci Resolve"
 summary = "Unpacks the file that you downloaded in a folder of Pixodrome in your home directory, without running the installer that it contains, and adds DaVinci Resolve to the menu of the apps, for your account only."
 source = "https://www.blackmagicdesign.com/products/davinciresolve"
@@ -1396,8 +1399,30 @@ check_in_place = '''
 user_commands = '''
 /usr/libexec/pixodrome/pixodrome-davinci-resolve install "${PREPARED_FOLDER:-}"
 '''
+# La langue des textes, comme gettext la choisit : KDE la met dans LANGUAGE. LC_ALL ne dit rien,
+# car toute vérification est lancée avec LC_ALL=C.
 applied_notices = [
     { says = "DaVinci Resolve no longer needs the file that you downloaded: you can delete it." },
+    { says = "For a title in Japanese, choose the font \"Noto Sans CJK JP\" in DaVinci Resolve, which never changes it by itself: with its own font, you only see empty squares. This font is already installed.", check = '''
+language="${LANGUAGE:-${LC_MESSAGES:-${LANG:-}}}"
+[[ $language =~ ^ja([_:.]|$) ]]
+''' },
+    { says = "For a title in Korean, choose the font \"Noto Sans CJK KR\" in DaVinci Resolve, which never changes it by itself: with its own font, you only see empty squares. This font is already installed.", check = '''
+language="${LANGUAGE:-${LC_MESSAGES:-${LANG:-}}}"
+[[ $language =~ ^ko([_:.]|$) ]]
+''' },
+    { says = "For a title in Chinese, choose the font \"Noto Sans CJK SC\" in DaVinci Resolve, which never changes it by itself: with its own font, you only see empty squares. This font is already installed.", check = '''
+language="${LANGUAGE:-${LC_MESSAGES:-${LANG:-}}}"
+[[ $language =~ ^zh && ! $language =~ ^zh_(TW|HK|MO) ]]
+''' },
+    { says = "For a title in Chinese, choose the font \"Noto Sans CJK TC\" in DaVinci Resolve, which never changes it by itself: with its own font, you only see empty squares. This font is already installed.", check = '''
+language="${LANGUAGE:-${LC_MESSAGES:-${LANG:-}}}"
+[[ $language =~ ^zh_(TW|MO) ]]
+''' },
+    { says = "For a title in Chinese, choose the font \"Noto Sans CJK HK\" in DaVinci Resolve, which never changes it by itself: with its own font, you only see empty squares. This font is already installed.", check = '''
+language="${LANGUAGE:-${LC_MESSAGES:-${LANG:-}}}"
+[[ $language =~ ^zh_HK ]]
+''' },
 ]
 uninstall_summary = "Removes DaVinci Resolve, its icon and its entry in the menu of the apps."
 uninstall_user_commands = '''
@@ -2198,6 +2223,19 @@ flatpak info --user com.obsproject.Studio || exit 126
 '''
 counts_as = "obs-studio"
 removed_with = "flatpak uninstall --user com.obsproject.Studio"
+
+# Celui que l'installeur de l'éditeur met en place, en root. Son dossier peut rester après lui, avec
+# ce que l'utilisateur y a ajouté : seul le programme compte. Commande essayée en conteneur.
+[[leftover]]
+id = "davinci-resolve-official"
+title = "DaVinci Resolve in /opt/resolve"
+explanation = "DaVinci Resolve is already installed, with its own installer. Pixodrome leaves it as it is, and does not install a second one. To have the one that Pixodrome installs, quit this one, then remove it with \"sudo /opt/resolve/installer -u\". Your projects stay, and so does what you added in /opt/resolve, such as your color tables (LUTs)."
+check = '''
+[[ ! -e /opt/resolve || -x /opt/resolve ]] || exit 126
+[[ -e /opt/resolve/bin/resolve ]]
+'''
+counts_as = "davinci-resolve"
+removed_with = "sudo /opt/resolve/installer -u"
 
 # Remplacés ou retirés par leurs propres commandes.
 
