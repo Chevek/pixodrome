@@ -4786,10 +4786,10 @@ fn violations(
         };
         // Its rival only leaves once the driver that waits takes its place. It may be the driver of a card
         // that left, which `kept` does not name.
-        let has_new_driver = retained
-            .iter()
-            .any(|one| one.text("choice") == Some("nvidia"));
+        let is_driver = |one: &&Entry| one.text("choice") == Some("nvidia");
+        let has_new_driver = retained.iter().any(is_driver);
         let is_kept_out = !has_new_driver
+            && after_key.iter().any(is_driver)
             && catalogue
                 .iter()
                 .any(|other| in_conflict(one, other) && simulated.applied.contains(&other.id));

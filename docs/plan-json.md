@@ -200,7 +200,7 @@ Une modification qui attend la clé locale peut en écarter une autre, qui a alo
 
 | Code | Sens |
 |---|---|
-| `incompatible` (`with`) | incompatible avec ces modifications retenues, ou avec ce pilote en place : voir `kernel-needs-driver` |
+| `incompatible` (`with`) | incompatible avec ces modifications retenues, ou avec ce pilote en place : pour un noyau CachyOS, voir `kernel-needs-driver` ; la caméra virtuelle d'OBS Studio, elle, ne va pas avec « Protected Games », retenu ou en place |
 | `missing-prerequisites` (`missing`) | il lui faut ces modifications, qui ne sont pas retenues |
 | `no-alternative-prerequisite` (`candidates`) | il lui faut l'une de ces modifications, et aucune n'est retenue |
 | `leftover-in-place` (`leftover`) | ce reste tient la place du groupe, ou celle du logiciel, comme un OBS Studio de Fedora ; ou peut-être, si sa présence est indéterminée. Seul l'utilisateur peut le remplacer, en l'ajoutant. L'`explanation` du reste dit alors ce qui part, et où restent les réglages |

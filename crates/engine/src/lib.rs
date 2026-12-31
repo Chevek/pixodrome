@@ -106,7 +106,7 @@ pub use kept_kernel::{
     FEDORA_SIGNATURE_CHECK, KEPT_KERNEL_CHECK, KeptKernel, OLDER_KERNEL_ROOM, OlderKernelRoom,
     kept_kernel,
 };
-pub use local_key_first::LOCAL_KEY_REQUEST;
+pub use local_key_first::{LOCAL_KEY_REQUEST, signs_what_waits};
 pub use local_key_removal::{LIST_ENROLLED_KEYS, LOCAL_KEY_REMOVAL};
 pub use machine::{CommandOutput, Machine, System};
 pub use open_desktop::{OPEN_DESKTOP_CHECK, desktop_open_elsewhere};

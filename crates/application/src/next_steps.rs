@@ -3,7 +3,7 @@
 
 use pixodrome_engine::{
     ExpectedRestart, Machine, MokScreen, OlderKernelPossible, Plan, StartingKernel, State,
-    TakesEffect, UndeterminedReason, Warning,
+    TakesEffect, UndeterminedReason, Warning, signs_what_waits,
 };
 
 use crate::session::Restart;
@@ -124,13 +124,11 @@ impl<'a> NextSteps<'a> {
         let mut unfinished = earlier(|expected| &expected.unfinished);
         let mut new_session = Vec::new();
         let next_pass = NextPass::new(plan, report);
-        // What is there does not need this key, if what it signs waits. Software that also waits for it
-        // says nothing of a driver that comes in this pass.
+        // What is there does not need this key, if what it signs waits.
         let is_only_for_later = |next: &NextPass, id: &str| {
-            let mut waiting = plan.excluded.iter().map(|excluded| excluded.modification);
-            next.key == id
-                && waiting
-                    .any(|m| next.waiting.contains(&m.id) && m.signed_by.as_deref() == Some(id))
+            let excluded = plan.excluded.iter().map(|excluded| excluded.modification);
+            let waiting = excluded.filter(|m| next.waiting.contains(&m.id));
+            next.key == id && signs_what_waits(id, waiting)
         };
         let is_for_later = |id: &str| {
             let next = next_pass.as_ref();
