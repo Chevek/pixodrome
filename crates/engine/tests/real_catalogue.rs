@@ -3797,6 +3797,16 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
             incomplete.insert(entry.id.clone());
         }
     }
+    let mut of_software = Random(random.0.rotate_left(32));
+    let is_software = |id: &str| {
+        let mut entries = catalogue.iter();
+        entries.any(|e| e.id == id && e.text("category") == Some("software"))
+    };
+    let replaces_software = leftovers.iter().filter(|leftover| {
+        let mut by = leftover.list("replaced_on_request_by").into_iter();
+        by.any(is_software)
+    });
+    let software: BTreeSet<_> = replaces_software.map(|leftover| &leftover.id).collect();
     let mut shown_leftovers = Vec::new();
     let mut leftover_conflicts = Vec::new();
     let mut replaced_on_request_by = BTreeMap::new();
@@ -3809,6 +3819,8 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
                 Some(false) => 2,
                 None => 1,
             },
+            // Apart: the other draws stay the same.
+            false if software.contains(&leftover.id) => of_software.below(6),
             false => random.below(6),
         };
         let reason = match drawn {
