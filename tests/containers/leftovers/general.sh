@@ -15,8 +15,7 @@ case_no_answer() {
         rpmfusion-free-packages unace)
     start "$AMD"
     # The image has no flatpak.
-    local by_flatpak=(epic-games-flathub font-downloader obs-studio-fedora-flatpak)
-    expect_plan undetermined "${by_flatpak[*]}"
+    expect_plan undetermined font-downloader
     # shellcheck disable=SC2016
     inside 'mv "$(rpm -E %_dbpath)" /root/database' || fail "the database cannot be moved"
     expect "rpm -qa succeeds without its database" "[[ -z \$(rpm -qa) ]]"
@@ -26,11 +25,11 @@ case_no_answer() {
         mv /usr/bin/rpm /root/rpm' || fail "rpm cannot be moved"
     expect_unanswered
     inside 'mv /root/rpm /usr/bin/rpm' || fail "rpm cannot be moved back"
-    expect_plan undetermined "${by_flatpak[*]}"
+    expect_plan undetermined font-downloader
 }
 
 expect_unanswered() {
-    expect_plan undetermined "$(printf '%s\n' "${by_package[@]}" "${by_flatpak[@]}" | LC_ALL=C sort | xargs)"
+    expect_plan undetermined "$(printf '%s\n' "${by_package[@]}" font-downloader | LC_ALL=C sort | xargs)"
     expect_plan "leftover lact-libadwaita" "replaced-if-present by lact"
     expect_plan "leftover mesa-freeworld" "replaced-if-present by amd-codecs"
     expect_plan "leftover intel-media-driver" left-in-place

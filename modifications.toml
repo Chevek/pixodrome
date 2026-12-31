@@ -1948,12 +1948,14 @@ rpm -q obs-studio
 '''
 replaced_on_request_by = ["obs-studio"]
 
-# Il a le même identifiant que celui de Flathub, donc le même dossier de réglages.
+# Il a le même identifiant que celui de Flathub, donc le même dossier de réglages. Sans Flatpak, il
+# ne peut pas être là.
 [[leftover]]
 id = "obs-studio-fedora-flatpak"
 title = "OBS Studio from the Flatpaks of Fedora"
 explanation = "Another form of OBS Studio, that its developers do not make. If you ask for the one of Flathub, this one leaves with its plugins. Its scenes and settings stay in ~/.var/app/com.obsproject.Studio, and the one of Flathub uses them."
 check = '''
+command -v flatpak || exit 1
 /usr/libexec/pixodrome/pixodrome-flatpak-from fedora com.obsproject.Studio
 '''
 replaced_on_request_by = ["obs-studio"]

@@ -139,13 +139,18 @@ start() {
     esac
 }
 applied() { field commands > /dev/null; if [[ -s $work/changes ]]; then cat "$work/changes"; fi; }
-found() { echo "$(field check obs-studio-package) $(field check obs-studio-fedora-flatpak)"; }
+found() {
+    local leftover
+    for leftover in obs-studio-package obs-studio-fedora-flatpak; do
+        [[ $(field check $leftover) == *"fails: "* ]] || echo $leftover
+    done
+}
 origins() { flatpak list --system --runtime --columns=application,origin | cut -f 2 | sort | uniq -c | xargs; }
 
 start none
-is "nothing of Fedora is there" "fails: 1 fails: 1" "$(found)"
+is "nothing of Fedora is there" "" "$(found)"
 start package
-is "the package of Fedora is found" " fails: 1" "$(found)"
+is "the package of Fedora is found" obs-studio-package "$(found)"
 is "OBS Studio of Flathub comes first, then the packages leave" \
     "flatpak flathub $obs
 dnf remove obs-studio obs-studio-libs obs-studio-plugin-vkcapture" "$(applied | head -n 2)"
@@ -155,13 +160,13 @@ is "nothing is missing" "" "$(field check)$(field check_parts)"
 start package
 echo "install --system --noninteractive flathub $obs" > "$work/unreachable"
 is "Flathub cannot be reached" "flatpak flathub $obs" "$(applied)"
-is "the package stays" " fails: 1" "$(found)"
+is "the package stays" obs-studio-package "$(found)"
 start package
 : > "$work/needed"
 is "nothing changes if another package needs those that leave" "" "$(applied)"
 
 start flatpak
-is "the Flatpak of Fedora is found" "fails: 1 " "$(found)"
+is "the Flatpak of Fedora is found" obs-studio-fedora-flatpak "$(found)"
 is "it is not the one of Flathub" "fails: 1" "$(field check)"
 is "it is replaced at once, never removed first, then its plugins leave" \
     "flatpak --reinstall flathub $obs

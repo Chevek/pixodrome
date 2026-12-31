@@ -6049,7 +6049,7 @@ fn replaces_the_obs_studio_of_fedora_only_on_request() {
         format!("/usr/libexec/pixodrome/pixodrome-flatpak-from {repository} com.obsproject.Studio")
     };
     let package = "rpm -q rpm || exit 126\nrpm -q obs-studio";
-    let flatpak = from("fedora");
+    let flatpak = format!("command -v flatpak || exit 1\n{}", from("fedora"));
     for (id, check, settings) in [
         (
             "obs-studio-package",
@@ -6088,7 +6088,7 @@ fn replaces_the_obs_studio_of_fedora_only_on_request() {
     }
     // Flatpak cannot tell where it comes from.
     let unknown = machine(RADEON_RX_7900, V3_FLAGS, false)
-        .command(&from("fedora"), 126, "")
+        .command(&flatpak, 126, "")
         .command(&from("flathub"), 126, "");
     let plan = plan_with(&catalogue, &unknown, &[], &[]);
     let reason = UndeterminedReason::CheckNotRun;
