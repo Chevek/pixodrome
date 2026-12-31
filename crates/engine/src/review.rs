@@ -14,6 +14,7 @@ use crate::local_key_first::LOCAL_KEY_REQUEST;
 use crate::resolution::{NVIDIA_DRIVERS, alternatives};
 use crate::role::LeftoverRole;
 use crate::software_conflicts::in_the_way;
+use crate::software_module::ModuleObstacle;
 use crate::states::{LIMIT, Presence, interpret};
 use crate::suitability::{
     exclude_each_other, is_relevant, lift_of, may_have_its_hardware, unsuited_reasons,
@@ -457,6 +458,13 @@ impl<'a> Review<'a> {
                     with: other.id.clone(),
                 }),
         );
+        if modification.needs_module {
+            // As the decision, on what root finds itself.
+            let mut analysis = self.analysis.clone();
+            analysis.check_decision_states(self.catalogue, self.run_as_root);
+            let obstacle = ModuleObstacle::of(modification, self.catalogue, &analysis, comes);
+            objections.extend(obstacle.map(|o| o.objection(modification.id.clone())));
+        }
         let required = modification.requires.iter().map(std::slice::from_ref);
         for candidates in required.chain(alternatives(modification, self.analysis)) {
             objections.extend(self.prerequisite(modification, index, candidates));

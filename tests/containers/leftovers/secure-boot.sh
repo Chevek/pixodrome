@@ -91,6 +91,7 @@ case_cachyos_local_key() {
     expect_untouched "the kernel of Fedora" "$last.x86_64"
     apply $default
     expect_default "with its signature" "$newer"
+    expect_camera_of_cachyos "$newer.x86_64"
     choices=()
     expect_plan "state $kernel" "done"
     expect_plan "state $default" "done"

@@ -15,9 +15,12 @@ driver() { echo "$*" > "$PIXODROME_ROOT/driver"; }
 # Another package that comes with it.
 with_package() { echo "$*" >> "$PIXODROME_ROOT/driver"; }
 # The module of a kernel: its version, and who signed it.
-module() {
-    mkdir -p "$PIXODROME_ROOT/lib/modules/$1"
-    echo "$2 ${3:-akmods}" > "$PIXODROME_ROOT/lib/modules/$1/nvidia"
+module() { other_module nvidia "$1" "$2" "${3:-akmods}"; }
+# The same for another module, that akmods builds, or that comes with the kernel: "own".
+other_module() {
+    mkdir -p "$PIXODROME_ROOT/lib/modules/$2"
+    echo "$3 $4" > "$PIXODROME_ROOT/lib/modules/$2/$1"
+    echo "${5:-}" > "$PIXODROME_ROOT/lib/modules/$2/$1.place"
 }
 # The smallest file with the shape of a module: its first bytes, then the table of its two sections,
 # which ends at the byte 192. With a number, only as many bytes, as after a full disk.
@@ -64,9 +67,16 @@ fake rpm 'while read -r name version; do
         if [[ -n $name && $name == $pattern ]]; then echo "$version"; fi
     done
 done < "$PIXODROME_ROOT/driver"'
-# modinfo -k KERNEL -F FIELD nvidia. The number of a key is in capitals, twenty bytes a line. The
+# modinfo -k KERNEL -F FIELD MODULE, or -n for its file. The number of a key is in capitals, twenty bytes a line. The
 # signer may be "unsigned", or "unreadable": modinfo then only shows that there is a signature.
-fake modinfo 'read -r version signer 2> /dev/null < "$PIXODROME_ROOT/lib/modules/$2/nvidia" || exit 1
+fake modinfo 'name="${*: -1}"
+read -r version signer 2> /dev/null < "$PIXODROME_ROOT/lib/modules/$2/$name" || exit 1
+if [[ $3 == -n ]]; then
+    place=extra
+    [[ $(< "$PIXODROME_ROOT/lib/modules/$2/$name.place") != own ]] || place=kernel/drivers
+    echo "/lib/modules/$2/$place/$name.ko.xz"
+    exit
+fi
 case $4 in
     version) echo "$version" ;;
     signer) echo "$signer" ;;

@@ -151,7 +151,7 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 - [P] Le paquet `v4l2loopback` de RPM Fusion pose `/usr/lib/modules-load.d/v4l2loopback.conf` et `/usr/lib/modprobe.d/98-v4l2loopback.conf`. Terra les met dans deux paquets, ci-dessous. Avec CachyOS, celui des options tire l'akmod pour rien, car ce noyau annonce une version 0.14.0 (conteneur, 31/12/2026) : écrire seulement ces deux réglages.
 - [T] Des utilisateurs signalent « Unknown symbol » avec l'akmod ([Fedora 44](https://discussion.fedoraproject.org/t/v4l2loopback-error/197933), [Fedora 45](https://discussion.fedoraproject.org/t/attempts-to-get-v4l2loopback/208509)), sans cause confirmée.
 
-**Le module de Terra** (`system/pixodrome-camera`, version 0.15.4-1 ; vérifié en conteneur, Fedora 44 et 45, 31/12/2026, sauf mention ; module jamais chargé)
+**Le module de Terra, pour le noyau de Fedora** (`system/pixodrome-camera`, version 0.15.4-1 ; vérifié en conteneur, Fedora 44 et 45, 31/12/2026, sauf mention ; module jamais chargé)
 
 - `akmod-v4l2loopback` amène `v4l2loopback`, dont les options sont exactement celles d'OBS, mais **pas `v4l2loopback-akmod-modules`, sans lequel rien ne le charge au démarrage** : le nommer.
 - **Sans `help2man`, de Fedora, il ne se compile pas**, et DNF comme `akmods` rendent quand même 0. Juger sur `modinfo -k NOYAU v4l2loopback`, une fois finie la compilation que le paquet lance en arrière-plan. Environ 10 s.
@@ -160,8 +160,17 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 - Après un échec, `akmods` seul ne réessaie plus ; `akmods --kernels NOYAU` réessaie, et réussit une fois la cause levée (Fedora 44).
 - Retirer `v4l2loopback*`, `akmod-v4l2loopback` et `kmod-v4l2loopback*` ensemble, avec `clean_requirements_on_remove=False` : retirer l'akmod seul laisse le module et ses réglages. Restent les compilateurs, `help2man` et les en-têtes du noyau.
 - `akmods` part aussi s'il est venu avec la caméra, ce que DNF retient (raison « Dependency »), et si `rpm -e --test` ne trouve rien qui en ait besoin. **Piège** : `dnf install akmods` ne change pas cette raison s'il est déjà là ; seul `dnf mark user` le fait (Fedora 44).
-- `akmods.service` crée une paire de clés au premier démarrage, que rien n'enrôle : le module peut donc être signé par une clé que Secure Boot refuse. Une clé enrôlée ensuite ne le signe pas : `akmods --force --rebuild --kernels NOYAU --akmod v4l2loopback`.
+- **La clé locale** : la caméra ne la demande jamais, et s'en sert si Secure Boot l'accepte déjà. « Jamais créée pour la caméra » veut dire « jamais demandée ni enrôlée » : `akmods.service`, de Fedora, crée une paire de clés au premier démarrage, que rien n'enrôle. Le module peut donc être signé par une clé que Secure Boot refuse.
+- **Un module compilé avant la clé garde son ancienne signature, ou n'en a pas** : `akmods` ne le refait pas de lui-même. `akmods --force --rebuild --kernels NOYAU --akmod v4l2loopback` le recompile et le signe. `pixodrome-camera missing` nomme cette signature dès que la clé est enrôlée, même avec Secure Boot inactif : le passage suivant la refait d'office. Essayé sur Fedora 44 seulement, vrai module et vraie clé, faux `mokutil` et firmware simulé (cas `virtual_camera`, 31/12/2026).
+- Demandée dans le même plan que la clé locale (premier pilote « Performance » par exemple), la caméra attend le passage suivant. Si la clé locale part, le plan dit que la caméra ne servira plus avec Secure Boot. Rien ne la retire.
 - Pas encore vu : le module chargé après un vrai redémarrage, la caméra dans une autre application, et OBS sans mot de passe.
+
+**Avec un noyau CachyOS par défaut** (décision de la spec nº 214 ; réglages et désinstallation essayés en conteneur, Fedora 44, variante LTO, cas `cachyos_local_key`, 31/12/2026 ; module jamais chargé)
+
+- Rien n'est compilé ni installé : `system/pixodrome-camera` écrit seulement `/etc/modules-load.d/pixodrome-camera.conf` et `/etc/modprobe.d/pixodrome-camera.conf`, avec les mêmes réglages que Terra.
+- [D] Ce noyau accepte le module qui vient avec lui, signé par sa clé de compilation, que ni le firmware ni `shim` n'ont.
+- Ces deux fichiers partent quand le module de Terra arrive. L'inverse n'est pas vrai : les paquets de Terra restent si le noyau de Fedora est revenu puis reparti, et leurs réglages servent aux deux noyaux.
+- Un changement de noyau par défaut, dans un sens ou dans l'autre, peut donc laisser la caméra sans module ou sans réglages : l'état est `parts-missing`, et le passage suivant la rend, sans que l'utilisateur la redemande.
 
 **Webcams et cartes d'acquisition** : [D] un appareil USB standard (UVC) ne demande rien. [P] Les cartes Blackmagic et certaines Elgato demandent un pilote à part.
 

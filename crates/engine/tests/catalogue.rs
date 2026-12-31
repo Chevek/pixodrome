@@ -251,6 +251,19 @@ fn only_software_comes_with_what_it_needs() {
     assert_eq!(with("tools", needs), refused());
 }
 
+#[test]
+fn only_software_says_that_it_needs_a_module() {
+    let with = |fields: &str| {
+        let fields = format!("default = false\nneeds_module = true\n{fields}");
+        violations(&catalogue(&[("camera", "optional", &fields)]))
+    };
+    assert_eq!(with(&format!("category = \"software\"\n{UNINSTALL}")), []);
+    assert_eq!(
+        with("category = \"tools\""),
+        [of("camera", Rule::ModuleOutsideSoftware)]
+    );
+}
+
 /// The least that software says of its uninstallation.
 const UNINSTALL: &str = "uninstall_summary = \"\"\nuninstall_commands = \"\"";
 

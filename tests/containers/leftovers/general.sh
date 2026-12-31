@@ -82,6 +82,21 @@ case_virtual_camera() {
     expect_removed
     expect_plan "state $camera" "done"
 
+    # At its first start, akmods creates a key: nothing is signed with it before it builds again. Then
+    # this key is enrolled, as for a driver.
+    prepare "kmodgenca -a -f"
+    expect_plan "state $camera" "done"
+    prepare "/usr/libexec/pixodrome/pixodrome-local-key publish"
+    enrol_local_key
+    show_firmware 1
+    expect "Secure Boot refuses this module" "[[ \$(/usr/libexec/pixodrome/pixodrome-camera missing) == 'signature of its module for the kernel $kernel' ]]"
+    expect_plan "state $camera" parts-missing
+    expect_plan "retained $obs $camera" "$obs $camera"
+    run_again $camera
+    last="${kernel%.x86_64}" expect_module_key "it is built again" /etc/pki/akmods/certs/public_key.der
+    expect "Secure Boot accepts it" "/usr/libexec/pixodrome/pixodrome-signatures module '$kernel' v4l2loopback"
+    expect_plan "state $camera" "done"
+
     # The build fails: OBS Studio does not need it.
     prepare "$headers; rpm -e kmod-v4l2loopback-$kernel; cp \$headers /root; echo '#error test' >> \$headers"
     expect_plan "state $camera" parts-missing
@@ -128,6 +143,25 @@ apply_needs_of_camera() {
     commands="$(ask commands terra)" || fail "no plan"
     as_pixodrome terra "$commands" || fail "the commands of terra failed"
     packages > "$work/before"
+}
+# The kernel of CachyOS has its own module, signed by its own key: only its settings come, then leave.
+# shellcheck disable=SC2016
+expect_camera_of_cachyos() {
+    local camera=obs-virtual-camera choices=(--add obs-studio)
+    expect_plan "state $camera" to-do
+    packages > "$work/before"
+    run_again $camera
+    expect "nothing is installed for it" "refute rpm -q akmod-v4l2loopback; refute rpm -q v4l2loopback-akmod-modules"
+    expect "its module comes with the kernel" '[[ $(modinfo -k "$1" -n v4l2loopback) == */kernel/* ]]' "$1"
+    expect "it comes at each startup, with the settings of OBS Studio" \
+        'grep -x v4l2loopback /etc/modules-load.d/pixodrome-camera.conf
+        modprobe -n -v -S "$1" v4l2loopback | grep -F "exclusive_caps=1 card_label=\"OBS Virtual Camera\""' "$1"
+    expect_plan "state $camera" "done"
+    uninstall $camera
+    expect_removed
+    expect "neither its settings nor anything of it is left" 'refute compgen -G "/etc/mod*.d/pixodrome-camera.conf"
+        modinfo -k "$1" v4l2loopback; [[ -e /etc/pki/akmods/certs/public_key.der ]]' "$1"
+    expect_plan "state $camera" to-do
 }
 field() {
     python3 -I -c '

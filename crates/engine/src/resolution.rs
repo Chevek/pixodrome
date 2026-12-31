@@ -7,6 +7,7 @@ use crate::local_key_first::{LOCAL_KEY_REQUEST, NextPass};
 use crate::role::LeftoverRole;
 use crate::secure_boot::may_have_nvidia_card;
 use crate::software_conflicts;
+use crate::software_module::ModuleObstacle;
 use crate::states::Presence;
 use crate::suitability::{
     exclude_each_other, lift_of, may_have_its_hardware, same_group, suits, unsuited_reasons,
@@ -233,7 +234,9 @@ impl<'a, 'i> Resolution<'a, 'i> {
             // Software gives way without an error, and its reasons say to what.
             let is_free = |m: &&Modification| {
                 !m.is_software()
-                    || !selection.has_rival_of(m) && self.in_the_way(m, &selection).is_empty()
+                    || !selection.has_rival_of(m)
+                        && self.in_the_way(m, &selection).is_empty()
+                        && self.obstacle(m, &selection).is_none()
             };
             if let Some(modification) = possible.filter(|m| !self.is_settled(m)).filter(is_free) {
                 self.select_for_choice(&mut selection, modification, &modification.id)?;
@@ -396,7 +399,8 @@ impl<'a, 'i> Resolution<'a, 'i> {
         for modification in on_their_own() {
             if modification.choice.is_none()
                 && (self.is_preselected(modification)
-                    || selection.software_behind(modification).is_some())
+                    || selection.software_behind(modification).is_some()
+                    || self.comes_back(modification))
                 && let Some(extended) =
                     self.select_by_itself(&selection, modification, &self.choices.refused)
             {
@@ -411,6 +415,24 @@ impl<'a, 'i> Resolution<'a, 'i> {
         modification.mode != Mode::Optional
             || modification.default
             || cachyos::is_installed(modification, self.analysis)
+    }
+
+    /// Whether this installed software lost its module, or the signature of it: another kernel starts
+    /// by default, or the local key came since. It is given back without being asked for.
+    pub(crate) fn comes_back(&self, modification: &Modification) -> bool {
+        let state = self.analysis.state(modification);
+        modification.needs_module && matches!(state, State::PartsMissing { .. })
+    }
+
+    /// What prevents its module, unless it only waits for the local key: it is then selected, and
+    /// `decided.rs` leaves it for the next pass.
+    fn obstacle(
+        &self,
+        modification: &Modification,
+        selection: &Selection<'a>,
+    ) -> Option<ExcludedReason> {
+        let comes = |m: &Modification| selection.contains(&m.id);
+        ModuleObstacle::of(modification, self.catalogue, self.analysis, comes)?.reason()
     }
 
     /// Whether it only completes software that neither comes nor is there: the plan does not name it.
@@ -439,6 +461,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             || refused.contains(&modification.id)
             || !self.undone_before_restart(modification).is_empty()
             || !self.in_the_way(modification, selection).is_empty()
+            || self.obstacle(modification, selection).is_some()
             || self
                 .leftovers_against(modification, selection)
                 .next()
@@ -452,6 +475,10 @@ impl<'a, 'i> Resolution<'a, 'i> {
             }
             let mut modifications = self.catalogue.modifications.iter();
             let prerequisite = modifications.find(|m| m.id == *id)?;
+            // The software that it completes stays as it is.
+            if self.comes_back(modification) && self.analysis.is_applied(prerequisite) {
+                return Some(selection.clone());
+            }
             let automatic = self.is_preselected(prerequisite) && prerequisite.choice.is_none();
             automatic
                 .then(|| self.select_by_itself(selection, prerequisite, refused))
@@ -623,7 +650,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             })
         };
         // The driver in place does not need this key: failing to ask for it changes nothing.
-        let is_for_later = |id: &String| next_pass.is_some_and(|next| next.key.id == *id);
+        let is_for_later = |id: &String| next_pass.is_some_and(|next| next.is_only_for_later(id));
         let is_left = |id: &String| !settled(id) && !is_for_later(id);
         expected.unfinished.retain(is_left);
         Some(Warning::RestartExpected(expected))
@@ -738,6 +765,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             return Vec::new();
         }
         let mut reasons = unsuited_reasons(modification, self.analysis);
+        reasons.extend(self.obstacle(modification, selection));
         let lift = self
             .possible(&modification.id)
             .and_then(|m| self.lift_of(m));
@@ -754,7 +782,8 @@ impl<'a, 'i> Resolution<'a, 'i> {
         let undone = self.undone_before_restart(modification);
         let comes_by_itself = self.is_preselected(modification)
             || modification.choice.is_some()
-            || selection.software_behind(modification).is_some();
+            || selection.software_behind(modification).is_some()
+            || self.comes_back(modification);
         if comes_by_itself && !added && !undone.is_empty() {
             reasons.push(ExcludedReason::UndoesBeforeRestart { undone });
         }
@@ -793,7 +822,12 @@ impl<'a, 'i> Resolution<'a, 'i> {
             let missing = vec![lift.id.clone()];
             reasons.push(ExcludedReason::MissingPrerequisites { missing });
         }
-        let available = |id: &str| self.is_available(id, selection, on_request);
+        let stays = |id: &str| {
+            let mut modifications = self.catalogue.modifications.iter();
+            self.comes_back(modification)
+                && modifications.any(|m| m.id == id && self.analysis.is_applied(m))
+        };
+        let available = |id: &str| self.is_available(id, selection, on_request) || stays(id);
         let unmet = self.unmet_prerequisites(modification, &available);
         reasons.extend(unmet.into_iter().map(|reason| match on_request {
             true => reason,

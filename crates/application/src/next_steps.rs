@@ -124,8 +124,18 @@ impl<'a> NextSteps<'a> {
         let mut unfinished = earlier(|expected| &expected.unfinished);
         let mut new_session = Vec::new();
         let next_pass = NextPass::new(plan, report);
-        // What is there does not need this key.
-        let is_for_later = |id: &str| next_pass.as_ref().is_some_and(|next| next.key == id);
+        // What is there does not need this key, if what it signs waits. Software that also waits for it
+        // says nothing of a driver that comes in this pass.
+        let is_only_for_later = |next: &NextPass, id: &str| {
+            let mut waiting = plan.excluded.iter().map(|excluded| excluded.modification);
+            next.key == id
+                && waiting
+                    .any(|m| next.waiting.contains(&m.id) && m.signed_by.as_deref() == Some(id))
+        };
+        let is_for_later = |id: &str| {
+            let next = next_pass.as_ref();
+            next.is_some_and(|next| is_only_for_later(next, id))
+        };
         for retained in &plan.retained {
             let id = retained.modification.id.as_str();
             let Some(step) = report.steps.iter().find(|step| step.id == id) else {

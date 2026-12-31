@@ -111,7 +111,7 @@ Extrait, sans tous les champs :
 
 ### Champs du catalogue absents du JSON
 
-Ils servent au moteur ou à l'assistant, qui les appliquent eux-mêmes : `default`, `desktops`, `when`, `when_any`, `when_none`, `role`, `needed_to_start`, `mok_request`, `check` et tous les `check_…`. Leur sens est en tête de `modifications.toml`.
+Ils servent au moteur ou à l'assistant, qui les appliquent eux-mêmes : `default`, `desktops`, `when`, `when_any`, `when_none`, `needs_module`, `role`, `needed_to_start`, `mok_request`, `check` et tous les `check_…`. Leur sens est en tête de `modifications.toml`.
 
 Conséquence : le JSON seul ne dit pas quels redémarrages sont sans danger, car il faut `needed_to_start`. C'est le parcours, en Rust, qui le décide : voir [Après le bilan](evenements-json.md#après-le-bilan).
 
@@ -148,7 +148,7 @@ Conséquence : le JSON seul ne dit pas quels redémarrages sont sans danger, car
 | `made-for-desktop` (`desktop`) | faite pour ce bureau |
 | `detected` (`detections`) | utile à cause de ce qui a été trouvé |
 | `selected-by-default` | optionnelle, cochée au départ |
-| `already-applied` | déjà appliquée : elle reste celle de son groupe, ou c'est un noyau CachyOS installé |
+| `already-applied` | déjà appliquée : elle reste celle de son groupe, ou c'est un noyau CachyOS installé, ou un logiciel installé dont le module, ou sa signature, est à refaire |
 | `preferred-with` (`detections`) | la première de son groupe, à cause de ce qui a été trouvé |
 | `first-of-group` | la première possible de son groupe, sans autre raison |
 | `chosen` | l'utilisateur l'a ajoutée |
@@ -177,7 +177,7 @@ Mêmes codes dans `reason`, dans `other_reasons`, et dans la raison `replacement
 
 | Code | Sens |
 |---|---|
-| `awaiting-local-key` (`key`) | c'est un noyau CachyOS, ou elle remplacerait un pilote en place, avant que la clé `key`, demandée par ce plan, soit confirmée : la clé locale (`secure-boot-mok`) ou celle d'Universal Blue (`universal-blue-key`). Ou elle dépend d'une telle modification. Voir l'avertissement `local-key-first`. La montrer à part. Toujours seule raison |
+| `awaiting-local-key` (`key`) | c'est un noyau CachyOS, ou elle remplacerait un pilote en place, avant que la clé `key`, demandée par ce plan, soit confirmée : la clé locale (`secure-boot-mok`) ou celle d'Universal Blue (`universal-blue-key`). Ou c'est un logiciel dont cette clé signera le module, comme la caméra virtuelle d'OBS Studio. Ou elle dépend d'une telle modification. Voir l'avertissement `local-key-first`. La montrer à part. Toujours seule raison |
 | `awaiting-key-removal` (`removal`) | l'entrée EAC, qui vient d'elle-même après `removal` et un redémarrage. Dire de relancer Pixodrome alors |
 | `key-on-request` (`key`) | elle a besoin de cette clé, la clé locale, qui n'est pas enrôlée, et Secure Boot est actif ou à réactiver. L'utilisateur la confirme à l'écran MOK, en deux passages. Rien ne la retient d'office ([ADR 0008](adr/0008-cachyos-sur-demande-avec-secure-boot.md)) : la proposer comme un choix, sans la conseiller |
 | `driver-module-missing` | elle serait retenue, ou l'utilisateur la demande, mais le pilote NVIDIA doit d'abord être réparé. Toujours seule raison |
@@ -321,11 +321,11 @@ Puis, à part :
 |---|---|---|
 | `former-personal-key` | `leftover`, `signed`, `next`, `rebuild_modules_command` | *Information.* Le firmware a une ancienne clé personnelle, montrée comme le reste `leftover`. Jamais en Setup Mode, où `turn-secure-boot-back-on` la nomme. Voir le détail ci-dessous |
 
-`local-key-first`, quand un noyau CachyOS, ou un pilote qui en remplacerait un autre, attend la clé qui le signe ([pourquoi](../documentations/secure-boot.md#la-clé-locale-dabord)) :
+`local-key-first`, quand un noyau CachyOS, un pilote qui en remplacerait un autre, ou le module d'un logiciel, attend la clé qui le signe ([pourquoi](../documentations/secure-boot.md#la-clé-locale-dabord)) :
 
 - `key` : la modification qui demande d'enrôler la clé. `universal-blue-key` vers « Protected Games », `secure-boot-mok` sinon : nommer la bonne clé. Elle est dans ce plan, avec tout ce qui n'attend pas.
 - `waiting` : ce qui attend, dans l'ordre d'application, avec ce qui en dépend. Dans `excluded`, chacune a `awaiting-local-key`.
-- `kept` : les modifications et les restes que rien ne remplace d'ici là. Un état indéterminé y compte : ne pas affirmer que le pilote est là, ni qu'il marche. Un pilote qui est aussi dans `waiting` attend sa propre mise à jour. Vide si seul un noyau CachyOS attend : dire alors `starts_on`.
+- `kept` : les modifications et les restes que rien ne remplace d'ici là. Un état indéterminé y compte : ne pas affirmer que le pilote est là, ni qu'il marche. Un pilote qui est aussi dans `waiting` attend sa propre mise à jour. Vide si aucun pilote n'attend, mais un noyau CachyOS ou un logiciel : dire alors `starts_on`.
 - `refused_driver` : le pilote en place, si Secure Boot le refuse et que cette clé, ou le pilote qui attend, y met fin. Sinon `null`. Dire que la carte ne peut pas s'en servir d'ici là. `nvidia-key-missing` ne vient alors pas.
 - `starts_on` : le noyau qui démarrera par défaut après ce passage, que l'écran MOK soit confirmé ou non. `fedora` ; `cachyos`, déjà installé et que Secure Boot accepte, par exemple signé par une ancienne clé personnelle ; ou `null`, si rien ne permet de le savoir (aucune règle de noyau par défaut, menu de démarrage qui n'en tient pas compte, clé inconnue qui peut être celle d'un noyau d'un autre programme) : ne nommer alors aucun noyau.
 - Dire de redémarrer, de confirmer la clé à l'écran MOK, puis de relancer Pixodrome avec les mêmes choix. Dire aussi qu'un écran manqué ne change rien : le pilote en place reste, et `starts_on` démarre.
@@ -445,7 +445,7 @@ Un seul des deux, au plus. Juste avant ceux de la carte NVIDIA. Pendant une rép
 | `applied-incompatible` | `applied`, `with` | `applied` est incompatible avec ces modifications retenues, et reste en place |
 | `applied-kept` | `id` | Appliquée, dans un groupe exclusif, mais impossible à retenir. Elle reste, et rien ne la remplace sauf si l'utilisateur en ajoute une autre du groupe |
 | `applied-incompatible-leftover` | `applied`, `leftovers` | `applied` est écartée, car incompatible avec ces restes. Tout reste en place |
-| `software-lost` | `id`, `cause` | Ce logiciel installé ne servira plus. `cause` : `{ "code": "removed-by", "by": … }`, les commandes de `by`, un pilote retenu, le retirent ; `{ "code": "secure-boot" }`, Secure Boot refuse son module, et il reste installé |
+| `software-lost` | `id`, `cause` | Ce logiciel installé ne servira plus. `cause` : `{ "code": "removed-by", "by": … }`, les commandes de `by`, un pilote retenu, le retirent ; `{ "code": "secure-boot" }`, Secure Boot refuse son module, et il reste installé ; `{ "code": "key-removed" }`, ce plan, ou le prochain démarrage, retire la clé locale sans laquelle Secure Boot refuse son module, et il reste installé |
 | `applied-refused` | `id` | L'utilisateur l'a refusée, mais elle est déjà appliquée : elle reste |
 | `installed-software-refused` | `id` | La même chose pour un [logiciel](evenements-json.md#désinstallation) : il reste aussi, mais il se désinstalle, par une action à part. Le dire |
 | `unsupported-replacement` | `leftover`, `by` | Ce reste est là, ou peut-être, et les commandes de `by`, retenue, ne sont pas faites pour le remplacer. Elles peuvent échouer, ou laisser les deux |
@@ -641,6 +641,7 @@ Les suivants ont aussi `modification` : son `id`, `#N` si elle n'en a pas, ou `n
 | `missing-default`, `misplaced-default` | | `default` manque à une optionnelle, ou n'a pas sa place |
 | `software-not-optional` | | un logiciel (`category = "software"`) n'est pas optionnel |
 | `software-selected-at-first` | `field` | un logiciel serait retenu sans être demandé, à cause de `default` ou de `choice` |
+| `module-outside-software` | | `needs_module` n'est que pour un logiciel : un pilote a son `role` |
 | `selected-without-need` | `id` | `selected_with` nomme `id`, mais elle n'est pas un logiciel, ou ne le cite pas dans `requires` |
 | `software-without-uninstallation` | | un logiciel n'a ni `uninstall_commands` ni `uninstall_user_commands` : Pixodrome désinstalle tout logiciel qu'il installe |
 | `uninstallation-outside-software` | `field` | `field`, réservé aux logiciels, est sur une autre modification |

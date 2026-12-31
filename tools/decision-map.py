@@ -144,6 +144,8 @@ class Plan:
         return "entry-later" if "eac-entry-later" in self.warnings else "no-entry"
 
     def camera(self):
+        if self.waits("obs-virtual-camera"):
+            return "camera-later"
         return "camera" if "obs-virtual-camera" in self.retained else "no-camera"
 
     def summary(self):

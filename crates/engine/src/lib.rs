@@ -64,6 +64,7 @@ mod secure_boot;
 mod session_desktop;
 mod setup_mode;
 mod software_conflicts;
+mod software_module;
 mod states;
 mod suitability;
 mod unfinished_driver;

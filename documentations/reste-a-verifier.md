@@ -94,7 +94,7 @@ Tout ce qui reste à y voir :
 
 En machine virtuelle ou en conteneur :
 
-- La caméra virtuelle d'OBS Studio après un vrai redémarrage : module chargé, OBS sans mot de passe, puis un nouveau noyau, et sa désinstallation pendant qu'une application s'en sert.
+- La caméra virtuelle d'OBS Studio après un vrai redémarrage : module chargé, OBS sans mot de passe, puis un nouveau noyau, et sa désinstallation pendant qu'une application s'en sert. De même avec Secure Boot actif et la clé locale, avec un noyau CachyOS, et après le passage de l'un à l'autre.
 - Le vrai lanceur d'Epic Games, installé par Pixodrome sous GNOME et KDE : seules de fausses AppImage l'ont été, en conteneur (31/12/2026). Entrée de menu, icône, fenêtre rattachée à cette entrée, connexion par le navigateur, lien `com.epicgames.launcher://` ouvert depuis un navigateur. Puis la désinstallation, refusée tant qu'il est ouvert, même fenêtre fermée avec son icône encore dans la barre.
 - Le lanceur d'Epic Games après sa propre mise à jour : même nom, même place, entrée de menu qui marche, toujours vu comme installé. Impossible tant que la 0.139.0 est la dernière.
 - WaylandHotkeys, greffon d'OBS Studio : il ne s'est pas chargé en conteneur, avec un écran virtuel X11. Ses raccourcis hors de la fenêtre d'OBS, sous Wayland.
