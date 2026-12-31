@@ -90,6 +90,7 @@ Tout ce qui reste à y voir :
 
 En machine virtuelle ou en conteneur :
 
+- Une étape qui échoue après avoir enregistré sa demande de clé, sans rien d'autre qui attende un redémarrage : Pixodrome s'en souvient, prévient de l'écran MOK et applique avant les mises à jour. Vu sur l'ordinateur simulé seulement (31/12/2026, PR nº 198).
 - Un code MOK incertain, ou une mise à jour déjà programmée, alors qu'une demande de clé attend : ce que dit Pixodrome n'est vu que sur l'ordinateur simulé (31/12/2026). Le reste est [vérifié en machine virtuelle](resultats-machine-virtuelle.md#tableau).
 - Choix retenus sans question avant le redémarrage pour une mise à jour de Discover (essai Q, étape 2), puis repris. Fait en conteneur seulement ; pour nos mises à jour, vu en machine virtuelle le 31/12/2026.
 - « Performance » à la place d'un autre pilote, Secure Boot actif : manquer l'écran MOK, retrouver le même pilote, puis confirmer la clé et finir avec `apply --resume`.
