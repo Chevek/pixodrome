@@ -49,7 +49,7 @@ all_cases=(no_answer lact archive_formats mesa_freeworld kernel_headers intel_dr
     signed_update series_terra series_signed
     cachyos_settings akmods_cachyos cachyos_local_key
     former_personal_key former_personal_key_driver
-    eac_options boot_states default_kernel default_kernel_nvidia driver_default driver_default_580xx lts_580xx small_tmp_580xx kept_kernel_580xx no_kernel_580xx kept_kernel_dnf_580xx kept_kernel_updates_580xx kept_kernel_new_driver_580xx refused_kernel signed_default local_signing driver_kernel cachyos_nvidia cachyos_nvidia_580xx flathub)
+    eac_options boot_states default_kernel default_kernel_nvidia driver_default driver_default_580xx lts_580xx small_tmp_580xx kept_kernel_580xx no_kernel_580xx kept_kernel_dnf_580xx kept_kernel_updates_580xx kept_kernel_new_driver_580xx refused_kernel signed_default local_signing driver_kernel cachyos_nvidia cachyos_nvidia_580xx flathub obs_studio)
 
 # Read whole now, as this file is: they may change during the run.
 # shellcheck source=tests/containers/leftovers/container.sh
@@ -68,6 +68,8 @@ all_cases=(no_answer lact archive_formats mesa_freeworld kernel_headers intel_dr
 . "$here/tests/containers/leftovers/kernels.sh"
 # shellcheck source=tests/containers/leftovers/kept-kernel.sh
 . "$here/tests/containers/leftovers/kept-kernel.sh"
+# shellcheck source=tests/containers/leftovers/software.sh
+. "$here/tests/containers/leftovers/software.sh"
 
 # About how many minutes the long cases take, with 12 compilers for each, only to share the
 # work: a case that is not here counts as 1.

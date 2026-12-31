@@ -4680,9 +4680,10 @@ fn violations(
             ExcludedReason::LeftoverInPlace { leftover }
             | ExcludedReason::UnsupportedReplacement { leftover } => {
                 let supported = matches!(reason, ExcludedReason::LeftoverInPlace { .. });
-                leftover == RPM_FUSION
-                    && simulated.shows(leftover)
-                    && one.text("choice") == Some("nvidia")
+                let in_group = leftover == RPM_FUSION && one.text("choice") == Some("nvidia");
+                let is_software = one.text("category") == Some("software");
+                simulated.shows(leftover)
+                    && (in_group || is_software && supported && !simulated.applied.contains(id))
                     && simulated.replaced_on_request_by[leftover].contains(&one.id) == supported
             }
             ExcludedReason::LeftoverIncompatible { leftovers } => {
@@ -5900,9 +5901,13 @@ fn try_machines<'c>(
                                 && !simulated.done.contains(by)
                         }
                         LeftInPlaceReason::OnlyOnRequest { candidates } => {
-                            id == RPM_FUSION
-                                && !candidates.is_empty()
-                                && *candidates == suited
+                            // Software suits every computer.
+                            let expected = match id == RPM_FUSION {
+                                true => suited.iter().map(String::as_str).collect(),
+                                false => entry.list("replaced_on_request_by"),
+                            };
+                            !candidates.is_empty()
+                                && *candidates == expected
                                 && on_request.is_none()
                         }
                     },
@@ -5949,6 +5954,8 @@ fn reports_the_leftovers_and_nothing_on_a_new_machine() {
         LeftoverOutcome::OwnAction { kind, absent }
     };
     let without_intel = own(ActionKind::Remove, &[Detection::GpuIntel]);
+    let candidates = vec!["obs-studio".into()];
+    let on_request = LeftoverOutcome::LeftInPlace(LeftInPlaceReason::OnlyOnRequest { candidates });
     assert_eq!(
         found,
         [
@@ -5956,6 +5963,8 @@ fn reports_the_leftovers_and_nothing_on_a_new_machine() {
             ("mesa-freeworld", &replaced("amd-codecs")),
             (OTHER_CACHYOS, &reported),
             (FORMER_PERSONAL_KEY, &reported),
+            ("obs-studio-package", &on_request),
+            ("obs-studio-fedora-flatpak", &on_request),
             ("kernel-cachyos-headers", &own(ActionKind::Replace, &[])),
             ("intel-media-driver", &without_intel),
             ("libva-intel-driver", &without_intel),
@@ -6023,6 +6032,71 @@ fn replaces_lact_and_mesa_unless_their_replacement_is_left_out() {
     );
     let replaced = LeftoverOutcome::Replaced { by: "lact".into() };
     assert_eq!(*outcome(&plan, "lact-libadwaita"), replaced);
+}
+
+/// The one of Flathub does not read the settings of the packages, and uses those of the other Flatpak.
+#[test]
+fn replaces_the_obs_studio_of_fedora_only_on_request() {
+    let catalogue = catalogue();
+    let from = |repository: &str| {
+        format!("/usr/libexec/pixodrome/pixodrome-flatpak-from {repository} com.obsproject.Studio")
+    };
+    let package = "rpm -q rpm || exit 126\nrpm -q obs-studio";
+    let flatpak = from("fedora");
+    for (id, check, settings) in [
+        (
+            "obs-studio-package",
+            package,
+            "~/.config/obs-studio, but the one of Flathub does not read them",
+        ),
+        (
+            "obs-studio-fedora-flatpak",
+            &*flatpak,
+            "~/.var/app/com.obsproject.Studio, and the one of Flathub uses them",
+        ),
+    ] {
+        let there = machine(RADEON_RX_7900, V3_FLAGS, false).command(check, 0, "");
+        let plan = plan_with(&catalogue, &there, &[], &[]);
+        assert!(!plan.ids_to_run().contains(&"obs-studio"));
+        let excluded = plan
+            .excluded
+            .iter()
+            .find(|e| e.modification.id == "obs-studio");
+        let leftover = id.to_owned();
+        assert_eq!(
+            excluded.unwrap().reason,
+            ExcludedReason::LeftoverInPlace { leftover }
+        );
+        let candidates = vec!["obs-studio".into()];
+        let reason = LeftInPlaceReason::OnlyOnRequest { candidates };
+        assert_eq!(*outcome(&plan, id), LeftoverOutcome::LeftInPlace(reason));
+
+        let plan = plan_with(&catalogue, &there, &["obs-studio"], &[]);
+        let by = "obs-studio".into();
+        assert_eq!(*outcome(&plan, id), LeftoverOutcome::Replaced { by });
+        assert_eq!(plan.leftovers.len(), 1);
+        let explanation = &plan.leftovers[0].leftover.explanation;
+        assert!(explanation.contains("this one leaves with its plugins"));
+        assert!(explanation.contains(settings), "{explanation}");
+    }
+    // Flatpak cannot tell where it comes from.
+    let unknown = machine(RADEON_RX_7900, V3_FLAGS, false)
+        .command(&from("fedora"), 126, "")
+        .command(&from("flathub"), 126, "");
+    let plan = plan_with(&catalogue, &unknown, &[], &[]);
+    let reason = UndeterminedReason::CheckNotRun;
+    assert_eq!(
+        *outcome(&plan, "obs-studio-fedora-flatpak"),
+        LeftoverOutcome::LeftInPlace(LeftInPlaceReason::Undetermined(reason.clone()))
+    );
+    let excluded = plan
+        .excluded
+        .iter()
+        .find(|e| e.modification.id == "obs-studio");
+    assert_eq!(
+        excluded.unwrap().state,
+        Some(State::Undetermined { reason })
+    );
 }
 
 #[test]

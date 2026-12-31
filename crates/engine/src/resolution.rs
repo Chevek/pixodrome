@@ -470,6 +470,18 @@ impl<'a, 'i> Resolution<'a, 'i> {
         })
     }
 
+    /// The leftover that this software replaces if the user adds it. As above, one whose presence is
+    /// undetermined counts.
+    fn leftover_replaced_by(&self, software: &Modification) -> Option<&'a Leftover> {
+        let mut leftovers = self.catalogue.leftovers.iter();
+        leftovers.find(|leftover| {
+            let is_on_request = matches!(leftover.disposition, Disposition::ReplacedOnRequestBy(_));
+            is_on_request
+                && leftover.replacements().contains(&software.id)
+                && !matches!(self.analysis.presence(leftover), Presence::Absent)
+        })
+    }
+
     /// The leftovers that cannot be with this modification. As above, one whose
     /// presence is undetermined counts. One that the selection replaces does not.
     fn leftovers_against(
@@ -705,7 +717,10 @@ impl<'a, 'i> Resolution<'a, 'i> {
             reasons.extend(self.vacancy_reason(modification, selection, given_up));
         }
         let on_request = added || !comes_by_itself;
-        if !comes_by_itself && !added && !refused {
+        // Which already says that only the user can add it.
+        let is_in_its_place =
+            |r: &ExcludedReason| matches!(r, ExcludedReason::LeftoverInPlace { .. });
+        if !comes_by_itself && !added && !refused && !reasons.iter().any(is_in_its_place) {
             reasons.push(ExcludedReason::NotSelected);
         }
         if !incompatible.is_empty() {
@@ -759,7 +774,8 @@ impl<'a, 'i> Resolution<'a, 'i> {
         reasons
     }
 
-    /// Why a group stays empty although this member of it suits the machine.
+    /// Why a group stays empty although this member of it suits the machine, or what this software
+    /// would replace.
     fn vacancy_reason(
         &self,
         modification: &Modification,
@@ -787,7 +803,10 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 applied: applied.id.clone(),
             });
         }
-        let leftover = self.leftover_in(modification.choice.as_ref()?)?;
+        let leftover = match &modification.choice {
+            Some(group) => self.leftover_in(group)?,
+            None => self.leftover_replaced_by(modification)?,
+        };
         let supported = leftover.replacements().contains(&modification.id);
         let leftover = leftover.id.clone();
         Some(if supported {

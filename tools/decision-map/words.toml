@@ -767,7 +767,7 @@ text = "cherche dans le dossier Téléchargements le fichier que seul l'utilisat
 caller = "le parcours, juste avant « Appliquer »"
 [script."pixodrome-flatpak-from"]
 text = "dit si un Flatpak est installé pour tous les utilisateurs, et vient de ce dépôt"
-caller = "les vérifications d'OBS Studio et de ses greffons"
+caller = "les vérifications et les commandes d'OBS Studio et de ses greffons"
 
 [script."pixodrome-user-data"]
 text = "dit où sont les données de l'utilisateur pour un logiciel, et leur taille"

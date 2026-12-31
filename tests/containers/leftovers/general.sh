@@ -11,10 +11,12 @@ LACT_LIBADWAITA=https://github.com/ilya-zlobintsev/LACT/releases/download/v0.6.0
 # Without its database, then without rpm itself, nothing is said to be absent.
 case_no_answer() {
     local by_package=(davinci-helper extra-firmware intel-media-driver kernel-cachyos-headers lact-libadwaita lha
-        libva-intel-driver mesa-freeworld nvidia-rpmfusion other-cachyos-kernel rpmfusion-free-packages unace)
+        libva-intel-driver mesa-freeworld nvidia-rpmfusion obs-studio-package other-cachyos-kernel
+        rpmfusion-free-packages unace)
     start "$AMD"
     # The image has no flatpak.
-    expect_plan undetermined font-downloader
+    local by_flatpak=(font-downloader obs-studio-fedora-flatpak)
+    expect_plan undetermined "${by_flatpak[*]}"
     # shellcheck disable=SC2016
     inside 'mv "$(rpm -E %_dbpath)" /root/database' || fail "the database cannot be moved"
     expect "rpm -qa succeeds without its database" "[[ -z \$(rpm -qa) ]]"
@@ -24,11 +26,11 @@ case_no_answer() {
         mv /usr/bin/rpm /root/rpm' || fail "rpm cannot be moved"
     expect_unanswered
     inside 'mv /root/rpm /usr/bin/rpm' || fail "rpm cannot be moved back"
-    expect_plan undetermined font-downloader
+    expect_plan undetermined "${by_flatpak[*]}"
 }
 
 expect_unanswered() {
-    expect_plan undetermined "$(printf '%s\n' "${by_package[@]}" font-downloader | LC_ALL=C sort | xargs)"
+    expect_plan undetermined "$(printf '%s\n' "${by_package[@]}" "${by_flatpak[@]}" | LC_ALL=C sort | xargs)"
     expect_plan "leftover lact-libadwaita" "replaced-if-present by lact"
     expect_plan "leftover mesa-freeworld" "replaced-if-present by amd-codecs"
     expect_plan "leftover intel-media-driver" left-in-place

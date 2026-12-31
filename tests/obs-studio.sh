@@ -1,6 +1,6 @@
 #!/usr/bin/bash
 # Tests what tells where a Flatpak comes from, and what the catalogue makes of it for OBS Studio and
-# its plugins, with a fake Flatpak and a fake RPM. Nothing is ever changed.
+# its plugins, and how the one of Fedora leaves, with a fake Flatpak, a fake RPM and a fake DNF.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"
@@ -13,23 +13,64 @@ is() {
     if [[ $2 == "$3" ]]; then echo "ok   $1"; else fail "$1: expected '$2', got '$3'"; fi
 }
 
-# As Flatpak 1.18.6 answers: the same exit code for what is not there and for what it cannot read.
+# As Flatpak 1.18.6 answers: the same exit code for what is not there and for what it cannot read. It
+# refuses what another repository brought, and may say that it succeeds without replacing anything.
 cat > "$work/bin/flatpak" <<'END'
 #!/usr/bin/bash
-[[ $1 == info && $2 == --system && $3 == --show-origin && $# == 4 ]] || exit 99
-for kind in app runtime; do
-    origin="$PIXODROME_ROOT/var/lib/flatpak/$kind/$4/origin"
-    [[ ! -s $origin ]] || { cat "$origin"; exit 0; }
-done
-echo "error: $4/*unspecified*/*unspecified* not installed" >&2
-exit 1
+root="$PIXODROME_ROOT/var/lib/flatpak"
+kind=app
+[[ ${*: -1} != *.Plugin.* ]] || kind=runtime
+here="$root/$kind/${*: -1}"
+case "$*" in
+    "info --system --show-origin "*)
+        [[ ! -s $here/origin ]] || { cat "$here/origin"; exit 0; }
+        echo "error: $4/*unspecified*/*unspecified* not installed" >&2
+        exit 1
+        ;;
+    "list --system --runtime --columns=application,origin")
+        for origin in "$root"/runtime/*/origin; do
+            printf '%s\t%s\n' "$(basename "$(dirname "$origin")")" "$(< "$origin")"
+        done
+        ;;
+    "install --system --noninteractive "*)
+        echo "flatpak ${*:4}" >> "$FAKES/changes"
+        ! grep -qsx "$*" "$FAKES/unreachable" || exit 1
+        ! grep -qsx "$*" "$FAKES/too-old" || exit 0
+        [[ $4 == --reinstall || ! -e $here ]] || [[ $(< "$here/origin") == "$4" ]] || exit 1
+        mkdir -p "$here"
+        echo "${*: -2:1}" > "$here/origin"
+        ;;
+    "uninstall --system --noninteractive "*)
+        echo "flatpak uninstall ${*:4}" >> "$FAKES/changes"
+        rm -r "$here"
+        ;;
+    *) exit 99 ;;
+esac
 END
 cat > "$work/bin/rpm" <<'END'
 #!/usr/bin/bash
-[[ $1 == -q ]] || exit 99
-missing=0
-for package in "${@:2}"; do grep -qx "$package" "$FAKES/packages" || missing=$((missing + 1)); done
-exit "$missing"
+case "$1" in
+    -q)
+        missing=0
+        for package in "${@:2}"; do grep -qx "$package" "$FAKES/packages" || missing=$((missing + 1)); done
+        exit "$missing"
+        ;;
+    -qa) for package in "${@:4}"; do grep -x "$package" "$FAKES/packages" || true; done ;;
+    -e) [[ $2 == --test && ! -e $FAKES/needed ]] ;;
+    *) exit 99 ;;
+esac
+END
+cat > "$work/bin/dnf" <<'END'
+#!/usr/bin/bash
+echo "dnf $1 ${*:3}" >> "$FAKES/changes"
+case "$1" in
+    install) printf '%s\n' "${@:4}" >> "$FAKES/packages" ;;
+    remove)
+        printf '%s\n' "${@:3}" > "$FAKES/leaving"
+        kept="$(grep -vxFf "$FAKES/leaving" "$FAKES/packages")"
+        echo "$kept" > "$FAKES/packages"
+        ;;
+esac
 END
 chmod +x "$work"/bin/*
 library="obs-studio-plugin-vkcapture-hook-libs"
@@ -57,14 +98,18 @@ is "it is there, but Flatpak cannot tell anything of it" 126 "$(from flathub $ob
 is "without Flatpak, nothing tells" 127 "$(PATH=/nowhere from flathub $obs)"
 bring app $obs flathub
 
-# The script of this field, for OBS Studio, with the scripts of this repository.
+# The script of this field, for OBS Studio or a leftover, with the scripts of this repository.
 field() {
     python3 -I -c '
 import sys, tomllib
 catalogue = tomllib.load(open(sys.argv[1], "rb"))
-print(next(m for m in catalogue["modification"] if m["id"] == "obs-studio")[sys.argv[2]])
-' "$here/modifications.toml" "$1" | sed "s#/usr/libexec/pixodrome/#$here/system/#g" > "$work/field"
-    /usr/bin/bash -p "$work/field" 2> /dev/null || echo "fails: $?"
+entries = catalogue["modification"] + catalogue["leftover"]
+print(next(entry for entry in entries if entry["id"] == sys.argv[3])[sys.argv[2]])
+' "$here/modifications.toml" "$1" "${2:-obs-studio}" |
+        sed "s#/usr/libexec/pixodrome/#$here/system/#g" > "$work/field"
+    local options=-p
+    [[ $1 != commands ]] || options=-ep
+    /usr/bin/bash "$options" "$work/field" 2> /dev/null || echo "fails: $?"
 }
 plugins=(OBSVkCapture PipeWireAudioCapture BackgroundRemoval MoveTransition WaylandHotkeys GStreamerVaapi
     Gstreamer DroidCam)
@@ -79,3 +124,61 @@ is "a plugin of another repository and half of the library" \
     $'plugin DroidCam\nlibrary that captures games' "$(field check_parts)"
 : > "$installation/runtime/$obs.Plugin.OBSVkCapture/origin"
 is "a plugin that Flatpak cannot read" "fails: 126" "$(field check_parts)"
+
+# The computer as at first, with this OBS Studio of Fedora, or none.
+start() {
+    rm -rf "$installation"/{app,runtime}/* "$work"/{changes,needed,unreachable,too-old}
+    echo rpm > "$work/packages"
+    case "$1" in
+        package) printf '%s\n' rpm obs-studio obs-studio-libs obs-studio-plugin-vkcapture > "$work/packages" ;;
+        flatpak)
+            bring app $obs fedora
+            bring runtime "$obs.Plugin.DroidCam" fedora
+            bring runtime "$obs.Plugin.Browser" fedora
+            ;;
+    esac
+}
+applied() { field commands > /dev/null; if [[ -s $work/changes ]]; then cat "$work/changes"; fi; }
+found() { echo "$(field check obs-studio-package) $(field check obs-studio-fedora-flatpak)"; }
+origins() { flatpak list --system --runtime --columns=application,origin | cut -f 2 | sort | uniq -c | xargs; }
+
+start none
+is "nothing of Fedora is there" "fails: 1 fails: 1" "$(found)"
+start package
+is "the package of Fedora is found" " fails: 1" "$(found)"
+is "OBS Studio of Flathub comes first, then the packages leave" \
+    "flatpak flathub $obs
+dnf remove obs-studio obs-studio-libs obs-studio-plugin-vkcapture" "$(applied | head -n 2)"
+is "only the library that captures games is left" "rpm $library.x86_64 $library.i686" "$(xargs < "$work/packages")"
+is "nothing is missing" "" "$(field check)$(field check_parts)"
+
+start package
+echo "install --system --noninteractive flathub $obs" > "$work/unreachable"
+is "Flathub cannot be reached" "flatpak flathub $obs" "$(applied)"
+is "the package stays" " fails: 1" "$(found)"
+start package
+: > "$work/needed"
+is "nothing changes if another package needs those that leave" "" "$(applied)"
+
+start flatpak
+is "the Flatpak of Fedora is found" "fails: 1 " "$(found)"
+is "it is not the one of Flathub" "fails: 1" "$(field check)"
+is "it is replaced at once, never removed first, then its plugins leave" \
+    "flatpak --reinstall flathub $obs
+flatpak uninstall $obs.Plugin.Browser
+flatpak uninstall $obs.Plugin.DroidCam" "$(applied | head -n 3)"
+is "nothing is missing" "" "$(field check)$(field check_parts)"
+is "all the plugins come from Flathub" "8 flathub" "$(origins)"
+
+start flatpak
+echo "install --system --noninteractive --reinstall flathub $obs" > "$work/too-old"
+is "Flatpak says that it succeeds, but keeps the one of Fedora" "flatpak --reinstall flathub $obs" "$(applied)"
+is "its plugins stay too" "2 fedora" "$(origins)"
+
+for kind in package flatpak; do
+    start "$kind"
+    mkdir -p "$installation/app/$obs"
+    : > "$installation/app/$obs/origin"
+    is "nothing tells where the Flatpak comes from ($kind)" "fails: 126" "$(field check)"
+    is "nothing is replaced on a guess ($kind)" "" "$(applied)"
+done

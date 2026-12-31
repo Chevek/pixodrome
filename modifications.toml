@@ -150,7 +150,7 @@
 #              est présent ; 126 si elle ne peut pas répondre
 # replaced_by  la modification dont les commandes le remplacent, si elle est
 #              retenue et à exécuter
-# replaced_on_request_by  modifications de son groupe dont les commandes le
+# replaced_on_request_by  modifications de son groupe, ou logiciels, dont les commandes le
 #              remplacent, une fois ajoutées par l'utilisateur ; ses « conflicts »
 #              ne comptent alors plus. Les autres du groupe ne sont pas proposées,
 #              et le plan avertit si l'utilisateur en ajoute une
@@ -1532,13 +1532,39 @@ rpm -q obs-studio-plugin-vkcapture-hook-libs.x86_64 obs-studio-plugin-vkcapture-
 # Un greffon à la fois : un seul nom refusé annule toute la commande de Flatpak. Ce qui échoue
 # après OBS Studio ne l'annule pas : check_parts le nomme.
 # Sans install_weak_deps, la bibliothèque apporterait l'OBS Studio de Fedora.
+# Celui de Fedora ne part qu'une fois celui de Flathub là, ce que dit seule son origine relue :
+# --reinstall peut ne rien remplacer et réussir. Il part avant les greffons : s'il échoue, il en
+# manque, et relancer ces commandes le retire. « rpm -e --test » ne retire rien, et refuse si un
+# autre paquet a besoin des siens. Un greffon de Fedora empêche celui de Flathub de venir.
 commands = '''
-flatpak install --system --noninteractive flathub com.obsproject.Studio
+old=
+if rpm -q obs-studio; then
+    old="$(rpm -qa --qf '%{name}\n' obs-studio obs-studio-libs obs-studio-plugin-{browser,droidcam,pwvideo,vaapi,vkcapture,vlc-video,webkitgtk})"
+    rpm -e --test $old
+fi
+from_fedora=0
+/usr/libexec/pixodrome/pixodrome-flatpak-from fedora com.obsproject.Studio || from_fedora=$?
+case $from_fedora in
+    0) flatpak install --system --noninteractive --reinstall flathub com.obsproject.Studio ;;
+    1) flatpak install --system --noninteractive flathub com.obsproject.Studio ;;
+    *) exit 126 ;;
+esac
+/usr/libexec/pixodrome/pixodrome-flatpak-from flathub com.obsproject.Studio
+[[ -z $old ]] || dnf remove -y $old
+there="$(flatpak list --system --runtime --columns=application,origin)"
+for plugin in $(awk '$2 == "fedora" && /^com\.obsproject\.Studio\.Plugin\./ { print $1 }' <<< "$there"); do
+    flatpak uninstall --system --noninteractive "$plugin"
+done
 for plugin in OBSVkCapture PipeWireAudioCapture BackgroundRemoval MoveTransition WaylandHotkeys GStreamerVaapi Gstreamer DroidCam; do
     flatpak install --system --noninteractive flathub "com.obsproject.Studio.Plugin.$plugin" || true
 done
 dnf install -y --setopt=install_weak_deps=False obs-studio-plugin-vkcapture-hook-libs.x86_64 obs-studio-plugin-vkcapture-hook-libs.i686 || true
 '''
+removes = [
+    "obs-studio", "obs-studio-libs", "obs-studio-plugin-browser", "obs-studio-plugin-droidcam",
+    "obs-studio-plugin-pwvideo", "obs-studio-plugin-vaapi", "obs-studio-plugin-vkcapture",
+    "obs-studio-plugin-vlc-video", "obs-studio-plugin-webkitgtk",
+]
 uninstall_summary = "Removes OBS Studio, what it needs to capture the image of a game, and all its plugins, even those that you added yourself."
 # OBS Studio en dernier : si la bibliothèque ne part pas, il est encore là, et la désinstallation
 # peut être relancée. Flatpak retire ses greffons avec lui.
@@ -1850,6 +1876,27 @@ check = '''
 [[ -e /var/lib/sbctl/keys/db/db.key ]] || exit 1
 /usr/libexec/pixodrome/pixodrome-personal-key
 '''
+
+# Remplacés par OBS Studio de Flathub, seulement si l'utilisateur l'ajoute.
+[[leftover]]
+id = "obs-studio-package"
+title = "OBS Studio from the Packages of Fedora"
+explanation = "Another form of OBS Studio, that its developers do not make. If you ask for the one of Flathub, this one leaves with its plugins. Its scenes and settings stay in ~/.config/obs-studio, but the one of Flathub does not read them."
+check = '''
+rpm -q rpm || exit 126
+rpm -q obs-studio
+'''
+replaced_on_request_by = ["obs-studio"]
+
+# Il a le même identifiant que celui de Flathub, donc le même dossier de réglages.
+[[leftover]]
+id = "obs-studio-fedora-flatpak"
+title = "OBS Studio from the Flatpaks of Fedora"
+explanation = "Another form of OBS Studio, that its developers do not make. If you ask for the one of Flathub, this one leaves with its plugins. Its scenes and settings stay in ~/.var/app/com.obsproject.Studio, and the one of Flathub uses them."
+check = '''
+/usr/libexec/pixodrome/pixodrome-flatpak-from fedora com.obsproject.Studio
+'''
+replaced_on_request_by = ["obs-studio"]
 
 # Remplacés ou retirés par leurs propres commandes.
 
