@@ -31,6 +31,7 @@ Le point d'entrée pour chaque question.
 | Question | Fichier |
 |---|---|
 | Fedora ou bureau refusé | `crates/engine/src/analysis.rs` |
+| Bureau de la session, pour le plan ; bureaux installés, pour l'assistant root | `analyse` et `analyse_as_root` dans `crates/engine/src/analysis.rs` ; `crates/engine/src/installed_desktops.rs` ; tests, `crates/application/tests/refusals.rs` |
 | Fin de vie de Fedora : avertissement, puis refus | `crates/engine/src/end_of_life.rs`, `date.rs` ; phrases : `crates/cli/src/end_of_life.rs` ; tests : `crates/cli/tests/end_of_life.rs` |
 | Noyau resté sur l'ancienne version de Fedora, avec « Protected Games » | `crates/engine/src/former_fedora_kernel.rs`, qui interroge `system/pixodrome-nvidia-signed kernel` puis `check-image` ; phrase : `crates/cli/src/former_fedora_kernel.rs` ; tests : `tests/nvidia-signed-check.sh`, `former_fedora_kernel.rs` dans `crates/engine/tests/` et `crates/cli/tests/`, cas `protected_games` de `tests/containers/release-upgrade.sh` |
 | Ce que la machine contient (carte, firmware, clés, TPM) | `crates/engine/src/detections/` ; listes de cartes : `gpu_ids.rs`, généré par `tools/generate-gpu-ids.py` |
@@ -149,7 +150,7 @@ L'assistant refuse **avant** la première commande, dans cet ordre :
 2. `leave_session` : le processus passe dans sa propre unité systemd. Un échec n'arrête rien, et l'interface le dit (`session-not-left`).
 3. `authorise` : l'utilisateur vient de `pkexec`, et une seule action tourne à la fois.
 4. `publish_local_key` : le certificat de la clé locale est publié, pour le plan suivant. Un échec n'arrête rien : la liste est jugée avec la clé d'`akmods`, pas avec cette copie. Si la liste est refusée et que cette étape a changé ce que le plan savait, le refus dit aussi de relancer (`run-again`).
-5. Une nouvelle analyse de la machine, et le jugement de la liste (`request.rs`).
+5. Une nouvelle analyse de la machine et de ses bureaux installés, et le jugement de la liste (`request.rs`).
 6. Pour une application : aucune mise à jour programmée, de qui que ce soit, sauf pour réparer le module NVIDIA. Pour une mise à jour préalable : aucune de PackageKit, d'un outil inconnu ou pour changer de version de Fedora ; elle remplace les autres.
 7. Le contrôle DNF bloque vraiment (`Control::blocks`).
 8. Le journal s'ouvre, en dernier : une liste refusée n'en a pas.

@@ -193,19 +193,76 @@ fn a_prerequisite_already_applied_is_checked_as_the_user() {
     );
 }
 
+/// A GNOME and a KDE modification, that nothing else keeps away.
+fn with_both_modifications(machine: FakeMachine) -> FakeMachine {
+    let kde = r#"
+[[modification]]
+id = "applet"
+mode = "auto"
+desktops = ["kde"]
+title = "KDE Applet"
+windows = "None"
+summary = "Installs an applet."
+check = "check applet"
+commands = "install applet"
+"#;
+    machine
+        .file(INSTALLED_CATALOGUE, &format!("{CATALOGUE}{kde}"))
+        .command("check extension", 1, "")
+        .command("check applet", 1, "")
+}
+
 #[test]
-fn the_desktop_comes_from_the_display_manager_and_not_from_the_interface() {
-    // The interface announces GNOME.
-    let computer = |desktop| FakeComputer::new(machine()).logged_into(desktop);
-    assert_eq!(
-        refused(&computer(Some("KDE")), &["extension"]),
-        json!([{ "code": "other-desktop", "id": "extension", "desktops": ["gnome"] }])
-    );
-    for desktop in [None, Some(""), Some("Budgie:GNOME")] {
-        assert_eq!(
-            refused(&computer(desktop), &["extension"]),
-            json!([{ "code": "unsupported-desktop" }])
-        );
+fn a_modification_of_a_desktop_that_is_not_installed_whatever_the_interface_says() {
+    let gnome = json!({ "code": "other-desktop", "id": "extension", "desktops": ["gnome"] });
+    let kde = json!({ "code": "other-desktop", "id": "applet", "desktops": ["kde"] });
+    // GNOME Classic has another file, which does not count.
+    for (installed, reasons) in [
+        (&["plasma"][..], json!([gnome])),
+        (&["gnome"], json!([kde])),
+        (&["gnome-classic", "xfce"], json!([gnome, kde])),
+        (&[], json!([gnome, kde])),
+    ] {
+        for announced in ["GNOME", "KDE"] {
+            let machine = with_both_modifications(machine())
+                .env("XDG_CURRENT_DESKTOP", Some(announced))
+                .with_desktops(installed);
+            let computer = FakeComputer::new(machine);
+            let refused = refused(&computer, &["extension", "applet"]);
+            assert_eq!(refused, reasons, "{installed:?} {announced}");
+        }
+    }
+    // Nothing tells which ones are installed.
+    let unreadable = with_both_modifications(machine())
+        .unreadable_dir("/usr/share/wayland-sessions", ErrorKind::PermissionDenied);
+    let computer = FakeComputer::new(unreadable);
+    assert_eq!(refused(&computer, &["extension"]), json!([gnome]));
+}
+
+#[test]
+fn the_modifications_of_every_installed_desktop_are_accepted() {
+    for (installed, ids) in [
+        (&["gnome", "plasma"][..], &["extension", "applet"][..]),
+        // Without GNOME nor KDE, what is made for no desktop still is.
+        (&[], &["terra"]),
+    ] {
+        let applied = |check| Execution::succeeds().changing(check, 0);
+        let machine = with_both_modifications(machine()).with_desktops(installed);
+        let computer = FakeComputer::new(machine)
+            .when_run("add terra", applied("check terra"))
+            .when_run("install extension", applied("check extension"))
+            .when_run("install applet", applied("check applet"));
+        let in_session = computer.in_session(&[]);
+        let ending = session::apply(&computer, ids, None, &in_session, &mut |_| {});
+        let Ending::Finished(report) = ending else {
+            panic!("{installed:?}: {ending:?}");
+        };
+        let applied = report
+            .steps
+            .iter()
+            .map(|step| (&step.id[..], &step.outcome));
+        let expected: Vec<_> = ids.iter().map(|id| (*id, &Outcome::Applied)).collect();
+        assert_eq!(applied.collect::<Vec<_>>(), expected);
     }
 }
 

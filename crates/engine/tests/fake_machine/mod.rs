@@ -81,6 +81,11 @@ impl FakeMachine {
             .command(&format!("{SIGNED_DRIVER} older-kernel open"), 0, "")
             .command(&format!("{SIGNED_DRIVER} older-kernel lts"), 0, "")
             .env("XDG_CURRENT_DESKTOP", Some(desktop))
+            .with_desktops(match desktop {
+                "GNOME" | "GNOME-Classic:GNOME" => &["gnome"],
+                "KDE" => &["plasma"],
+                _ => &[],
+            })
             .dir("/sys/firmware/efi", &["efivars"])
             .unreadable_dir("/sys/firmware/efi/efivars", io::ErrorKind::PermissionDenied)
             .unreadable_dir(
@@ -108,6 +113,13 @@ impl FakeMachine {
             other_commands: self.other_commands,
             now: self.now,
         }
+    }
+
+    /// The installed desktops, whatever the session: the names of their Wayland sessions.
+    pub fn with_desktops(self, sessions: &[&str]) -> Self {
+        let files: Vec<_> = sessions.iter().map(|s| format!("{s}.desktop")).collect();
+        let files: Vec<_> = files.iter().map(String::as_str).collect();
+        self.dir("/usr/share/wayland-sessions", &files)
     }
 
     /// The end of life of this Fedora is on 2027-05-19, so many days after today: before today if

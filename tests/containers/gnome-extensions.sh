@@ -113,6 +113,8 @@ print("format = 1\n\n" + "".join(re.split(r"(?m)^# ──", e)[0] for e in wante
         for unit in polkit gdm systemd-oomd upower udisks2 accounts-daemon systemd-homed rtkit-daemon; do
             ln -s /dev/null /etc/systemd/system/\$unit.service
         done
+        # The root helper looks for it, whatever this container has of GNOME.
+        mkdir -p /usr/share/wayland-sessions; touch /usr/share/wayland-sessions/gnome.desktop
         useradd -G wheel alice" || fail "the container cannot be prepared"
     podman cp "$work/catalogue.toml" "$container:/usr/share/pixodrome/modifications.toml"
     wait_for_inotify || fail "systemd cannot start"

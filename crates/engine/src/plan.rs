@@ -1085,7 +1085,12 @@ fn preselection_reason(modification: &Modification, analysis: &Analysis) -> Reta
         Mode::Essential => RetainedReason::Essential,
         Mode::Optional => RetainedReason::SelectedByDefault,
         Mode::Auto if !detections.is_empty() => RetainedReason::Detected { detections },
-        Mode::Auto if modification.desktops.is_empty() => RetainedReason::UsefulToEveryone,
-        Mode::Auto => RetainedReason::MadeForDesktop(analysis.desktop),
+        Mode::Auto => {
+            let mut desktops = modification.desktops.iter();
+            match desktops.find(|desktop| analysis.desktops.contains(desktop)) {
+                Some(desktop) => RetainedReason::MadeForDesktop(*desktop),
+                None => RetainedReason::UsefulToEveryone,
+            }
+        }
     }
 }

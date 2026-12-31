@@ -97,6 +97,6 @@ tests/vm/machine.sh ssh root@$M 'ausearch -m avc -ts boot' > echec-selinux.log
 tests/vm/machine.sh screenshot $M echec.png
 ```
 
-- **`unsupported-desktop` pour toute la liste** : l'assistant n'a pas pu lire le bureau de la session. Regarder d'abord les refus de SELinux, et si Pixodrome a bien été lancé dans la session.
+- **`other-desktop` pour une modification du bureau de la session** : l'assistant n'a pas trouvé `gnome.desktop` ou `plasma.desktop` dans `/usr/share/wayland-sessions`. Regarder si le fichier y est, puis les refus de SELinux.
 - **Écran noir ou figé au démarrage** : appuyer sur une touche, `machine.sh key MACHINE a`. Si la machine repart, c'est un défaut connu de Plymouth, qui attend un caractère du terminal série. Les Fedora faites avant le 28/12/2026 y sont exposées : les refaire avec `reset`, puis `update`. Cause et mesures : [démarrages figés](../../documentations/resultats-machine-virtuelle.md#démarrages-figés).
 - **Écran noir après un redémarrage à chaud** : éteindre la machine, puis la démarrer. Vu deux fois, sans cause établie (essais L et O).

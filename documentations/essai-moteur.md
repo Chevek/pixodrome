@@ -24,13 +24,13 @@ Ailleurs : les champs du catalogue sont expliqués en tête de `modifications.to
 
 **Ce que « déjà fait » ne contrôle pas, exprès** : un réglage que l'utilisateur a pu choisir. `max_parallel_downloads` est accepté à partir de 4, `terra` ne contrôle pas `excludepkgs`, `archive-formats` ne contrôle pas la priorité de `terra-extras`, et `multimedia-codecs` ne redevient « à faire » que si le filtre `includepkgs` bloque les mises à jour de ses paquets.
 
-## Trouver le bureau de la session
+## Trouver les bureaux installés
 
-`pkexec` efface `XDG_CURRENT_DESKTOP`. L'assistant le lit dans l'environnement du premier processus de la session graphique, lancé par le gestionnaire de connexion (`crates/application/src/user.rs`).
+L'assistant ne cherche pas le bureau de la session, que `pkexec` efface : il regarde lesquels sont installés, dans `/usr/share/wayland-sessions` (`crates/engine/src/installed_desktops.rs`, [ADR 0002](../docs/adr/0002-assistant-root-par-identifiants.md)).
 
-- La propriété `Desktop` de logind ne suffit pas : elle est vide avec GDM 51.2 (Fedora 45, 25/12/2026).
-- Une session ouverte dans une console, sans gestionnaire de connexion, est refusée : `unsupported-desktop`.
-- Un fichier de démarrage du shell de connexion peut changer cette variable : il serait cru.
+- `plasma.desktop` vient de `plasma-workspace`, que KDE sous X11 exige aussi. `gnome.desktop` vient de `gnome-session-wayland-session`, que GDM exige (`dnf repoquery`, Fedora 44 et 45, 31/12/2026).
+- `gnome-classic.desktop` ne compte pas : seul `gnome.desktop` dit que GNOME est installé.
+- Dans un conteneur sans bureau, créer ce fichier, même vide, suffit à essayer une modification GNOME ou KDE.
 
 ## Ne rien hériter de l'utilisateur
 

@@ -6,6 +6,8 @@ Un identifiant valide ne suffit pas : l'assistant refait les détections et refu
 
 Ce qui touche au noyau, au pilote et aux clés est jugé une seconde fois, par des règles qui ne partagent rien avec celles du plan (`crates/engine/src/decision/check.rs`), sur des faits que root relève lui-même. Ces vérifications-là tournent toutes en root, même celles qui n'en ont pas besoin : un programme de l'utilisateur pourrait changer la réponse d'une vérification qui tourne avec ses droits, et faire croire qu'un pilote est refusé. Elles ne font que lire. Ce qui reste inconnu refuse ce qui serait dangereux ; une liste partielle mais sans danger est acceptée (ticket nº 157, 29/12/2026).
 
+Une modification propre à GNOME ou à KDE est acceptée si ce bureau est **installé** : `gnome.desktop` ou `plasma.desktop` existe dans `/usr/share/wayland-sessions`. Aucun autre fichier ne compte, et seul root peut changer ceux-là : l'interface ne peut donc pas falsifier ce fait. L'assistant ne cherche plus le bureau de la session, qui n'existe pas toujours et qu'un fichier de l'utilisateur pouvait changer. Conséquence acceptée, car sans danger : depuis KDE, il accepterait une modification GNOME si GNOME est aussi installé (décision du mainteneur, 31/12/2026).
+
 `pkexec` le lance pour une seule application, donc avec un seul mot de passe. Il envoie sa progression en JSON, une ligne par événement.
 
 Il tire lui-même le code MOK et l'envoie à l'interface, qui l'affiche : il ne reçoit ainsi toujours que des identifiants. Ce code n'est jamais écrit dans le journal.

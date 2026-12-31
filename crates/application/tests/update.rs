@@ -339,6 +339,15 @@ fn stopped_before_it_begins_it_runs_nothing() {
     assert_eq!(computer.executed(), [""; 0]);
 }
 
+/// It changes nothing that belongs to a desktop.
+#[test]
+fn accepts_a_computer_without_gnome_nor_kde() {
+    let mut computer = computer();
+    computer.machine = std::mem::take(&mut computer.machine).with_desktops(&[]);
+    let events = events(&computer, &[ARGUMENT], true);
+    assert_eq!(events.last().unwrap()["outcome"]["code"], "armed");
+}
+
 #[test]
 fn takes_no_parameter_and_has_the_refusals_of_an_application() {
     let mut other = computer();
@@ -355,8 +364,6 @@ fn takes_no_parameter_and_has_the_refusals_of_an_application() {
     assert_eq!(refused(&other, &[ARGUMENT, "vim"]), "unknown");
     let busy = computer().already_applying();
     assert_eq!(refused(&busy, &[ARGUMENT]), "already-running");
-    let elsewhere = computer().logged_into(None);
-    assert_eq!(refused(&elsewhere, &[ARGUMENT]), "unsupported-desktop");
     for (version, code) in [("43", "unsupported-machine"), ("46", "version-too-recent")] {
         let mut other = computer();
         other.machine = std::mem::take(&mut other.machine).file(

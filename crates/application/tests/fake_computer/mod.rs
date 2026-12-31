@@ -43,11 +43,6 @@ use pixodrome_engine::{
 use restarts::Restarts;
 use serde_json::{Value, json};
 
-/// Finds the processes that the display manager started for the session of alice.
-const SESSION_PROCESSES: &str = r#"session="$(loginctl show-user 1000 --property=Display --value)" && [[ $session ]] &&
-leader="$(loginctl show-session "$session" --property=Leader --value)" && (( leader > 1 )) &&
-cat /proc/"$leader"/task/*/children"#;
-
 /// How `pkexec` answers.
 enum Authorisation {
     Given,
@@ -350,14 +345,12 @@ impl Execution {
 
 #[allow(dead_code)]
 impl FakeComputer {
-    /// This machine, where alice asks for the application, from the desktop that
-    /// it announces. No system update waits, no Flatpak is installed, no
+    /// This machine, where alice asks for the application. No system update waits, no Flatpak is installed, no
     /// tool answers for the firmware, and no driver is being built.
     pub fn new(machine: FakeMachine) -> Self {
-        let desktop = machine.env_var("XDG_CURRENT_DESKTOP");
         let files = TestDirectory::new();
         let state = files.path().join("state");
-        let computer = Self {
+        Self {
             machine: conditions::usual(machine)
                 .env("PKEXEC_UID", Some("1000"))
                 .env("XDG_STATE_HOME", state.to_str())
@@ -407,20 +400,7 @@ impl FakeComputer {
             module_build: module::ModuleBuild::default(),
             published_key: None,
             files,
-        };
-        computer.logged_into(desktop.as_deref())
-    }
-
-    /// The display manager opened the session of alice on this desktop, whatever
-    /// the interface believes. `None`: it named none.
-    pub fn logged_into(mut self, desktop: Option<&str>) -> Self {
-        let named = desktop.map(|desktop| format!("XDG_CURRENT_DESKTOP={desktop}\0"));
-        let environment = format!("LANG=C\0{}HOME=/home/alice\0", named.unwrap_or_default());
-        self.machine = self
-            .machine
-            .printing_command(SESSION_PROCESSES, "4321 \n")
-            .file("/proc/4321/environ", &environment);
-        self
+        }
     }
 
     /// What these root commands of the catalogue do.

@@ -11,8 +11,8 @@
 //! 4. [`compute_plan`] follows the choices of the user. It is pure: to call
 //!    again at each choice, with the same analysis.
 //!
-//! The root helper then calls [`objections`] on the list that it receives, which
-//! may not come from [`compute_plan`].
+//! The root helper calls [`analyse_as_root`] instead of the first, then [`objections`] on the
+//! list that it receives, which may not come from [`compute_plan`].
 //!
 //! Apart from the plan, [`check_eac`] tells what the startup in progress has of the
 //! conditions of Easy Anti-Cheat v2, from the first operation only.
@@ -41,6 +41,7 @@ mod end_of_life;
 mod expected_restart;
 mod former_fedora_kernel;
 mod former_key;
+mod installed_desktops;
 mod kept_kernel;
 mod local_key_first;
 mod local_key_removal;
@@ -57,7 +58,7 @@ mod suitability;
 mod unfinished_driver;
 mod unknown_code;
 
-pub use analysis::{Analysis, Desktop, Refusal, SUPPORTED_FEDORA, analyse, analyse_for};
+pub use analysis::{Analysis, Desktop, Refusal, SUPPORTED_FEDORA, analyse, analyse_as_root};
 pub use catalogue::{
     ActionKind, Catalogue, CatalogueError, Disposition, Leftover, Mode, Modification, OwnAction,
     Place, Rule, Step, TakesEffect, Violation, load_catalogue,

@@ -21,7 +21,7 @@ fn recognises_the_supported_versions_and_desktops() {
         ("45", "KDE", Desktop::Kde),
     ] {
         let analysis = analyse(&FakeMachine::fedora(version, variable)).unwrap();
-        assert_eq!(analysis.desktop, desktop, "{variable}");
+        assert_eq!(analysis.desktop, Some(desktop), "{variable}");
         assert_eq!(analysis.fedora.to_string(), version);
     }
 }

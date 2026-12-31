@@ -26,7 +26,7 @@ La source est `crates/application/src/event.rs`. `crates/application/tests/event
 | `pkexec /usr/libexec/pixodrome/pixodrome-helper ID…` | une **application** : ces identifiants, modifications puis restes, dans l'ordre du plan (`Plan::ids_to_run`) |
 | `pkexec /usr/libexec/pixodrome/pixodrome-helper --update-system` | la **mise à jour préalable**, sans autre argument |
 
-L'assistant ne reçoit rien d'autre : l'utilisateur vient de `pkexec`, son bureau du gestionnaire de connexion, et les commandes du catalogue installé. Il refait les détections, et refuse toute la liste si elle ne convient pas à la machine. Il accepte tout plan calculé sur la même machine : un refus vient d'une interface boguée, ou d'une machine qui a changé depuis l'analyse. Montrer la raison et proposer une nouvelle analyse.
+L'assistant ne reçoit rien d'autre : l'utilisateur vient de `pkexec`, et les commandes du catalogue installé. Il cherche lui-même les bureaux installés, refait les détections, et refuse toute la liste si elle ne convient pas à la machine. Il accepte tout plan calculé sur la même machine : un refus vient d'une interface boguée, ou d'une machine qui a changé depuis l'analyse. Montrer la raison et proposer une nouvelle analyse.
 
 **Sortie standard** : un objet JSON par ligne, au fil de l'eau.
 
@@ -134,7 +134,6 @@ Les codes de `reasons`, dans `refused`. L'assistant s'arrête à la première ca
 | `unsupported-machine` | les deux | pas Fedora, version trop ancienne ou illisible, Fedora Atomic, ou système impossible à identifier |
 | `version-too-recent` | les deux | cette version de Fedora est plus récente que toutes celles que l'assistant accepte, avec les champs `found` et `supported` du [plan](plan-json.md#machine-non-prise-en-charge) : dire de mettre Pixodrome à jour. Il vaut aussi pour réparer le pilote NVIDIA |
 | `past-end-of-life` | les deux | cette version de Fedora est finie depuis plus de 30 jours, avec les champs `fedora`, `end` et `today` du [plan](plan-json.md#machine-non-prise-en-charge) : conseiller la montée de version, et de vérifier l'horloge. Il vaut aussi pour réparer le pilote NVIDIA |
-| `unsupported-desktop` | les deux | aucune session GNOME ou KDE ouverte pour l'utilisateur par le gestionnaire de connexion |
 | la liste | application | voir le tableau suivant |
 | `other-update-scheduled` | les deux | une mise à jour est déjà programmée pour le prochain démarrage, et DNF l'annulerait. Dire de redémarrer d'abord. Une application est refusée quelle que soit cette mise à jour, même la nôtre, sauf pour réparer le pilote NVIDIA. Une mise à jour préalable ne l'est pas pour celles que DNF garde (GNOME Software, la nôtre) : elle les remplace |
 | `transactions-not-controlled` | les deux | le contrôle des transactions ne bloque pas un retrait imprévu : greffon `libdnf5-plugin-actions` absent, désactivé ou sans réponse ([ADR 0007](adr/0007-transactions-controlees-sans-confirmation.md)) |
@@ -147,7 +146,7 @@ Ce qui ne va pas dans la liste. `unknown` et `duplicate` cachent les autres.
 |---|---|---|
 | `unknown` | `id` | le catalogue n'a pas cette modification, ni de reste avec ses propres commandes sous ce nom |
 | `duplicate` | `id` | présent deux fois |
-| `other-desktop` | `id`, `desktops` | faite pour un autre bureau |
+| `other-desktop` | `id`, `desktops` | faite pour un bureau qui n'est pas installé, quel que soit celui de la session |
 | `not-detected`, `none-detected`, `ruled-out`, `undetermined` | `id`, `detections` | ne convient pas à la machine, avec le [sens du plan](plan-json.md#pourquoi-une-modification-est-écartée). `ruled-out` et `undetermined` valent aussi pour les conditions d'un reste |
 | `awaiting-local-key` | `id` | c'est un noyau CachyOS, ce qui le met par défaut, ou ce qui remplacerait un pilote en place, avant que la clé locale, demandée par cette liste ou par une précédente, soit confirmée |
 | `awaiting-universal-blue-key` | `id` | « Protected Games » remplacerait un pilote qui marche, ou peut-être, avant que la clé d'Universal Blue soit confirmée. Un pilote que root constate refusé par Secure Boot n'attend pas, ni la mise à jour de ce même pilote, que la même clé signe |
@@ -159,6 +158,8 @@ Ce qui ne va pas dans la liste. `unknown` et `duplicate` cachent les autres.
 | `leftover-absent` | `id` | ce reste n'est pas sur la machine |
 | `leftover-undetermined` | `id`, `reason` | sa vérification n'a pas répondu. `reason` a les codes de [`state.reason`](plan-json.md#état-dune-modification) |
 | `driver-module-missing` | `ids` | le noyau en cours n'a pas le module du pilote NVIDIA installé, et ceci ne sert pas à le réparer. Voir [Module NVIDIA manquant](plan-json.md#module-nvidia-manquant) |
+
+Code retiré : `unsupported-desktop`, le 31/12/2026 ([ticket nº 202](https://github.com/Chevek/pixodrome/issues/202)). L'assistant ne refuse plus un ordinateur sans GNOME ni KDE : seule une modification faite pour eux l'est, par `other-desktop`.
 
 ## Résultats d'une étape
 

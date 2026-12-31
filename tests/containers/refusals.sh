@@ -5,8 +5,7 @@
 #   tests/containers/refusals.sh [44|45]...     default: both
 #
 # The helper is the one of the local RPM, as root, on its own analysis. Around it, everything is
-# false: the card, the firmware and its keys, empty packages for the driver and the kernel, and the
-# session of alice, that apply.sh opens for real. Nothing can be applied: the control of the DNF
+# false: the card, the firmware and its keys, and empty packages for the driver and the kernel. Nothing can be applied: the control of the DNF
 # transactions is taken away, and an accepted list stops there.
 # shellcheck disable=SC2016  # expanded in the container
 set -euo pipefail
@@ -75,19 +74,8 @@ start_computer() {
         inside 'mv /usr/bin/skopeo /usr/bin/skopeo.real; mkdir -m 1777 /var/cache/inspected' || fail "no registry"
         podman cp "$here/tests/containers/skopeo-once.sh" "$container:/usr/bin/skopeo"
     fi
-    # The display manager, whose child has the desktop.
-    inside 'cat > /root/session <<"END"
-#!/usr/bin/bash
-echo $$ > /root/leader
-env XDG_CURRENT_DESKTOP=GNOME sleep infinity &
-wait
-END
-        cat > /usr/local/bin/loginctl <<"END"
-#!/usr/bin/bash
-case "$*" in *Display*) echo 1 ;; *Leader*) cat /root/leader ;; *) exit 1 ;; esac
-END
-        ln -sf /usr/local/bin/loginctl /usr/bin/loginctl
-        # The module of the driver of the tests: its version, then who signed it.
+    # GNOME is installed, then the module of the driver of the tests: its version, and who signed it.
+    inside 'mkdir -p /usr/share/wayland-sessions; touch /usr/share/wayland-sessions/gnome.desktop
         cat > /usr/bin/modinfo <<"END"
 #!/usr/bin/bash
 case "$*" in
@@ -97,8 +85,7 @@ case "$*" in
     *) exit 1 ;;
 esac
 END
-        chmod +x /root/session /usr/local/bin/loginctl /usr/bin/modinfo' || fail "no session"
-    podman exec --detach "$container" /root/session
+        chmod +x /usr/bin/modinfo' || fail "no module"
     install_show_keys
 }
 
