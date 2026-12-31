@@ -85,9 +85,9 @@ cat > "$work/bin/pgrep" <<'END'
 [[ $* == "-x obs" ]] || exit 99
 exit "$(cat "$FAKES/open" 2> /dev/null || echo 1)"
 END
-cat > "$work/bin/modprobe" <<'END'
+cat > "$work/bin/rmmod" <<'END'
 #!/usr/bin/bash
-echo "modprobe $*" >> "$FAKES/changes"
+echo "rmmod $*" >> "$FAKES/changes"
 END
 chmod +x "$work"/bin/*
 library="obs-studio-plugin-vkcapture-hook-libs"
@@ -278,7 +278,7 @@ for kind in flathub package flatpak; do
         package) last="dnf remove $library obs-studio obs-studio-libs obs-studio-plugin-vkcapture" ;;
         *) last=$'dnf remove '"$library"$'\nflatpak uninstall --app '"$obs" ;;
     esac
-    is "its camera leaves first, then it does ($kind)" $'modprobe -r v4l2loopback\n'"$last" "$(applied uninstall_commands)"
+    is "its camera leaves first, then it does ($kind)" $'rmmod v4l2loopback\n'"$last" "$(applied uninstall_commands)"
     is "nothing of it is left ($kind)" "" "$(remains)"
 done
 with_all flathub

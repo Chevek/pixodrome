@@ -216,8 +216,9 @@ remove() {
         mapfile -t unneeded < <(came_for "${packages[@]}")
         dnf remove -y --setopt=clean_requirements_on_remove=False "${packages[@]}" "${unneeded[@]}"
     fi
-    # If an app still uses it, it only leaves the memory at the next start.
-    modprobe -r "$module" 2> /dev/null || true
+    # Not modprobe, which no longer finds the module of a package that has left. If an app still uses
+    # it, it only leaves the memory at the next start.
+    rmmod "$module" 2> /dev/null || true
 }
 # Of akmods and what it needs, those that nobody asked for, and that nothing else than these packages
 # needs.

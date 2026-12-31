@@ -30,7 +30,9 @@ case "$3 ${4:-}" in
     "-F sig_key") [[ $signer == unsigned ]] || cat "$root/keys/$signer.serial" ;;
     "-F sig_id") [[ $signer == unsigned ]] || echo PKCS#7 ;;
 esac'
-fake modprobe 'echo "modprobe $*" >> "$root/log"; exit 1'
+# Without the package of the module, modprobe no longer finds it, even in memory: rmmod does.
+fake modprobe 'grep -q "^kmod-v4l2loopback" "$root/packages" && rm -f "$root/loaded"'
+fake rmmod '[[ ! -e $root/watched && $1 == v4l2loopback ]] && rm "$root/loaded"'
 # akmods succeeds even if it built nothing.
 fake akmods 'echo "akmods $*" >> "$root/log"
 [[ $1 != --force ]] || shift 2
@@ -68,7 +70,7 @@ printf '%s\n' "akmod-v4l2loopback akmods" "akmod-nvidia akmods" "akmods kernel-d
 loads_it() { mkdir -p "$root/${2:-usr/lib}/modules-load.d"; echo v4l2loopback > "$root/${2:-usr/lib}/modules-load.d/$1"; }
 # A computer with these packages, whose akmods came with another package.
 computer() {
-    rm -f "$root"/boot/* "$root"/{broken,offline} "$root/var/lib/pixodrome"/* "$root"/etc/*/*.d/* "$root"/etc/dnf/libdnf5-plugins/actions.d/* "${settings[@]}"
+    rm -f "$root"/boot/* "$root"/{loaded,watched,broken,offline} "$root/var/lib/pixodrome"/* "$root"/etc/*/*.d/* "$root"/etc/dnf/libdnf5-plugins/actions.d/* "${settings[@]}"
     no_firmware
     touch "$root/boot/vmlinuz-$old" "$root/boot/vmlinuz-$kernel" "$root/boot/vmlinuz-0-rescue-0123"
     echo "$kernel" > "$root/default"; echo "$kernel" > "$root/in-use"; echo unsigned > "$root/signer"
@@ -264,10 +266,16 @@ expect "the kernel that waits is not the one that starts" '[[ $(cat "$root/outpu
 
 left() { grep -v '^kernel-core' "$root/packages" || true; }
 computer "${camera[@]}" "${builders[@]}"
+touch "$root/loaded"
 run 0 remove
 expect "it leaves with what built it" '[[ -z $(left) ]]'
 expect "and nothing else leaves" '! asked "dnf remove" | grep -v clean_requirements_on_remove=False'
-expect "its module leaves the memory, if nothing uses it" '[[ $(asked modprobe) == "-r v4l2loopback" ]]'
+expect "its module leaves the memory" '[[ ! -e $root/loaded ]]'
+
+computer "${camera[@]}" "${builders[@]}"
+touch "$root/loaded" "$root/watched"
+run 0 remove
+expect "it leaves too while an app uses it" '[[ -z $(left) ]]'
 
 computer "${camera[@]}" "${builders[@]}" akmod-nvidia-620.85.02-1.fc44.x86_64
 run 0 remove
@@ -298,9 +306,10 @@ expect "it stays for another package" '[[ -z $(asked "dnf remove") && -e ${setti
 computer
 with_cachyos
 run 0 install
+touch "$root/loaded"
 run 0 remove
 expect "with the kernel of CachyOS, only its settings leave" '[[ -z $(asked dnf) && ! -e ${settings[0]} && ! -e ${settings[1]} ]]'
-expect "and its module leaves the memory" '[[ $(asked modprobe) == "-r v4l2loopback" ]]'
+expect "and its module leaves the memory" '[[ ! -e $root/loaded ]]'
 
 # An earlier removal was interrupted.
 computer
