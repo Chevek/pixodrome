@@ -316,6 +316,34 @@ reinstall() {
     echo "ok      installed again, the project opens and is exported"
 }
 
+# The file of a more recent version is already among the downloads.
+update() {
+    local before former settings="$data/configs/config.user.xml"
+    former="$(< "$resolve/docs/ReadMe.html")"
+    make_project "$@"
+    # Not with "apply": this one must fail.
+    # shellcheck disable=SC2046  # one word each
+    pixodrome-cli apply --add davinci-resolve $(cat "$options") > "$results/open.txt" 2>&1 <<< y || true
+    grep -qF "DaVinci Resolve is open: close it, then answer again." "$results/open.txt" ||
+        { tail -n 20 "$results/open.txt"; echo "FAILED  Pixodrome does not ask to close it"; exit 1; }
+    echo "ok      Pixodrome does not update it while it is open"
+    close
+    sed -i 's#<Language>[^<]*<#<Language>fr<#' "$settings"
+    mkdir "$resolve/LUT/Mine"
+    cp "$(find "$resolve/LUT" -name '*.cube' | head -n 1)" "$resolve/LUT/Mine/mine.cube"
+    before="$(library)"
+    # shellcheck disable=SC2046  # one word each
+    apply $(cat "$options")
+    [[ $(< "$resolve/docs/ReadMe.html") != "$former" ]] || { echo "FAILED  the same version is there"; exit 1; }
+    [[ -n $before && $(library) == "$before" && $(data="$HOME/.local/share/pixodrome/davinci-resolve-projects" library) == "$before" ]] ||
+        { echo "FAILED  the projects or their copy are not those of before"; exit 1; }
+    [[ -e $resolve/LUT/Mine/mine.cube ]] || { echo "FAILED  a color table is lost"; exit 1; }
+    echo "ok      updated, and the projects are copied"
+    check_project
+    grep -q '<Language>fr<' "$settings" || { echo "FAILED  the settings are lost"; exit 1; }
+    echo "ok      the project opens in the new version and is exported. In French: look at reopened.png"
+}
+
 # What Resolve has opened by itself, plugins included, comes from Pixodrome too. The sound goes through
 # PipeWire, which every desktop has.
 loaded() {
@@ -411,4 +439,5 @@ case "$1" in
     computer | system | remember | plan | apply | tools | session | steps | open | libraries | formats | titles) "$@" ;;
     export) export_trial "${@:2}" ;;
     reinstall) reinstall "${@:2}" ;;
+    update) update "${@:2}" ;;
 esac

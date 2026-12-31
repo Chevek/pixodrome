@@ -11,6 +11,8 @@
 #   tools/resolve.sh export 45 [OPTION...]  imports a clip, edits it, exports it, checks the result
 #   tools/resolve.sh reinstall 45 [OPTION...]    makes a project, has Resolve uninstalled then installed
 #                                           again by Pixodrome, and opens the project
+#   tools/resolve.sh update 45 FILE.zip     makes a project, gives a more recent file to Pixodrome, and
+#                                           opens the project in the new version
 #   tools/resolve.sh open 45 [OPTION...]    opens a new project, and leaves it open
 #   tools/resolve.sh do 45 STEP...          clicks and types in it, then takes a picture
 #   tools/resolve.sh formats 45 [v|a]       which formats it reads and writes (21.0 at most);
@@ -24,7 +26,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-usage() { sed -n '6,24s/^# \{0,3\}//p' "$0" >&2; exit 2; }
+usage() { sed -n '6,26s/^# \{0,3\}//p' "$0" >&2; exit 2; }
 [[ $# -ge 2 && $2 =~ ^[0-9]+$ ]] || usage
 action="$1" fedora="$2" name="pixodrome-resolve-$2" results="target/resolve/$2"
 shift 2
@@ -99,6 +101,7 @@ case "$action" in
         as_root tools "$fedora"
         ;;
     install) [[ $# -eq 1 && -f $1 ]] || usage; fresh; give "$1"; install; inside libraries ;;
+    update) [[ $# -ge 1 && -f $1 ]] || usage; fresh; trap collect EXIT; give "$1"; limit=600 inside update "${@:2}" ;;
     libraries) podman start "$name" > /dev/null; inside libraries ;;
     open | export | reinstall | formats | titles) fresh; trap collect EXIT; inside "$action" "$@" ;;
     do) [[ $# -ge 1 ]] || usage; trap collect EXIT; inside steps "$@" ;;

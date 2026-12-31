@@ -398,6 +398,26 @@ try_davinci_resolve() {
     same_home "$all" "$(home)" || fail "half of a copy stays, or something is missing"
     ok "a missing entry is repaired without the file, and half of a copy is removed"
 
+    as_alice 'head -c 3M /dev/urandom > ~/.local/share/DaVinciResolve/"Resolve Project Library/Project.db"
+        rm ~/Downloads/DaVinci_Resolve_*
+        /tmp/repository/tests/fake-resolve ~/Downloads/DaVinci_Resolve_21.2.2_Linux.zip 21.2.2 "" "You may use this newer software."' ||
+        fail "no false update"
+    logs="$(podman exec "$container" ls /var/log/pixodrome)" packages="$(whole)"
+    podman exec --user alice "$container" pixodrome-cli plan > "$work/output" 2>&1 || fail "no plan"
+    shown "applied, an update is available"
+    podman exec --interactive --user alice "$container" pixodrome-cli apply --add davinci-resolve \
+        > "$work/output" 2>&1 <<< $'y\ny\ny' || { cat "$work/output" >> "$work/log"; fail "it is not updated"; }
+    cat "$work/output" >> "$work/log"
+    for text in "Found in your downloads folder: /home/alice/Downloads/DaVinci_Resolve_21.2.2_Linux.zip" \
+        "1. You may use this newer software." "- DaVinci Resolve (davinci-resolve): applied" \
+        "A copy of your projects, made before the last update of DaVinci Resolve, is in ~/.local/share/pixodrome/davinci-resolve-projects."; do
+        shown "$text"
+    done
+    inside 'grep -qF "DaVinci Resolve 21.2.2" "$1/resolve/docs/ReadMe.html"
+        cmp ~alice/.local/share/DaVinciResolve/"Resolve Project Library/Project.db" "$1-projects/Resolve Project Library/Project.db"' "$folder" || fail "it is not well updated"
+    [[ $(whole) == "$packages" && $(podman exec "$container" ls /var/log/pixodrome) == "$logs" ]] || fail "root did something"
+    ok "a more recent file updates it without root, once the projects are copied"
+
     have_all
     as_alice 'cd ~/.local/share/DaVinciResolve
         head -c 6M /dev/urandom > "Resolve Project Library/Project.db"
@@ -414,10 +434,11 @@ try_davinci_resolve() {
     uninstall 0 davinci-resolve --yes
     twice "projects, 6.0 MiB: /home/alice/.local/share/DaVinciResolve/Resolve Project Library"
     twice "backups of projects, gallery images and temporary files, 2.0 MiB: /home/alice/Films/Resolve Project Backups"
+    twice "copy of the projects, made before the last update, 3.0 MiB: /home/alice/.local/share/pixodrome/davinci-resolve-projects"
     said_twice "The color tables (LUTs) that you added"
     same_home "$(sort <<< "$data"$'\n'"/home/alice/.local/share/DaVinciResolve/Added LUTs/mine.cube")" "$(home)" ||
         fail "something of it stays, or something else left"
-    inside '[[ ! -e /home/alice/.local/share/pixodrome ]]' || fail "its folder stays"
+    inside '[[ $(ls -A /home/alice/.local/share/pixodrome) == davinci-resolve-projects ]]' || fail "its folder stays"
     [[ $(whole) == "$packages" ]] || fail "the packages changed"
     [[ $(podman exec "$container" ls /var/log/pixodrome) == "$logs" ]] || fail "root did something"
     is_kept davinci-resolve "davinci-resolve is not installed" not-installed
