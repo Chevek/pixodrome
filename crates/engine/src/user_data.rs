@@ -40,6 +40,16 @@ pub enum Whereabouts {
 #[serde(try_from = "String")]
 pub struct DataPath(String);
 
+impl DataPath {
+    /// The full path, for the user who has this home directory.
+    pub fn full(&self, home: &str) -> String {
+        match self.0.strip_prefix("~/") {
+            Some(rest) => format!("{}/{rest}", home.trim_end_matches('/')),
+            None => self.0.clone(),
+        }
+    }
+}
+
 impl TryFrom<String> for DataPath {
     type Error = String;
 

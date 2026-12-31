@@ -32,6 +32,13 @@ find_files() {
         -printf '%T@\t%p\0' 2> /dev/null || true; } | sort -z -r -n | sed -z 's/\t/\x00/'
 }
 
+# The store of Pixodrome may be on a disk of its own, and may not be there yet.
+free_space() {
+    local folder="${HOME%/}/.local/share/pixodrome"
+    until [[ -d $folder || -z $folder ]]; do folder="${folder%/*}"; done
+    df --output=avail --block-size=1 -- "${folder:-/}" | tail -n 1
+}
+
 case "$1" in
     find) find_files "${@:2}" ;;
     judge)
@@ -39,5 +46,6 @@ case "$1" in
         [[ -f $2 ]] || exit 11
         [[ -r $2 ]] || exit 12
         ;;
+    free) free_space ;;
     *) exit 2 ;;
 esac

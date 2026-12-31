@@ -196,9 +196,11 @@ impl FakeMachine {
     }
 
     /// The PCI devices: vendor, device and class, as the kernel writes them.
-    /// As on a real machine, not all of them are graphics cards.
+    /// As on a real machine, not all of them are graphics cards. A card of AMD has its driver, and a
+    /// chip that ROCm accepts, but for the R9 290X: see [`Self::amd_chips`].
     pub fn pci(mut self, devices: &[(&str, &str, &str)]) -> Self {
         let mut names = Vec::new();
+        let mut chips = vec![0];
         for (index, (vendor, device, class)) in devices.iter().enumerate() {
             let name = format!("0000:{index:02x}:00.0");
             let path = format!("/sys/bus/pci/devices/{name}");
@@ -206,10 +208,33 @@ impl FakeMachine {
                 .file(&format!("{path}/vendor"), &format!("{vendor}\n"))
                 .file(&format!("{path}/device"), &format!("{device}\n"))
                 .file(&format!("{path}/class"), &format!("{class}\n"));
+            if *vendor == "0x1002" && class.starts_with("0x03") {
+                self = self.dir(&format!("{path}/driver"), &["module", "bind"]);
+                chips.push(if *device == "0x67b0" { 70_001 } else { 110_000 });
+            }
             names.push(name);
+        }
+        if chips.len() > 1 {
+            self = self.amd_chips(&chips);
         }
         let names: Vec<_> = names.iter().map(String::as_str).collect();
         self.dir("/sys/bus/pci/devices", &names)
+    }
+
+    /// What the driver of AMD tells ROCm: the version of each chip, and 0 for the processor. To call
+    /// after `pci`.
+    pub fn amd_chips(self, versions: &[u32]) -> Self {
+        const NODES: &str = "/sys/class/kfd/kfd/topology/nodes";
+        let names = Vec::from_iter((0..versions.len()).map(|node| node.to_string()));
+        let names = Vec::from_iter(names.iter().map(String::as_str));
+        let machine = self.dir(NODES, &names);
+        let nodes = names.iter().zip(versions);
+        nodes.fold(machine, |machine, (node, version)| {
+            machine.file(
+                &format!("{NODES}/{node}/properties"),
+                &format!("cpu_cores_count 0\nsimd_count 192\ngfx_target_version {version}\n"),
+            )
+        })
     }
 
     /// Secure Boot on or off, and the list of the enrolled MOK keys as shim

@@ -10,7 +10,7 @@ use toml::{Table, Value};
 use crate::downloaded_file::{is_file_name, is_official_page};
 use crate::role::check_roles;
 use crate::{
-    DataPath, Desktop, Detection, DownloadedFile, GuidedStep, LeftoverRole, Role, UninstallNotice,
+    DataPath, Desktop, Detection, DownloadedFile, GuidedStep, LeftoverRole, License, Notice, Role,
     UserData,
 };
 
@@ -33,7 +33,17 @@ const OF_UNINSTALLATION: [&str; 8] = [
 ];
 
 /// The fields of `guided = "downloaded-file"`.
-const OF_DOWNLOADED_FILE: [&str; 3] = ["file_page", "file_names", "check_file"];
+const OF_DOWNLOADED_FILE: [&str; 6] = [
+    "file_page",
+    "file_names",
+    "check_file",
+    OF_LICENSE[0],
+    OF_LICENSE[1],
+    OF_LICENSE[2],
+];
+
+/// Those of a license, which comes in this file: all of them or none.
+const OF_LICENSE: [&str; 3] = ["space_needed", "prepare_file", "accepted_license"];
 
 /// They held the rules about the kernel, the driver and the key before `role` (docs/adr/0011):
 /// refused like any unknown field, but whoever still writes one learns where its meaning went.
@@ -178,6 +188,15 @@ pub enum ActionKind {
     Remove,
 }
 
+/// A warning about one of `requires_any`, such as the only graphics card that it could use.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NoticeIfOnly {
+    /// Said if the plan has this one, and none of the others.
+    pub id: String,
+    pub says: String,
+}
+
 #[derive(Debug)]
 pub struct Modification {
     pub id: String,
@@ -221,6 +240,8 @@ pub struct Modification {
     pub windows: String,
     /// Warning to read before choosing.
     pub notice: Option<String>,
+    /// The same, only on some computers: see [`NoticeIfOnly`].
+    pub notice_if_only: Option<NoticeIfOnly>,
     /// The page that documents it.
     pub source: Option<String>,
     /// The part of it that only the user can do.
@@ -255,6 +276,9 @@ pub struct Modification {
     pub takes_effect: Option<TakesEffect>,
     /// To say once it is there.
     pub afterwards: Option<Afterwards>,
+    /// What else the user must know once it was applied. To say with
+    /// [`notices_here`](crate::notices_here).
+    pub applied_notices: Vec<Notice>,
     /// Left undone or half done, it could leave the machine without a display or
     /// unable to start: no restart is proposed then.
     pub needed_to_start: bool,
@@ -299,8 +323,8 @@ pub struct Uninstall {
     /// of the user are there. As long as some of it is there, it can be uninstalled, even if its check
     /// no longer finds it. Not what only DNF or Flatpak removes.
     pub erases: Vec<DataPath>,
-    /// What else the user must know. To say with [`uninstall_notices`](crate::uninstall_notices).
-    pub notices: Vec<UninstallNotice>,
+    /// What else the user must know. To say with [`notices_here`](crate::notices_here).
+    pub notices: Vec<Notice>,
     /// Succeeds if it is open: it is not uninstalled then. Same rights as `check`.
     pub check_open: Option<String>,
     /// What the user may have put in it, and that stays. To look for with
@@ -862,6 +886,7 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         title: fields.required("title").unwrap_or_default(),
         windows: fields.required("windows").unwrap_or_default(),
         notice: fields.optional("notice"),
+        notice_if_only: fields.optional("notice_if_only"),
         source: fields.optional("source"),
         guided,
         check: fields.optional("check"),
@@ -876,6 +901,7 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         user_commands: fields.optional("user_commands"),
         takes_effect,
         afterwards: fields.optional("afterwards"),
+        applied_notices: fields.list("applied_notices"),
         needed_to_start: fields.optional("needed_to_start").unwrap_or_default(),
         check_pending: fields.optional("check_pending"),
         check_signer: fields.optional("check_signer"),
@@ -890,6 +916,14 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
     {
         let id = id.clone();
         fields.refuse(Rule::SelectedWithoutNeed { id });
+    }
+    if let Some(NoticeIfOnly { id, .. }) = &modification.notice_if_only
+        && !modification.requires_any.contains(id)
+    {
+        fields.refuse(Rule::InvalidValue {
+            field: "notice_if_only".into(),
+            message: format!("`requires_any` does not name `{id}`"),
+        });
     }
     if modification.needs_module && !modification.is_software() {
         fields.refuse(Rule::ModuleOutsideSoftware);
@@ -953,6 +987,7 @@ fn read_guided(fields: &mut Fields) -> Option<GuidedStep> {
     let page: Option<String> = fields.required("file_page");
     let names: Option<Vec<String>> = fields.required("file_names");
     let check = fields.required("check_file");
+    let license = read_license(fields);
     let mut invalid = |field: &str, message: &str| {
         fields.refuse(Rule::InvalidValue {
             field: field.into(),
@@ -979,7 +1014,23 @@ fn read_guided(fields: &mut Fields) -> Option<GuidedStep> {
         page: page.unwrap_or_default(),
         names: names.unwrap_or_default(),
         check: check.unwrap_or_default(),
+        license,
     }))
+}
+
+fn read_license(fields: &mut Fields) -> Option<License> {
+    let mut names = OF_LICENSE.iter();
+    if !names.any(|field| fields.table.contains_key(*field)) {
+        return None;
+    }
+    let space_needed = fields.required(OF_LICENSE[0]);
+    let prepare = fields.required(OF_LICENSE[1]);
+    let accepted = fields.required(OF_LICENSE[2]);
+    Some(License {
+        space_needed: space_needed?,
+        prepare: prepare?,
+        accepted: accepted?,
+    })
 }
 
 /// Reads all the fields of the uninstallation, even where they are refused: they would be unknown

@@ -19,6 +19,8 @@
 //! [`desktop_open_elsewhere`] finds the one that the same user has open. [`is_remote_session`] tells
 //! whether the user is away from the computer.
 //!
+//! If the user is there to answer, [`offer_updates`] completes the plan of an application.
+//!
 //! Apart from the plan, [`uninstall_objections`] tells what prevents the uninstallation of
 //! software, for the interface then for the root helper, and [`check_eac`] tells what the startup in progress has of the
 //! conditions of Easy Anti-Cheat v2, from the first operation only.
@@ -53,6 +55,7 @@ mod kept_kernel;
 mod local_key_first;
 mod local_key_removal;
 mod machine;
+mod offered_update;
 mod open_desktop;
 mod plan;
 mod precautions;
@@ -75,7 +78,7 @@ mod user_data;
 pub use analysis::{Analysis, Desktop, Refusal, SUPPORTED_FEDORA, analyse, analyse_as_root};
 pub use catalogue::{
     ActionKind, Afterwards, Catalogue, CatalogueError, Disposition, Leftover, Mode, Modification,
-    OwnAction, Place, Rule, Step, TakesEffect, Uninstall, Violation, load_catalogue,
+    NoticeIfOnly, OwnAction, Place, Rule, Step, TakesEffect, Uninstall, Violation, load_catalogue,
 };
 pub use date::Date;
 pub use default_kernel::{
@@ -84,7 +87,9 @@ pub use default_kernel::{
 pub use detections::{
     Answer, Brand, Detection, FORMER_LOCAL_KEY, LOCAL_KEY, LocalKey, NO_LOCAL_KEY, known_local_key,
 };
-pub use downloaded_file::{DownloadedFile, FileRefusal, FoundFile, GuidedStep};
+pub use downloaded_file::{
+    DownloadedFile, FileRefusal, FoundFile, GuidedStep, LICENSE_TEXT, License, Space,
+};
 pub use driver_module::{
     DRIVER_ELSEWHERE_CHECK, DRIVER_MODULE_CHECK, DRIVER_MODULE_KERNELS, DRIVER_SIGNATURE_CHECK,
     REBUILD_DRIVER,
@@ -109,6 +114,7 @@ pub use kept_kernel::{
 pub use local_key_first::{LOCAL_KEY_REQUEST, signs_what_waits};
 pub use local_key_removal::{LIST_ENROLLED_KEYS, LOCAL_KEY_REMOVAL};
 pub use machine::{CommandOutput, Machine, System};
+pub use offered_update::{offer_updates, plan_with_updates};
 pub use open_desktop::{OPEN_DESKTOP_CHECK, desktop_open_elsewhere};
 pub use plan::{
     ChoiceError, Choices, Excluded, ExcludedReason, FedoraDefault, LeftInPlaceReason,
@@ -129,6 +135,6 @@ pub use setup_mode::{KERNEL_IN_USE_CHECK, OTHER_KERNELS_CHECK};
 pub use software_conflicts::{SoftwareLoss, StoppedSoftware, lost_with_secure_boot};
 pub use states::{RunCheck, State, UndeterminedReason};
 pub use unfinished_driver::{OutOfSpace, UNFINISHED_DRIVER_CHECK, UnfinishedDriver};
-pub use uninstall::{UninstallNotice, uninstall_notices, uninstall_objections};
+pub use uninstall::{Notice, notices_here, uninstall_objections};
 pub use unknown_code::UnknownCode;
 pub use user_data::{DataFound, DataPath, UserData, Whereabouts, user_data};

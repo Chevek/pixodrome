@@ -55,6 +55,8 @@ try_downloaded_file() {
     apply 8 --add launcher
     shown "The page opens in your browser."
     shown "- Launcher (launcher): skipped: only you can download the file that it needs"
+    shown "- Launcher Libraries (launcher-libraries): skipped: it only comes for what is left out: Launcher"
+    expect "nothing is installed for the launcher without its file" "refute test -e /launcher-libraries"
     expect "the page opens with the language of alice, and stays open" '
         [[ $(cat /tmp/pages) == "https://launcher.example/ []" ]]; pkill -x sleep'
     inside 'runuser -u alice -- bash -c "
@@ -64,9 +66,50 @@ try_downloaded_file() {
     shown "This file cannot be used: it is another program. Nothing was changed."
     shown "Found in your downloads folder: /home/alice/Téléchargements/Launcher (1).AppImage"
     shown "- Launcher (launcher): applied"
+    shown "- Launcher Libraries (launcher-libraries): applied"
     expect "the downloaded file goes to the session alone, and no log has its path" '
         [[ $(stat -c %U /home/alice/launcher) == alice && $(wc -l < /tmp/pages) == 1 ]]
         refute grep -rF "Launcher (1)" /var/log/pixodrome /home/alice/.local/state/pixodrome'
+    answer=""
+}
+
+# Its license comes in the file, and is read once this file is prepared.
+try_license() {
+    podman cp "$work/in-terminal.py" "$container:/root/in-terminal.py"
+    podman cp "$work/nothing-left" "$container:/root/nothing-left"
+    inside 'runuser -u alice -- bash -c "echo editor > ~/Téléchargements/Editor.zip"' ||
+        fail "no file with a license"
+    expect "Ctrl+C at the license, or while the file is prepared, leaves nothing and says nothing more" '
+        python3 /root/in-terminal.py "of this license?" interrupt > /root/output
+        cat /root/output; grep -x "ended by 2" /root/output; bash /root/nothing-left
+        grep -F "2. You may not sell it." /root/output
+        echo 60 > /tmp/slow
+        python3 /root/in-terminal.py "| gigabytes" interrupt > /root/output
+        cat /root/output; grep -x "ended by 2" /root/output; bash /root/nothing-left
+        refute grep -F "cannot be shown" /root/output; refute pgrep -x sleep; rm /tmp/slow'
+    expect "so does a terminal that closes, and an interface that is killed" '
+        python3 /root/in-terminal.py "of this license?" close; bash /root/nothing-left
+        python3 /root/in-terminal.py "of this license?" kill; bash /root/nothing-left
+        echo 60 > /tmp/slow
+        python3 /root/in-terminal.py "| gigabytes" close; bash /root/nothing-left
+        refute pgrep -x sleep; rm /tmp/slow
+        refute test -e /home/alice/.local/share/pixodrome'
+    expect "what is typed before the license is shown does not accept it" '
+        echo 2 > /tmp/slow
+        python3 /root/in-terminal.py "| gigabytes" type-yes > /root/output
+        cat /root/output; rm /tmp/slow
+        grep -F "Left out: Editor" /root/output'
+    answer=$'y\n\ny'
+    apply 8 --add editor
+    shown "- Editor (editor): skipped: you did not accept its license"
+    answer=$'y\ny\ny'
+    apply 0 --add editor
+    shown "Space needed for this and to install Editor: 1.0 MiB. Free: "
+    shown "- Editor (editor): applied"
+    expect "the accepted text stays with the software, and no log has the file nor its preparation" '
+        [[ $(ls /home/alice/.local/share/pixodrome) == editor ]]
+        [[ $(ls /home/alice/.local/share/pixodrome/editor) == $'"'"'editor.run\nlicense.txt'"'"' ]]
+        refute grep -rE "Editor\.zip|prepared-" /var/log/pixodrome /home/alice/.local/state/pixodrome'
     answer=""
 }
 
@@ -237,11 +280,23 @@ windows = "None"
 summary = "Kills the administrator program."
 commands = "echo just before; sleep 1; kill -9 $PPID; sleep 1"
 
+[[modification]]
+id = "launcher-libraries"
+mode = "optional"
+default = false
+on_demand = true
+title = "Launcher Libraries"
+windows = "None"
+summary = "Installs what only the launcher needs."
+check = "test -e /launcher-libraries"
+commands = "touch /launcher-libraries"
+
 # Only needs the user, who downloads its file.
 [[modification]]
 id = "launcher"
 mode = "optional"
 default = false
+requires = ["launcher-libraries"]
 title = "Launcher"
 windows = "None"
 summary = "Keeps the downloaded file."
@@ -251,6 +306,31 @@ file_names = ["Launcher*.AppImage"]
 check_file = 'grep -qx launcher "$DOWNLOADED_FILE" || { echo "it is another program"; exit 1; }'
 check = "test -s ~/launcher"
 user_commands = 'mv "$DOWNLOADED_FILE" ~/launcher'
+
+[[modification]]
+id = "editor"
+mode = "optional"
+default = false
+title = "Editor"
+windows = "None"
+summary = "Keeps what is in the downloaded file."
+guided = "downloaded-file"
+file_page = "https://editor.example/"
+file_names = ["Editor*.zip"]
+check_file = 'grep -qx editor "$DOWNLOADED_FILE"'
+space_needed = "echo 1048576"
+prepare_file = '''
+cp "$DOWNLOADED_FILE" "$PREPARED_FOLDER/editor.run"
+printf '%s\n' '1. You may use it.' '2. You may not sell it.' > "$PREPARED_FOLDER/license.txt"
+echo gigabytes
+[[ ! -e /tmp/slow ]] || sleep "$(< /tmp/slow)"
+'''
+accepted_license = "~/.local/share/pixodrome/editor/license.txt"
+check = "test -s ~/.local/share/pixodrome/editor/editor.run"
+user_commands = '''
+mkdir ~/.local/share/pixodrome/editor
+mv "$PREPARED_FOLDER"/{editor.run,license.txt} ~/.local/share/pixodrome/editor
+'''
 
 [[leftover]]
 id = "old-file"
@@ -361,6 +441,61 @@ while True:
 print(output.decode())
 code = os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
 assert (code, asked) == (0, 1), (code, asked)
+END
+
+# Whether nothing remains of the preparation of a file, soon after the end of an application.
+cat > "$work/nothing-left" <<'END'
+for _ in {1..50}; do
+    [[ -n $(find /home/alice/.local/share -name "prepared-*") ]] ||
+        pgrep -f pixodrome-prepared > /dev/null || exit 0
+    sleep 0.1
+done
+exit 1
+END
+
+# alice gives her file, then this happens in her terminal once a text is shown.
+cat > "$work/in-terminal.py" <<'END'
+import os, pty, signal, sys, time
+
+awaited, what = sys.argv[1].encode(), sys.argv[2]
+child, terminal = pty.fork()
+if child == 0:
+    os.initgroups("alice", 1000)
+    os.setgid(1000)
+    os.setuid(1000)
+    os.environ.update(XDG_CURRENT_DESKTOP="GNOME", HOME="/home/alice", USER="alice")
+    os.execvp("pixodrome-cli", ["pixodrome-cli", "apply", "--add", "editor"])
+output, given, done = b"", False, False
+signal.alarm(60)  # a question that nobody expects would wait for ever
+while True:
+    try:
+        output += os.read(terminal, 4096)
+    except OSError:  # the other side is closed
+        break
+    if not given and b"y: use this file" in output and b"Your answer:" in output:
+        given = True
+        os.write(terminal, b"y\n")
+    if not done and awaited in output:
+        done = True
+        time.sleep(0.3)
+        if what == "interrupt":
+            os.write(terminal, b"\x03")
+        elif what == "kill":
+            os.kill(child, signal.SIGKILL)
+        elif what == "type-yes":
+            os.write(terminal, b"y\ny\n")
+            awaited, what, done = b"of this license?", "refuse", False
+        elif what == "refuse":
+            os.write(terminal, b"\n")
+            awaited, what, done = b"to this computer?", "decline", False
+        elif what == "decline":
+            os.write(terminal, b"\n")
+        else:
+            os.close(terminal)
+            break
+print(output.decode())
+print("ended by", -os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]))
+assert done
 END
 
 # What an ordinary user can prepare before pkexec, which clears none of it.
@@ -655,6 +790,7 @@ END
         fail "what is already done runs again"
     ok "the next application only does what remains"
     try_downloaded_file
+    try_license
 
     code=0
     podman exec --env XDG_CURRENT_DESKTOP=GNOME "$container" pixodrome-cli apply --yes \

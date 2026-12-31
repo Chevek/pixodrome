@@ -18,7 +18,7 @@ use pixodrome_engine::{
     LeftoverRole, Machine, Modification, Objection, Obstacle, OlderKernelPossible, Plan,
     REBUILD_DRIVER, RefusedKernels, RetainedReason, Role, SecureBootEffect, SecureBootState,
     SoftwareLoss, StartingKernel, State, TakesEffect, UndeterminedReason, Warning, WayOut, analyse,
-    compute_plan, load_catalogue, objections, precautions, uninstall_notices, uninstall_objections,
+    compute_plan, load_catalogue, notices_here, objections, precautions, uninstall_objections,
     user_data,
 };
 
@@ -122,12 +122,13 @@ fn each_software_is_uninstalled_only_once_installed_and_closed() {
     let catalogue = catalogue();
     let software = catalogue.modifications.iter().filter(|m| m.is_software());
     let software: Vec<_> = software.map(|m| m.id.as_str()).collect();
-    // epic_games.rs tests the second, virtual_camera.rs the fourth.
+    // Each of the second, the third and the fifth has its file of tests.
     assert_eq!(
         software,
         [
             "steam",
             "epic-games",
+            "davinci-resolve",
             "obs-studio",
             "obs-virtual-camera",
             "openrgb",
@@ -221,6 +222,13 @@ fn each_software_says_where_the_data_of_the_user_are() {
                 "~/.local/share/fastfetch",
             ],
             "obs-virtual-camera" => &[],
+            // The others are where the folders of the user are: `tests/davinci-resolve.sh`.
+            "davinci-resolve" => &[
+                "~/DaVinci Resolve Media",
+                "~/.local/share/DaVinciResolve/configs",
+                "~/.local/share/DaVinciResolve/Fusion",
+                "~/.local/share/DaVinciResolve/Added LUTs",
+            ],
             _ => panic!("{id}: where are its data?"),
         };
         // All of them are there, in the home directory of alice.
@@ -3659,8 +3667,9 @@ enum Module {
     Unknown,
 }
 
-const CARDS: [&str; 7] = [
+const CARDS: [&str; 8] = [
     "gpu-amd",
+    "gpu-amd-rocm",
     "gpu-intel",
     "gpu-intel-recent",
     "gpu-intel-opencl",
@@ -3671,8 +3680,10 @@ const CARDS: [&str; 7] = [
 
 type Card = (&'static str, &'static str, &'static [&'static str]);
 
-const SOME_CARDS: [Card; 7] = [
-    ("0x1002", RADEON_RX_7900, &["gpu-amd"]),
+const SOME_CARDS: [Card; 8] = [
+    ("0x1002", RADEON_RX_7900, &["gpu-amd", "gpu-amd-rocm"]),
+    // R9 290X
+    ("0x1002", "0x67b0", &["gpu-amd"]),
     // Tiger Lake, Coffee Lake, Haswell.
     (
         "0x8086",
@@ -4372,7 +4383,8 @@ fn breaks_the_decision(list: &[String], catalogue: &[Entry], simulated: &Simulat
             }
             FEDORA => earlier.iter().any(|id| id == CACHYOS_DEFAULT),
             REMOVAL => {
-                let has_nvidia = CARDS[4..6].iter().any(|card| fact(card) == Some(true));
+                let supported = ["gpu-nvidia-current", "gpu-nvidia-580xx"];
+                let has_nvidia = supported.iter().any(|card| fact(card) == Some(true));
                 let starts_fedora = earlier.iter().any(|id| id == FEDORA)
                     || simulated.done.contains(FEDORA) && !simulated.done.contains(CACHYOS_DEFAULT);
                 is_another_key
@@ -4542,7 +4554,16 @@ fn violations(
             list.iter().any(|id| waiting.iter().any(|w| w == id))
                 && !list.iter().any(|id| is_retained(id))
         };
-        after_driver || lists.iter().any(needs)
+        // The packages of software that waits.
+        let mut dependents = planned
+            .iter()
+            .filter(|other| other.needs(&one.id))
+            .peekable();
+        let is_only_for_later = one.flag("on_demand")
+            && one.text("role").is_none()
+            && dependents.peek().is_some()
+            && dependents.all(|other| !is_retained(&other.id));
+        after_driver || is_only_for_later || lists.iter().any(needs)
     };
     for one in &after_key {
         let is_first = first.iter().any(|first| first.id == one.id);
@@ -4726,6 +4747,10 @@ fn violations(
             check(planned.iter().any(|o| needs(o)), id, "useless on demand");
         }
         let to_run = plan.retained[index].to_run();
+        if one.flag("on_demand") && one.text("role").is_none() && to_run {
+            let is_of_use = retained.iter().any(|other| needs(other));
+            check(is_of_use, id, "comes before what needs it");
+        }
         let is_accepted = simulated.module(is_retained, false) == Module::Accepted;
         check(
             !one.needs_module() || !to_run || is_accepted,
@@ -5862,7 +5887,12 @@ fn respects_every_rule(seed: Option<u64>, threads: usize, only: Option<&Case>) -
     let expected = drivers
         .chain(kernels)
         .chain(others)
-        .chain(&["obs-virtual-camera"]);
+        // DaVinci Resolve needs the driver, and its packages are of no use without it.
+        .chain(&[
+            "obs-virtual-camera",
+            "davinci-resolve",
+            "davinci-resolve-packages",
+        ]);
     let expected = expected.map(|id| id.to_string());
     assert_eq!(after_key, expected.collect(), "never after a key");
     // The removal with each signed driver, and the refusals that forbid both.
@@ -6379,6 +6409,7 @@ fn reports_the_leftovers_and_nothing_on_a_new_machine() {
             ("obs-studio-package", &on_request),
             ("obs-studio-fedora-flatpak", &on_request),
             ("obs-studio-user", &reported),
+            ("davinci-resolve-official", &reported),
             ("kernel-cachyos-headers", &own(ActionKind::Replace, &[])),
             ("intel-media-driver", &without_intel),
             ("libva-intel-driver", &without_intel),
@@ -6496,7 +6527,7 @@ fn each_obs_studio_of_fedora_is_uninstalled_like_that_of_flathub() {
             uninstall_objections(&["obs-studio"], &catalogue, &run)
         };
         assert_eq!(objections(&there(0)), [], "{}", form.id);
-        let notices = uninstall_notices(uninstall, &there(0));
+        let notices = notices_here(&uninstall.notices, &there(0));
         assert_eq!(notices.len(), 1, "{notices:?}");
         assert!(notices[0].ends_with(settings), "{notices:?}");
         // Nothing tells where it comes from.
@@ -6526,7 +6557,7 @@ fn the_uninstallation_of_obs_studio_says_when_its_virtual_camera_stays() {
     ] {
         let machine = FakeMachine::fedora("45", "GNOME").other_commands(1);
         let machine = machine.command(needed, code, "");
-        let notices = uninstall_notices(obs.uninstall.as_ref().unwrap(), &machine);
+        let notices = notices_here(&obs.uninstall.as_ref().unwrap().notices, &machine);
         assert_eq!(notices, says);
     }
 }

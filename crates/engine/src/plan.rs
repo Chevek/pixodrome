@@ -441,6 +441,8 @@ pub struct Retained<'a> {
     pub state: State,
     /// To do, but there all the same: its commands repair it.
     pub is_incomplete: bool,
+    /// What else to read before choosing it, on this computer: see [`crate::NoticeIfOnly`].
+    pub notice_here: Option<&'a str>,
 }
 
 impl Retained<'_> {
@@ -469,6 +471,9 @@ pub enum RetainedReason {
     RefusedKernels(RefusedKernels),
     /// The user added it.
     Chosen,
+    /// It is there, and the user has downloaded a more recent file: only its update comes, which they
+    /// can decline. Only [`crate::offer_updates`] gives this reason.
+    UpdateOffered,
     /// The user added a modification that needs it.
     RequiredBy {
         choice: String,
@@ -500,6 +505,8 @@ pub struct Excluded<'a> {
     pub state: Option<State>,
     /// The same as [`Retained::is_incomplete`].
     pub is_incomplete: bool,
+    /// The same as [`Retained::notice_here`].
+    pub notice_here: Option<&'a str>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -820,6 +827,13 @@ pub(crate) fn tell<'a>(
     } = settled;
     let resolution = Resolution::new(catalogue, analysis, &choices);
     let is_retained = |m: &Modification| ready.contains(&m.id);
+    // What waits for a key counts: it comes, only later.
+    let notice_here = |modification: &'a Modification| {
+        let notice = modification.notice_if_only.as_ref()?;
+        let mut there = modification.requires_any.iter();
+        let is_other = |id: &String| *id != notice.id && selection.contains(id);
+        (selection.contains(&notice.id) && !there.any(is_other)).then_some(&*notice.says)
+    };
     let retained: Vec<_> = order
         .into_iter()
         .map(|modification| Retained {
@@ -855,6 +869,7 @@ pub(crate) fn tell<'a>(
             },
             state: analysis.state(modification),
             is_incomplete: analysis.is_incomplete(modification),
+            notice_here: notice_here(modification),
         })
         .collect();
     let excluded: Vec<_> = catalogue
@@ -892,6 +907,7 @@ pub(crate) fn tell<'a>(
                 state: is_relevant(modification, catalogue, analysis)
                     .then(|| analysis.state(modification)),
                 is_incomplete: analysis.is_incomplete(modification),
+                notice_here: notice_here(modification),
             })
         })
         .collect();

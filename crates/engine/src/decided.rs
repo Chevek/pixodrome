@@ -140,10 +140,16 @@ impl<'a, 'i> Follower<'a, 'i> {
         Ok(follower)
     }
 
-    /// The steps that this modification needs: one of each list.
+    /// The steps that this modification needs: one of each list. What can also do with something else,
+    /// such as another graphics card, asks for no driver: it takes what comes.
     fn needed_by(&self, modification: &Modification) -> Vec<Vec<&'a Modification>> {
         let each = modification.requires.iter().map(std::slice::from_ref);
-        let groups = each.chain([modification.requires_any.as_slice()]);
+        let is_step = |id: &String| {
+            let mut modifications = self.catalogue.modifications.iter();
+            modifications.any(|m| m.id == *id && m.role.is_some())
+        };
+        let any = modification.requires_any.as_slice();
+        let groups = each.chain(any.iter().all(is_step).then_some(any));
         let steps = groups.map(|ids| {
             let modifications = self.catalogue.modifications.iter();
             modifications
@@ -395,7 +401,7 @@ impl<'a, 'i> Follower<'a, 'i> {
         let mut first = entries(&next);
         first.extend(self.software_for_later(&selection, &first));
         let next_pass = (!first.is_empty() && !is_repair)
-            .then(|| self.next_pass(&followed, &first, &selection));
+            .then(|| self.next_pass(&resolution, &followed, &first, &selection));
         let wanted = match &next_pass {
             Some(next) => selection.keeping(|m| !next.has(m)),
             None => selection.clone(),
@@ -550,6 +556,7 @@ impl<'a, 'i> Follower<'a, 'i> {
 
     fn next_pass(
         &self,
+        resolution: &Resolution<'a, '_>,
         followed: &Followed,
         first: &[&'a Modification],
         selection: &Selection<'a>,
@@ -572,6 +579,19 @@ impl<'a, 'i> Follower<'a, 'i> {
                 && m.role.is_none()
                 && (m.requires.iter().any(is_waiting)
                     || any.peek().is_some() && any.all(is_waiting))
+        }) {
+            waiting.push(held);
+        }
+        // What only came for software that waits is of no use before it, as without its file.
+        while let Some(held) = selection.modifications().find(|m| {
+            let is_waiting = |id: &String| waiting.iter().any(|w| w.id == *id);
+            let dependents = resolution.dependents(m, selection);
+            m.on_demand
+                && m.role.is_none()
+                && self.analysis.state(m) != State::Done
+                && !is_waiting(&m.id)
+                && !dependents.is_empty()
+                && dependents.iter().all(is_waiting)
         }) {
             waiting.push(held);
         }

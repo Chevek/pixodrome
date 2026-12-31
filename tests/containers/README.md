@@ -10,7 +10,7 @@ Pour une vraie session, un vrai démarrage ou Secure Boot : [`tests/vm/README.md
 |---|---|
 | Commandes du catalogue, scripts de `system/` qu'elles appellent | `leftovers.sh [44\|45] [CAS]` |
 | Contrôle des transactions DNF (ADR 0007) | `dnf-actions.sh` |
-| Application d'un plan : assistant root, `pkexec`, journal | `apply.sh` |
+| Application d'un plan : assistant root, `pkexec`, journal ; fichier à télécharger et sa licence, Ctrl+C et fermeture du terminal compris | `apply.sh`, deux minutes et demie par version |
 | Listes que l'assistant root refuse : noyau, pilote, clés, avec le vrai catalogue | `refusals.sh` |
 | Arrêt et interruption d'une application, avec ou sans étape de root ; application par une vraie session SSH, avec et sans bureau installé | `stop.sh` |
 | Redémarrage demandé par SSH, à côté de vraies sessions GNOME et KDE sans écran ; mot de passe de systemd | `restart.sh`, trois minutes par version |
@@ -18,7 +18,7 @@ Pour une vraie session, un vrai démarrage ou Secure Boot : [`tests/vm/README.md
 | Module NVIDIA de Terra compilé avant le redémarrage (`system/pixodrome-module-build`) | `nvidia-update.sh [44\|45] [CAS]`, plusieurs minutes par cas |
 | Vraie montée de version : dépôts, paquets gardés, plan d'après | `release-upgrade.sh [44] [CAS]`, une minute et demie à quatre minutes par cas |
 | Extensions GNOME, avec GNOME Shell sans écran | `gnome-extensions.sh` |
-| Désinstallation d'un logiciel du vrai catalogue : ce qui part, ce qui reste, données de l'utilisateur comprises, les refus ; OBS Studio et ses greffons, dont un qui échoue, puis celui de Fedora, en paquet et en Flatpak ; lanceur d'Epic Games, sa réparation et ses liens, avec une fausse AppImage | `uninstall.sh`, deux minutes par version |
+| Désinstallation d'un logiciel du vrai catalogue : ce qui part, ce qui reste, données de l'utilisateur comprises, les refus ; OBS Studio et ses greffons, dont un qui échoue, puis celui de Fedora, en paquet et en Flatpak ; lanceur d'Epic Games, sa réparation et ses liens, avec une fausse AppImage ; DaVinci Resolve, sa licence, sa réparation, un reste de copie interrompue, sa mise à jour, la copie de ses projets, ses projets et les tables de couleurs ajoutées, avec un faux fichier | `uninstall.sh`, deux minutes par version |
 | Paquet RPM : installation, mise à jour, retrait | `package.sh` |
 
 Sans version, un script essaie les deux. Pour `release-upgrade.sh`, la version est celle de départ : il va de chaque version acceptée à la suivante, si elle l'est aussi, et trouve les versions dans `SUPPORTED_FEDORA`. `leftovers.sh`, `nvidia-update.sh` et `release-upgrade.sh` prennent aussi des noms de cas ; `--list` les montre sans rien lancer.

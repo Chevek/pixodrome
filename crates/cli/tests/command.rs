@@ -6,8 +6,8 @@ mod fake_machine;
 use std::io::ErrorKind;
 
 use fake_machine::{EAC_ENTRY_BLOCKED, FakeMachine, unknown_mok};
-use pixodrome_application::SessionExecutor;
 use pixodrome_application::session::{Asked, Helper, Restarter};
+use pixodrome_application::{SessionExecutor, StepFile};
 use pixodrome_cli::{Exit, Session, Terminal, run};
 use pixodrome_engine::CommandOutput;
 
@@ -28,7 +28,16 @@ impl SessionExecutor for NoHelper {
     fn execute_step(
         &self,
         script: &str,
-        _: Option<&str>,
+        _: Option<StepFile>,
+        on_line: &mut dyn FnMut(&str),
+    ) -> std::io::Result<Option<i32>> {
+        self.execute_in_session(script, on_line)
+    }
+
+    fn prepare(
+        &self,
+        script: &str,
+        _: StepFile,
         on_line: &mut dyn FnMut(&str),
     ) -> std::io::Result<Option<i32>> {
         self.execute_in_session(script, on_line)
@@ -52,6 +61,7 @@ fn session(terminal: Option<Terminal>, input: &mut std::io::Empty) -> Session<'_
         errors_in_terminal: terminal.is_some(),
         terminal,
         input,
+        forget_typed: &|| (),
         helper: &NoHelper,
         executor: &NoHelper,
         restarter: &NoHelper,
@@ -162,6 +172,7 @@ Secure Boot: undetermined. Pixodrome could not read it in the firmware, and assu
 
 Detected on this computer:
    AMD graphics card: undetermined
+   AMD graphics card that ROCm can use: undetermined
    Intel graphics card: undetermined
    recent Intel graphics card: undetermined
    Intel graphics card with OpenCL support: undetermined
@@ -266,7 +277,7 @@ fn commands_in_terminal(commands: &str, columns: usize, no_color: Option<&str>) 
     let machine = FakeMachine::fedora("45", "GNOME")
         .file(INSTALLED, &catalogue)
         .env("NO_COLOR", no_color);
-    let terminal = Some(Terminal { columns });
+    let terminal = Some(Terminal { columns, rows: 24 });
     let output = command_in(terminal, &["plan", "--commands"], &machine).1;
     let (_, view) = output.split_once("   What the commands do: ").unwrap();
     let (view, _) = view.split_once("Would not be applied").unwrap();
@@ -424,7 +435,12 @@ fn tells_titles_states_and_warnings_apart_at_a_glance() {
             .pci(&[("0x10de", "0x1004", "0x030000")])
             .env("NO_COLOR", no_color)
     };
-    let terminal = || Some(Terminal { columns: 10_000 });
+    let terminal = || {
+        Some(Terminal {
+            columns: 10_000,
+            rows: 24,
+        })
+    };
 
     let (_, styled, _) = command_in(terminal(), &["plan"], &machine(None));
 
@@ -455,7 +471,12 @@ fn tells_titles_states_and_warnings_apart_at_a_glance() {
 #[test]
 fn styles_an_error_only_in_a_terminal_and_never_the_json() {
     let machine = FakeMachine::fedora("43", "GNOME").env("NO_COLOR", None);
-    let terminal = || Some(Terminal { columns: 10_000 });
+    let terminal = || {
+        Some(Terminal {
+            columns: 10_000,
+            rows: 24,
+        })
+    };
     let (_, _, plain) = command(&["plan"], &machine);
     let (_, _, styled) = command_in(terminal(), &["plan"], &machine);
     assert!(
@@ -508,7 +529,10 @@ fn names_the_scripts_that_the_commands_call_and_shows_them_whole() {
     assert_eq!((exit, errors.as_str()), (Exit::Success, ""));
     assert_eq!(output, SCRIPT);
 
-    let terminal = Some(Terminal { columns: 40 });
+    let terminal = Some(Terminal {
+        columns: 40,
+        rows: 24,
+    });
     let (_, output, _) = command_in(terminal, &["script", "signed-driver"], &machine);
     assert!(
         output.contains("\n\u{1b}[1mdnf\u{1b}[0m install"),
@@ -563,7 +587,12 @@ fn every_command_and_script_keeps_its_text_once_styled() {
             scripts.push(name);
         }
     }
-    let wide = || Some(Terminal { columns: 10_000 });
+    let wide = || {
+        Some(Terminal {
+            columns: 10_000,
+            rows: 24,
+        })
+    };
     let (_, plan, _) = command(&["plan", "--commands"], &machine);
     for line in plan.lines() {
         if let Some((_, name)) = line.split_once("pixodrome-cli script ") {
@@ -687,7 +716,17 @@ fn shows_software_in_its_own_group_until_it_is_added() {
         .file(INSTALLED, REAL_CATALOGUE)
         .other_commands(1)
         .command("rpm -q steam", 0, "")
-        .command("rpm -q openrgb", 1, "");
+        .command("rpm -q openrgb", 1, "")
+        // DaVinci Resolve needs one that computes.
+        .pci(&[("0x1002", "0x744c", "0x030000")]);
+    let software_ids = [
+        "steam",
+        "epic-games",
+        "davinci-resolve",
+        "obs-studio",
+        "openrgb",
+        "fastfetch",
+    ];
     let software = |plan: &str| {
         let groups = groups(plan);
         let named = |start: &str| {
@@ -696,7 +735,7 @@ fn shows_software_in_its_own_group_until_it_is_added() {
             found.map(|(heading, ids)| (heading.to_string(), ids.join(" ")))
         };
         let rest = named("Would not be applied").unwrap().1;
-        for id in ["steam", "epic-games", "obs-studio", "openrgb", "fastfetch"] {
+        for id in software_ids {
             assert!(!rest.split(' ').any(|other| other == id), "{rest}");
         }
         for id in ["refine", "caffeine", "xwayland-video-bridge"] {
@@ -710,8 +749,8 @@ fn shows_software_in_its_own_group_until_it_is_added() {
     assert_eq!(
         software(&plan),
         Some((
-            "Software, only applied if you add it (5):".into(),
-            "steam epic-games obs-studio openrgb fastfetch".into()
+            "Software, only applied if you add it (6):".into(),
+            "steam epic-games davinci-resolve obs-studio openrgb fastfetch".into()
         ))
     );
     // Installed by the user, without Pixodrome.
@@ -727,8 +766,8 @@ fn shows_software_in_its_own_group_until_it_is_added() {
     assert_eq!(
         software(&plan),
         Some((
-            "Software, only applied if you add it (3):".into(),
-            "epic-games obs-studio fastfetch".into()
+            "Software, only applied if you add it (4):".into(),
+            "epic-games davinci-resolve obs-studio fastfetch".into()
         ))
     );
     let in_group = |start: &str, id: &str| {
@@ -741,7 +780,7 @@ fn shows_software_in_its_own_group_until_it_is_added() {
     in_group("Already done", "steam");
     in_group("Would be applied", "openrgb");
 
-    let all = ["steam", "epic-games", "obs-studio", "openrgb", "fastfetch"].map(|id| ["--add", id]);
+    let all = software_ids.map(|id| ["--add", id]);
     let (_, plan, _) = command(&[&["plan"], all.as_flattened()].concat(), &machine);
     assert_eq!(software(&plan), None);
 }
@@ -1628,6 +1667,52 @@ Add --commands to see the exact commands.
     );
 }
 
+/// The user reads all this before they choose it.
+#[test]
+fn says_what_davinci_resolve_does_not_do_on_this_computer() {
+    let plan = |card, official| {
+        let machine = FakeMachine::fedora("45", "GNOME")
+            .file(INSTALLED, include_str!("../../../modifications.toml"))
+            .pci(&[card])
+            .other_commands(1);
+        let check = "[[ ! -e /opt/resolve || -x /opt/resolve ]] || exit 126\n\
+                     [[ -e /opt/resolve/bin/resolve ]]";
+        let machine = machine.command(check, official, "");
+        let (_, output, _) = command(&["plan"], &machine);
+        output
+    };
+    let codecs = "   Warning: It needs a graphics card that can compute, with its driver. This is the free \
+                  version.";
+    let only_intel = "   Warning: On this computer, DaVinci Resolve could only use the Intel";
+    let intel = plan(("0x8086", "0xe20b", "0x030000"), 1);
+    assert!(
+        intel.contains(codecs) && intel.contains(only_intel),
+        "{intel}"
+    );
+    let amd = plan(("0x1002", "0x744c", "0x030000"), 1);
+    assert!(amd.contains(codecs) && !amd.contains(only_intel), "{amd}");
+
+    let too_old = plan(("0x1002", "0x67b0", "0x030000"), 1);
+    let why = "   Why not: it needs one of rocm, cuda,";
+    assert!(too_old.contains(why) && !amd.contains(why), "{too_old}");
+    // Only what the user can add is in the group of the software.
+    let is_offered = |plan: &str| {
+        let (_, software) = plan
+            .split_once("\nSoftware, only applied if you add it")
+            .unwrap();
+        let (software, _) = software.split_once("\nWould not be applied").unwrap();
+        software.contains("- DaVinci Resolve\n") || software.contains("-  DaVinci Resolve\n")
+    };
+    assert!(is_offered(&amd) && is_offered(&intel), "{amd}");
+    assert!(!is_offered(&too_old), "{too_old}");
+    let why = "   Why not: not found on this computer: AMD graphics card that ROCm can use";
+    assert!(too_old.contains(why), "{too_old}");
+
+    let removal = "remove it with \"sudo /opt/resolve/installer -u\"";
+    let there = plan(("0x1002", "0x744c", "0x030000"), 0);
+    assert!(there.contains(removal) && !amd.contains(removal), "{there}");
+}
+
 #[test]
 fn says_what_the_kernel_needs_with_secure_boot() {
     let flags = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3 abm avx avx2 bmi1 bmi2 f16c fma \
@@ -1882,7 +1967,10 @@ fn a_terminal_gets_the_same_words_on_lines_that_fit() {
         .secure_boot(false, None)
         .env("NO_COLOR", Some("1"));
     let (_, whole, _) = command(&["plan"], &machine);
-    let terminal = Some(Terminal { columns: 60 });
+    let terminal = Some(Terminal {
+        columns: 60,
+        rows: 24,
+    });
     let (_, output, _) = command_in(terminal, &["plan"], &machine);
     let words = |text: &str| -> Vec<String> { text.split_whitespace().map(Into::into).collect() };
     assert_eq!(words(&output), words(&whole));

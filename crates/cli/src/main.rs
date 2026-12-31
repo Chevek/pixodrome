@@ -13,7 +13,10 @@ use pixodrome_cli::{Exit, Session, Terminal, interrupted_restart, run};
 use pixodrome_engine::System;
 use rustix::event::{PollFd, PollFlags, poll};
 use rustix::io::Errno;
-use rustix::termios::{LocalModes, OptionalActions, Termios, tcgetattr, tcgetwinsize, tcsetattr};
+use rustix::termios::{
+    LocalModes, OptionalActions, QueueSelector, Termios, tcflush, tcgetattr, tcgetwinsize,
+    tcsetattr,
+};
 use signal_hook::consts::SIGINT;
 use signal_hook::iterator::Signals;
 use signal_hook::low_level::emulate_default_handler;
@@ -42,6 +45,10 @@ fn main() -> ExitCode {
         terminal: terminal(),
         errors_in_terminal: io::stderr().is_terminal(),
         input: &mut io::stdin().lock(),
+        // Fails if it is not a terminal: the answers then come from a file or a program.
+        forget_typed: &|| {
+            let _ = tcflush(io::stdin(), QueueSelector::IFlush);
+        },
         helper: &Pkexec { stop },
         executor: &UserSession,
         restarter: &restarter,
@@ -131,7 +138,10 @@ fn terminal() -> Option<Terminal> {
         return None;
     }
     // Some terminals do not know their size, and give 0.
-    let columns = tcgetwinsize(output).map_or(0, |size| size.ws_col);
-    let columns = if columns == 0 { 80 } else { columns.into() };
-    Some(Terminal { columns })
+    let known = |size: u16, usual| if size == 0 { usual } else { size.into() };
+    let (columns, rows) = tcgetwinsize(output).map_or((0, 0), |size| (size.ws_col, size.ws_row));
+    Some(Terminal {
+        columns: known(columns, 80),
+        rows: known(rows, 24),
+    })
 }

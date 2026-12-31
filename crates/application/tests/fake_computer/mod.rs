@@ -34,7 +34,7 @@ use pixodrome_application::update::module::NEEDED;
 use pixodrome_application::update::scheduled::SCHEDULED;
 use pixodrome_application::{
     CHANGED_SINCE_START, CHECK_UPDATES, Commands, Executor, FIRMWARE_UPDATES, GivenFiles, HISTORY,
-    Hold, InSession, LogFile, Output, PROOF, Secret, SessionExecutor, Stop, User, helper,
+    Hold, InSession, LogFile, Output, PROOF, Secret, SessionExecutor, StepFile, Stop, User, helper,
 };
 use pixodrome_engine::{
     CommandOutput, EXPECTED_RESTART, FORMER_LOCAL_KEY, LOCAL_KEY, Machine, Modification,
@@ -61,6 +61,8 @@ pub struct FakeComputer {
     executed_in_session: Mutex<Vec<String>>,
     /// The downloaded file that each of them was given.
     given_files: Mutex<Vec<Option<String>>>,
+    /// What was prepared from this file, as each of them found it: the names in its folder.
+    prepared_files: Mutex<Vec<Vec<String>>>,
     opened_pages: Mutex<Vec<String>>,
     without_browser: bool,
     helper_runs: AtomicBool,
@@ -211,6 +213,8 @@ pub struct Execution {
     stopped_meanwhile: bool,
     /// The number of failures still to come, and what they print.
     first_failures: Option<(AtomicU32, String)>,
+    /// What a preparation writes in its folder: names and contents.
+    prepares: Vec<(String, Vec<u8>)>,
 }
 
 // Each test file uses only a part of it.
@@ -244,6 +248,12 @@ impl Execution {
     /// The first times, it prints this line and fails without changing anything.
     pub fn failing_first(mut self, times: u32, line: &str) -> Self {
         self.first_failures = Some((times.into(), line.into()));
+        self
+    }
+
+    /// Only for what prepares a downloaded file: it leaves this file in its folder.
+    pub fn preparing(mut self, name: &str, content: &[u8]) -> Self {
+        self.prepares.push((name.into(), content.into()));
         self
     }
 
@@ -386,6 +396,7 @@ impl FakeComputer {
             session_executions: HashMap::new(),
             executed_in_session: Mutex::default(),
             given_files: Mutex::default(),
+            prepared_files: Mutex::default(),
             opened_pages: Mutex::default(),
             without_browser: false,
             helper_runs: AtomicBool::new(false),
@@ -445,6 +456,7 @@ impl FakeComputer {
             machine: &self.machine,
             executor: self,
             files: GivenFiles::default(),
+            left_out: Vec::new(),
         }
     }
 
@@ -456,6 +468,24 @@ impl FakeComputer {
     /// The path of the downloaded file that each step of the session was given, in order.
     pub fn given_files(&self) -> Vec<Option<String>> {
         self.given_files.lock().unwrap().clone()
+    }
+
+    /// What each step of the session found of the preparation of its file, in order.
+    pub fn prepared_files(&self) -> Vec<Vec<String>> {
+        self.prepared_files.lock().unwrap().clone()
+    }
+
+    /// Alice has a real home directory, that goes with this value.
+    pub fn with_home(mut self) -> Self {
+        let home = self.home();
+        fs::create_dir_all(&home).unwrap();
+        self.machine = std::mem::take(&mut self.machine).env("HOME", home.to_str());
+        self
+    }
+
+    /// The one of [`Self::with_home`].
+    pub fn home(&self) -> PathBuf {
+        self.files.path().join("home")
     }
 
     /// The pages that were to open in the browser of alice, in order. None does.
@@ -747,11 +777,34 @@ impl SessionExecutor for FakeComputer {
     fn execute_step(
         &self,
         script: &str,
-        file: Option<&str>,
+        file: Option<StepFile>,
         on_line: &mut dyn FnMut(&str),
     ) -> io::Result<Option<i32>> {
-        let file = file.map(str::to_owned);
+        let prepared = file.and_then(|file| file.prepared);
+        let prepared = prepared.map(|folder| {
+            let entries = fs::read_dir(folder).unwrap();
+            let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+            let mut names: Vec<_> = names.collect();
+            names.sort();
+            names
+        });
+        let prepared = prepared.unwrap_or_default();
+        self.prepared_files.lock().unwrap().push(prepared);
+        let file = file.map(|file| file.path.to_owned());
         self.given_files.lock().unwrap().push(file);
+        self.execute_in_session(script, on_line)
+    }
+
+    fn prepare(
+        &self,
+        script: &str,
+        file: StepFile,
+        on_line: &mut dyn FnMut(&str),
+    ) -> io::Result<Option<i32>> {
+        let folder = file.prepared.unwrap();
+        for (name, content) in &self.session_executions[script.trim()].prepares {
+            fs::write(folder.join(name), content).unwrap();
+        }
         self.execute_in_session(script, on_line)
     }
 

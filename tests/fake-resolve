@@ -1,0 +1,65 @@
+#!/usr/bin/bash
+# Makes a false but whole file of DaVinci Resolve, for the tests of its installation: the same
+# layout as the real one, with contents made up here. Nothing comes from its publisher.
+#
+#   fake-resolve FILE.zip|FILE.run [VERSION [EDITION [LICENSE]]]
+#
+# EDITION is "Studio" for the one that is not free, and LICENSE a sentence of its license. A .zip
+# file holds the .run file, named after the version, with the instructions.
+set -euo pipefail
+file="$1" version="${2:-21.0.4}" edition="${3:-}" license="${4:-You may use this software.}"
+here="$(cd "$(dirname "$0")" && pwd)"
+work="$(mktemp -d)"
+trap 'chmod -R u+w "$work"; rm -rf "$work"' EXIT
+files="$work/files"
+mkdir -p "$files"/{bin,docs,graphics,libs,LUT/ACES,Onboarding,CentOSUpdate/dbus,"DaVinci Control Panels Setup"}
+{
+    cat /usr/bin/bash
+    printf '\n%s.0005%s\n' "$version" "$([[ -n $edition ]] || echo _lite)"
+} > "$files/bin/resolve"
+chmod 755 "$files/bin/resolve"
+cp "$files/bin/resolve" "$files/Onboarding/DaVinci_Resolve_Welcome"
+echo "You are about to install DaVinci Resolve${edition:+ $edition} $version." > "$files/docs/Welcome.txt"
+# The one of the free version speaks of Studio too.
+printf '%s\n' '<!DOCTYPE html>' '<html><head><meta charset="UTF-8">' \
+    "<title>DaVinci Resolve${edition:+ $edition} $version</title></head>" \
+    '<body><p>DaVinci Resolve Studio adds more.</p></body></html>' > "$files/docs/ReadMe.html"
+cat > "$files/docs/License.html" <<END
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8">
+<title>End User License Agreement</title>
+<style>
+    html,body { font-size: 11px;}
+</style>
+</head>
+<body>
+<h2 class="continues-below">Nobody&nbsp;Ltd.</h2>
+
+
+<p class="start-bold">IMPORTANT: <u>read</u> this &quot;agreement&quot; &amp; keep it.</p>
+<p>1.&nbsp;$license</p>
+</body>
+</html>
+END
+printf '\x89PNG\r\n\x1a\nicon %s' "$version" > "$files/graphics/DV_Resolve.png"
+ln -s graphics/DV_Resolve.png "$files/.DirIcon"
+echo "a table of the publisher" | tee "$files/LUT/Film Looks.cube" > "$files/LUT/ACES/one.cube"
+seq 40000 > "$files/libs/library.so"
+chmod 444 "$files/libs/library.so"
+ln -s library.so "$files/libs/library.so.1"
+cp "$files/bin/resolve" "$files/DaVinci Control Panels Setup/DaVinci Control Panels Setup"
+echo package > "$files/CentOSUpdate/dbus/dbus.rpm"
+# The folders too, but not all of the archive, as in the real one.
+(cd "$files" && find . -not -path './CentOSUpdate*' -not -name .DirIcon | sed 's#^\./##' | sort > "$work/list")
+mv "$work/list" "$files/filelist.txt"
+if [[ $file != *.zip ]]; then
+    "$here/fake-appimage" --of "$files" "$file"
+    exit
+fi
+run="DaVinci_Resolve_${edition:+${edition}_}${version}_Linux.run"
+"$here/fake-appimage" --of "$files" "$work/$run"
+echo '<p>Run the installer.</p>' > "$work/Linux_Installation_Instructions.html"
+cd "$work"
+python3 -I -m zipfile -c "$work/file" "$run" Linux_Installation_Instructions.html
+mv "$work/file" "$file"

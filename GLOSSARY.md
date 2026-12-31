@@ -34,12 +34,12 @@ _En anglais_: optional
 _Avoid_: extra, bonus
 
 **Sur demande**:
-Se dit d'une modification qui ne vient jamais seule : une autre modification retenue la requiert, comme une clé dont un pilote a besoin.
+Se dit d'une modification qui ne vient jamais seule : une autre modification retenue la requiert, comme une clé dont un pilote a besoin. Si tout ce qui la requiert est sauté faute de **fichier à télécharger**, ou d'accord à sa licence, elle l'est aussi.
 _En anglais_: on demand (`on_demand`)
 _Avoid_: automatique, cachée
 
 **Logiciel**:
-Modification optionnelle qui installe une application choisie par l'utilisateur, comme un magasin de jeux ou un outil de création. Elle dépend des usages, donc n'est jamais cochée au départ. Un outil méconnu dont le projet a besoin, comme ProtonPlus ou Flatseal, n'en est pas un : il vient d'office ou coché. Une seule exception : un logiciel qui en complète un autre, comme la caméra virtuelle d'OBS Studio, est coché avec lui (`selected_with`). Le plan la montre dans un groupe à part. Pixodrome l'installe et la désinstalle. La mettre à jour si rien d'autre ne le fait n'est pas encore dans le code ([feuille de route](docs/feuille-de-route.md)).
+Modification optionnelle qui installe une application choisie par l'utilisateur, comme un magasin de jeux ou un outil de création. Elle dépend des usages, donc n'est jamais cochée au départ. Un outil méconnu dont le projet a besoin, comme ProtonPlus ou Flatseal, n'en est pas un : il vient d'office ou coché. Une seule exception : un logiciel qui en complète un autre, comme la caméra virtuelle d'OBS Studio, est coché avec lui (`selected_with`). Le plan la montre dans un groupe à part. Pixodrome l'installe et la désinstalle. Il la met à jour si rien d'autre ne le fait, seulement quand l'utilisateur l'ajoute au plan.
 _En anglais_: software (`category = "software"`)
 _Avoid_: application, app, programme, paquet
 
@@ -59,9 +59,14 @@ _En anglais_: guided step (`guided = "mok-screen"` ou `"downloaded-file"`)
 _Avoid_: étape manuelle
 
 **Fichier à télécharger**:
-Fichier que seul l'utilisateur peut prendre sur la page officielle d'un logiciel, comme l'AppImage d'un lanceur de jeux. Pixodrome le vérifie sans le lancer, mais rien ne prouve son origine. Il ne va jamais à l'**assistant root**. Sans lui, la modification est sautée.
+Fichier que seul l'utilisateur peut prendre sur la page officielle d'un logiciel, comme l'AppImage d'un lanceur de jeux. Pixodrome le vérifie sans le lancer, mais rien ne prouve son origine. Il ne va jamais à l'**assistant root**. Sans lui, la modification est sautée, avec ce qui ne vient que pour elle.
 _En anglais_: downloaded file
 _Avoid_: installeur, pièce jointe
+
+**Préparation d'un fichier**:
+Ce que Pixodrome sort d'un **fichier à télécharger** avant « Appliquer », pour y lire la licence. Elle peut prendre des gigaoctets et plusieurs minutes, dans un dossier de l'utilisateur supprimé après l'installation, un refus ou une interruption.
+_En anglais_: preparation of a file (`prepare_file`, `$PREPARED_FOLDER`)
+_Avoid_: extraction, décompression
 
 **Convertisseur**:
 Programme séparé, « Pixodrome Converter », qui vient et repart avec DaVinci Resolve. Il convertit une vidéo **avant le montage**, vers un format que la version gratuite de Resolve lit, ou **après le montage**, vers un format à partager. L'original n'est jamais modifié.

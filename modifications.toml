@@ -15,7 +15,8 @@
 # when_none    aucune ne doit être présente
 # desktops     bureaux concernés (absent = tous)
 # requires     modifications à appliquer avant ; requires_any : au moins une ;
-#              une indispensable ne peut dépendre que d'indispensables
+#              une indispensable ne peut dépendre que d'indispensables. requires_any fait venir un
+#              pilote ou un noyau s'il ne cite qu'eux ; sinon, il se contente de ce que le plan retient
 # selected_with  seulement un logiciel, et un logiciel que son requires cite : retenu avec lui, sauf
 #              refus. Sans lui, le plan n'en dit rien, sauf s'il est déjà là
 # needs_module  seulement un logiciel : il ne sert à rien sans un module du noyau, compilé ici pour
@@ -33,8 +34,12 @@
 #              docs/architecture.md
 # conflicts    modifications incompatibles
 # choice       groupe dont une seule modification peut être retenue
-# on_demand    appliquée seulement si une modification retenue la requiert
+# on_demand    appliquée seulement si une modification retenue la requiert. Si l'utilisateur ne
+#              donne pas le fichier d'un logiciel, ou refuse sa licence, ce que lui seul requiert est
+#              sauté avec lui, mais seulement avec ce champ : le mettre à ce qui ne sert qu'à un logiciel
 # notice       avertissement affiché avant le choix
+# notice_if_only  { id = "…", says = "…" } : un second avertissement, affiché de même, seulement si
+#              le plan retient cette modification de requires_any et aucune autre de la liste
 # windows      équivalent dans l'univers Windows
 # summary      une phrase simple qui dit ce que font toutes les commandes, à la
 #              fois root et session, pour quelqu'un qui vient de Windows
@@ -48,8 +53,11 @@
 # check_reports_updates  check rend aussi 10 si une mise à jour est disponible,
 #              11 si le réseau manque pour le savoir, 12 si une autre cause en
 #              empêche. Dans les trois cas, la modification est appliquée ; avec
-#              11 et 12, son état est indéterminé. Sans ce champ, ces codes sont
-#              de simples échecs
+#              11 et 12, son état est indéterminé. Avec un fichier à télécharger, 10 veut dire
+#              qu'un fichier plus récent est dans Téléchargements : « apply » le demande, même si
+#              l'utilisateur n'a pas ajouté ce logiciel, sauf avec --yes, et check_file refuse
+#              celui qui ne l'est pas. Sans lui, la version en place reste. Sans ce champ, ces
+#              codes sont de simples échecs
 # commands     bash -e, exécuté en root : s'arrête à la première erreur ;
 #              TARGET_USER est l'utilisateur de la session. Leur entrée est vide,
 #              sauf avec mok_request. Absent si root n'a rien à faire : user_commands est
@@ -94,7 +102,8 @@
 #              son module. Ses commandes la réparent : le plan ne la remplace pas sans
 #              demande, et garde la clé qui la signe déjà
 #              Avec un fichier à télécharger, il répond que ce fichier est déjà à sa place : il
-#              n'est pas redemandé, et user_commands n'a pas de $DOWNLOADED_FILE.
+#              n'est pas redemandé, et user_commands n'a pas de $DOWNLOADED_FILE. Pas lancé si
+#              une mise à jour est disponible : check ne la dit donc que si rien ne manque
 #              Un logiciel incomplet se désinstalle aussi
 # check_older_kernel  mêmes règles et mêmes droits que check, lancé si elle n'est pas là :
 #              dit si elle apporte un noyau plus ancien que ceux de la machine. 0 : non ;
@@ -112,19 +121,38 @@
 #              elle revient alors sans être demandée. Sinon, l'utilisateur l'ajoute pour réessayer
 # afterwards   { explanation = "…", line = "…" } : une ligne que l'utilisateur colle lui-même
 #              ailleurs, et ce qu'elle fait, en anglais. Montrées après le bilan si elle est là
+# applied_notices  ce que l'utilisateur ne devinerait pas, dit après le bilan si cette application
+#              vient de la faire : { says = "une phrase, en anglais" }. Avec check, mêmes règles que
+#              check, elle n'est dite que s'il réussit, et {} y prend la dernière ligne qu'il écrit
 # guided       étape guidée (voir GLOSSARY.md), ce que seul l'utilisateur peut faire :
 #              "mok-screen"      : confirmer une clé à l'écran MOK, au démarrage suivant
 #              "downloaded-file" : télécharger un fichier, demandé juste avant « Appliquer ».
-#              Sans lui, la modification est sautée, avec ce qui la requiert. Les trois champs
-#              suivants vont avec, tous obligatoires, et user_commands sans commands : root ne
-#              reçoit jamais ce fichier (docs/adr/0013)
+#              Sans lui, la modification est sautée, avec ce qui la requiert, et avec ce qui est
+#              on_demand et ne vient que pour elle. Les trois champs suivants vont avec, tous
+#              obligatoires, et user_commands sans commands : root ne reçoit jamais ce fichier
+#              (docs/adr/0013). Ce qu'il lui faut en root est une autre modification, on_demand
 # file_page    adresse de la page officielle, en https://, ouverte dans le navigateur
 # file_names   motifs de bash pour le nom du fichier, sans tenir compte des majuscules :
 #              ["Launcher*.AppImage"]. Le plus récent du dossier Téléchargements est proposé
 # check_file   mêmes règles que check : réussit si $DOWNLOADED_FILE, un chemin complet, est ce
 #              fichier, sans jamais le lancer. Sinon, sa dernière ligne dit pourquoi, en anglais,
-#              sans majuscule ni point : "it is not complete". user_commands a la même variable, et
+#              sans majuscule ni point : "it is not complete". 10 : c'est lui, mais autre chose, que
+#              l'utilisateur peut changer, empêche de l'installer ; cette ligne dit alors quoi faire,
+#              et le même fichier est proposé de nouveau. user_commands a la même variable, et
 #              peut venir bien plus tard, une fois root passé : échouer si le fichier n'y est plus
+#
+# Si ce fichier contient une licence, à montrer et à faire accepter avant « Appliquer ». Les trois
+# champs suivants vont ensemble. Sans accord, la modification est sautée comme sans fichier :
+# space_needed  mêmes règles que check, avec $DOWNLOADED_FILE : écrit un nombre d'octets, ce que
+#              prennent ensemble la préparation et l'installation dans le dossier personnel.
+#              Pixodrome compare à la place libre, et le dit avant de commencer
+# prepare_file  bash -e, exécuté dans la session, sans root et sans limite de temps, avec
+#              $DOWNLOADED_FILE et $PREPARED_FOLDER, un dossier neuf. Y laisse le texte entier de
+#              la licence, en UTF-8, dans license.txt, et ce que user_commands réemploiera :
+#              elles ont la même variable. Pixodrome supprime ce dossier après l'application, un
+#              refus ou une interruption. Ce qui est écrit s'affiche, mais ne va dans aucun journal
+# accepted_license  où user_commands gardent license.txt, avec le logiciel : chemin complet, ou
+#              qui commence par ~/. Le même texte n'est pas redemandé
 #
 # Seulement pour un logiciel, qui a toujours le premier, et au moins l'un des deux suivants
 # (docs/adr/0013) :
@@ -703,7 +731,7 @@ removes = ["mesa-va-drivers-freeworld", "mesa-vulkan-drivers-freeworld"]
 id = "rocm"
 mode = "auto"
 category = "graphics"
-when = ["gpu-amd"]
+when = ["gpu-amd-rocm"]
 title = "GPU Computing for AMD (ROCm, HIP, OpenCL)"
 windows = "AMD HIP SDK"
 summary = "Installs the AMD tools that let apps compute on the graphics card, and allows your account to use them."
@@ -1318,6 +1346,127 @@ list=~/.local/share/com.epicgames.eglv2/installations.jsonl
 sed -nE 's#^.*"dir" *: *"(/([^"\\]|\\.)*)".*$#\1#p' "$list" | sed -E 's#\\(.)#\1#g' | sort -u
 ''' },
     { holds = "settings, and the files of the Windows games, such as their saves", path = "~/.local/share/com.epicgames.eglv2" },
+]
+
+# Tout ce qui demande root pour DaVinci Resolve. Les noms viennent des bibliothèques que ses
+# programmes demandent et qu'il ne contient pas (objdump -p, 21.0.4 et 21.2.2). OpenCL par ce qu'il
+# fournit : deux paquets de Fedora se valent, et s'excluent. Il en faut un même avec une carte
+# NVIDIA. La police sert aux titres en chinois, en japonais et en coréen.
+[[modification]]
+id = "davinci-resolve-packages"
+mode = "auto"
+on_demand = true
+category = "multimedia"
+title = "Libraries and Font for DaVinci Resolve"
+windows = "Visual C++ Redistributable"
+summary = "Installs the libraries that DaVinci Resolve needs, and a font for its titles in Chinese, Japanese and Korean."
+check = '''
+rpm -q alsa-lib apr apr-util at-spi2-atk cairo cups-libs default-fonts-cjk-sans fontconfig libglvnd-egl libglvnd-gles libglvnd-glx libglvnd-opengl libX11-xcb libXcomposite libXcursor libXdamage libXi libXinerama libXrandr libXt libXtst libXxf86vm libxcrypt-compat libxkbcommon-x11 mesa-libGLU mtdev nss pango pulseaudio-libs xcb-util xcb-util-cursor xcb-util-image xcb-util-keysyms xcb-util-renderutil xcb-util-wm && rpm -q --whatprovides 'libOpenCL.so.1()(64bit)'
+'''
+commands = '''
+dnf install -y alsa-lib apr apr-util at-spi2-atk cairo cups-libs default-fonts-cjk-sans fontconfig libglvnd-egl libglvnd-gles libglvnd-glx libglvnd-opengl libX11-xcb libXcomposite libXcursor libXdamage libXi libXinerama libXrandr libXt libXtst libXxf86vm libxcrypt-compat libxkbcommon-x11 mesa-libGLU mtdev nss pango pulseaudio-libs xcb-util xcb-util-cursor xcb-util-image xcb-util-keysyms xcb-util-renderutil xcb-util-wm 'libOpenCL.so.1()(64bit)'
+'''
+
+# Déplié dans le dossier personnel, sans lancer l'installeur de l'éditeur, qui exige root. Tout est
+# dans son script. Il ne s'ouvre pas sans une carte qui calcule : les pilotes « Protected Games »
+# contiennent CUDA. Voir documentations/recherche-logiciels.md.
+[[modification]]
+id = "davinci-resolve"
+mode = "optional"
+default = false
+category = "software"
+requires = ["davinci-resolve-packages"]
+requires_any = ["rocm", "cuda", "cuda-580xx", "nvidia-signed", "nvidia-signed-580xx", "intel-opencl"]
+title = "DaVinci Resolve"
+notice = "It needs a graphics card that can compute, with its driver. This is the free version. It reads neither H.264 nor H.265 video, nor AAC sound, which most phones, cameras and screen recorders make: such a video has no image, or is silent without any error. It cannot export an ordinary MP4 video either. Convert these videos before you edit them."
+notice_if_only = { id = "intel-opencl", says = "On this computer, DaVinci Resolve could only use the Intel graphics card, and this is not tested: it may not open, or be very slow. You can try it, then uninstall it if it does not work." }
+windows = "DaVinci Resolve"
+summary = "Unpacks the file that you downloaded in a folder of Pixodrome in your home directory, without running the installer that it contains, and adds DaVinci Resolve to the menu of the apps, for your account only. Your projects are copied first, and an update then takes the place of the former version."
+source = "https://www.blackmagicdesign.com/products/davinciresolve"
+guided = "downloaded-file"
+file_page = "https://www.blackmagicdesign.com/products/davinciresolve"
+# Téléchargé deux fois, il finit par « (1) » ou « (2) ».
+file_names = ["DaVinci_Resolve_*_Linux*.zip", "DaVinci_Resolve_*_Linux*.run"]
+check_file = '''
+/usr/libexec/pixodrome/pixodrome-davinci-resolve judge "$DOWNLOADED_FILE"
+'''
+space_needed = '''
+/usr/libexec/pixodrome/pixodrome-davinci-resolve space "$DOWNLOADED_FILE"
+'''
+prepare_file = '''
+/usr/libexec/pixodrome/pixodrome-davinci-resolve prepare "$DOWNLOADED_FILE" "$PREPARED_FOLDER"
+'''
+accepted_license = "~/.local/share/pixodrome/davinci-resolve/license.txt"
+check = '''
+/usr/libexec/pixodrome/pixodrome-davinci-resolve installed
+'''
+# Une version plus récente dans Téléchargements, sans réseau : Resolve annonce lui-même les nouvelles.
+check_reports_updates = true
+check_in_place = '''
+/usr/libexec/pixodrome/pixodrome-davinci-resolve kept
+'''
+user_commands = '''
+/usr/libexec/pixodrome/pixodrome-davinci-resolve install "${PREPARED_FOLDER:-}"
+'''
+# La langue des textes, comme gettext la choisit : KDE la met dans LANGUAGE. LC_ALL ne dit rien,
+# car toute vérification est lancée avec LC_ALL=C.
+applied_notices = [
+    { says = "DaVinci Resolve no longer needs the file that you downloaded: you can delete it." },
+    { says = "Before this version of DaVinci Resolve was installed, your projects were copied to ~/.local/share/pixodrome/davinci-resolve-projects. A project that you open with this version may no longer open with a former one.", check = '''
+/usr/libexec/pixodrome/pixodrome-davinci-resolve copied
+''' },
+    { says = "The projects of these libraries of DaVinci Resolve were not copied: {}. Copy them yourself before you open them: they may no longer open with a former version.", check = '''
+/usr/libexec/pixodrome/pixodrome-davinci-resolve not-copied
+''' },
+    { says = "For a title in Japanese, choose the font \"Noto Sans CJK JP\" in DaVinci Resolve, which never changes it by itself: with its own font, you only see empty squares. This font is already installed.", check = '''
+language="${LANGUAGE:-${LC_MESSAGES:-${LANG:-}}}"
+[[ $language =~ ^ja([_:.]|$) ]]
+''' },
+    { says = "For a title in Korean, choose the font \"Noto Sans CJK KR\" in DaVinci Resolve, which never changes it by itself: with its own font, you only see empty squares. This font is already installed.", check = '''
+language="${LANGUAGE:-${LC_MESSAGES:-${LANG:-}}}"
+[[ $language =~ ^ko([_:.]|$) ]]
+''' },
+    { says = "For a title in Chinese, choose the font \"Noto Sans CJK SC\" in DaVinci Resolve, which never changes it by itself: with its own font, you only see empty squares. This font is already installed.", check = '''
+language="${LANGUAGE:-${LC_MESSAGES:-${LANG:-}}}"
+[[ $language =~ ^zh && ! $language =~ ^zh_(TW|HK|MO) ]]
+''' },
+    { says = "For a title in Chinese, choose the font \"Noto Sans CJK TC\" in DaVinci Resolve, which never changes it by itself: with its own font, you only see empty squares. This font is already installed.", check = '''
+language="${LANGUAGE:-${LC_MESSAGES:-${LANG:-}}}"
+[[ $language =~ ^zh_(TW|MO) ]]
+''' },
+    { says = "For a title in Chinese, choose the font \"Noto Sans CJK HK\" in DaVinci Resolve, which never changes it by itself: with its own font, you only see empty squares. This font is already installed.", check = '''
+language="${LANGUAGE:-${LC_MESSAGES:-${LANG:-}}}"
+[[ $language =~ ^zh_HK ]]
+''' },
+]
+uninstall_summary = "Removes DaVinci Resolve, its icon and its entry in the menu of the apps."
+uninstall_user_commands = '''
+/usr/libexec/pixodrome/pixodrome-davinci-resolve remove
+'''
+uninstall_erases = ["~/.local/share/pixodrome/davinci-resolve", "~/.local/share/applications/pixodrome-davinci-resolve.desktop"]
+uninstall_notices = [
+    { says = "The color tables (LUTs) that you added to DaVinci Resolve are kept with your projects, in ~/.local/share/DaVinciResolve/Added LUTs. They come back if you install it again.", check = '''
+/usr/libexec/pixodrome/pixodrome-davinci-resolve added-tables
+''' },
+]
+check_open = '''
+/usr/libexec/pixodrome/pixodrome-davinci-resolve open
+'''
+user_data = [
+    { holds = "projects", find = '''
+/usr/libexec/pixodrome/pixodrome-davinci-resolve libraries
+''' },
+    { holds = "earlier copy of the projects", path = "~/.local/share/pixodrome/davinci-resolve-projects" },
+    { holds = "backups of projects, gallery images and temporary files", find = '''
+/usr/libexec/pixodrome/pixodrome-davinci-resolve media
+''' },
+    { holds = "captured media", path = "~/DaVinci Resolve Media" },
+    { holds = "backups of Fusion compositions", find = '''
+/usr/libexec/pixodrome/pixodrome-davinci-resolve documents
+''' },
+    { holds = "settings", path = "~/.local/share/DaVinciResolve/configs" },
+    { holds = "Fusion templates, macros and scripts", path = "~/.local/share/DaVinciResolve/Fusion" },
+    { holds = "color tables from an earlier installation", path = "~/.local/share/DaVinciResolve/Added LUTs" },
 ]
 
 # ───────────────────────────── Polices ────────────────────────────
@@ -2090,6 +2239,19 @@ flatpak info --user com.obsproject.Studio || exit 126
 '''
 counts_as = "obs-studio"
 removed_with = "flatpak uninstall --user com.obsproject.Studio"
+
+# Celui que l'installeur de l'éditeur met en place, en root. Son dossier peut rester après lui, avec
+# ce que l'utilisateur y a ajouté : seul le programme compte. Commande essayée en conteneur.
+[[leftover]]
+id = "davinci-resolve-official"
+title = "DaVinci Resolve in /opt/resolve"
+explanation = "DaVinci Resolve is already installed, with its own installer. Pixodrome leaves it as it is, and does not install a second one. To have the one that Pixodrome installs, quit this one, then remove it with \"sudo /opt/resolve/installer -u\". Your projects stay, and so does what you added in /opt/resolve, such as your color tables (LUTs)."
+check = '''
+[[ ! -e /opt/resolve || -x /opt/resolve ]] || exit 126
+[[ -e /opt/resolve/bin/resolve ]]
+'''
+counts_as = "davinci-resolve"
+removed_with = "sudo /opt/resolve/installer -u"
 
 # Remplacés ou retirés par leurs propres commandes.
 

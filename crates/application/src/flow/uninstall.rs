@@ -2,7 +2,7 @@
 //! update comes first, and no restart is proposed after it (docs/adr/0013).
 
 use pixodrome_engine::{
-    Catalogue, DataFound, Machine, Modification, Step, Uninstall, uninstall_notices,
+    Catalogue, DataFound, Machine, Modification, Step, Uninstall, notices_here,
     uninstall_objections, user_data,
 };
 
@@ -60,7 +60,7 @@ pub fn uninstall<'a>(
                 vec![Kept::Data]
             },
             data: user_data(uninstall, machine),
-            notices: uninstall_notices(uninstall, machine),
+            notices: notices_here(&uninstall.notices, machine),
             catalogue,
         }),
         _ => Err(reasons),
@@ -124,6 +124,7 @@ impl UninstallRequest<'_> {
             machine,
             executor,
             files: GivenFiles::default(),
+            left_out: Vec::new(),
         };
         let ids = [self.step.id()];
         session::run(helper, Some(ARGUMENT), &ids, copy, &in_session, on_event)

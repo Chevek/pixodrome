@@ -10,6 +10,8 @@ mod before_updates;
 mod code;
 mod downloaded_file;
 mod end;
+mod left_out;
+mod license;
 mod plan;
 mod remote;
 mod restart;
@@ -17,13 +19,16 @@ mod resume;
 mod uninstall;
 
 pub use crate::next_steps::{NextPass, NextPassStart};
+pub use crate::prepared::remove_left;
 pub use crate::saved_choices::{Awaited, SavedChoices};
 pub use before_updates::{CodeBeforeUpdates, UpdatesNext};
 pub use code::{CodeAdvice, LostCode};
-pub use downloaded_file::{FileAnswer, FileQuestion, file_questions, left_out};
+pub use downloaded_file::{FileAnswer, FileQuestion, file_questions};
 pub use end::{Answers, End, EndInputs, Question, Remaining, RestartRefusal};
+pub use left_out::{left_out, still_needs_root, still_to_run};
+pub use license::{LicenseAnswer, LicenseQuestion, LicenseStatus, Preparation};
 pub use pixodrome_engine::is_remote_session;
-pub use plan::{Planned, plan};
+pub use plan::{Planned, plan, without_declined};
 pub use remote::OnSite;
 pub use restart::{
     ChoicesOutcome, During, RestartReason, RestartRequest, RestartingDesktop, Screen,

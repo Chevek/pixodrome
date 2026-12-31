@@ -70,7 +70,7 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 
 ## DaVinci Resolve
 
-**Ce qui a été essayé** : la version gratuite 21.0.4, avec `tools/resolve.sh` ([mode d'emploi](../tools/resolve/README.md)), sur un PC AMD, en conteneur, Fedora 44 et 45, le 31/12/2026. La 21.2.2 ne l'a été que pour l'installation, l'ouverture, le montage et l'export. « Mesuré » renvoie à ces essais. L'écran y est virtuel : ni vraie session, ni SELinux, ni lecture en direct, ni NVIDIA, ni Intel.
+**Ce qui a été essayé** : la version gratuite 21.0.4, avec `tools/resolve.sh` ([mode d'emploi](../tools/resolve/README.md)), sur un PC AMD, en conteneur, Fedora 44 et 45, le 31/12/2026. La 21.2.2 ne l'a été que pour l'installation, l'ouverture, le montage et l'export. « Mesuré » renvoie à ces essais. L'écran y est virtuel : ni lecture en direct, ni NVIDIA, ni Intel. Une vraie session et SELinux : en machine virtuelle, sans carte ([essai AG](essai-machine-virtuelle.md#ag-davinci-resolve)).
 
 **Fichier**
 
@@ -81,11 +81,23 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 **Installation sans root** (mesuré)
 
 - `./DaVinci_Resolve_…_Linux.run --appimage-extract` déplie tout dans le dossier en cours, en une dizaine de secondes : 6,9 Go pour la 21.0.4, 8,5 Go pour la 21.2.2. `bin/resolve` s'ouvre ensuite tel quel, sans aucune réparation. Il écrit beaucoup de lignes : les envoyer dans un fichier.
-- **Sans même lancer le fichier** : une fois le `.run` sorti du `.zip` (4 Go, 10 s, presque aucune compression), `unsquashfs -o DÉBUT -d DOSSIER` donne les mêmes 6,9 Go en une seconde sur un disque rapide, et `-cat` lit aussitôt `License.html`, 64 lignes de texte. `DÉBUT` se calcule comme dans `system/pixodrome-epic-games`. Essayé avec la 21.0.4, Fedora 45, 31/12/2026. Il faut donc environ 13 Go libres pour la 21.2.2 : le `.run`, puis le dossier déplié.
-- Le dossier `LUT` du logiciel contient celles de l'éditeur ; l'utilisateur peut y ajouter les siennes [D].
-- Paquets installés avant : la liste est dans `tools/resolve/inside.sh`, sous « What Resolve asks for ». `libxcrypt-compat` manque sur un Fedora ordinaire, et `rocm-opencl` est nécessaire avec une carte AMD.
-- Déplier saute la licence, que l'installeur officiel fait accepter. Elle est dans `License.html`, dans le dossier `docs` du logiciel déplié : la clause 7 interdit de modifier et de copier le logiciel.
+- **Sans même lancer le fichier** : une fois le `.run` sorti du `.zip` (4 Go, 10 s, presque aucune compression), `unsquashfs -o DÉBUT -d DOSSIER` donne les mêmes 6,9 Go en une seconde sur un disque rapide, et `-cat` lit aussitôt `License.html`, 64 lignes de texte. `DÉBUT` est donné par `system/pixodrome-appimage`. Essayé avec la 21.0.4 et la 21.2.2, Fedora 45, 31/12/2026. Dépliées, elles prennent 1,81 et 2,03 fois la taille de leur `.run` : 13,5 Go en tout pour la 21.2.2, avec le `.run`. Pixodrome demande 3,25 fois le `.run`, car la taille exacte n'est lisible qu'une fois celui-ci sorti.
+- **Reconnaître le fichier sans le lancer** (mesuré, 21.0.4 et 21.2.2) : le titre de la page `ReadMe.html`, dans son dossier `docs`, est « DaVinci Resolve » et la version, et `bin/resolve` contient son numéro suivi de `_lite`. [D] Studio a « DaVinci Resolve Studio » pour titre, et pas `_lite`. Ne pas chercher le mot « Studio » : les textes de la version gratuite le contiennent. Un `.zip` coupé fait échouer `unzip -Z1`.
+- Le dossier `LUT` du logiciel contient celles de l'éditeur. L'utilisateur y ajoute les siennes : ce sont les fichiers absents de `filelist.txt`, que l'archive contient (mesuré).
+- L'entrée de menu livrée est un modèle, sans `StartupWMClass` : la fenêtre s'appelle `resolve`. La seule icône est `graphics/DV_Resolve.png`, en 128 × 128. Rien d'autre n'est à écrire : ni droits spéciaux, ni type de fichier (mesuré).
+- Paquets nécessaires : ceux de `davinci-resolve-packages`, dans `modifications.toml`. **Un bureau cache un paquet oublié** : `libglvnd-glx` (`libGL.so.1`), `libglvnd-egl` et `libX11-xcb` manquaient à cette liste, et rien ne le montrait avant l'essai sur un Fedora sans bureau (31/12/2026, Fedora 45). La 21.2.2 contient en plus un navigateur, dans `ChromiumEmbeddedFramework`, qui demande `cairo`, `pango`, `libXcomposite`, `libXdamage` et `libglvnd-gles`. `libxcrypt-compat` manque même sur un Fedora ordinaire, et `rocm-opencl` est nécessaire avec une carte AMD. Ouvert, Resolve ne charge rien d'autre de Fedora que `pipewire-alsa`, que chaque bureau contient (21.0.4, Fedora 44 et 45). `bin/resolve` demande aussi `libOpenCL.so.1` (`objdump -p`), même avec une carte NVIDIA : `ocl-icd` ou `OpenCL-ICD-Loader` le donnent et s'excluent, donc Pixodrome demande la bibliothèque, pas un paquet.
+- Déplier saute la licence, que l'installeur officiel fait accepter. Elle est dans `License.html`, dans le dossier `docs` du logiciel déplié : elle interdit de modifier et de copier le logiciel. Son texte change d'une version à l'autre, et le numéro de cette clause aussi (7 dans la 21.0.4, 8 dans la 21.2.2) : n'en citer aucun.
+- **Comment l'installeur officiel la fait accepter** (essayé avec la 21.0.4, conteneur Fedora 45, 31/12/2026) : pages « Introduction », « Read Me », « License Agreement », puis « Ready to install ». La licence défile dans un cadre ; dessous, une case décochée, « I agree to the terms and conditions of the license ». « Next » est désactivé tant qu'elle n'est pas cochée, sans obliger à défiler jusqu'à la fin. En mode texte (`installer -i`) : le texte entier d'un bloc, puis « Do you agree to the terms and conditions of this license? (y/n): » ; Entrée, `n` ou une autre réponse arrêtent tout sans rien installer.
 - **Pourquoi pas l'installeur en root** (scripts de la 21.0.4 lus, pas lancés) : il donne `/opt/resolve` à l'utilisateur (`chown -R`), donc plus rien n'y serait sûr à lancer en root ; il ouvre à tous les périphériques `hidraw*` (règle udev, mode 0777) et `/var/BlackmagicDesign`. Il refuse aussi Fedora, faute d'un paquet nommé `zlib`, sauf avec `SKIP_PACKAGE_CHECK=1`. Ses règles udev servent aux pupitres de l'éditeur : sans root, [D] ceux-ci ne marcheront pas.
+
+**Installé par Pixodrome** (vérifié le 31/12/2026 avec `tools/resolve.sh`, vraie 21.0.4, conteneurs Fedora 44 et 45, PC AMD)
+
+- `pixodrome-cli` l'installe, licence comprise, avec les seuls paquets du catalogue : aucune bibliothèque ne manque. Ouvert par son entrée de menu, il importe, monte et exporte, avec image et son.
+- La 21.2.2 a réussi les mêmes essais, sur Fedora 45.
+- En machine virtuelle le même jour, Fedora 45 GNOME et Fedora 44 KDE, les deux versions : aucun refus de SELinux de l'installation à la désinstallation. Sans carte qui calcule, Resolve montre son accueil, puis « Unsupported GPU Processing Mode », et ne crée aucun projet. Fermé, il a mis plus de 5 secondes à s'arrêter (21.0.4) : jusque-là, Pixodrome le dit encore ouvert.
+- Resolve ouvre le micro dès son démarrage : GNOME montre son voyant orange (21.2.2, Fedora 45).
+- Resolve ouvert, la désinstallation est refusée. Fermé, il part, et la bibliothèque de projets ne change pas d'un octet. Réinstallé, il montre le projet, l'ouvre et l'exporte.
+- Sa liste `filelist.txt` ne nomme pas tous ses fichiers (`.DirIcon`, `CentOSUpdate/`), mais toutes ses tables de couleurs : après un export, aucune n'est prise pour un ajout de l'utilisateur.
 
 **La réparation de glib ne sert plus** (mesuré)
 
@@ -111,26 +123,55 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 - En `.mp4`, il n'exporte qu'en « YUV 422 10-bit » (APV) : aucun MP4 courant sans le [convertisseur](recherche-convertisseur.md).
 - [P] La [liste officielle de la 21.1](https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_21_Supported_Codec_List.pdf) réserve H.264 et H.265 à Studio, et l'AV1 aux cartes NVIDIA. L'AV1 est pourtant lu ici avec une carte AMD.
 
-**Deux puces graphiques** (mesuré, 21.0.4) : même avec `DRI_PRIME=1`, qui choisit la carte de l'affichage, Resolve prend parfois pour **calculer** la petite puce du processeur. Avec `ROCR_VISIBLE_DEVICES=0`, il ne voit et ne prend que la grosse carte. Le numéro 0 n'est pas garanti sur un autre PC. Si l'affichage est dessiné par le processeur (rendu logiciel), Resolve reste à « Loading color page ».
+**Deux puces graphiques** (mesuré, 21.0.4, conteneur Fedora 45, un PC AMD à deux puces, 31/12/2026)
+
+- **L'affichage et le calcul vont ensemble.** Sans aucun réglage, ou avec le calcul seul imposé, Resolve ne s'ouvre pas (« Failed to create OpenCL context »). Avec l'affichage seul imposé (`DRI_PRIME`), il calcule sur la petite puce. Il faut poser les deux réglages, ou aucun. Si l'affichage est dessiné par le processeur (rendu logiciel), il reste à « Loading color page ».
+- L'entrée de menu lance donc `system/pixodrome-davinci-resolve-launcher`, qui choisit à chaque ouverture. Installé par Pixodrome, il fait dessiner et calculer la plus puissante, et l'export réussit.
+- **AMD** : `DRI_PRIME=pci-0000_03_00_0`, l'adresse de la carte ([Mesa](https://docs.mesa3d.org/envvars.html)), et `ROCR_VISIBLE_DEVICES=GPU-…`, son identifiant ([AMD](https://rocm.docs.amd.com/en/docs-7.2.1/conceptual/gpu-isolation.html), [code](https://github.com/ROCm/ROCR-Runtime/blob/rocm-7.2.1/runtime/hsa-runtime/core/inc/amd_filter_device.h)). `DRI_PRIME=1` veut dire « pas celle par défaut » : ce peut être la petite.
+  - Beaucoup de cartes n'ont pas d'identifiant (`unique_id` vaut 0) : ni les puces intégrées, ni les RX 400 à 5000, 6600, 6700 et 7600. Le programme donne alors le rang, compté à cette ouverture dans les fichiers que ROCm lit lui-même ([code](https://github.com/ROCm/ROCR-Runtime/blob/rocm-7.2.1/libhsakmt/src/topology.c)) : les nœuds de `/sys/class/kfd/kfd/topology/nodes` dont le fichier `/dev/dri/renderD*` s'ouvre. L'ordre peut donc changer sans le tromper.
+  - La plus puissante : le plus d'unités de calcul × fréquence. La mémoire ne classe pas les puces : Resolve voit 15 Go à la petite.
+- **Intel et AMD** : l'OpenCL d'Intel est caché par `OCL_ICD_VENDORS` et `OCL_ICD_FILENAMES`. `clinfo` ne voit alors que celui d'AMD, avec `ocl-icd` comme avec `OpenCL-ICD-Loader` (Fedora 45, 31/12/2026, sans puce Intel).
+- **NVIDIA et une puce AMD ou Intel** (pas essayé, seulement de faux ordinateurs) : les [trois variables de NVIDIA](https://download.nvidia.com/XFree86/Linux-x86_64/580.119.02/README/primerenderoffload.html) pour l'affichage, celles que pose aussi [le bureau](https://gitlab.freedesktop.org/hadess/switcheroo-control/-/blob/3.0/src/switcheroo-control.c), et `ROCR_VISIBLE_DEVICES` vide pour qu'aucune puce AMD ne calcule. CUDA ne voit que les cartes NVIDIA : avec une seule, il n'y a rien à désigner. Avec plusieurs, [`CUDA_VISIBLE_DEVICES`](https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/environment-variables.html) accepterait leur identifiant, que donne `nvidia-smi`.
+- **Rien ne change** avec une seule puce, deux cartes NVIDIA, une carte dédiée AMD et une NVIDIA, ou si l'utilisateur a déjà choisi par une de ces variables. Une carte AMD qu'il désigne par `DRI_PRIME=pci-…` calcule aussi. `HIP_VISIBLE_DEVICES`, `HSA_OVERRIDE_GFX_VERSION` et, sans NVIDIA, `CUDA_VISIBLE_DEVICES` ne comptent pas : elles ne changent rien à l'OpenCL d'AMD (mesuré).
+- Ne pas mettre `PrefersNonDefaultGPU` dans l'entrée de menu : [D] le bureau poserait `DRI_PRIME` avant le programme, qui le prendrait pour un choix de l'utilisateur.
+
+**Quelles cartes peuvent calculer ?** Resolve n'est proposé qu'avec l'une d'elles.
+
+- **NVIDIA** : avec un des quatre pilotes du catalogue. Tant que ce pilote attend sa clé, Resolve et ses paquets attendent aussi, sauf si une autre carte calcule.
+- **AMD** : si ROCm accepte la puce. Le pilote `amdgpu` donne sa version dans `/sys/class/kfd/kfd/topology/nodes/*/properties`, ligne `gfx_target_version`, lisible sans root. La liste des versions acceptées est dans [`device.cpp`](https://github.com/ROCm/clr/blob/rocm-7.2.2/rocclr/device/device.cpp), la même dans Fedora 44 et 45 : depuis les R9 285 et 380 (80001) jusqu'aux RX 9000 (120001). Kaveri et Hawaii (R9 290) sont refusées ; les puces plus anciennes n'ont aucune ligne. Détection : `gpu-amd-rocm`.
+  - Limites : sans pilote chargé (`nomodeset`), ou avec une puce plus récente que la liste, la réponse est « indéterminé », et ROCm ne vient pas. **Quand Fedora change de version de ROCm, relire ce fichier et la liste `ROCM` de `crates/engine/src/detections/gpu.rs`.**
+  - Acceptée par ROCm ne veut pas dire que Resolve marche bien avec : seule une carte récente a été essayée.
+- **Intel seule** : proposé avec un avertissement, car personne ne l'a essayé ici.
 
 **Langues et polices** (mesuré, 21.0.4)
 
 - Resolve contient sa police, Open Sans : un titre est identique avec et sans le paquet de Fedora. Il est correct en anglais, allemand, espagnol, français, polonais, portugais, russe et turc.
-- **En chinois, japonais et coréen, un titre n'est que des carrés vides** : Resolve ne change pas de police seul. Avec « Noto Sans CJK SC », « JP » ou « KR » choisie dans le titre, il est correct. Paquet : `default-fonts-cjk-sans`.
+- **En chinois, japonais et coréen, un titre n'est que des carrés vides** : Resolve ne change pas de police seul. Avec « Noto Sans CJK SC », « JP » ou « KR » choisie dans le titre, il est correct. Paquet : `default-fonts-cjk-sans`, déjà dans Fedora. Le bilan le dit donc à qui lit une de ces langues (`applied_notices`), avec le nom exact de la police, « TC » à Taïwan et « HK » à Hong Kong compris ; ces deux-là n'ont pas été essayées dans Resolve.
 - Interface : anglais, allemand, chinois simplifié, coréen, espagnol, français, italien, japonais, portugais, russe, thaï, vietnamien. **Ni polonais ni turc.**
 
 **Mise à jour**
 
 - Resolve annonce lui-même une nouvelle version à son ouverture. « Download » ouvre dans le navigateur le lien direct du `.zip`, sans formulaire (mesuré).
-- Installer par-dessus l'ancienne version garde ses anciennes bibliothèques (mesuré avec l'installeur, sans root) : déplier dans un nouveau dossier, puis y reprendre `.license` et `LUT`.
-- [P] Un projet ouvert en 21.2.2 ne s'ouvre plus en 20.3.2.
+- Installer par-dessus l'ancienne version garde ses anciennes bibliothèques (mesuré avec l'installeur, sans root) : déplier dans un nouveau dossier, puis y reprendre les `LUT` ajoutées, avec leurs sous-dossiers. Sans elles, un projet affiche « Missing LUT » et de fausses couleurs. `.license` n'existe pas dans la version gratuite.
+- La 21.2.2, mise à la place de la 21.0.4, retrouve les projets et les réglages (mesuré) : ils sont dans le dossier personnel.
+- **Mise à jour par Pixodrome, de la 21.0.4 à la 21.2.2** (vérifié le 31/12/2026 avec `tools/resolve.sh update`, conteneur Fedora 44, PC AMD) : refusée tant que Resolve est ouvert ; la licence, qui a changé, est redemandée. Les projets sont copiés, octet pour octet, dans `~/.local/share/pixodrome/davinci-resolve-projects`. Le projet fait avant s'ouvre et s'exporte, avec la langue et la table de couleurs de l'utilisateur.
+- **Aucune mise à jour sans une copie de tous les projets** (décision du mainteneur, 31/12/2026) : refusée si une bibliothèque de `.dblist` est introuvable, dans un dossier vide (là où un disque débranché se monte) ou sur un serveur. Le refus la nomme comme Resolve, et dit de rebrancher le disque, ou de la retirer de la liste dans le gestionnaire de projets. Celle que Resolve crée à sa première ouverture peut manquer. Une réparation n'est pas concernée. Une réinstallation non plus, car personne ne pourrait alors corriger la liste : elle copie ce qu'elle peut, garde la copie précédente du reste, et le bilan nomme ce qui manque.
+- Les tables de couleurs reprises sont exactement celles de la version en place : une table supprimée ne revient pas.
+- Une application propose cette mise à jour sans `--add`, sauf avec `--yes`. S'il manque aussi l'entrée de menu ou l'icône, la réparation vient d'abord, sans fichier, et la mise à jour au passage suivant.
+- Un navigateur nomme un second téléchargement `…_Linux(1).zip` ou `…_Linux (1).zip` : reconnu aussi.
+- Après une mise à jour, Resolve montre de nouveau son accueil, puis « Start », avec les réglages existants (mesuré).
+- La version se lit dans le titre de la page `ReadMe.html`, dans le dossier `docs`, du fichier comme de la copie en place. Celle d'un `.zip` se lit dans le nom du `.run` qu'il contient, puis se contrôle une fois ce `.run` sorti.
+- [P] Un projet ouvert en 21.2.2 ne s'ouvre plus en 20.3.2. Il s'est rouvert en 21.0.4 (mesuré) : dire « peut ne plus s'ouvrir ».
 - [P] Depuis la 21.1, la version gratuite n'accepte plus les scripts Python ([notes](https://www.blackmagicdesign.com/support/content/readme/59dd4eef1f4941c29fb8dc48b33f5c87)). Nos essais par script demandent donc la 21.0.4.
 
 **Données et désinstallation**
 
-- Les projets sont dans `~/.local/share/DaVinciResolve/Resolve Project Library`. Resolve crée aussi `~/DaVinci Resolve Media` et `~/Documents/BlackmagicDesign`. Dans son propre dossier, il n'a écrit que `logs/` (mesuré).
+- Les projets sont dans `~/.local/share/DaVinciResolve/Resolve Project Library`. Ce dossier seul suffit à les rouvrir. L'utilisateur peut en ajouter ailleurs : une ligne `Nom:/dossier:*:::DISK` par bibliothèque dans `~/.local/share/DaVinciResolve/configs/.dblist` (mesuré ; [D] pour un autre dossier).
+- Resolve crée aussi, dans le dossier Vidéos de l'utilisateur, `Resolve Project Backups`, `.gallery` et `CacheClip` ; dans son dossier Documents, `BlackmagicDesign` ; et parfois `~/DaVinci Resolve Media`. Vidéos et Documents suivent `~/.config/user-dirs.dirs` (mesuré).
+- Dans son propre dossier, il écrit `logs/` et crée des dossiers vides : ce dossier doit rester inscriptible. Ses fichiers sont ouverts à tous (666 et 777) : le dossier qui le contient est donc en 700 (mesuré).
+- **Savoir s'il est ouvert** : par le premier argument de `/proc/PID/cmdline`. La 21.2.2 cache `exe` même à son utilisateur, et son processus change de nom (mesuré).
 - [T] Une ancienne version, installée en root, a pu mettre la base de projets dans `/opt/resolve`. Ne jamais effacer ce dossier, ni `/var/BlackmagicDesign`, sans avoir regardé.
-- Pour une installation officielle dans `/opt/resolve` : [P] relancer l'installeur et choisir la désinstallation ; [T] ou `/opt/resolve/installer -u`, en root.
+- **Retirer une installation officielle de `/opt/resolve`** : `sudo /opt/resolve/installer -u` demande une confirmation, puis réussit (vérifié en conteneur, Fedora 45, 31/12/2026, avec l'installeur et les scripts de la 21.2.2). Il ne retire que ses propres fichiers : une table de couleurs ajoutée et une ancienne base de projets restent, donc le dossier `/opt/resolve` aussi. Pixodrome cherche donc `bin/resolve`, pas ce dossier. Il laisse cette installation en place, la compte comme installée, et donne cette commande.
 
 ## OBS Studio
 
@@ -266,9 +307,7 @@ Seulement pour des fonctions futures. Ce qui manque à celles qui existent est d
 
 - [ ] Resolve dans une vraie session, GNOME puis KDE : ouverture, lecture, montage, export, et SELinux.
 - [ ] Resolve sur un vrai PC sans micro, ou micro désactivé : l'export finit-il ?
-- [ ] Resolve sur un PC à deux puces graphiques : laquelle calcule, et comment désigner la bonne à coup sûr ?
 - [ ] Resolve avec NVIDIA, puis avec Intel seul.
-- [ ] Resolve : une mise à jour dans un nouveau dossier retrouve-t-elle les projets, les réglages et l'accord de licence ?
 - [ ] Convertisseur : ce qui manque est dans [`recherche-convertisseur.md`](recherche-convertisseur.md#à-vérifier-avant-ou-pendant-la-spec).
 - [ ] OBS : la caméra virtuelle avec le module d'Universal Blue, puis avec celui d'un noyau CachyOS.
 - [ ] Module d'Universal Blue sans verrou du noyau : que fait DNF de ce paquet quand il retire l'ancien noyau ?

@@ -455,6 +455,7 @@ fn goes_on_when_nobody_reads_the_output_any_more() {
         terminal: None,
         errors_in_terminal: false,
         input: &mut io::empty(),
+        forget_typed: &|| (),
         helper: &computer,
         executor: &computer,
         restarter: &computer,
@@ -709,6 +710,7 @@ fn plan(computer: &FakeComputer, options: &[&str]) -> String {
         terminal: None,
         errors_in_terminal: false,
         input: &mut io::empty(),
+        forget_typed: &|| (),
         helper: computer,
         executor: computer,
         restarter: computer,
@@ -1422,7 +1424,7 @@ fn styled(computer: impl Fn() -> FakeComputer, options: &[&str], answer: &str) -
     let shown = |columns: Option<usize>, no_color| {
         let mut computer = computer();
         computer.machine = std::mem::take(&mut computer.machine).env("NO_COLOR", no_color);
-        let terminal = columns.map(|columns| Terminal { columns });
+        let terminal = columns.map(|columns| Terminal { columns, rows: 24 });
         let (_, output, errors) = apply_in(terminal, &computer, options, answer);
         for log in [computer.root_logs(), computer.copies()].concat() {
             assert!(!log.contains("u001b[0m"), "{log}");

@@ -3,7 +3,7 @@
 
 use std::io::{self, Write};
 
-use pixodrome_engine::{Machine, Modification, OwnAction, Uninstall};
+use pixodrome_engine::{GuidedStep, Machine, Modification, OwnAction, Uninstall};
 
 use crate::Terminal;
 use crate::bash::{Token, tokens};
@@ -38,14 +38,21 @@ impl Display {
 /// The commands of a modification, those of a leftover itself, or those of an uninstallation.
 pub struct Steps<'a> {
     summary: &'a str,
+    /// What reads its license, before the application.
+    prepare: Option<&'a str>,
     commands: Option<&'a str>,
     user_commands: Option<&'a str>,
 }
 
 impl<'a> From<&'a Modification> for Steps<'a> {
     fn from(modification: &'a Modification) -> Self {
+        let license = match &modification.guided {
+            Some(GuidedStep::DownloadedFile(file)) => file.license.as_ref(),
+            _ => None,
+        };
         Self {
             summary: &modification.summary,
+            prepare: license.map(|license| license.prepare.as_str()),
             commands: modification.commands.as_deref(),
             user_commands: modification.user_commands.as_deref(),
         }
@@ -56,6 +63,7 @@ impl<'a> From<&'a OwnAction> for Steps<'a> {
     fn from(action: &'a OwnAction) -> Self {
         Self {
             summary: &action.summary,
+            prepare: None,
             commands: Some(&action.commands),
             user_commands: None,
         }
@@ -66,6 +74,7 @@ impl<'a> From<&'a Uninstall> for Steps<'a> {
     fn from(uninstall: &'a Uninstall) -> Self {
         Self {
             summary: &uninstall.summary,
+            prepare: None,
             commands: uninstall.commands.as_deref(),
             user_commands: uninstall.user_commands.as_deref(),
         }
@@ -73,10 +82,22 @@ impl<'a> From<&'a Uninstall> for Steps<'a> {
 }
 
 impl Steps<'_> {
+    pub fn without_preparation(self) -> Self {
+        Self {
+            prepare: None,
+            ..self
+        }
+    }
+
     /// One block for each step, under the title of an entry.
     pub fn write(&self, output: &mut dyn Write, display: &Display) -> io::Result<()> {
         let summary = format!("What the commands do: {}", self.summary);
         write_text(output, display, &summary)?;
+        if let Some(commands) = self.prepare {
+            let when = "In your session, to read its license before applying:";
+            write_text(output, display, when)?;
+            write_script(output, display, MARGIN + 4, commands)?;
+        }
         if let Some(commands) = self.commands {
             write_text(output, display, "As administrator:")?;
             write_script(output, display, MARGIN + 4, commands)?;
@@ -96,7 +117,8 @@ impl Steps<'_> {
     fn scripts(&self) -> Vec<&str> {
         let in_name = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
         let mut names = Vec::new();
-        for commands in [self.commands, self.user_commands].into_iter().flatten() {
+        let commands = [self.prepare, self.commands, self.user_commands];
+        for commands in commands.into_iter().flatten() {
             for (at, _) in commands.match_indices(SCRIPTS) {
                 let Some(rest) = commands[at + SCRIPTS.len()..].strip_prefix('/') else {
                     continue;

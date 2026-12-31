@@ -12,8 +12,8 @@ use std::io::ErrorKind;
 use fake_machine::{
     EAC_ENTRY_BLOCKED, FakeMachine, LOCAL_CERTIFICATE, enrolled_local_key, unknown_mok,
 };
-use pixodrome_application::SessionExecutor;
 use pixodrome_application::session::{Asked, Helper, Restarter};
+use pixodrome_application::{SessionExecutor, StepFile};
 use pixodrome_cli::{Exit, Session, Terminal, run};
 use pixodrome_engine::{
     CommandOutput, EXPECTED_RESTART, FORMER_KEY_KERNELS_CHECK, FORMER_LOCAL_KEY, LOCAL_KEY,
@@ -38,7 +38,16 @@ impl SessionExecutor for NoHelper {
     fn execute_step(
         &self,
         script: &str,
-        _: Option<&str>,
+        _: Option<StepFile>,
+        on_line: &mut dyn FnMut(&str),
+    ) -> std::io::Result<Option<i32>> {
+        self.execute_in_session(script, on_line)
+    }
+
+    fn prepare(
+        &self,
+        script: &str,
+        _: StepFile,
         on_line: &mut dyn FnMut(&str),
     ) -> std::io::Result<Option<i32>> {
         self.execute_in_session(script, on_line)
@@ -62,6 +71,7 @@ fn session(terminal: Option<Terminal>, input: &mut std::io::Empty) -> Session<'_
         terminal,
         errors_in_terminal: false,
         input,
+        forget_typed: &|| (),
         helper: &NoHelper,
         executor: &NoHelper,
         restarter: &NoHelper,
@@ -154,6 +164,7 @@ fn gives_the_whole_plan() {
             "brand": null,
             "detections": {
                 "gpu-amd": "undetermined",
+                "gpu-amd-rocm": "undetermined",
                 "gpu-intel": "undetermined",
                 "gpu-intel-recent": "undetermined",
                 "gpu-intel-opencl": "undetermined",
@@ -217,6 +228,7 @@ fn gives_the_whole_plan() {
                     "afterwards": null,
                     "reason": { "code": "essential" },
                     "incomplete": false,
+                    "notice_here": null,
                     "state": { "code": "done" },
                     "to_run": false,
                 },
@@ -246,6 +258,7 @@ fn gives_the_whole_plan() {
                     "afterwards": { "explanation": "Paste it on the phone.", "line": "pair me" },
                     "reason": { "code": "made-for-desktop", "desktop": "gnome" },
                     "incomplete": false,
+                    "notice_here": null,
                     "state": { "code": "to-do" },
                     "to_run": true,
                 },
@@ -281,6 +294,7 @@ fn gives_the_whole_plan() {
                     },
                     "other_reasons": [{ "code": "incompatible", "with": ["phone"] }],
                     "incomplete": false,
+                    "notice_here": null,
                     "state": { "code": "to-do" },
                     "to_run": false,
                 },
@@ -295,7 +309,9 @@ fn gives_software_its_own_category() {
     let machine = FakeMachine::fedora("45", "GNOME")
         .file(INSTALLED, include_str!("../../../modifications.toml"))
         .other_commands(1)
-        .command("rpm -q steam", 0, "");
+        .command("rpm -q steam", 0, "")
+        // DaVinci Resolve needs one that computes.
+        .pci(&[("0x1002", "0x744c", "0x030000")]);
     let software = |arguments: &[&str], list: &str| {
         let (exit, plan) = plan_json(arguments, &machine);
         assert_eq!((exit, &plan["format"]), (Exit::Success, &json!(1)));
@@ -307,12 +323,20 @@ fn gives_software_its_own_category() {
     let all = json!([
         ["steam", "done"],
         ["epic-games", "to-do"],
+        ["davinci-resolve", "to-do"],
         ["obs-studio", "to-do"],
         ["openrgb", "to-do"],
         ["fastfetch", "to-do"]
     ]);
-    let added =
-        ["steam", "epic-games", "obs-studio", "openrgb", "fastfetch"].map(|id| ["--add", id]);
+    let added = [
+        "steam",
+        "epic-games",
+        "davinci-resolve",
+        "obs-studio",
+        "openrgb",
+        "fastfetch",
+    ]
+    .map(|id| ["--add", id]);
 
     assert_eq!(software(&[], "excluded"), all);
     assert_eq!(software(&[], "retained"), json!([]));
@@ -718,6 +742,54 @@ fn names_what_is_applied_and_every_reason() {
         excluded[1]["state"],
         json!({ "code": "undetermined", "reason": { "code": "update-unknown" } })
     );
+}
+
+/// Only the first graphics card that could compute is not sure.
+#[test]
+fn warns_about_software_that_only_has_one_card_to_compute() {
+    let card = |id, vendor| {
+        format!(
+            "[[modification]]\nid = \"{id}\"\nmode = \"auto\"\nwhen = [\"{vendor}\"]\n\
+             title = \"\"\nwindows = \"\"\nsummary = \"\"\ncommands = \"\"\n"
+        )
+    };
+    let editor = "[[modification]]\nid = \"editor\"\nmode = \"optional\"\ndefault = false\n\
+                  category = \"software\"\nrequires_any = [\"sure\", \"unsure\"]\n\
+                  notice = \"It is large.\"\n\
+                  notice_if_only = { id = \"unsure\", says = \"It may not open here.\" }\n\
+                  title = \"\"\nwindows = \"\"\nsummary = \"\"\nuser_commands = \"\"\n\
+                  uninstall_summary = \"\"\nuninstall_user_commands = \"\"\n";
+    let catalogue = [
+        "format = 1\n".to_owned(),
+        card("sure", "gpu-amd"),
+        card("unsure", "gpu-intel"),
+        editor.to_owned(),
+    ]
+    .concat();
+    let (amd, intel) = (
+        ("0x1002", "0x744c", "0x030000"),
+        ("0x8086", "0xe20b", "0x030000"),
+    );
+    for (cards, expected) in [
+        (&[intel][..], json!("It may not open here.")),
+        (&[amd, intel], json!(null)),
+        (&[amd], json!(null)),
+        (&[], json!(null)),
+    ] {
+        let machine = FakeMachine::fedora("45", "GNOME")
+            .file(INSTALLED, &catalogue)
+            .pci(cards)
+            .other_commands(1);
+        let not_asked = plan_json(&[], &machine).1;
+        let asked = plan_json(&["--add", "editor"], &machine).1;
+        for plan in [not_asked, asked] {
+            let entries = plan["retained"].as_array().unwrap().iter();
+            let mut entries = entries.chain(plan["excluded"].as_array().unwrap());
+            let editor = entries.find(|entry| entry["id"] == "editor").unwrap();
+            assert_eq!(editor["notice"], "It is large.");
+            assert_eq!(editor["notice_here"], expected);
+        }
+    }
 }
 
 const LEFTOVERS: &str = r#"

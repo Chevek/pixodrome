@@ -5,17 +5,26 @@
 #   fake-appimage FILE [CLASS [LINKS [VERSION]]]
 #
 # CLASS is the one of its window, LINKS those that it opens, and VERSION is written in its icon.
+#
+#   fake-appimage --of FOLDER FILE     one with these files: tests/fake-resolve makes its own
 set -euo pipefail
-file="$1" class="${2:-EpicGamesLauncher}" links="${3:-x-scheme-handler/com.epicgames.launcher;}" version="${4:-1}"
+make() {
+    mksquashfs "$1" "$work/image" -comp zstd -quiet -no-progress > /dev/null
+    install -m 644 /usr/bin/bash "$2"
+    printf 'AI\x02' | dd of="$2" bs=1 seek=8 conv=notrunc status=none
+    cat "$work/image" >> "$2"
+}
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+if [[ $1 == --of ]]; then
+    make "$2" "$3"
+    exit
+fi
+file="$1" class="${2:-EpicGamesLauncher}" links="${3:-x-scheme-handler/com.epicgames.launcher;}" version="${4:-1}"
 mkdir -p "$work"/files/usr/share/{applications,icons/hicolor/256x256/apps}
 printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Anything' 'Exec=EpicGamesLauncher %u' \
     "StartupWMClass=$class" "MimeType=$links" > "$work/files/usr/share/applications/launcher.desktop"
 ln -s usr/share/applications/launcher.desktop "$work/files/launcher.desktop"
 printf '\x89PNG\r\n\x1a\nicon %s' "$version" > "$work/files/usr/share/icons/hicolor/256x256/apps/EpicGamesLauncher.png"
 head -c 200K /dev/urandom > "$work/files/program"
-mksquashfs "$work/files" "$work/image" -comp zstd -quiet -no-progress > /dev/null
-install -m 644 /usr/bin/bash "$file"
-printf 'AI\x02' | dd of="$file" bs=1 seek=8 conv=notrunc status=none
-cat "$work/image" >> "$file"
+make "$work/files" "$file"

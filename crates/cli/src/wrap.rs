@@ -124,7 +124,8 @@ fn shown(line: &str) -> (Vec<(&str, char)>, &str) {
     }
 }
 
-fn cut(line: &str, columns: usize) -> String {
+/// This line as [`Wrapped`] writes it: on several ones if it is too long.
+pub fn cut(line: &str, columns: usize) -> String {
     let (shown, last_codes) = shown(line);
     let text: Vec<char> = shown.iter().map(|(_, character)| *character).collect();
     if text.len() <= columns {

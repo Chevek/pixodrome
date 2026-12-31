@@ -4,7 +4,8 @@
 #
 #   tests/containers/uninstall.sh [44|45]...     default: both
 #
-# The launcher of Epic Games is a false AppImage: tests/fake-appimage makes it.
+# The launcher of Epic Games is a false AppImage: tests/fake-appimage makes it. The file of DaVinci
+# Resolve is false too: tests/fake-resolve.
 #
 # The local RPM, its helper started by the real pkexec, the real DNF and the real packages. As in
 # apply.sh, a polkit rule of the container answers for the administrator. The software is never
@@ -245,26 +246,32 @@ open_program() {
 }
 close_program() { inside 'systemctl stop program' || fail "the program stays open"; }
 
-# What alice has, but not the list of the links that the system makes from the menu entries.
-home() { podman exec "$container" find /home/alice -not -name mimeinfo.cache -not -path '*/.local/state/*' -type f | sort; }
+# What alice has, but not the list of the links that the system makes from the menu entries, nor what
+# DNF keeps when it looks for updates.
+home() {
+    podman exec "$container" find /home/alice -not -name mimeinfo.cache -not -path '*/.local/state/*' \
+        -not -path '/home/alice/.cache/*' -type f | sort
+}
+same_home() { diff <(echo "$1") <(echo "$2") >> "$work/log"; }
 as_alice() { inside 'runuser -u alice -- bash -euo pipefail -c "$1"' "$1"; }
+
+# The catalogue only has the entries of this software: the rest of the plan is not the subject.
+only_have() {
+    { echo 'format = 1'; echo; awk -v id="$1" '/^\[\[(modification|leftover)\]\]/ { entry = $0; kept = 0; next }
+        entry != "" { kept = index($0, "id = \"" id) == 1; if (kept) print entry; entry = "" } kept' "$here/modifications.toml"
+    } > "$work/catalogue.toml"
+    podman cp "$work/catalogue.toml" "$container:/usr/share/pixodrome/modifications.toml"
+}
+have_all() { podman cp "$here/modifications.toml" "$container:/usr/share/pixodrome/modifications.toml"; }
 
 # Without root: its file, given by alice, then the links that it opens, then nothing of it is left.
 try_epic_games() {
     local before after packages logs folder=/home/alice/.local/share/pixodrome/epic-games
     podman cp "$here/tests/fake-appimage" "$container:/usr/local/bin/"
-    inside 'install -d /tmp/repository' || fail "no folder"
-    podman cp "$here/tests" "$container:/tmp/repository/"
-    podman cp "$here/system" "$container:/tmp/repository/"
     as_alice '/tmp/repository/tests/epic-games.sh' || fail "tests/epic-games.sh fails with the tools of this Fedora"
     ok "the script of the launcher, with the tools of this Fedora"
 
-    # Only this software: the rest of the plan is not the subject.
-    { echo 'format = 1'; echo; awk '/^\[\[(modification|leftover)\]\]/ { entry = $0; kept = 0; next }
-        entry != "" { kept = /^id = "epic-games/; if (kept) print entry; entry = "" } kept' "$here/modifications.toml"
-    } > "$work/catalogue.toml"
-    inside 'cp /usr/share/pixodrome/modifications.toml /root/catalogue.toml'
-    podman cp "$work/catalogue.toml" "$container:/usr/share/pixodrome/modifications.toml"
+    only_have epic-games
     as_alice 'mkdir -p ~/Downloads ~/.local/share/com.epicgames.eglv2 ~/Games/One
         echo settings > ~/.local/share/com.epicgames.eglv2/settings; echo game > ~/Games/One/game' || fail "no data"
     before="$(home)" packages="$(whole)" logs="$(podman exec "$container" ls /var/log/pixodrome)"
@@ -294,8 +301,8 @@ try_epic_games() {
         fail "the entry is not the same"
     ok "a missing entry is repaired without the file"
 
-    inside 'cp /root/catalogue.toml /usr/share/pixodrome/modifications.toml
-        systemd-run --unit=program --uid=alice "$1/EpicGamesLauncher-x86_64.AppImage" -c "sleep 1000; true"
+    have_all
+    inside 'systemd-run --unit=program --uid=alice "$1/EpicGamesLauncher-x86_64.AppImage" -c "sleep 1000; true"
         sleep 0.5' "$folder" || fail "it cannot be open"
     is_kept epic-games "epic-games is open" software-open
     close_program
@@ -308,7 +315,7 @@ try_epic_games() {
     done
     twice "games, perhaps with those of other launchers, 4.0 KiB: /home/alice/Games"
     after="$(home)"
-    [[ $after == "$(sort <<< "$before"$'\n'/home/alice/Mine.AppImage)" ]] || { diff <(echo "$before") <(echo "$after") >> "$work/log" || true; fail "something of it stays, or something else left"; }
+    same_home "$(sort <<< "$before"$'\n'/home/alice/Mine.AppImage)" "$after" || fail "something of it stays, or something else left"
     inside '[[ ! -e /home/alice/.local/share/pixodrome ]]
         [[ -z $(runuser -u alice -- xdg-mime query default x-scheme-handler/com.epicgames.launcher) ]]' ||
         fail "a link still leads to it"
@@ -327,13 +334,158 @@ try_epic_games() {
     ok "the launcher of Epic Games leaves without root. The games, the settings and another AppImage stay"
 }
 
+# Its packages by root, then the rest by alice alone, from the false file that she gives.
+# This computer may have no graphics card: crates/engine/tests/davinci_resolve.rs tries each one.
+only_have_resolve() {
+    only_have davinci-resolve
+    sed -i '/^requires_any = /d; /^notice_if_only = /d' "$work/catalogue.toml"
+    podman cp "$work/catalogue.toml" "$container:/usr/share/pixodrome/modifications.toml"
+}
+
+try_davinci_resolve() {
+    local before packages all data folder=/home/alice/.local/share/pixodrome/davinci-resolve
+    local entry=/home/alice/.local/share/applications/pixodrome-davinci-resolve.desktop
+    inside 'command -v python3 || dnf install -y python3' || fail "no Python for the false file"
+    as_alice '/tmp/repository/tests/davinci-resolve.sh; /tmp/repository/tests/davinci-resolve-launcher.sh' ||
+        fail "the tests of its scripts fail with the tools of this Fedora"
+    ok "the scripts of DaVinci Resolve, with the tools of this Fedora"
+
+    only_have_resolve
+    as_alice 'mkdir -p ~/Downloads ~/.config ~/Films ~/.local/share/DaVinciResolve/"Resolve Project Library"
+        echo "XDG_VIDEOS_DIR=\"\$HOME/Films\"" > ~/.config/user-dirs.dirs
+        /tmp/repository/tests/fake-resolve ~/Downloads/DaVinci_Resolve_21.0.4_Linux.zip' || fail "no false file"
+    before="$(home)" packages="$(names)"
+    podman exec --interactive --user alice --env LANG=ja_JP.UTF-8 "$container" \
+        pixodrome-cli apply --add davinci-resolve \
+        > "$work/output" 2>&1 <<< $'y\ny\ny' || { cat "$work/output" >> "$work/log"; fail "it is not applied"; }
+    cat "$work/output" >> "$work/log"
+    for text in "It reads neither H.264 nor H.265 video, nor AAC sound" "1. You may use this software." \
+        "(davinci-resolve-packages): applied" "- DaVinci Resolve (davinci-resolve): applied" \
+        "DaVinci Resolve no longer needs the file that you downloaded: you can delete it." \
+        'For a title in Japanese, choose the font "Noto Sans CJK JP" in DaVinci Resolve'; do
+        shown "$text"
+    done
+    if grep -qF "For a title in Chinese" "$work/output"; then fail "another language is advised"; fi
+    [[ -n $(podman exec "$container" fc-list "Noto Sans CJK JP") ]] || fail "this font is not there"
+    inside 'desktop-file-validate "$1"
+        rpm -q default-fonts-cjk-sans libxcrypt-compat
+        [[ $(stat -c "%U %a" "$2") == "alice 700" ]]
+        refute grep -rF /home/alice /var/log/pixodrome' "$entry" "$folder" || fail "it is not well installed"
+    # The libraries that the real 21.0.4 and 21.2.2 ask for, which the false one does not. A desktop
+    # hides a package that is missing here: tools/resolve.sh finds what a new version asks for.
+    inside 'for library in EGL.so.1 GL.so.1 GLESv2.so.2 GLU.so.1 GLX.so.0 ICE.so.6 OpenCL.so.1 OpenGL.so.0 SM.so.6 \
+            X11.so.6 X11-xcb.so.1 Xcomposite.so.1 Xdamage.so.1 Xext.so.6 Xfixes.so.3 Xi.so.6 Xrandr.so.2 \
+            Xrender.so.1 Xt.so.6 Xtst.so.6 Xxf86vm.so.1 asound.so.2 atk-bridge-2.0.so.0 atspi.so.0 cairo.so.2 \
+            crypt.so.1 cups.so.2 dbus-1.so.3 expat.so.1 fontconfig.so.1 freetype.so.6 gbm.so.1 gomp.so.1 \
+            gthread-2.0.so.0 mtdev.so.1 nspr4.so nss3.so pango-1.0.so.0 pulse.so.0 uuid.so.1 xcb-glx.so.0 \
+            xcb-icccm.so.4 xcb-image.so.0 xcb-keysyms.so.1 xcb-render-util.so.0 xcb-util.so.1 xcb-xkb.so.1 \
+            xkbcommon-x11.so.0 xkbcommon.so.0; do
+            rpm -q --whatprovides "lib$library()(64bit)"
+        done' || fail "a library of DaVinci Resolve is missing"
+    [[ -z $(comm -23 <(echo "$packages") <(names)) ]] || fail "a package left"
+    same_home "$before" "$(home | grep -vF -e "$folder/" -e "$entry")" || fail "something else is there"
+    ok "DaVinci Resolve is there, in its menu entry, and its file stays"
+
+    # What a power cut leaves goes away the next time, and its file is not asked for.
+    all="$(home)"
+    inside 'mv "$1" /root/' "$entry" || fail "no entry"
+    as_alice 'mkdir ~/.local/share/pixodrome/prepared-davinci-resolve
+        truncate -s 1G ~/.local/share/pixodrome/prepared-davinci-resolve/half'
+    podman exec --user alice "$container" pixodrome-cli apply --add davinci-resolve --yes > "$work/output" 2>&1 ||
+        fail "it is not repaired"
+    shown "- DaVinci Resolve (davinci-resolve): applied"
+    inside 'cmp "/root/${1##*/}" "$1"' "$entry" || fail "the entry is not the same"
+    same_home "$all" "$(home)" || fail "half of a copy stays, or something is missing"
+    ok "a missing entry is repaired without the file, and half of a copy is removed"
+
+    as_alice 'head -c 3M /dev/urandom > ~/.local/share/DaVinciResolve/"Resolve Project Library/Project.db"
+        rm ~/Downloads/DaVinci_Resolve_*
+        /tmp/repository/tests/fake-resolve ~/Downloads/DaVinci_Resolve_21.2.2_Linux.zip 21.2.2 "" "You may use this newer software."' ||
+        fail "no false update"
+    logs="$(podman exec "$container" ls /var/log/pixodrome)" packages="$(whole)"
+    podman exec --user alice "$container" pixodrome-cli plan > "$work/output" 2>&1 || fail "no plan"
+    shown "applied, an update is available"
+    # Nobody asked for it: an application proposes it, and leaving it is no failure.
+    as_alice 'mkdir -p ~/.local/share/DaVinciResolve/configs
+        echo "Films:/mnt/films:*:::DISK" > ~/.local/share/DaVinciResolve/configs/.dblist' || fail "no library"
+    podman exec --interactive --user alice "$container" pixodrome-cli apply > "$work/output" 2>&1 <<< $'y\n' ||
+        { cat "$work/output" >> "$work/log"; fail "leaving the update is a failure"; }
+    cat "$work/output" >> "$work/log"
+    for text in 'these project libraries cannot be: "Films" (not found)' "Nothing to apply." \
+        "DaVinci Resolve is not updated: the version that is already installed stays."; do
+        shown "$text"
+    done
+    podman exec --user alice "$container" pixodrome-cli apply --yes > "$work/output" 2>&1 || fail "--yes fails"
+    shown "Nothing to apply."
+    inside 'grep -qF "DaVinci Resolve 21.0.4" "$1/resolve/docs/ReadMe.html"
+        rm -r ~alice/.local/share/DaVinciResolve/configs' "$folder" || fail "it did not stay"
+    ok "without the disk of a project library, it stays, and the reason is said"
+    podman exec --interactive --user alice "$container" pixodrome-cli apply \
+        > "$work/output" 2>&1 <<< $'y\ny\ny' || { cat "$work/output" >> "$work/log"; fail "it is not updated"; }
+    cat "$work/output" >> "$work/log"
+    for text in "Found in your downloads folder: /home/alice/Downloads/DaVinci_Resolve_21.2.2_Linux.zip" \
+        "1. You may use this newer software." "- DaVinci Resolve (davinci-resolve): applied" \
+        "your projects were copied to ~/.local/share/pixodrome/davinci-resolve-projects."; do
+        shown "$text"
+    done
+    inside 'grep -qF "DaVinci Resolve 21.2.2" "$1/resolve/docs/ReadMe.html"
+        cmp ~alice/.local/share/DaVinciResolve/"Resolve Project Library/Project.db" "$1-projects/Resolve Project Library/Project.db"' "$folder" || fail "it is not well updated"
+    [[ $(whole) == "$packages" && $(podman exec "$container" ls /var/log/pixodrome) == "$logs" ]] || fail "root did something"
+    ok "a more recent file updates it without root, once the projects are copied"
+
+    have_all
+    as_alice 'cd ~/.local/share/DaVinciResolve
+        head -c 6M /dev/urandom > "Resolve Project Library/Project.db"
+        mkdir ~/Films/"Resolve Project Backups"
+        head -c 2M /dev/urandom > ~/Films/"Resolve Project Backups/Backup.db"
+        echo mine > ~/.local/share/pixodrome/davinci-resolve/resolve/LUT/mine.cube' || fail "no data"
+    inside 'systemd-run --unit=program --uid=alice "$1/resolve/bin/resolve" -c "sleep 1000; true"; sleep 0.5' "$folder" ||
+        fail "it cannot be open"
+    is_kept davinci-resolve "davinci-resolve is open" software-open
+    close_program
+    packages="$(whole)"
+    data="$(home | grep -vF -e "$folder/" -e "$entry")"
+    logs="$(podman exec "$container" ls /var/log/pixodrome)"
+    uninstall 0 davinci-resolve --yes
+    twice "projects, 6.0 MiB: /home/alice/.local/share/DaVinciResolve/Resolve Project Library"
+    twice "backups of projects, gallery images and temporary files, 2.0 MiB: /home/alice/Films/Resolve Project Backups"
+    twice "earlier copy of the projects, 3.0 MiB: /home/alice/.local/share/pixodrome/davinci-resolve-projects"
+    said_twice "The color tables (LUTs) that you added"
+    same_home "$(sort <<< "$data"$'\n'"/home/alice/.local/share/DaVinciResolve/Added LUTs/mine.cube")" "$(home)" ||
+        fail "something of it stays, or something else left"
+    inside '[[ $(ls -A /home/alice/.local/share/pixodrome) == davinci-resolve-projects ]]' || fail "its folder stays"
+    [[ $(whole) == "$packages" ]] || fail "the packages changed"
+    [[ $(podman exec "$container" ls /var/log/pixodrome) == "$logs" ]] || fail "root did something"
+    is_kept davinci-resolve "davinci-resolve is not installed" not-installed
+    ok "DaVinci Resolve leaves without root. The projects, their backups and the color tables of alice stay"
+
+    # The one of its own installer: another program takes its place.
+    inside 'install -D /usr/bin/true /opt/resolve/bin/resolve' || fail "no official installation"
+    only_have_resolve
+    before="$(home)" packages="$(whole)"
+    as_alice 'pixodrome-cli apply --add davinci-resolve --yes < /dev/null' || true
+    same_home "$before" "$(home)" || fail "a second one is there"
+    [[ $(whole) == "$packages" ]] || fail "its packages came"
+    is_kept davinci-resolve "davinci-resolve is there in another form" another-form
+    uninstall 7 davinci-resolve --yes
+    shown 'To remove it yourself, run "sudo /opt/resolve/installer -u"'
+    inside '[[ -e /opt/resolve/bin/resolve ]]; rm -r /opt/resolve' || fail "it did not stay"
+    have_all
+    ok "the one of its installer stays, alone, and the command that removes it is said"
+}
+
 try_version() {
     local id base installed libraries
     version="$1"
     : > "$work/log"
     start_computer
+    inside 'install -d /tmp/repository' || fail "no folder"
+    podman cp "$here/tests" "$container:/tmp/repository/"
+    podman cp "$here/system" "$container:/tmp/repository/"
+    podman cp "$here/modifications.toml" "$container:/tmp/repository/"
     # First: it needs neither Terra nor the network.
     try_epic_games
+    try_davinci_resolve
     is_kept steam "steam is not installed" not-installed
     base="$(names)"
 

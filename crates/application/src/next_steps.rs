@@ -295,6 +295,9 @@ pub(crate) fn waits(outcome: &Outcome) -> Option<bool> {
         | Outcome::Failed { .. }
         | Outcome::Skipped { .. }
         | Outcome::FileNotGiven
+        | Outcome::LicenseNotAccepted
+        | Outcome::LicenseNotShown { .. }
+        | Outcome::NotNeeded { .. }
         | Outcome::NotStarted
         // Nothing says that it succeeded.
         | Outcome::Other(_) => None,

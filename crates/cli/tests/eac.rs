@@ -7,8 +7,8 @@ mod fake_machine;
 use std::io::ErrorKind;
 
 use fake_machine::{FakeMachine, unknown_mok};
-use pixodrome_application::SessionExecutor;
 use pixodrome_application::session::{Asked, Helper, Restarter};
+use pixodrome_application::{SessionExecutor, StepFile};
 use pixodrome_cli::{Exit, Session, Terminal, run};
 use pixodrome_engine::CommandOutput;
 use serde_json::{Value, json};
@@ -30,7 +30,16 @@ impl SessionExecutor for NoHelper {
     fn execute_step(
         &self,
         script: &str,
-        _: Option<&str>,
+        _: Option<StepFile>,
+        on_line: &mut dyn FnMut(&str),
+    ) -> std::io::Result<Option<i32>> {
+        self.execute_in_session(script, on_line)
+    }
+
+    fn prepare(
+        &self,
+        script: &str,
+        _: StepFile,
         on_line: &mut dyn FnMut(&str),
     ) -> std::io::Result<Option<i32>> {
         self.execute_in_session(script, on_line)
@@ -62,6 +71,7 @@ fn eac_in(
         errors_in_terminal: terminal.is_some(),
         terminal,
         input: &mut std::io::empty(),
+        forget_typed: &|| (),
         helper: &NoHelper,
         executor: &NoHelper,
         restarter: &NoHelper,
@@ -1129,7 +1139,10 @@ fn refuses_an_unknown_option_and_describes_itself() {
 
 #[test]
 fn the_colours_only_repeat_the_words() {
-    let terminal = Some(Terminal { columns: 10_000 });
+    let terminal = Some(Terminal {
+        columns: 10_000,
+        rows: 24,
+    });
     let machine = |no_color| usual_startup().env("NO_COLOR", no_color);
     let (_, plain) = eac(&usual_startup());
 

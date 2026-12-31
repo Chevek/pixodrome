@@ -19,6 +19,7 @@ mod former_fedora_kernel;
 mod held_back;
 mod json;
 mod kept_kernel;
+mod license;
 mod other_desktops;
 mod remote;
 mod requirement;
@@ -65,6 +66,8 @@ If system updates are waiting, they must come first: it proposes to prepare them
 and to restart, which installs them. Without your agreement to restart, they are
 cancelled.
 What only changes your own files and settings needs neither password nor update.
+If you have downloaded a more recent version of software that only you can
+update, it proposes to install it, without --add.
 Before that, on a computer with Secure Boot, it asks whether to keep it as it
 is: only you can change it, and Pixodrome shows how instead of applying.
 With the firmware in Setup Mode, it does not ask: it prepares this computer,
@@ -85,7 +88,8 @@ Only for apply:
                     the password is still asked, if one is needed.
                     If system updates must come first, or if this is not known,
                     nothing is done and the exit code is 10.
-                    Software whose file only you can download is left out
+                    Software whose file only you can download is left out,
+                    with what only comes for it: --yes accepts no license
   --resume          take the choices saved before a restart, show what has
                     changed since, then ask as usual. Goes alone
   --forget          only forget these choices. Goes alone
@@ -145,6 +149,9 @@ pub struct Session<'a> {
     pub errors_in_terminal: bool,
     /// The answers of the user.
     pub input: &'a mut dyn BufRead,
+    /// Forgets what was typed but not read yet, if they come from a terminal: it does not answer a
+    /// question that nobody had seen.
+    pub forget_typed: &'a dyn Fn(),
     /// Starts the root helper.
     pub helper: &'a dyn Helper,
     /// Runs the commands that need no root, once the helper has ended.
@@ -158,6 +165,8 @@ pub struct Session<'a> {
 pub struct Terminal {
     /// How many characters fit on a line.
     pub columns: usize,
+    /// How many lines fit on the screen.
+    pub rows: usize,
 }
 
 enum Request {
@@ -202,7 +211,7 @@ pub fn run(
     output: &mut dyn Write,
     errors: &mut dyn Write,
 ) -> io::Result<Exit> {
-    let Some(Terminal { columns }) = session.terminal else {
+    let Some(Terminal { columns, .. }) = session.terminal else {
         return run_unwrapped(arguments, machine, session, output, errors);
     };
     let mut output = Wrapped::new(output, columns);
@@ -379,6 +388,7 @@ fn show_and_apply(
     output: &mut dyn Write,
     errors: &mut dyn Write,
 ) -> io::Result<Result<Exit, Failure>> {
+    flow::remove_left(machine);
     let styles = Styles::new(session.terminal.is_some(), machine);
     let wanted = match choices {
         ApplyChoices::Given(choices) => {
@@ -407,7 +417,15 @@ fn show_and_apply(
     };
     let is_resumed = matches!(wanted, Wanted::Resumed(_));
     let planned = match wanted {
-        Wanted::Given(choices) => flow::plan(machine, &catalogue, &analysis, choices),
+        Wanted::Given(choices) => {
+            let planned = flow::plan(machine, &catalogue, &analysis, choices);
+            // Nobody is there to give a file.
+            if confirmed {
+                planned
+            } else {
+                planned.map(|planned| planned.offering_updates(&catalogue, &analysis))
+            }
+        }
         Wanted::Resumed(saved) => match saved.resume(machine, &catalogue, &analysis) {
             Ok(resumed) => {
                 resume::write_changes(&saved, &resumed, styles, output)?;
@@ -416,7 +434,12 @@ fn show_and_apply(
             Err(error) => Err(error),
         },
     };
-    let Planned { plan, choices, .. } = match planned {
+    let Planned {
+        plan,
+        choices,
+        offered,
+        ..
+    } = match planned {
         Ok(planned) => planned,
         Err(error) => return Ok(Err(Failure::Choices(error))),
     };
@@ -427,7 +450,9 @@ fn show_and_apply(
     let situation = apply::Situation {
         plan: &plan,
         choices: &choices,
+        offered: &offered,
         catalogue: &catalogue,
+        analysis: &analysis,
         is_resumed,
         desktop: analysis.desktop,
         brand: analysis.brand(),

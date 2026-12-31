@@ -89,6 +89,7 @@ fn the_plan_says_that_the_user_downloads_the_file_and_where() {
             "code": "downloaded-file",
             "page": "https://launcher.example/",
             "names": ["Launcher*.AppImage", "launcher*.appimage"],
+            "license": null,
         })
     );
 }

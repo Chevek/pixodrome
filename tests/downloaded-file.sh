@@ -63,3 +63,8 @@ if [[ $EUID != 0 ]]; then
     chmod 000 "$downloads/Other.AppImage"
     is "a file that the user cannot read" 12 "$(judge "$downloads/Other.AppImage")"
 fi
+
+# On the disk where Pixodrome keeps what belongs to the user, before anything is there.
+free="$("$script" free)"
+is "the free space, in bytes" yes "$([[ $free =~ ^[0-9]+$ ]] && ((free > 0)) && echo yes)"
+is "measuring it creates nothing" no "$([[ -e $HOME/.local ]] && echo yes || echo no)"

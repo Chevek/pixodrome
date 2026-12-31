@@ -1,0 +1,530 @@
+#!/usr/bin/bash
+# DaVinci Resolve, from the file that the user has downloaded: recognises it without ever running
+# it, takes its license out, unpacks it in the home directory with its menu entry, and removes it.
+# Always with the rights of the user, never those of root.
+#
+#   pixodrome-davinci-resolve judge FILE     whether it is the free version, and whole: the .zip
+#                                            file, or the .run file that it contains, and more recent
+#                                            than the version that is there. If not, says why. 10: it
+#                                            is, but a library of projects that cannot be copied
+#                                            prevents this update, and it says what to do
+#   pixodrome-davinci-resolve space FILE     the bytes that the two next ones take together
+#   pixodrome-davinci-resolve prepare FILE FOLDER    leaves license.txt and resolve.run there
+#   pixodrome-davinci-resolve install FOLDER unpacks what was prepared there, puts it in its place in
+#                                            one move, then writes the menu entry. The projects are
+#                                            copied before another version than the one that is there
+#                                            can open them. The former one must be closed, and stays
+#                                            if a library of projects cannot be copied. If FOLDER is
+#                                            empty, repairs what is around the one that is there
+#   pixodrome-davinci-resolve installed      succeeds if nothing is missing. 10: nothing is, and a
+#                                            more recent version is in the downloads folder. No network
+#                                            is needed
+#   pixodrome-davinci-resolve kept           succeeds if Resolve is there, whatever else is missing
+#   pixodrome-davinci-resolve open           succeeds if the one put there is open
+#   pixodrome-davinci-resolve copied         succeeds if the last "install" copied projects
+#   pixodrome-davinci-resolve not-copied     succeeds if it left some out, and names their libraries
+#   pixodrome-davinci-resolve added-tables   succeeds if the user added color tables (LUT) to it
+#   pixodrome-davinci-resolve libraries      where its projects are, one folder on each line
+#   pixodrome-davinci-resolve media          the folders that it makes among the videos
+#   pixodrome-davinci-resolve documents      the one that it makes among the documents
+#   pixodrome-davinci-resolve remove         removes all this, and nothing that the user made with it:
+#                                            the color tables that they added go with their projects
+#
+# None of the files of Resolve is changed: its license forbids it. What this prints never holds the
+# path of the file of the user: it goes to a log.
+set -euo pipefail
+# The names are sorted and compared as bytes.
+export LC_ALL=C
+
+[[ ${HOME:-} == /* ]] || { echo "there is no home directory" >&2; exit 126; }
+# Always there, whatever XDG_DATA_HOME says: the catalogue names it.
+store="${HOME%/}/.local/share/pixodrome"
+folder="$store/davinci-resolve"
+# As its publisher made it. What Pixodrome adds is beside.
+software="$folder/resolve"
+program="$software/bin/resolve"
+icon="$folder/icon.png"
+# What the menu entry runs: a copy, which stays there without Pixodrome.
+launcher="$folder/launcher" its_source="${0%/*}/pixodrome-davinci-resolve-launcher"
+# A copy that is not finished, or one that leaves. Pixodrome removes what has such a name, once it is
+# not locked, each time that the user comes to apply something: crates/application/src/prepared.rs.
+new="$store/prepared-davinci-resolve"
+data="${XDG_DATA_HOME:-}"
+[[ $data == /* ]] || data="${HOME%/}/.local/share"
+menu="$data/applications"
+entry="$menu/pixodrome-davinci-resolve.desktop"
+# What Resolve writes for the user.
+projects="${HOME%/}/.local/share/DaVinciResolve"
+added="$projects/Added LUTs"
+default="$projects/Resolve Project Library"
+# The only copy of the projects, made before another version could open them. It stays once Resolve is
+# removed, and on the same disk as what replaces it.
+copy="$store/davinci-resolve-projects"
+# What the last "install" copied: "copied", then the libraries that it left out. For the report.
+note="copy.txt"
+
+refuse() { echo "$1"; exit 1; }
+no_space="there is not enough free space in your home directory"
+other="it is neither the .zip file of DaVinci Resolve nor the .run file that it contains"
+is_in_use="DaVinci Resolve is open: close it first"
+cut="it is not complete: download it again"
+gone="the prepared file is no longer there"
+studio="it is DaVinci Resolve Studio: Pixodrome only installs the free version"
+
+is_zip() { [[ $(od -An -tx1 -N 4 -- "$1" | tr -d ' \n') == 504b0304 ]]; }
+
+# Finds the .run file in this .zip file: $name, in the file that $zip has opened. unzip would take the
+# path of the user for a pattern, but not these.
+open_zip() {
+    local names
+    exec {zip}< "$1"
+    zip="/dev/fd/$zip"
+    names="$(unzip -Z1 "$zip" 2> /dev/null)" || refuse "$cut"
+    while IFS= read -r name; do
+        case "$name" in
+            *[!A-Za-z0-9._-]*) ;;
+            DaVinci_Resolve_Studio_*.run) refuse "$studio" ;;
+            DaVinci_Resolve_[0-9]*.run) return ;;
+        esac
+    done <<< "$names"
+    refuse "$other"
+}
+
+# The files of a .run file: $start is where they begin in it.
+open_run() {
+    start="$("${0%/*}/pixodrome-appimage" "$1")" || case $? in
+        1) refuse "$other" ;;
+        *) refuse "$cut" ;;
+    esac
+}
+# The start of one of them: a false one could be endless.
+inside() { unsquashfs -o "$start" -cat "$1" "$2" 2> /dev/null | head -c 1M || true; }
+
+# The title of its page ReadMe.html: "DaVinci Resolve 21.0.4".
+title() { tr -d '\0' | sed -n 's/.*<title>\(.*\)<\/title>.*/\1/p' | head -n 1; }
+
+# Whether the first of these versions comes before the second one: 21.2 comes before 21.10.
+is_before() {
+    local one two place
+    IFS=. read -ra one <<< "$1"
+    IFS=. read -ra two <<< "$2"
+    for place in {0..4}; do
+        ((10#${one[place]:-0} == 10#${two[place]:-0})) || return $((10#${one[place]:-0} > 10#${two[place]:-0}))
+    done
+    return 1
+}
+# The version that is there, or nothing.
+version() {
+    local page="$software/docs/ReadMe.html"
+    [[ ! -r $page || ! $(title < "$page") =~ ^DaVinci\ Resolve\ ([0-9.]*[0-9]) ]] || echo "${BASH_REMATCH[1]}"
+}
+# Keeps this version in $given. An older version may not open the projects of the user.
+judge_version() {
+    local there
+    given="$1"
+    there="$(version)"
+    [[ -n $there ]] || return 0
+    ! is_before "$1" "$there" ||
+        refuse "it is DaVinci Resolve $1, older than the $there that is installed: your projects may not open with it"
+    # Without its program, the same one puts it back.
+    ! is_kept || is_before "$there" "$1" || refuse "it is DaVinci Resolve $1, which is already installed"
+}
+
+judge_run() {
+    local title number
+    open_run "$1"
+    title="$(inside "$1" docs/ReadMe.html | title)"
+    [[ $title =~ ^DaVinci\ Resolve\ (Studio\ )?(([0-9]+)(\.[0-9]+)*) ]] || refuse "$other"
+    # The program of the free version says so in its own number. The other texts speak of both.
+    number="${BASH_REMATCH[3]}(\.[0-9]+)+_lite"
+    [[ -z ${BASH_REMATCH[1]} ]] || refuse "$studio"
+    judge_version "${BASH_REMATCH[2]}"
+    unsquashfs -o "$start" -cat "$1" bin/resolve 2> /dev/null | grep -aoE "$number" > /dev/null ||
+        refuse "$studio"
+}
+
+judge() {
+    local tool
+    for tool in unzip unsquashfs; do command -v "$tool" > /dev/null || exit 127; done
+    if ! is_zip "$1"; then judge_run "$1"; return; fi
+    open_zip "$1"
+    # Its own file only says it once it is out of the .zip file: "prepare" looks again.
+    [[ ! $name =~ ^DaVinci_Resolve_([0-9]+(\.[0-9]+)*) ]] || judge_version "${BASH_REMATCH[1]}"
+}
+
+# Whether a file of the downloads folder is more recent than the version that is there. The names are
+# the "file_names" of the catalogue: a browser adds "(1)" to the second one.
+has_update() {
+    local path
+    [[ -n $(version) ]] && is_kept || return 1
+    while IFS= read -r -d '' && IFS= read -r -d '' path; do
+        ! (judge "$path") > /dev/null 2>&1 || return 0
+    done < <("${0%/*}/pixodrome-downloaded-file" find 'DaVinci_Resolve_*_Linux*.zip' 'DaVinci_Resolve_*_Linux*.run')
+    return 1
+}
+
+# The bytes that the files of this .run file take once unpacked.
+unpacked() {
+    unsquashfs -o "$start" -lln "$1" |
+        awk '/^-/ { bytes += int(($3 + 4095) / 4096) * 4096 } END { printf "%.0f\n", bytes }'
+}
+
+space() {
+    local projects_too
+    projects_too="$(projects_size)"
+    if is_zip "$1"; then
+        open_zip "$1"
+        # Nothing tells the exact size before the .run file is out: 1.8 to 2.03 times its own.
+        unzip -Zl "$zip" "$name" | awk -v name="$name" -v more="$projects_too" \
+            '$NF == name { printf "%.0f\n", $4 * 3.25 + more }'
+    else
+        open_run "$1"
+        echo $(($(unpacked "$1") + projects_too))
+    fi
+}
+
+# Without its tags, as the text is shown in a terminal. A very simple page.
+license() {
+    local text
+    text="$(inside "$1" docs/License.html | tr -d '\0' |
+        sed -e '/<style/,/<\/style>/d' -e 's/<title>.*<\/title>//' -e 's/&nbsp;/ /g' -e 's/<[^>]*>//g' \
+            -e 's/&lt;/</g; s/&gt;/>/g; s/&quot;/"/g; s/&amp;/\&/g' -e 's/^[[:space:]]*//' | cat -s | sed '/./,$!d')"
+    echo "$text"
+}
+
+prepare() {
+    local run="$2/resolve.run" code=0
+    if is_zip "$1"; then
+        open_zip "$1"
+        echo "Taking $name out of the .zip file"
+        unzip -p "$zip" "$name" > "$run" 2> /dev/null || code=$?
+        [[ $code != 50 ]] || refuse "$no_space"
+        [[ $code == 0 ]] || refuse "$cut"
+    else
+        ln -s -- "$1" "$run"
+    fi
+    judge_run "$run"
+    # Known exactly now.
+    (($(unpacked "$run") + $(projects_size) <= $("${0%/*}/pixodrome-downloaded-file" free))) || refuse "$no_space"
+    license "$run" > "$2/license.txt"
+}
+
+is_kept() { [[ -x $program && -f $program ]]; }
+# The user may have changed the rest of the entry.
+is_installed() {
+    is_kept && [[ -r $entry ]] && grep -qxF "TryExec=$launcher" "$entry" &&
+        [[ -x $launcher ]] && cmp -s "$its_source" "$launcher" &&
+        { ! grep -qxF "Icon=$icon" "$entry" || [[ -s $icon ]]; }
+}
+
+# Two applications at the same time would mix their files. To call before any change.
+take_turns() {
+    local lock
+    mkdir -p "$store"
+    exec {lock}< "$store"
+    flock "$lock"
+}
+
+# An empty folder for a copy, that no other Pixodrome takes for one left behind.
+start_new() {
+    local lock
+    while :; do
+        rm -rf "$new"
+        mkdir -m 700 "$new"
+        exec {lock}< "$new"
+        flock --shared "$lock"
+        [[ ! "/dev/fd/$lock" -ef $new ]] || break
+        exec {lock}<&-
+    done
+}
+
+# Unpacks it beside, then puts it in place. Stopped at any time, the former one is whole, or there is
+# none.
+put_in_place() {
+    local file run
+    # Here too: only this comes just before the change.
+    ! is_open || refuse "$is_in_use"
+    # Pixodrome removes what it prepared as soon as it ends, and this may outlive it.
+    { exec {file}< "$1/resolve.run"; } 2> /dev/null || refuse "$gone"
+    run="/dev/fd/$file"
+    start_new
+    trap 'rm -rf "$new"' EXIT
+    [[ -e $1/license.txt ]] || refuse "$gone"
+    copy_or "its license could not be kept" "$1/license.txt" "$new/license.txt"
+    judge_run "$run"
+    # The .run file that the user gave is still where they put it.
+    license "$run" | cmp -s - "$new/license.txt" || refuse "the file has changed since its license was shown"
+    echo "Unpacking DaVinci Resolve"
+    unpack "$run"
+    if [[ -d $software ]]; then carry_tables; else restore_tables; fi
+    keep_the_rest
+    # The same version changes nothing in them: the copy that is there is worth more.
+    [[ $given == "$(version)" ]] || copy_projects
+    # Otherwise, after a power cut, files that are still empty could be in its place.
+    sync --file-system "$new"
+    # All this takes long enough to open it.
+    ! is_open || refuse "$is_in_use"
+    if [[ -e $new/projects ]]; then
+        take_place "$new/projects" "$copy"
+        # The former copy, which must not follow the new version.
+        rm -rf "$new/projects"
+    fi
+    take_place "$new" "$folder"
+}
+# In one move. What was there takes the other name.
+take_place() { if [[ -e $2 ]]; then mv --exchange -T "$1" "$2"; else mv -T "$1" "$2"; fi; }
+
+# "cp" with these arguments. The first one says why it failed, unless the disk is full.
+copy_or() {
+    local told
+    told="$(cp "${@:2}" 2>&1)" && return
+    [[ $told != *"No space left on device"* ]] || refuse "$no_space"
+    refuse "$1"
+}
+
+# What the menu entry needs at any time, and .license, which is the one of the user, if there is one.
+keep_the_rest() {
+    local name
+    for name in "${icon##*/}" "${launcher##*/}"; do
+        [[ ! -e $folder/$name ]] || cp -a -t "$new" -- "$folder/$name"
+    done
+    [[ ! -e $software/.license ]] || cp -a --update=none -T -- "$software/.license" "$new/resolve/.license"
+}
+
+# The libraries of projects in the list of Resolve, one on each line: the name that it shows, ":", then
+# its folder, or nothing if it is on a server.
+listed_libraries() {
+    local list="$projects/configs/.dblist"
+    [[ ! -e $list ]] ||
+        sed -nE -e 's#^([^:]*:/.*):[^:]*:::DISK$#\1#p;t' -e 's#^([^:]+:).*#\1#p' "$list"
+}
+is_dangling() { [[ -L $1 && ! -e $1 ]]; }
+# Sorts them: the folders to copy are in $there, never twice, and those that cannot be copied now in
+# $absent, with their names in $not_copied.
+sort_libraries() {
+    local line name path
+    there=() absent=() not_copied=""
+    while IFS= read -r line; do
+        name="${line%%:*}" path="${line#*:}"
+        if [[ -z $path ]]; then
+            not_copied+="${not_copied:+, }\"$name\" (on a server)"
+        # Where a disk goes, there is an empty folder without it.
+        elif [[ ! -d $path || (-r $path && -x $path && -z $(ls -A -- "$path")) ]]; then
+            # Resolve makes this one when it opens for the first time.
+            [[ ${path%/} != "$default" ]] || is_dangling "$default" || is_dangling "$projects" || continue
+            absent+=("$path")
+            not_copied+="${not_copied:+, }\"$name\" (not found)"
+        else
+            path="$(realpath -- "$path")"
+            [[ $'\n'"$(printf '%s\n' "${there[@]}")"$'\n' == *$'\n'"$path"$'\n'* ]] || there+=("$path")
+        fi
+    done < <(listed_libraries; if [[ -d $default ]] || is_dangling "$projects"; then echo "Local Database:$default"; fi)
+}
+# An update only comes once all the projects are copied. Not a reinstallation: the user may have no
+# Resolve to change its list with.
+judge_libraries() {
+    is_kept && [[ $given != "$(version)" ]] || return 0
+    sort_libraries
+    [[ -n $not_copied ]] || return 0
+    echo "your projects must be copied first, and these project libraries cannot be: $not_copied." \
+        "Connect the disk that is missing. If a library no longer exists, or is on a server, save what you" \
+        "need of it yourself, then remove it from the list in the Project Manager of DaVinci Resolve"
+    exit 10
+}
+
+# The folder that Resolve makes in the one that the user chose, which can hold anything else.
+in_library() { if [[ -d "$1/Resolve Projects" ]]; then echo "$1/Resolve Projects"; else echo "$1"; fi; }
+# True too if it cannot be read: its copy then says so.
+has_projects() {
+    local found
+    found="$(find -H "$(in_library "$1")" -type f -print -quit 2> /dev/null)" || return 0
+    [[ -n $found ]]
+}
+projects_size() {
+    local library total=0 size
+    sort_libraries
+    for library in "${there[@]}"; do
+        size="$(du -s -D --block-size=1 -- "$(in_library "$library")" 2> /dev/null | cut -f 1)" || true
+        total=$((total + ${size:-0}))
+    done
+    echo "$total"
+}
+# A name that nothing has yet in this folder, in $free.
+find_free() {
+    local number=1
+    free="$2"
+    while [[ -e $1/$free ]]; do number=$((number + 1)) free="$2 $number"; done
+}
+# Beside the new version, until all of them are whole.
+copy_projects() {
+    local library source former free place="$new/projects"
+    judge_libraries
+    sort_libraries
+    for library in "${there[@]}"; do
+        has_projects "$library" || continue
+        [[ -d $place ]] || { echo "Copying your projects"; mkdir -m 700 "$place"; echo copied > "$new/$note"; }
+        find_free "$place" "${library##*/}"
+        source="$(in_library "$library")"
+        [[ $source == "$library" ]] || { mkdir "$place/$free"; free+="/${source##*/}"; }
+        copy_or "your projects could not be copied, so this version of DaVinci Resolve is not installed" \
+            -a -H -T -- "$source" "$place/$free"
+    done
+    [[ -n $not_copied ]] || return 0
+    echo "These project libraries are not copied: $not_copied"
+    echo "$not_copied" >> "$new/$note"
+    # Without a new one, the former copy stays whole.
+    [[ -d $place ]] || return 0
+    for library in "${absent[@]}"; do
+        for former in "$copy/${library##*/}" "$copy/${library##*/} "[0-9]*; do
+            [[ -d $former ]] || continue
+            find_free "$place" "${former##*/}"
+            # On the same disk: this takes no room.
+            cp -a --link -T -- "$former" "$place/$free"
+        done
+    done
+}
+
+unpack() {
+    local told
+    told="$(unsquashfs -no-xattrs -no-progress -quiet -o "$start" -d "$new/resolve" "$1" 2>&1)" && return
+    [[ $told != *"No space left on device"* ]] || refuse "$no_space"
+    refuse "DaVinci Resolve could not be unpacked"
+}
+
+# The color tables that the user added, by their names in this folder. Resolve lists its own files.
+list_added() {
+    [[ -d $software/LUT ]] || return 0
+    find "$software/LUT" -not -type d -printf '%P\0' | sort -z | comm -z -23 - \
+        <(sed -n 's#^LUT/##p' "$software/filelist.txt" 2> /dev/null | tr '\n' '\0' | sort -z)
+}
+# Copies this one beside the projects, which need it. Two different ones of the same name both stay.
+save_table() {
+    ! cmp -s -- "$software/LUT/$1" "$added/$1" || return 0
+    mkdir -p "$(dirname -- "$added/$1")"
+    cp -a --backup=numbered -T -- "$software/LUT/$1" "$added/$1"
+}
+save_tables() {
+    local name
+    list_added | while IFS= read -r -d '' name; do save_table "$name"; done
+}
+# From the version that is there to the new one, as they are now. Never in place of a file of Resolve.
+carry_tables() {
+    local name to="$new/resolve/LUT"
+    list_added | while IFS= read -r -d '' name; do
+        if [[ -e $to/$name ]]; then
+            save_table "$name"
+        else
+            mkdir -p "$(dirname -- "$to/$name")"
+            copy_or "your color tables could not be copied" -a -T -- "$software/LUT/$name" "$to/$name"
+        fi
+    done
+}
+# Those of a version that was removed. Not the ones that "save_table" put aside for another.
+restore_tables() {
+    [[ -d $added ]] || return 0
+    cp -a --update=none -T -- "$added" "$new/resolve/LUT"
+    find "$new/resolve/LUT" -name '*.~[0-9]*~' -delete
+}
+
+write_entry() {
+    local shown="$icon" source="$software/graphics/DV_Resolve.png"
+    if [[ $(od -An -tx1 -N 8 -- "$source" 2> /dev/null | tr -d ' \n') == 89504e470d0a1a0a ]]; then
+        cp "$source" "$icon.new"
+        mv -fT "$icon.new" "$icon"
+    else
+        # That of any video editor, from the theme of the desktop.
+        shown=applications-multimedia
+    fi
+    cp "$its_source" "$launcher.new"
+    chmod 755 "$launcher.new"
+    mv -fT "$launcher.new" "$launcher"
+    mkdir -p "$menu"
+    cat > "$entry.new" <<END
+[Desktop Entry]
+Type=Application
+Name=DaVinci Resolve
+Comment=Edit videos, correct their colors and mix their sound
+Exec="$launcher"
+TryExec=$launcher
+Icon=$shown
+Terminal=false
+Categories=AudioVideo;AudioVideoEditing;Video;
+StartupWMClass=resolve
+END
+    mv -fT "$entry.new" "$entry"
+}
+
+install() {
+    # They mean something else in a menu entry.
+    [[ $folder != *[\"\`\$\\%]* && $folder != *$'\n'* ]] ||
+        refuse "the name of the home directory has a character that a menu entry cannot hold"
+    take_turns
+    if [[ -n $1 ]]; then put_in_place "$1"; else rm -f "$folder/$note"; fi
+    is_kept || refuse "DaVinci Resolve is no longer there: apply this again, and give its file"
+    write_entry
+}
+
+# Recent versions hide everything but their command, even from their user. Its other programs count
+# too, such as the one of its first start.
+is_open() {
+    local real file command
+    real="$(realpath -m -- "$software")"
+    for file in /proc/[0-9]*/cmdline; do
+        command=""
+        { IFS= read -r -d '' command < "$file"; } 2> /dev/null || true
+        [[ $command != "$software"/* && $command != "$real"/* ]] || return 0
+    done
+    return 1
+}
+
+# The folder of the user for these, whatever its language: VIDEOS or DOCUMENTS, then its usual name.
+folder_of() {
+    local place
+    place="$(xdg-user-dir "$1" 2> /dev/null)" || place=""
+    # What it answers without any setting.
+    [[ -n $place && ${place%/} != "${HOME%/}" ]] || place="${HOME%/}/$2"
+    echo "$place"
+}
+libraries() {
+    echo "$default"
+    listed_libraries | sed -n 's#^[^:]*:/#/#p'
+}
+media() { printf '%s\n' "$(folder_of VIDEOS Videos)"/{"Resolve Project Backups",.gallery,CacheClip}; }
+
+remove() {
+    take_turns
+    ! is_open || refuse "$is_in_use"
+    save_tables
+    # First: only what is in the folder tells that an entry in another menu is still there.
+    rm -f "$entry" "$entry.new"
+    rm -rf "$new"
+    # In one move too: stopped then, no half of it is taken for the whole.
+    [[ ! -e $folder ]] || mv -T "$folder" "$new"
+    rm -rf "$new"
+    rmdir --ignore-fail-on-non-empty "$store"
+}
+
+case "$1" in
+    judge)
+        judge "$2"
+        judge_libraries
+        ;;
+    space) space "$2" ;;
+    prepare) prepare "$2" "$3" ;;
+    install) install "$2" ;;
+    # A repair needs no file, so it comes first: the update is told the next time.
+    installed)
+        is_installed
+        ! has_update || exit 10
+        ;;
+    kept) is_kept ;;
+    open) is_open ;;
+    copied) [[ -e $folder/$note ]] && grep -qx copied "$folder/$note" ;;
+    not-copied) [[ -e $folder/$note ]] && grep -vx copied "$folder/$note" ;;
+    added-tables) [[ $(list_added | wc -c) != 0 ]] ;;
+    libraries) libraries ;;
+    media) media ;;
+    documents) echo "$(folder_of DOCUMENTS Documents)/BlackmagicDesign/DaVinci Resolve" ;;
+    remove) remove ;;
+    *) exit 2 ;;
+esac

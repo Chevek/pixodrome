@@ -196,6 +196,43 @@ fn with_a_line_to_paste(check: i32) -> FakeComputer {
     FakeComputer::new(machine)
 }
 
+/// Only once this application did it, and only what concerns this computer.
+#[test]
+fn says_what_else_to_know_once_it_is_applied() {
+    let notices = r#"applied_notices = [
+    { says = "You can delete the file of Studio." },
+    { says = "In a title, choose this font.", check = "check language" },
+]"#;
+    let with = |studio, language| {
+        let machine = FakeMachine::fedora("45", "GNOME")
+            .file(INSTALLED_CATALOGUE, &format!("{CATALOGUE}{notices}\n"))
+            .printing_command("missing parts of studio", "")
+            .command("check studio", studio, "")
+            .command("check language", language, "");
+        FakeComputer::new(machine)
+    };
+    let (file, font) = (
+        "\nYou can delete the file of Studio.\n",
+        "\nIn a title, choose this font.\n",
+    );
+    for parts in ["", "Blur\n"] {
+        let computer = with(1, 0).when_run("install studio", installing_without(parts));
+        let (_, output) = add(&computer);
+        assert!(output.ends_with(&format!("{file}{font}")), "{output}");
+    }
+    // The language is another one, or nothing tells which one it is.
+    for language in [1, 126] {
+        let computer = with(1, language).when_run("install studio", installing_without(""));
+        let (_, output) = add(&computer);
+        assert!(output.ends_with(file), "{output}");
+    }
+    let failed = with(1, 0).when_run("install studio", Execution::fails(1));
+    for computer in [with(0, 0), failed] {
+        let (_, output) = add(&computer);
+        assert!(!output.contains("delete the file"), "{output}");
+    }
+}
+
 #[test]
 fn says_how_to_use_what_was_installed() {
     for parts in ["", "Blur\n"] {

@@ -7,6 +7,7 @@ mod code;
 mod end;
 #[path = "../fake_computer/mod.rs"]
 mod fake_computer;
+mod license;
 mod plan;
 mod remote;
 mod restart;

@@ -312,6 +312,26 @@ fn software_says_how_to_uninstall_it_and_nothing_else_can() {
 }
 
 #[test]
+fn a_notice_is_only_about_one_of_the_alternatives() {
+    let with = |id: &str| {
+        let fields = format!(
+            "requires_any = [\"card\"]\nnotice_if_only = {{ id = \"{id}\", says = \"Slow.\" }}"
+        );
+        violations(&catalogue(&[
+            ("card", "auto", ""),
+            ("tool", "auto", &fields),
+        ]))
+    };
+    assert_eq!(with("card"), []);
+    let field = "notice_if_only".into();
+    let message = "`requires_any` does not name `other`".into();
+    assert_eq!(
+        with("other"),
+        [of("tool", Rule::InvalidValue { field, message })]
+    );
+}
+
+#[test]
 fn software_says_exactly_where_the_data_of_the_user_are() {
     let with = |field: &str| {
         let fields = format!("category = \"software\"\ndefault = false\n{UNINSTALL}\n{field}");
@@ -1156,5 +1176,38 @@ fn refuses_a_page_that_a_browser_cannot_trust_and_names_that_find_nothing() {
             matches!(&found[..], [(_, Rule::InvalidValue { field: found, .. })] if found == field),
             "{wrong}: {found:?}"
         );
+    }
+}
+
+/// What a license adds to [`FILE`].
+const LICENSE: &str = "space_needed = \"\"\nprepare_file = \"\"\n\
+                       accepted_license = \"~/.local/share/launcher/license.txt\"\n";
+
+#[test]
+fn a_license_says_how_to_read_it_and_where_its_accepted_text_stays() {
+    assert_eq!(violations(&with_a_file(&format!("{FILE}{LICENSE}"))), []);
+    let fields = ["space_needed", "prepare_file", "accepted_license"];
+    for line in LICENSE.lines() {
+        let others = fields.iter().filter(|field| !line.starts_with(**field));
+        let missing = others.map(|field| {
+            let field = field.to_string();
+            of("launcher", Rule::MissingField { field })
+        });
+        assert_eq!(
+            violations(&with_a_file(&format!("{FILE}{line}"))),
+            Vec::from_iter(missing)
+        );
+    }
+}
+
+#[test]
+fn a_license_comes_with_a_downloaded_file_only() {
+    let refused = ["space_needed", "prepare_file", "accepted_license"].map(|field| {
+        let field = field.into();
+        of("launcher", Rule::FileFieldOutsideGuidedStep { field })
+    });
+    for guided in ["guided = \"mok-screen\"\n", ""] {
+        let source = with_a_file(&format!("{guided}{LICENSE}"));
+        assert_eq!(violations(&source), refused);
     }
 }

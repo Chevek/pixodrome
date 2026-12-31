@@ -7,7 +7,7 @@ use fake_machine::FakeMachine;
 use pixodrome_engine::{
     Catalogue, Choices, ExcludedReason, FileRefusal, GuidedStep, LeftInPlaceReason,
     LeftoverOutcome, Objection, Plan, State, Warning, analyse, compute_plan, load_catalogue,
-    uninstall_notices, uninstall_objections, user_data,
+    notices_here, uninstall_objections, user_data,
 };
 
 const LAUNCHER: &str = "epic-games";
@@ -227,7 +227,7 @@ fn the_uninstallation_says_what_becomes_of_the_shortcuts_and_of_easy_anti_cheat(
     let services = "systemctl list-unit-files --no-legend '[Ee]asy[Aa]nti[Cc]heat*' | grep -q .";
     for (found, count) in [(0, 2), (1, 1)] {
         let machine = machine("GNOME").command(services, found, "");
-        let notices = uninstall_notices(uninstall, &machine);
+        let notices = notices_here(&uninstall.notices, &machine);
         assert_eq!(notices.len(), count, "{notices:?}");
         assert!(notices[0].contains("shortcuts"), "{notices:?}");
         let anti_cheat = notices.iter().any(|n| n.contains("Easy Anti-Cheat"));

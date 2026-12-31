@@ -237,6 +237,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
                     || !selection.has_rival_of(m)
                         && self.in_the_way(m, &selection).is_empty()
                         && self.obstacle(m, &selection).is_none()
+                        && self.has_alternatives(m, &selection)
             };
             if let Some(modification) = possible.filter(|m| !self.is_settled(m)).filter(is_free) {
                 self.select_for_choice(&mut selection, modification, &modification.id)?;
@@ -277,6 +278,24 @@ impl<'a, 'i> Resolution<'a, 'i> {
         Err(first_error.expect("what is possible has a possible alternative"))
     }
 
+    /// Whether this selection could have it. The decision about the driver, the kernel and the key is
+    /// already taken: nothing brings what it left out, nor what depends on that.
+    fn can_come(&self, modification: &Modification, selection: &Selection<'a>) -> bool {
+        let is_left_out = |id: &String| {
+            let settled = self.possible(id).filter(|m| self.is_settled(m));
+            settled.is_some() && !selection.contains(id)
+        };
+        !is_left_out(&modification.id) && !modification.requires.iter().any(is_left_out)
+    }
+
+    /// Whether one of each group of its alternatives could come, or is there.
+    fn has_alternatives(&self, modification: &Modification, selection: &Selection<'a>) -> bool {
+        alternatives(modification, self.analysis).all(|candidates| {
+            let mut possible = candidates.iter().filter_map(|id| self.possible(id));
+            candidates.is_empty() || possible.any(|m| self.can_come(m, selection))
+        })
+    }
+
     /// The possible alternatives of which one is still to add, the best first,
     /// and the choice that needs it.
     fn lacking_alternative(
@@ -288,6 +307,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             Some((unmet, selected.choice?))
         })?;
         let candidates = candidates.iter().filter_map(|id| self.possible(id));
+        let candidates = candidates.filter(|m| self.can_come(m, selection));
         let mut candidates = Vec::from_iter(candidates);
         // One that would be retained anyway spares the user an addition.
         let (anyway, _) = self.preselect(selection.clone());
@@ -829,10 +849,15 @@ impl<'a, 'i> Resolution<'a, 'i> {
         };
         let available = |id: &str| self.is_available(id, selection, on_request) || stays(id);
         let unmet = self.unmet_prerequisites(modification, &available);
-        reasons.extend(unmet.into_iter().map(|reason| match on_request {
+        let unmet = unmet.into_iter().map(|reason| match on_request {
             true => reason,
             false => self.with_its_key(reason, modification),
-        }));
+        });
+        // Asking for this software would not be enough: that comes first, so that nobody offers it.
+        let is_offered = |r: &ExcludedReason| *r == ExcludedReason::NotSelected;
+        let first = (reasons.iter().position(is_offered)).filter(|_| modification.is_software());
+        let place = first.unwrap_or(reasons.len());
+        reasons.splice(place..place, unmet);
         // To know before asking for it: this key takes a restart. What nobody asked for gives way to it.
         let is_open = selection
             .rivals(modification)
@@ -960,6 +985,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         self.possible(id).is_some_and(|prerequisite| {
             let automatic = self.is_preselected(prerequisite) && prerequisite.choice.is_none();
             (on_request || automatic)
+                && !self.is_settled(prerequisite)
                 && !self.choices.refused.contains(&prerequisite.id)
                 // On request, it comes before what nobody asked for.
                 && selection

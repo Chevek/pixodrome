@@ -9,7 +9,7 @@ use crate::{Outcome, StepReport};
 /// What becomes of the next step without running anything, or `None` if it
 /// starts. `reports` says what became of every step before it, in order, and
 /// `is_applied` whether the machine already has a modification that none of
-/// them is.
+/// them is, or whose update only the user could give.
 pub(crate) fn outcome_without_running(
     steps: &[Step],
     reports: &[StepReport],
@@ -50,18 +50,14 @@ fn failures_behind(
 ) -> Vec<String> {
     let mut failed = Vec::new();
     for id in &modification.requires {
-        failed.extend(failures_of(id, reports).unwrap_or_default());
+        failed.extend(failures_of(id, reports, is_applied).unwrap_or_default());
     }
     // The keys for Secure Boot and the drivers for NVIDIA cards only suit a machine that needs
     // one of them: a failed one in the list is enough to know that this is such a machine.
-    for alternatives in [
-        modification.requires_any.as_slice(),
-        modification.signed_by.as_slice(),
-        modification.requires_if_nvidia.as_slice(),
-    ] {
+    for alternatives in alternatives(modification) {
         let known: Vec<_> = alternatives
             .iter()
-            .map(|id| (id, failures_of(id, reports)))
+            .map(|id| (id, failures_of(id, reports, is_applied)))
             .collect();
         let failures: Vec<_> = known.iter().filter_map(|(_, f)| f.clone()).collect();
         // Without a failure, there is nothing to ask the machine.
@@ -78,13 +74,35 @@ fn failures_behind(
     failed
 }
 
+/// Whether it is among what this modification needs, or can do with.
+pub(crate) fn needs(modification: &Modification, id: &str) -> bool {
+    let alternatives = alternatives(modification).into_iter().flatten();
+    let mut needed = modification.requires.iter().chain(alternatives);
+    needed.any(|needed| needed == id)
+}
+
+/// The groups of prerequisites of which one is enough.
+fn alternatives(modification: &Modification) -> [&[String]; 3] {
+    [
+        modification.requires_any.as_slice(),
+        modification.signed_by.as_slice(),
+        modification.requires_if_nvidia.as_slice(),
+    ]
+}
+
 /// The failures that left this modification undone, none if it went well, or
 /// `None` if it is not among the earlier steps.
-fn failures_of(id: &str, reports: &[StepReport]) -> Option<Vec<String>> {
+fn failures_of(
+    id: &str,
+    reports: &[StepReport],
+    is_applied: &dyn Fn(&str) -> bool,
+) -> Option<Vec<String>> {
     let report = reports.iter().find(|report| report.id == id)?;
     Some(match &report.outcome {
-        Outcome::Failed { .. } | Outcome::FileNotGiven => vec![id.to_owned()],
         Outcome::Skipped { failed } => failed.clone(),
+        Outcome::Failed { .. } => vec![id.to_owned()],
+        // Without its update, what is there stays.
+        outcome if outcome.lacks_the_user() && !is_applied(id) => vec![id.to_owned()],
         _ => Vec::new(),
     })
 }

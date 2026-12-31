@@ -66,7 +66,7 @@ Options:
 - Support for OpenCL for Intel cards
 - Overclocking: [LACT](https://github.com/ilya-zlobintsev/LACT) for AMD & NVIDIA.
 ### Content Creation
-- Install [DaVinci Helper](https://github.com/H3rz3n/davinci-helper) to easily install [DaVinci Resolve](https://www.blackmagicdesign.com/fr/products/davinciresolve) and convert files to a format suitable for the free version.
+- Install, update and uninstall the free version of [DaVinci Resolve](https://www.blackmagicdesign.com/products/davinciresolve), from the file that you download yourself. It reads neither H.264 and H.265 videos, nor AAC sound.
 ### Gaming
 - Install [MangoHUD](https://github.com/flightlessmango/MangoHud) to track FPS in-game. Easily configurable with [Goverlay](https://github.com/benjamimgois/goverlay).
 - Install [Proton Plus](https://github.com/Vysp3r/ProtonPlus) to manage the windows games compatibility layer (proton/wine/GE)
