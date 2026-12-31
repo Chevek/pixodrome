@@ -7,6 +7,7 @@ mod change;
 mod code_before_updates;
 mod commands;
 mod default_kernel;
+mod downloaded_file;
 mod driver_module;
 mod eac;
 mod end_of_life;
@@ -82,7 +83,8 @@ Only for apply:
   --yes             do not ask for confirmation, and keep Secure Boot as it is;
                     the password is still asked, if one is needed.
                     If system updates must come first, or if this is not known,
-                    nothing is done and the exit code is 10
+                    nothing is done and the exit code is 10.
+                    Software whose file only you can download is left out
   --resume          take the choices saved before a restart, show what has
                     changed since, then ask as usual. Goes alone
   --forget          only forget these choices. Goes alone

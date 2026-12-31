@@ -1,0 +1,43 @@
+#!/usr/bin/bash
+# Looks for a file that only the user can download: nothing changes, and no file is run. Always with
+# the rights of the user, never those of root.
+#
+#   pixodrome-downloaded-file find NAME...   the files of the downloads folder that have one of these
+#                                            names, the most recent first: for each one, when it was
+#                                            last changed, then its full path. Both end with a null
+#                                            character. NAME is a pattern, whatever its case
+#   pixodrome-downloaded-file judge PATH     whether it is a file that the user can read. 10: there
+#                                            is nothing there, 11: not a file, 12: no right to read it
+set -euo pipefail
+
+# The one that the user or the language of the system chose, such as "Téléchargements".
+downloads() {
+    local home="${HOME%/}" folder
+    folder="$(xdg-user-dir DOWNLOAD 2> /dev/null)" || folder=""
+    # What it answers without any setting.
+    if [[ -z $folder || ${folder%/} == "$home" ]]; then
+        folder="$home/Downloads"
+        [[ -d $folder ]] || folder="$home"
+    fi
+    echo "$folder"
+}
+
+find_files() {
+    local folder name names=()
+    folder="$(downloads)"
+    [[ -d $folder ]] || return 0
+    for name in "$@"; do names+=(-o -iname "$name"); done
+    # A file that cannot be read at that very moment hides no other.
+    { find -L "$folder" -mindepth 1 -maxdepth 1 -type f \( "${names[@]:1}" \) \
+        -printf '%T@\t%p\0' 2> /dev/null || true; } | sort -z -r -n | sed -z 's/\t/\x00/'
+}
+
+case "$1" in
+    find) find_files "${@:2}" ;;
+    judge)
+        [[ -e $2 ]] || exit 10
+        [[ -f $2 ]] || exit 11
+        [[ -r $2 ]] || exit 12
+        ;;
+    *) exit 2 ;;
+esac

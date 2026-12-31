@@ -119,6 +119,9 @@ impl FakeComputer {
         if let Some((check, code)) = &self.before_answer {
             self.machine.change_command(check, *code, "");
         }
+        if let Some((script, text)) = &self.printed_before_answer {
+            self.machine.change_output(script, text);
+        }
         let mut offline = self.offline.lock().unwrap();
         if let Some(other) = offline.before_answer.take() {
             self.arm_other(&mut offline, other);

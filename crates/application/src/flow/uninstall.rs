@@ -9,7 +9,7 @@ use super::Answers;
 use crate::session::{self, Ending, Helper, LogCopy};
 use crate::uninstall::ARGUMENT;
 use crate::update::scheduled::scheduled;
-use crate::{Event, InSession, RefusalReason, SessionExecutor};
+use crate::{Event, GivenFiles, InSession, RefusalReason, SessionExecutor};
 
 /// What the user reads before the question: "Uninstall it?".
 #[derive(Debug)]
@@ -119,6 +119,7 @@ impl UninstallRequest<'_> {
             modifications: &[],
             machine,
             executor,
+            files: GivenFiles::default(),
         };
         let ids = [self.step.id()];
         session::run(helper, Some(ARGUMENT), &ids, copy, &in_session, on_event)

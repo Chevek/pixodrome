@@ -217,7 +217,7 @@ fn answer(script: &str, limit: Duration, run: &RunCheck) -> Result<String, Undet
 }
 
 /// One word for bash, whatever it holds.
-fn quoted(text: &str) -> String {
+pub(crate) fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 

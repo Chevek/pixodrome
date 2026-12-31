@@ -44,6 +44,10 @@ Requires:       /usr/bin/gdbus
 Requires:       /usr/bin/skopeo
 # Waits for the drivers that are being built, and tells whether software is open. "ps" comes with it.
 Requires:       /usr/bin/pgrep
+# Opens the page of a file that only the user can download, then finds it in their downloads folder.
+# Without them, the address is shown, and the folder is ~/Downloads.
+Recommends:     xdg-utils
+Recommends:     xdg-user-dirs
 
 %description
 Pixodrome analyses the computer, then shows the modifications that prepare Fedora

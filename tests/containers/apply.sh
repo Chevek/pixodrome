@@ -601,7 +601,7 @@ END
     shown "   | before the problem"
     shown "- Broken (broken): failed: one of its commands ended with the error 127"
     shown "bash: line 2: no-such-command: command not found"
-    shown "- Dependent (dependent): skipped, because this failed: Broken"
+    shown "- Dependent (dependent): skipped, because this is not done: Broken"
     shown "- Last (last): applied"
     expect "a failure only stops what depends on it, and the report says it" \
         "refute test -e /after-the-problem; refute test -e /dependent; test -e /last"

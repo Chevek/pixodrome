@@ -58,7 +58,7 @@ pub use control::{HISTORY, PROOF};
 pub use event::{Event, FORMAT, FailureReason, Outcome, RefusalReason, Report, StepReport};
 pub use executor::{Commands, Executor, Hold, LOGS, Output, RootSystem};
 pub use firmware::{FIRMWARE_UPDATES, FirmwareUpdate, firmware_updates};
-pub use in_session::{InSession, SessionExecutor, UserSession};
+pub use in_session::{GivenFiles, InSession, SessionExecutor, UserSession};
 pub use inherited::forget_inherited;
 pub use log::Log;
 pub use log_file::LogFile;

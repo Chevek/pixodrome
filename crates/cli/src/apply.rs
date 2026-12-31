@@ -5,7 +5,7 @@ use std::io::{self, BufRead, Write};
 use std::path::Path;
 
 use pixodrome_application::flow::{
-    Answers, CodeAdvice, During, End, EndInputs, LostCode, NextPass, NextPassStart, Question,
+    self, Answers, CodeAdvice, During, End, EndInputs, LostCode, NextPass, NextPassStart, Question,
     Remaining, RestartRefusal, RestartRequest,
 };
 use pixodrome_application::session::{self, Ending, LogCopy};
@@ -13,13 +13,14 @@ use pixodrome_application::transaction::{
     Package, RemovalCause, Removed, Transaction, UpdateChange,
 };
 use pixodrome_application::{
-    DriverBuild, Event, FailureReason, InSession, LOGS, MokRequest, Outcome, RefusalReason, Report,
-    Secret,
+    DriverBuild, Event, FailureReason, GivenFiles, InSession, LOGS, MokRequest, Outcome,
+    RefusalReason, Report, Secret,
 };
 use pixodrome_engine::{
     Brand, Catalogue, Choices, Desktop, Machine, Objection, Plan, TakesEffect, Warning,
 };
 
+use crate::downloaded_file;
 use crate::driver_module::{is_missing, write_nothing_allowed, write_rest};
 use crate::end_of_life;
 use crate::flatpaks::Flatpaks;
@@ -58,6 +59,11 @@ pub struct Situation<'a> {
 }
 
 impl Situation<'_> {
+    /// The title of a modification or a leftover of the catalogue.
+    pub fn title<'a>(&'a self, id: &'a str) -> &'a str {
+        title(self.catalogue, id)
+    }
+
     /// All that the user expects of Pixodrome: this plan, then what comes later.
     pub fn ids_to_run(&self) -> Vec<String> {
         let ids = self.plan.ids_to_run();
@@ -102,9 +108,16 @@ pub fn confirm_and_apply(
         }
     };
     let unchanged = flatpaks.nothing_was("changed");
+    let files = if confirmed {
+        downloaded_file::leave_out(situation, output)?
+    } else {
+        downloaded_file::ask(situation, session.input, session.executor, output)?
+    };
+    let count = ids.len() - flow::left_out(plan, &files).len();
     remote::warn_of_mok_screen(situation, output)?;
-    if !confirmed {
-        let count = counted(ids.len());
+    // Without anything to run, only the report remains.
+    if !confirmed && count > 0 {
+        let count = counted(count);
         let question = format!("Apply {count} to this computer? [y/N]");
         write!(output, "\n{} ", styles.paint(Style::Question, &question))?;
         output.flush()?;
@@ -118,6 +131,7 @@ pub fn confirm_and_apply(
     }
     run_application(
         situation,
+        files,
         &unchanged,
         session,
         output,
@@ -130,10 +144,11 @@ pub fn confirm_and_apply(
 }
 
 /// Applies the plan, which the user has confirmed, then shows the report and the logs.
-/// `then` comes last, if there is a report: nothing can be read after a restart. `unchanged`
+/// `files`: those that the user gave for it. `then` comes last, if there is a report: nothing can be read after a restart. `unchanged`
 /// says what is true if the application does not start.
 pub fn run_application(
     situation: &Situation,
+    files: GivenFiles,
     unchanged: &str,
     session: Session,
     output: &mut dyn Write,
@@ -157,6 +172,7 @@ pub fn run_application(
         modifications: &situation.catalogue.modifications,
         machine: situation.machine,
         executor: session.executor,
+        files,
     };
     // Once started, the application goes on even if nobody reads the output.
     let (mut written, mut in_progress, mut mok_code) = (Ok(()), None, None);
@@ -933,9 +949,14 @@ pub fn write_code_not_noted(
 
 /// An empty one if nobody can answer.
 pub fn read_answer(input: &mut dyn BufRead) -> io::Result<String> {
+    Ok(read_line(input)?.to_lowercase())
+}
+
+/// The same as it was typed.
+pub fn read_line(input: &mut dyn BufRead) -> io::Result<String> {
     let mut answer = String::new();
     input.read_line(&mut answer)?;
-    Ok(answer.trim().to_lowercase())
+    Ok(answer.trim().to_owned())
 }
 
 pub fn is_yes(answer: &str) -> bool {
@@ -1000,7 +1021,7 @@ pub fn styled_outcome(
         Outcome::Applied | Outcome::Uninstalled | Outcome::AlreadyDone => Style::Done,
         Outcome::AwaitingRestart | Outcome::SessionPending | Outcome::NotStarted => Style::ToDo,
         Outcome::Unconfirmed { .. } | Outcome::Other(_) => Style::Undetermined,
-        Outcome::ExtensionsOff | Outcome::Skipped { .. } => Style::Warning,
+        Outcome::ExtensionsOff | Outcome::Skipped { .. } | Outcome::FileNotGiven => Style::Warning,
         Outcome::Failed { .. } => Style::Failed,
     };
     styles.paint_label(style, &self::outcome(catalogue, id, outcome))
@@ -1036,7 +1057,10 @@ fn outcome(catalogue: &Catalogue, id: &str, outcome: &Outcome) -> String {
         Outcome::Failed { reason, .. } => format!("failed: {}", failure(reason)),
         Outcome::Skipped { failed } => {
             let titles: Vec<_> = failed.iter().map(|id| title(catalogue, id)).collect();
-            format!("skipped, because this failed: {}", titles.join(", "))
+            format!("skipped, because this is not done: {}", titles.join(", "))
+        }
+        Outcome::FileNotGiven => {
+            "skipped: only you can download the file that it needs, and none was given".into()
         }
         Outcome::NotStarted => "not started".into(),
         Outcome::Other(unknown) => {

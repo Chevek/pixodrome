@@ -13,8 +13,9 @@ use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Sender};
 use std::thread;
+use std::time::{Duration, Instant};
 
-use pixodrome_engine::{Machine, Modification, State, Step, UndeterminedReason};
+use pixodrome_engine::{GuidedStep, Machine, Modification, State, Step, UndeterminedReason};
 
 use crate::apply::{not_run, outcome_of, run_script, uninstalled};
 use crate::control::Problem;
@@ -34,10 +35,18 @@ pub trait SessionExecutor: Sync {
     ) -> io::Result<Option<i32>>;
 
     /// The same for a step of an application, that Ctrl+C does not interrupt: the interface
-    /// receives it, and lets the step end.
-    fn execute_step(&self, script: &str, on_line: &mut dyn FnMut(&str)) -> io::Result<Option<i32>> {
-        self.execute_in_session(script, on_line)
-    }
+    /// receives it, and lets the step end. `file`, if this step needs one that the user has
+    /// downloaded, is its full path, for `$DOWNLOADED_FILE`.
+    fn execute_step(
+        &self,
+        script: &str,
+        file: Option<&str>,
+        on_line: &mut dyn FnMut(&str),
+    ) -> io::Result<Option<i32>>;
+
+    /// Opens this address in the browser of the user, and fails if nothing can. Does not wait for
+    /// the browser to close.
+    fn open_page(&self, address: &str) -> io::Result<()>;
 }
 
 /// The real session. The commands need its environment, where its message bus is.
@@ -52,11 +61,46 @@ impl SessionExecutor for UserSession {
         execute(&mut Command::new("/usr/bin/bash"), script, on_line)
     }
 
-    fn execute_step(&self, script: &str, on_line: &mut dyn FnMut(&str)) -> io::Result<Option<i32>> {
+    fn execute_step(
+        &self,
+        script: &str,
+        file: Option<&str>,
+        on_line: &mut dyn FnMut(&str),
+    ) -> io::Result<Option<i32>> {
         let mut bash = Command::new("/usr/bin/bash");
+        bash.envs(file.map(|path| ("DOWNLOADED_FILE", path)));
         // The terminal sends Ctrl+C to its own group only.
         execute(bash.process_group(0), script, on_line)
     }
+
+    fn open_page(&self, address: &str) -> io::Result<()> {
+        open(Command::new("/usr/bin/xdg-open").arg(address), OPENING)
+    }
+}
+
+/// How long to wait for the reason of a failure. Some desktops keep this program as long as their
+/// browser is open.
+const OPENING: Duration = Duration::from_secs(5);
+
+/// The environment stays the one of the user: the browser may start from here.
+fn open(command: &mut Command, limit: Duration) -> io::Result<()> {
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        // Ctrl+C in the terminal does not close the browser.
+        .process_group(0)
+        .spawn()?;
+    let deadline = Instant::now() + limit;
+    while Instant::now() < deadline {
+        match child.try_wait()? {
+            Some(status) if status.success() => return Ok(()),
+            Some(status) => return Err(io::Error::other(status.to_string())),
+            None => thread::sleep(Duration::from_millis(50)),
+        }
+    }
+    thread::spawn(move || child.wait());
+    Ok(())
 }
 
 fn execute(
@@ -82,6 +126,35 @@ fn execute(
     })
 }
 
+/// The files that the user has downloaded and given, for the modifications that need one. Their
+/// paths stay in the session: neither root nor any log receives them. Only
+/// [`crate::flow::FileQuestion::answer`] adds one, once it is judged.
+#[derive(Default)]
+pub struct GivenFiles(Vec<(String, String)>);
+
+impl GivenFiles {
+    pub(crate) fn give(&mut self, id: &str, path: String) {
+        self.0.retain(|(known, _)| known != id);
+        self.0.push((id.to_owned(), path));
+    }
+
+    fn of(&self, id: &str) -> Option<&str> {
+        let mut files = self.0.iter();
+        files
+            .find(|(known, _)| known == id)
+            .map(|(_, path)| &**path)
+    }
+
+    /// Whether this step needs a file that is not there.
+    pub(crate) fn lacks(&self, step: &Step) -> bool {
+        let Step::Modification(modification) = step else {
+            return false;
+        };
+        matches!(modification.guided, Some(GuidedStep::DownloadedFile(_)))
+            && self.of(&modification.id).is_none()
+    }
+}
+
 /// What [`crate::session::apply`] needs to work in the session.
 pub struct InSession<'a> {
     /// Those of the application, from the installed catalogue:
@@ -92,6 +165,8 @@ pub struct InSession<'a> {
     /// Read with the rights of the user.
     pub machine: &'a dyn Machine,
     pub executor: &'a dyn SessionExecutor,
+    /// A step whose file is not there is left out: [`Outcome::FileNotGiven`].
+    pub files: GivenFiles,
 }
 
 /// What root did before the session.
@@ -236,7 +311,10 @@ impl Work<'_> {
             step.id(),
             |on_output| {
                 let mut on_line = |line: &str| on_output(Output::Line(line));
-                let result = self.session.executor.execute_step(script, &mut on_line);
+                let InSession {
+                    executor, files, ..
+                } = self.session;
+                let result = executor.execute_step(script, files.of(step.id()), &mut on_line);
                 result.map_err(|_| Problem::NotRun)
             },
             || self.session.verify(step),
@@ -257,6 +335,11 @@ impl Performer for Work<'_> {
         state.is_some_and(|state| state.is_applied())
     }
 
+    fn cannot_run(&self, step: &Step) -> Option<Outcome> {
+        let lacks = self.session.files.lacks(step);
+        lacks.then_some(Outcome::FileNotGiven)
+    }
+
     fn run(&mut self, step: &Step, _: &mut dyn FnMut(&Event)) -> Outcome {
         self.execute(step)
     }
@@ -267,4 +350,26 @@ pub(crate) enum Told {
     Event(Event),
     /// Those that are about to run, for the copy of the log.
     Commands(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// With other programs than the one that opens a page for real.
+    #[test]
+    fn a_page_that_nothing_opens_is_told_and_a_browser_that_stays_open_is_not_waited_for() {
+        let run = |program: &str, argument: &str| {
+            open(
+                Command::new(program).arg(argument),
+                Duration::from_millis(500),
+            )
+        };
+        assert!(run("/usr/bin/true", "").is_ok());
+        assert!(run("/usr/bin/false", "").is_err());
+        assert!(run("/usr/bin/there-is-no-such-program", "").is_err());
+        let started = Instant::now();
+        assert!(run("/usr/bin/sleep", "5").is_ok());
+        assert!(started.elapsed() < Duration::from_secs(4));
+    }
 }

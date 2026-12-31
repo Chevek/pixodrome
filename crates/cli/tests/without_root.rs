@@ -219,7 +219,7 @@ fn a_failure_on_one_side_only_skips_what_needs_it_on_the_other() {
 - Fonts (fonts): failed: one of its commands ended with the error 1
 - Game Launcher (launcher): applied
 - Launcher Theme (theme): applied
-- Font Settings (font-settings): skipped, because this failed: Fonts
+- Font Settings (font-settings): skipped, because this is not done: Fonts
 
 Not everything is applied. Run this command again to see what remains.
 "
@@ -235,7 +235,7 @@ Not everything is applied. Run this command again to see what remains.
         "\
 - Fonts (fonts): applied
 - Game Launcher (launcher): failed: one of its commands ended with the error 1
-- Launcher Theme (theme): skipped, because this failed: Game Launcher
+- Launcher Theme (theme): skipped, because this is not done: Game Launcher
 - Font Settings (font-settings): applied
 
 Not everything is applied. Run this command again to see what remains.
