@@ -3,7 +3,7 @@
 
 use serde::Deserialize;
 
-use crate::states::{LIMIT, interpret};
+use crate::states::{LIMIT, Presence, interpret};
 use crate::user_data::erased_data;
 use crate::{
     Catalogue, Machine, Modification, Objection, RunCheck, State, Step, UndeterminedReason,
@@ -48,7 +48,7 @@ pub fn uninstall_objections(ids: &[&str], catalogue: &Catalogue, run: &RunCheck)
             return Some(Objection::Duplicate { id: id.to_string() });
         }
         match catalogue.uninstall_step(id) {
-            Some(Step::Uninstall(software, _)) => objection(software, run),
+            Some(Step::Uninstall(software, _)) => objection(software, catalogue, run),
             _ if is_known(catalogue, id) => Some(Objection::NotSoftware { id: id.to_string() }),
             _ => Some(Objection::Unknown { id: id.to_string() }),
         }
@@ -62,7 +62,7 @@ fn is_known(catalogue: &Catalogue, id: &str) -> bool {
     modifications.any(|m| m.id == id) || leftovers.any(|leftover| leftover.id == id)
 }
 
-fn objection(software: &Modification, run: &RunCheck) -> Option<Objection> {
+fn objection(software: &Modification, catalogue: &Catalogue, run: &RunCheck) -> Option<Objection> {
     let id = software.id.clone();
     let not_checked = State::Undetermined {
         reason: UndeterminedReason::NotChecked,
@@ -72,7 +72,7 @@ fn objection(software: &Modification, run: &RunCheck) -> Option<Objection> {
         State::Undetermined { reason } => {
             return Some(Objection::InstalledUndetermined { id, reason });
         }
-        _ => return Some(Objection::NotInstalled { id }),
+        _ => return Some(another_form(id, catalogue, run)),
     }
     let uninstall = software.uninstall.as_ref()?;
     if let Some(is_open) = &uninstall.check_open {
@@ -87,5 +87,30 @@ fn objection(software: &Modification, run: &RunCheck) -> Option<Objection> {
     match erased_data(uninstall, run) {
         Ok(path) => path.map(|path| Objection::WouldEraseData { id, path }),
         Err(reason) => Some(Objection::ErasedDataUndetermined { id, reason }),
+    }
+}
+
+/// Why this software, which the computer does not have as the catalogue installs it, cannot be
+/// uninstalled: the user may have it all the same.
+fn another_form(id: String, catalogue: &Catalogue, run: &RunCheck) -> Objection {
+    let mut unknown = None;
+    for form in catalogue.leftovers.iter().filter(|l| l.is_form_of(&id)) {
+        match Presence::from(form.verify(run)) {
+            Presence::Absent => {}
+            Presence::Undetermined(reason) => unknown = unknown.or(Some(reason)),
+            Presence::Found => {
+                return Objection::AnotherForm {
+                    leftover: form.id.clone(),
+                    title: form.title.clone(),
+                    removed_with: form.removed_with.clone().unwrap_or_default(),
+                    replaceable: form.replacements().contains(&id),
+                    id,
+                };
+            }
+        }
+    }
+    match unknown {
+        Some(reason) => Objection::InstalledUndetermined { id, reason },
+        None => Objection::NotInstalled { id },
     }
 }

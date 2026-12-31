@@ -148,7 +148,9 @@ fn each_software_is_uninstalled_only_once_installed_and_closed() {
         ),
     ] {
         let found = |installed, open| {
+            // No other form of it either.
             let machine = FakeMachine::fedora("45", "GNOME")
+                .other_commands(1)
                 .command(is_installed, installed, "")
                 .command(is_open, open, "");
             let run = |script: &str, limit| machine.run(script, limit);
@@ -3883,11 +3885,11 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
         let mut entries = catalogue.iter();
         entries.any(|e| e.id == id && e.text("category") == Some("software"))
     };
-    let replaces_software = leftovers.iter().filter(|leftover| {
+    let is_form_of_software = leftovers.iter().filter(|leftover| {
         let mut by = leftover.list("replaced_on_request_by").into_iter();
-        by.any(is_software)
+        by.any(is_software) || leftover.text("counts_as").is_some()
     });
-    let software: BTreeSet<_> = replaces_software.map(|leftover| &leftover.id).collect();
+    let software: BTreeSet<_> = is_form_of_software.map(|leftover| &leftover.id).collect();
     let mut shown_leftovers = Vec::new();
     let mut leftover_conflicts = Vec::new();
     let mut replaced_on_request_by = BTreeMap::new();
@@ -3925,6 +3927,19 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
                 .map(str::to_owned)
                 .collect()
         };
+        // Software to do is already there in this form, or perhaps.
+        if let Some(software) = leftover.text("counts_as")
+            && ![&done, &outdated, &unknown]
+                .map(|ids| ids.contains(software))
+                .contains(&true)
+        {
+            let known = if reason.is_none() {
+                &mut done
+            } else {
+                &mut unknown
+            };
+            known.insert(software.into());
+        }
         leftover_conflicts.push((leftover.id.clone(), owned("conflicts")));
         let replacements = owned("replaced_on_request_by");
         replaced_on_request_by.insert(leftover.id.clone(), replacements);
@@ -5140,6 +5155,23 @@ fn violations(
         let as_expected =
             reported.len() == rivals.len() && rivals.iter().all(|r| reported.contains(&&r.id));
         check(as_expected, id, "conflict of what is applied not reported");
+        // Nor is the one with a leftover, except for software: the user asked for both.
+        let is_silent = one.text("category") == Some("software") || is_retained(id);
+        let expected = simulated.leftovers_against(plan, id).into_iter();
+        let expected = expected.filter(|leftover| simulated.is_certain(leftover) && !is_silent);
+        let reported = plan.warnings.iter().filter_map(|warning| match warning {
+            Warning::AppliedIncompatibleLeftover { applied, leftovers } if applied == id => {
+                Some(leftovers.clone())
+            }
+            _ => None,
+        });
+        let is_right = Vec::from_iter(reported.flatten()) == Vec::from_iter(expected);
+        // The decision explains its own apart.
+        check(
+            is_right || one.has_role(),
+            id,
+            "conflict of what is applied with a leftover wrongly told",
+        );
     }
     // A kernel of CachyOS has no driver for the card next to the driver "Protected Games". Only what
     // keeps this kernel from starting is said in place of this.
@@ -6194,6 +6226,7 @@ fn reports_the_leftovers_and_nothing_on_a_new_machine() {
             (FORMER_PERSONAL_KEY, &reported),
             ("obs-studio-package", &on_request),
             ("obs-studio-fedora-flatpak", &on_request),
+            ("obs-studio-user", &reported),
             ("kernel-cachyos-headers", &own(ActionKind::Replace, &[])),
             ("intel-media-driver", &without_intel),
             ("libva-intel-driver", &without_intel),
@@ -6208,7 +6241,8 @@ fn reports_the_leftovers_and_nothing_on_a_new_machine() {
             ("extra-firmware", &reported),
         ]
     );
-    // The leftovers change nothing else, except the driver of RPM Fusion.
+    // The leftovers change nothing else, except the driver of RPM Fusion, and the OBS Studio that
+    // counts as installed: its virtual camera is then proposed.
     let without_driver = with_rpm_fusion_answer(&catalogue, prepared, 1);
     let plan = plan_with(&catalogue, &without_driver, &[], &[]);
     assert_eq!(plan.leftovers.len(), found.len() - 1);
@@ -6217,7 +6251,9 @@ fn reports_the_leftovers_and_nothing_on_a_new_machine() {
         let excluded = plan.excluded.iter().map(|e| e.modification.id.clone());
         retained.chain(excluded).collect()
     };
-    let new = machine(RADEON_RX_7900, V3_FLAGS, false);
+    let mut leftovers = catalogue.leftovers.iter();
+    let own = leftovers.find(|l| l.id == "obs-studio-user").unwrap();
+    let new = machine(RADEON_RX_7900, V3_FLAGS, false).command(own.check.trim(), 0, "");
     assert_eq!(ids(&plan), ids(&plan_with(&catalogue, &new, &[], &[])));
 }
 
@@ -6264,6 +6300,54 @@ fn replaces_lact_and_mesa_unless_their_replacement_is_left_out() {
     assert_eq!(*outcome(&plan, "lact-libadwaita"), replaced);
 }
 
+/// Root does not see it: Pixodrome neither replaces it nor puts a second one next to it.
+#[test]
+fn the_obs_studio_of_the_user_alone_counts_as_installed() {
+    let catalogue = catalogue();
+    let mut leftovers = catalogue.leftovers.iter();
+    let own = leftovers.find(|l| l.id == "obs-studio-user").unwrap();
+    let there = machine(RADEON_RX_7900, V3_FLAGS, false).command(&own.check, 0, "");
+    let plan = plan_with(&catalogue, &there, &["obs-studio"], &[]);
+    assert!(!plan.ids_to_run().contains(&"obs-studio"));
+    let reported = LeftoverOutcome::LeftInPlace(LeftInPlaceReason::OnlyReported);
+    assert_eq!(*outcome(&plan, "obs-studio-user"), reported);
+}
+
+/// The user sees them in the menu: they are never said to be not installed.
+#[test]
+fn an_uninstallation_says_how_each_other_form_of_obs_studio_leaves() {
+    let catalogue = catalogue();
+    for (form, command, is_replaced) in [
+        ("obs-studio-package", "sudo dnf remove obs-studio", true),
+        (
+            "obs-studio-fedora-flatpak",
+            "flatpak uninstall --system com.obsproject.Studio",
+            true,
+        ),
+        (
+            "obs-studio-user",
+            "flatpak uninstall --user com.obsproject.Studio",
+            false,
+        ),
+    ] {
+        let mut leftovers = catalogue.leftovers.iter();
+        let form = leftovers.find(|leftover| leftover.id == form).unwrap();
+        let there = FakeMachine::fedora("45", "GNOME")
+            .other_commands(1)
+            .command(&form.check, 0, "");
+        let run = |script: &str, limit| there.run(script, limit);
+        let another = Objection::AnotherForm {
+            id: "obs-studio".into(),
+            leftover: form.id.clone(),
+            title: form.title.clone(),
+            removed_with: command.into(),
+            replaceable: is_replaced,
+        };
+        let objections = uninstall_objections(&["obs-studio"], &catalogue, &run);
+        assert_eq!(objections, [another]);
+    }
+}
+
 /// The one of Flathub does not read the settings of the packages, and uses those of the other Flatpak.
 #[test]
 fn replaces_the_obs_studio_of_fedora_only_on_request() {
@@ -6306,7 +6390,7 @@ fn replaces_the_obs_studio_of_fedora_only_on_request() {
         assert_eq!(*outcome(&plan, id), LeftoverOutcome::Replaced { by });
         assert_eq!(plan.leftovers.len(), 1);
         let explanation = &plan.leftovers[0].leftover.explanation;
-        assert!(explanation.contains("this one leaves with its plugins"));
+        assert!(explanation.contains("quit this one first: it leaves with its plugins"));
         assert!(explanation.contains(settings), "{explanation}");
     }
     // Flatpak cannot tell where it comes from.

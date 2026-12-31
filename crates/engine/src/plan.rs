@@ -338,6 +338,8 @@ pub enum Warning {
     },
     /// The user refused it, but it is applied. It stays on the system too.
     AppliedRefused { id: String },
+    /// The same for software: it stays too, but its own action can uninstall it.
+    InstalledSoftwareRefused { id: String },
     /// This installed software leaves with this plan, or does nothing with Secure Boot. In place of
     /// the ones above.
     SoftwareLost { id: String, cause: SoftwareLoss },
@@ -969,7 +971,9 @@ fn found_outcome<'a>(
                     undetermined: None,
                 };
             }
-            (Disposition::Reported, None) => LeftInPlaceReason::OnlyReported,
+            (Disposition::Reported | Disposition::CountsAs(_), None) => {
+                LeftInPlaceReason::OnlyReported
+            }
             (Disposition::ReplacedBy(by), None) => {
                 let by = by.clone();
                 if selection.contains(&by) {

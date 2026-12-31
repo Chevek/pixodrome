@@ -5,7 +5,8 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
-export PIXODROME_ROOT="$work/root" PATH="$work/bin:/usr/bin" FAKES="$work"
+export PIXODROME_ROOT="$work/root" PATH="$work/bin:/usr/bin" FAKES="$work" HOME="$work/home"
+unset XDG_DATA_HOME FLATPAK_USER_DIR
 installation="$PIXODROME_ROOT/var/lib/flatpak"
 mkdir -p "$work/bin" "$installation"/{app,runtime}
 fail() { echo "FAIL $1"; exit 1; }
@@ -27,6 +28,7 @@ case "$*" in
         echo "error: $4/*unspecified*/*unspecified* not installed" >&2
         exit 1
         ;;
+    "info --user "*) [[ -s ${XDG_DATA_HOME:-$HOME/.local/share}/flatpak/app/$3/origin ]] ;;
     "list --system --runtime --columns=application,origin")
         for origin in "$root"/runtime/*/origin; do
             printf '%s\t%s\n' "$(basename "$(dirname "$origin")")" "$(< "$origin")"
@@ -56,7 +58,12 @@ case "$1" in
         exit "$missing"
         ;;
     -qa) for package in "${@:4}"; do grep -x "$package" "$FAKES/packages" || true; done ;;
-    -e) [[ $2 == --test && ! -e $FAKES/needed ]] ;;
+    -e)
+        [[ $2 == --test && ! -e $FAKES/needed ]] || exit 1
+        # Each other package of this name, except the library, needs it.
+        printf '%s\n' "${@:3}" > "$FAKES/leaving"
+        ! grep '^obs-studio' "$FAKES/packages" | grep -v hook-libs | grep -qvxFf "$FAKES/leaving"
+        ;;
     *) exit 99 ;;
 esac
 END
@@ -72,9 +79,14 @@ case "$1" in
         ;;
 esac
 END
+cat > "$work/bin/pgrep" <<'END'
+#!/usr/bin/bash
+[[ $* == "-x obs" ]] || exit 99
+exit "$(cat "$FAKES/open" 2> /dev/null || echo 1)"
+END
 chmod +x "$work"/bin/*
 library="obs-studio-plugin-vkcapture-hook-libs"
-printf '%s\n' "$library.x86_64" "$library.i686" > "$work/packages"
+printf '%s\n' rpm "$library.x86_64" "$library.i686" > "$work/packages"
 
 # An application or one of its plugins, from this repository.
 bring() {
@@ -119,15 +131,19 @@ for plugin in "${plugins[@]}"; do bring runtime "$obs.Plugin.$plugin" flathub; d
 bring runtime "$obs.Plugin.SceneSwitcher" flathub
 is "nothing is missing" "" "$(field check_parts)"
 bring runtime "$obs.Plugin.DroidCam" fedora
-echo "$library.x86_64" > "$work/packages"
+printf '%s\n' rpm "$library.x86_64" > "$work/packages"
 is "a plugin of another repository and half of the library" \
     $'plugin DroidCam\nlibrary that captures games' "$(field check_parts)"
 : > "$installation/runtime/$obs.Plugin.OBSVkCapture/origin"
 is "a plugin that Flatpak cannot read" "fails: 126" "$(field check_parts)"
+bring runtime "$obs.Plugin.OBSVkCapture" flathub
+# RPM answers as if nothing were installed.
+: > "$work/packages"
+is "RPM cannot read its packages: the library is not said to be missing" $'plugin DroidCam\nfails: 126' "$(field check_parts)"
 
 # The computer as at first, with this OBS Studio of Fedora, or none.
 start() {
-    rm -rf "$installation"/{app,runtime}/* "$work"/{changes,needed,unreachable,too-old}
+    rm -rf "$installation"/{app,runtime}/* "$work"/{changes,needed,unreachable,too-old,open}
     echo rpm > "$work/packages"
     case "$1" in
         package) printf '%s\n' rpm obs-studio obs-studio-libs obs-studio-plugin-vkcapture > "$work/packages" ;;
@@ -149,6 +165,21 @@ origins() { flatpak list --system --runtime --columns=application,origin | cut -
 
 start none
 is "nothing of Fedora is there" "" "$(found)"
+own() { field check obs-studio-user | grep fails || echo there; }
+is "nor one of the user alone" "fails: 1" "$(own)"
+for folder in "$HOME/.local/share" "$work/data"; do
+    [[ $folder == "$HOME"* ]] || export XDG_DATA_HOME="$folder"
+    mkdir -p "$folder/flatpak/app/$obs"
+    is "one of the user that Flatpak cannot read" "fails: 126" "$(own)"
+    echo flathub > "$folder/flatpak/app/$obs/origin"
+    is "one of the user alone, in ${folder##*/}" there "$(own)"
+    is "it is not the one of all the users" "fails: 1" "$(field check)"
+    rm -r "$folder/flatpak"
+done
+unset XDG_DATA_HOME
+is "none is left" "fails: 1" "$(own)"
+is "without Flatpak, there is none" "fails: 1" "$(PATH=/nowhere /usr/bin/bash -p "$work/field" || echo "fails: $?")"
+
 start package
 is "the package of Fedora is found" obs-studio-package "$(found)"
 is "OBS Studio of Flathub comes first, then the packages leave" \
@@ -156,6 +187,15 @@ is "OBS Studio of Flathub comes first, then the packages leave" \
 dnf remove obs-studio obs-studio-libs obs-studio-plugin-vkcapture" "$(applied | head -n 2)"
 is "only the library that captures games is left" "rpm $library.x86_64 $library.i686" "$(xargs < "$work/packages")"
 is "nothing is missing" "" "$(field check)$(field check_parts)"
+
+# All those that need it on Fedora 44 and 45, from Fedora, RPM Fusion and Terra (dnf repoquery).
+start package
+of_fedora=(obs-studio obs-studio-{devel,libs}
+    obs-studio-plugin-{browser,distroav,droidcam,pwvideo,vaapi,vkcapture,vlc-video,webkitgtk,x264})
+printf '%s\n' rpm "${of_fedora[@]}" > "$work/packages"
+is "all its plugins leave with it, those of RPM Fusion too" "dnf remove ${of_fedora[*]}" \
+    "$(applied | sed -n 2p)"
+is "nothing of it is left" "rpm $library.x86_64 $library.i686" "$(xargs < "$work/packages")"
 
 start package
 echo "install --system --noninteractive flathub $obs" > "$work/unreachable"
@@ -179,6 +219,24 @@ start flatpak
 echo "install --system --noninteractive --reinstall flathub $obs" > "$work/too-old"
 is "Flatpak says that it succeeds, but keeps the one of Fedora" "flatpak --reinstall flathub $obs" "$(applied)"
 is "its plugins stay too" "2 fedora" "$(origins)"
+
+for kind in package flatpak; do
+    start "$kind"
+    echo 0 > "$work/open"
+    is "the one of Fedora is open: it says so ($kind)" \
+        "OBS Studio is open, perhaps without a window or by another user: quit it, then apply this again
+fails: 1" "$(field commands | tail -n 2)"
+    is "and nothing changes ($kind)" "" "$(applied)"
+    echo 3 > "$work/open"
+    is "nothing tells whether it is open: nothing changes ($kind)" "" "$(applied)"
+done
+start none
+echo 0 > "$work/open"
+is "there is nothing to replace: what is open does not matter" "flatpak flathub $obs" "$(applied | head -n 1)"
+
+start flatpak
+: > "$work/packages"
+is "RPM cannot tell whether the packages of Fedora are there: nothing changes" "" "$(applied)"
 
 for kind in package flatpak; do
     start "$kind"

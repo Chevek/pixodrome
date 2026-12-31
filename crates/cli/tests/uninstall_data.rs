@@ -194,11 +194,14 @@ fn erasing() -> FakeComputer {
     let erases = "uninstall_erases = [\"~/.local/share/Pixodrome/Game\"]\nuser_data = [";
     let computer = with(&CATALOGUE.replace("user_data = [", erases));
     let erased = "/home/alice/.local/share/Pixodrome/Game";
-    computer.machine.change_output(
-        places!("'~/.local/share/Pixodrome/Game'"),
-        &found(&[(erased, erased)]),
-    );
-    computer
+    let place = places!("'~/.local/share/Pixodrome/Game'");
+    let machine = &computer.machine;
+    machine.change_output(place, &found(&[(erased, erased)]));
+    let leaves = Execution::succeeds()
+        .transaction(&["E game 1-1"])
+        .changing("check game", 1)
+        .changing(place, 0);
+    computer.when_run("remove game", leaves)
 }
 
 /// Before the question: the password is never asked.
@@ -310,4 +313,31 @@ fn what_is_only_incomplete_is_uninstalled_too() {
         computer.machine.change_command("find game", found, "");
         assert_eq!(uninstall(&computer, "y\n").0, exit, "{found} {after}");
     }
+}
+
+/// Its main file was cut or deleted, so nothing recognises it any more: what Pixodrome put away next
+/// to it can still leave.
+#[test]
+fn what_it_put_away_leaves_even_if_the_software_is_broken() {
+    const PUT_AWAY: &str = places!("'~/.local/share/Pixodrome/Game'");
+    let broken = |leaves: Execution| {
+        let computer = erasing().when_run("remove game", leaves);
+        computer.machine.change_command("check game", 1, "");
+        computer
+    };
+    let leaves = || Execution::succeeds().transaction(&["E game 1-1"]);
+    let computer = broken(leaves().changing(PUT_AWAY, 0));
+    let (exit, output, _) = uninstall(&computer, "y\n");
+    assert_eq!(exit, Exit::Success, "{output}");
+    assert!(output.contains("(game): uninstalled\n"), "{output}");
+
+    // It is still there after the commands.
+    let (exit, output, _) = uninstall(&broken(leaves()), "y\n");
+    assert_eq!(exit, Exit::Incomplete, "{output}");
+
+    let nothing = broken(leaves());
+    nothing.machine.change_output(PUT_AWAY, "");
+    let (exit, _, errors) = uninstall(&nothing, "y\n");
+    let refused = "Not uninstalled: game is not installed. Nothing was changed.\n";
+    assert_eq!((exit, errors.as_str()), (Exit::NothingApplied, refused));
 }

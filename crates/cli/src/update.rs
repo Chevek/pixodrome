@@ -17,6 +17,7 @@ use crate::apply::{
 };
 use crate::code_before_updates::{check, code_before_updates};
 use crate::flatpaks::{self, Flatpaks};
+use crate::follow::write_why;
 use crate::held_back::write_held_back;
 use crate::remote;
 use crate::requirement::{self, Requirement};
@@ -150,14 +151,8 @@ fn install(
     let report = match &ending {
         UpdateEnding::Finished(report) => report,
         UpdateEnding::WithoutReport(ending) => {
-            let style = match ending {
-                Ending::Dismissed => Style::Warning,
-                _ => Style::Failed,
-            };
-            let why = situation
-                .error_styles
-                .paint_label(style, &no_report(ending, &flatpaks));
-            writeln!(errors, "{why}")?;
+            let why = no_report(ending, &flatpaks);
+            write_why(ending, &why, situation.error_styles, errors)?;
             if matches!(ending, Ending::Interrupted) {
                 write_logs(output, copy_path.as_deref(), true, OF_UPDATE)?;
             }

@@ -21,7 +21,7 @@ use crate::apply::{not_run, outcome_of, run_script, uninstalled};
 use crate::control::Problem;
 use crate::executor::follow;
 use crate::helper::SaysTheEnd;
-use crate::in_order::{Performer, run_in_order};
+use crate::in_order::{Performer, is_there, run_in_order};
 use crate::{Event, FORMAT, FailureReason, Outcome, Output, Report, Stop, StopRequest};
 
 /// Changes what belongs to the user, without root. An application has its own thread, hence
@@ -344,10 +344,7 @@ impl Work<'_> {
 
 impl Performer for Work<'_> {
     fn has(&self, id: &str) -> bool {
-        let mut modifications = self.session.modifications.iter();
-        let modification = modifications.find(|modification| modification.id == id);
-        let state = modification.and_then(|m| self.session.state(m));
-        state.is_some_and(|state| state.is_applied())
+        is_there(id, self.session.modifications, |m| self.session.state(m))
     }
 
     fn cannot_run(&self, step: &Step) -> Option<Outcome> {
@@ -374,17 +371,18 @@ mod tests {
     /// With other programs than the one that opens a page for real.
     #[test]
     fn a_page_that_nothing_opens_is_told_and_a_browser_that_stays_open_is_not_waited_for() {
-        let run = |program: &str, argument: &str| {
+        let run = |program: &str, argument: &str, limit| {
             open(
                 Command::new(program).arg(argument),
-                Duration::from_millis(500),
+                Duration::from_secs(limit),
             )
         };
-        assert!(run("/usr/bin/true", "").is_ok());
-        assert!(run("/usr/bin/false", "").is_err());
-        assert!(run("/usr/bin/there-is-no-such-program", "").is_err());
+        // Much more than they need, even on a busy computer.
+        assert!(run("/usr/bin/true", "", 60).is_ok());
+        assert!(run("/usr/bin/false", "", 60).is_err());
+        assert!(run("/usr/bin/there-is-no-such-program", "", 60).is_err());
         let started = Instant::now();
-        assert!(run("/usr/bin/sleep", "5").is_ok());
-        assert!(started.elapsed() < Duration::from_secs(4));
+        assert!(run("/usr/bin/sleep", "60", 1).is_ok());
+        assert!(started.elapsed() < Duration::from_secs(50));
     }
 }

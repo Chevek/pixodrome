@@ -417,6 +417,9 @@ fn violation(violation: &Violation) -> Value {
         Rule::InvalidPackageName { name } => {
             json!({ "code": "invalid-package-name", "name": name })
         }
+        Rule::OtherFormOutsideSoftware { field } => {
+            json!({ "code": "other-form-outside-software", "field": field })
+        }
         Rule::OutsideGroup { field, id } => {
             json!({ "code": "outside-group", "field": field, "id": id })
         }
@@ -594,6 +597,8 @@ pub fn leftover(planned: &PlannedLeftover) -> Value {
         // The reasons and the warnings name the modifications concerned.
         choice: _,
         conflicts: _,
+        // The refusal of an uninstallation gives it.
+        removed_with: _,
     } = leftover;
     let (outcome, reason) = match outcome {
         LeftoverOutcome::Replaced { by } => (
@@ -955,6 +960,9 @@ pub fn warning(warning: &Warning) -> Value {
             "leftovers": leftovers,
         }),
         Warning::AppliedRefused { id } => json!({ "code": "applied-refused", "id": id }),
+        Warning::InstalledSoftwareRefused { id } => {
+            json!({ "code": "installed-software-refused", "id": id })
+        }
         Warning::SoftwareLost { id, cause } => {
             json!({ "code": "software-lost", "id": id, "cause": cause })
         }

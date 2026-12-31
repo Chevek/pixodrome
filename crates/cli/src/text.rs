@@ -1061,6 +1061,10 @@ pub fn warning(warning: &Warning, desktop: Option<Desktop>) -> String {
         Warning::AppliedRefused { id } => {
             format!("you refused {id}, which is already applied. {NO_UNDO}")
         }
+        Warning::InstalledSoftwareRefused { id } => format!(
+            "you refused {id}, which is already installed. A plan never removes anything: to \
+             uninstall it, run \"pixodrome-cli uninstall {id}\""
+        ),
         Warning::SoftwareLost { id, cause } => match cause {
             SoftwareLoss::RemovedBy { by } => format!(
                 "{id} leaves with {by}, retained below, which removes the tool that builds its \

@@ -26,6 +26,7 @@ commands = "install studio"
 removes = ["old-studio", "old-studio-plugin"]
 uninstall_summary = "Removes the studio."
 uninstall_commands = "remove studio"
+afterwards = { explanation = "The studio can capture a game.", line = "CAPTURE=1 %command%" }
 
 [[leftover]]
 id = "old-studio"
@@ -33,6 +34,15 @@ title = "Studio of Fedora"
 explanation = "If you ask for the other one, this one leaves with its plugins. Your settings stay in ~/.config/studio."
 check = "check old studio"
 replaced_on_request_by = ["studio"]
+removed_with = "sudo dnf remove old-studio"
+
+[[leftover]]
+id = "own-studio"
+title = "Studio Installed for Your Account Only"
+explanation = "Pixodrome leaves it as it is, and installs no second one."
+check = "check own studio"
+counts_as = "studio"
+removed_with = "flatpak uninstall --user studio"
 "#;
 
 /// The one of Fedora is there, if its check ends with 0.
@@ -40,7 +50,8 @@ fn computer(old: i32) -> FakeComputer {
     let machine = FakeMachine::fedora("45", "GNOME")
         .file(INSTALLED_CATALOGUE, CATALOGUE)
         .command("check studio", 1, "")
-        .command("check old studio", old, "");
+        .command("check old studio", old, "")
+        .command("check own studio", 1, "");
     FakeComputer::new(machine)
 }
 
@@ -127,4 +138,99 @@ fn it_is_no_longer_to_replace_once_the_other_one_is_there() {
     let plan = plan(&computer, &[]);
     let studio = &plan["excluded"][0];
     assert_eq!(studio["reason"], json!({ "code": "not-selected" }));
+}
+
+/// That of the user alone, which root cannot see. Not even a request brings a second one.
+#[test]
+fn one_that_the_user_installed_alone_counts_as_installed() {
+    let computer = computer(1);
+    computer.machine.change_command("check own studio", 0, "");
+    let plan = plan(&computer, &["--add", "studio"]);
+    let studio = &plan["retained"][0];
+    assert_eq!(
+        (&studio["id"], &studio["state"]),
+        (&json!("studio"), &json!({ "code": "done" }))
+    );
+    let own = &plan["leftovers"][0];
+    assert_eq!(own["id"], "own-studio");
+    assert_eq!(own["reason"], json!({ "code": "only-reported" }));
+
+    let (exit, output, _) = run_apply(None, &computer, &["--add", "studio", "--yes"], "");
+    assert_eq!(exit, Exit::Success);
+    assert!(output.contains("\nNothing to apply.\n"), "{output}");
+    // It may not have what this line needs.
+    assert!(!output.contains("%command%"), "{output}");
+    assert_eq!(computer.executed(), Vec::<String>::new());
+}
+
+/// It may be there: the plan never says that nothing is.
+#[test]
+fn one_of_the_user_that_nothing_tells_about_leaves_the_state_undetermined() {
+    let computer = computer(1);
+    computer.machine.change_command("check own studio", 126, "");
+    let state = &plan(&computer, &[])["excluded"][0]["state"];
+    assert_eq!(state["code"], "undetermined");
+    // The one that Pixodrome installs is there: the other one does not matter.
+    computer.machine.change_command("check studio", 0, "");
+    let state = &plan(&computer, &[])["excluded"][0]["state"];
+    assert_eq!(state["code"], "done");
+}
+
+fn uninstall(computer: &FakeComputer, options: &[&str]) -> (Exit, String, String) {
+    let arguments = [&["uninstall", "studio"], options].concat();
+    run_command(None, computer, &arguments, "y\n")
+}
+
+/// Never "not installed": the user sees it in the menu.
+#[test]
+fn an_uninstallation_names_the_other_form_and_says_how_it_leaves() {
+    let replace = " To replace it with the one that Pixodrome installs, run \
+                   \"pixodrome-cli apply --add studio\".";
+    for (check, id, title, command, replace) in [
+        (
+            "check old studio",
+            "old-studio",
+            "Studio of Fedora",
+            "sudo dnf remove old-studio",
+            replace,
+        ),
+        (
+            "check own studio",
+            "own-studio",
+            "Studio Installed for Your Account Only",
+            "flatpak uninstall --user studio",
+            "",
+        ),
+    ] {
+        let computer = computer(1).not_authorised(127);
+        computer.machine.change_command(check, 0, "");
+        let refused = format!(
+            "Not uninstalled: studio is there in another form, that Pixodrome does not uninstall: \
+             {title}. To remove it yourself, run \"{command}\".{replace} Nothing was changed.\n"
+        );
+        assert_eq!(
+            uninstall(&computer, &[]),
+            (Exit::NothingApplied, String::new(), refused)
+        );
+        let document: Value = serde_json::from_str(&uninstall(&computer, &["--json"]).1).unwrap();
+        assert_eq!(
+            document["reasons"],
+            json!([{
+                "code": "another-form",
+                "id": "studio",
+                "leftover": id,
+                "title": title,
+                "removed_with": command,
+                "replaceable": !replace.is_empty(),
+            }])
+        );
+        // It is there too, and leaves alone.
+        computer.machine.change_command("check studio", 0, "");
+        let (_, output, _) = uninstall(&computer, &["--json"]);
+        assert!(output.contains("to-confirm"), "{output}");
+    }
+    let unknown = computer(126);
+    let (_, _, errors) = uninstall(&unknown, &[]);
+    let why = "Not uninstalled: whether studio is installed is undetermined, ";
+    assert!(errors.starts_with(why), "{errors}");
 }

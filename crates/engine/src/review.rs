@@ -119,6 +119,15 @@ pub enum Objection {
     NotInstalled {
         id: String,
     },
+    /// Not the one of the catalogue: this leftover is there, that only the user removes, with this
+    /// command. `replaceable`: the commands of the software replace it, if the user adds it.
+    AnotherForm {
+        id: String,
+        leftover: String,
+        title: String,
+        removed_with: String,
+        replaceable: bool,
+    },
     /// Its check gave no answer: nothing is uninstalled on a guess.
     InstalledUndetermined {
         id: String,
@@ -258,6 +267,7 @@ impl Objection {
             | Self::NothingForRoot { id }
             | Self::NotSoftware { id }
             | Self::NotInstalled { id }
+            | Self::AnotherForm { id, .. }
             | Self::InstalledUndetermined { id, .. }
             | Self::SoftwareOpen { id }
             | Self::SoftwareOpenUndetermined { id, .. }
@@ -549,7 +559,9 @@ impl<'a> Review<'a> {
 
     /// Whether a modification outside the list is on the machine. One that only root can check
     /// is asked to root, never to what root left for everyone (`check_without_root`): that is
-    /// enough for a plan, but it may be out of date. Without an answer, it does not count.
+    /// enough for a plan, but it may be out of date. Without an answer, it does not count. The other
+    /// form of software that counts as installed is looked for with the rights of the user, who
+    /// may be the only one to see it.
     fn is_applied(&self, id: &'a str) -> bool {
         if let Some(known) = self.applied.borrow().get(id) {
             return *known;
@@ -557,7 +569,13 @@ impl<'a> Review<'a> {
         let mut modifications = self.catalogue.modifications.iter();
         let modification = modifications.find(|m| m.id == id);
         let state = modification.and_then(|m| self.state(m));
-        let applied = state.is_some_and(|state| state.is_applied());
+        let mut forms = self.catalogue.leftovers.iter();
+        let applied = state.as_ref().is_some_and(State::is_applied)
+            || state == Some(State::ToDo)
+                && forms.any(|form| {
+                    form.counts_as() == Some(id)
+                        && matches!(form.verify(self.run).into(), Presence::Found)
+                });
         self.applied.borrow_mut().insert(id, applied);
         applied
     }

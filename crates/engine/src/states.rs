@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::driver_module::is_driver;
 use crate::suitability::{is_relevant, may_have_its_hardware};
+use crate::user_data::remains;
 use crate::{Analysis, Catalogue, CommandOutput, Leftover, Machine, Modification, UnknownCode};
 
 /// Enough for a check that asks a registry over a slow network.
@@ -184,6 +185,23 @@ impl States {
         apart.unwrap_or_else(|| (self.get(id), self.is_applied(id)))
     }
 
+    /// The software that is there in a form that nothing replaces is installed.
+    fn counting_other_forms(mut self, leftovers: &[Leftover]) -> Self {
+        for leftover in leftovers {
+            let software = leftover.counts_as();
+            let Some(software) = software.filter(|id| self.get(id) == State::ToDo) else {
+                continue;
+            };
+            let state = match Presence::from(self.get(&leftover.id)) {
+                Presence::Absent => continue,
+                Presence::Found => State::Done,
+                Presence::Undetermined(reason) => State::Undetermined { reason },
+            };
+            self.answers.insert(software.to_owned(), state);
+        }
+        self
+    }
+
     fn set_apart(mut self, is_apart: impl Fn(&str) -> bool) -> Self {
         let ids: Vec<_> = self
             .answers
@@ -231,13 +249,17 @@ impl Modification {
         Some(look_for_parts(state, self.check_parts.as_deref(), run))
     }
 
-    /// The same for its uninstallation: what is only incomplete is there too, and its missing parts
-    /// do not matter.
+    /// The same for its uninstallation: what is only incomplete is there too, like what its commands
+    /// erase, even if nothing else recognises it any more. Its missing parts do not matter.
     pub fn verify_presence(&self, run: &RunCheck) -> Option<State> {
-        let state = self.verify_alone(run)?;
-        let in_place = self.check_in_place.as_deref();
-        let in_place = in_place.filter(|_| state == State::ToDo);
-        Some(in_place.map_or(state, |script| interpret(run(script, LIMIT), false)))
+        let mut state = self.verify_alone(run)?;
+        if let (State::ToDo, Some(script)) = (&state, &self.check_in_place) {
+            state = interpret(run(script, LIMIT), false);
+        }
+        if let (State::ToDo, Some(uninstall)) = (&state, &self.uninstall) {
+            state = remains(uninstall, run);
+        }
+        Some(state)
     }
 
     /// What its `check` alone answers.
@@ -361,7 +383,9 @@ pub(crate) fn check_states(
             .flat_map(|worker| worker.join().unwrap_or_else(|panic| resume_unwind(panic)))
             .collect()
     });
-    States::from_iter(results).set_apart(|id| is_one_apart(id, catalogue, analysis))
+    States::from_iter(results)
+        .counting_other_forms(&catalogue.leftovers)
+        .set_apart(|id| is_one_apart(id, catalogue, analysis))
 }
 
 /// The decision about the driver has to know which one is there, also where none can come for sure:

@@ -408,18 +408,22 @@ fn does_not_uninstall_what_was_opened_during_the_question() {
     assert_eq!(computer.executed_in_session(), [""; 0]);
 }
 
-/// Root removes the packages, then the session what belongs to the user, after one password.
-#[test]
-fn an_uninstallation_can_need_both() {
+/// Installed, for an uninstallation where root removes the packages, then the session what belongs
+/// to the user.
+fn installed_for_both() -> FakeComputer {
     let both = "uninstall_commands = \"remove packages\"\nuninstall_removes = [\"launcher\"]\n\
                 uninstall_user_commands";
     let catalogue = CATALOGUE.replace("uninstall_user_commands", both);
     let mut computer = installed(computer());
     computer.machine = std::mem::take(&mut computer.machine).file(INSTALLED_CATALOGUE, &catalogue);
-    let computer = computer.when_run(
-        "remove packages",
-        Execution::succeeds().transaction(&["E launcher 1-1"]),
-    );
+    let leaves = Execution::succeeds().transaction(&["E launcher 1-1"]);
+    computer.when_run("remove packages", leaves)
+}
+
+/// After one password.
+#[test]
+fn an_uninstallation_can_need_both() {
+    let computer = installed_for_both();
     let (exit, output, _) = uninstall(&computer, &[]);
     assert_eq!(exit, Exit::Success);
     assert!(
@@ -428,6 +432,20 @@ fn an_uninstallation_can_need_both() {
     );
     assert_eq!(computer.executed(), ["remove packages"]);
     assert_eq!(computer.executed_in_session(), ["remove launcher"]);
+}
+
+/// What root began is always finished, and the user knows it.
+#[test]
+fn ctrl_c_in_the_session_does_not_interrupt_what_root_began_to_uninstall() {
+    let stopped = Execution::succeeds()
+        .stopped_meanwhile()
+        .changing("check launcher", 1);
+    let computer = installed_for_both().when_run_in_session("remove launcher", stopped);
+    let (exit, output, _) = uninstall(&computer, &[]);
+    assert_eq!(exit, Exit::Success);
+    let told = "\nStopping: Game Launcher is being finished, and nothing else will start. Do not \
+                turn off this computer before the report.\n";
+    assert!(output.contains(told), "{output}");
 }
 
 /// Root says it with its own report. Without root, the interface has to look by itself.
