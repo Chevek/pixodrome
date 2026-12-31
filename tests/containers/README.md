@@ -12,7 +12,7 @@ Pour une vraie session, un vrai démarrage ou Secure Boot : [`tests/vm/README.md
 | Contrôle des transactions DNF (ADR 0007) | `dnf-actions.sh` |
 | Application d'un plan : assistant root, `pkexec`, journal | `apply.sh` |
 | Listes que l'assistant root refuse : noyau, pilote, clés, avec le vrai catalogue | `refusals.sh` |
-| Arrêt et interruption d'une application | `stop.sh` |
+| Arrêt et interruption d'une application ; application par une vraie session SSH, avec et sans bureau installé | `stop.sh` |
 | Mise à jour préalable, installée au démarrage du conteneur | `update.sh` |
 | Module NVIDIA de Terra compilé avant le redémarrage (`system/pixodrome-module-build`) | `nvidia-update.sh [44\|45] [CAS]`, plusieurs minutes par cas |
 | Vraie montée de version : dépôts, paquets gardés, plan d'après | `release-upgrade.sh [44] [CAS]`, une minute et demie à quatre minutes par cas |

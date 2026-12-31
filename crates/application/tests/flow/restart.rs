@@ -1,15 +1,19 @@
-//! The restart: the choices are saved and what comes is told first, then the desktop is asked.
+//! The restart: the choices are saved and what comes is told first, then the desktop is asked, or
+//! systemd.
 
 use std::io;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use pixodrome_application::flow::{Awaited, ChoicesOutcome, During, RestartReason, RestartRequest};
+use pixodrome_application::flow::{
+    Awaited, ChoicesOutcome, During, RestartReason, RestartRequest, restarting_desktop,
+};
 use pixodrome_application::session::{NotRestarted, Restart, Restarter};
-use pixodrome_engine::{CommandOutput, Desktop};
+use pixodrome_engine::CommandOutput;
 
 use crate::fake_computer::FakeComputer;
+use crate::fake_computer::fake_machine::FakeMachine;
 use crate::fake_computer::restarts::DesktopAnswer;
 use crate::support::{DESKTOPS, choices, computer, ids, prevent_saving, saved};
 
@@ -50,10 +54,10 @@ const SITUATIONS: [(RestartReason, During, Awaited); 5] = [
     ),
 ];
 
-fn request(computer: &FakeComputer, desktop: Desktop, reason: RestartReason) -> RestartRequest {
+fn request(computer: &FakeComputer, reason: RestartReason) -> RestartRequest {
     let choices = choices(&["tool"], &["fonts"]);
     let remaining = ids(&["tool"]);
-    RestartRequest::new(&computer.machine, desktop, reason, &choices, remaining)
+    RestartRequest::new(&computer.machine, reason, &choices, remaining)
 }
 
 #[test]
@@ -61,7 +65,8 @@ fn keeps_the_choices_and_tells_what_comes_then_restarts() {
     for (desktop, name) in DESKTOPS {
         for (reason, during, awaited) in SITUATIONS {
             let computer = computer(name);
-            let request = request(&computer, desktop, reason);
+            assert_eq!(restarting_desktop(&computer.machine), Some(desktop));
+            let request = request(&computer, reason);
             assert_eq!(request.during, during, "{reason:?}");
             let remaining = ids(&["tool"]);
             assert_eq!(request.choices, ChoicesOutcome::Saved { remaining });
@@ -84,12 +89,45 @@ fn keeps_the_choices_and_tells_what_comes_then_restarts() {
     }
 }
 
+/// Another desktop, then a console or SSH, where a desktop may be installed without being open.
+#[test]
+fn systemd_restarts_a_session_without_gnome_nor_kde() {
+    for (session, installed) in [
+        (Some("XFCE"), &["gnome"][..]),
+        (None, &["gnome"]),
+        (None, &["plasma"]),
+        (None, &["gnome", "plasma"]),
+        (None, &[]),
+    ] {
+        for (reason, during, awaited) in SITUATIONS {
+            let machine = FakeMachine::fedora("45", "GNOME")
+                .env("XDG_CURRENT_DESKTOP", session)
+                .with_desktops(installed);
+            let computer = FakeComputer::new(machine);
+            // The interface asks it before its question.
+            assert_eq!(restarting_desktop(&computer.machine), None);
+            let request = request(&computer, reason);
+            assert_eq!((request.desktop, request.during), (None, during));
+            assert_eq!(saved(&computer).unwrap().awaited, awaited);
+            assert_eq!(computer.asked_to_restart(), [""; 0]);
+
+            request.send(&computer).unwrap();
+            assert_eq!(computer.asked_to_restart(), ["systemd"]);
+            let restart = match awaited {
+                Awaited::Firmware => Restart::FirmwareSettings,
+                _ => Restart::Normal,
+            };
+            assert_eq!(computer.restarts(), [restart], "{reason:?}");
+        }
+    }
+}
+
 #[test]
 fn a_restart_cancelled_in_the_desktop_is_not_a_failure_and_loses_nothing() {
-    for (desktop, name) in DESKTOPS {
+    for (_, name) in DESKTOPS {
         for (reason, ..) in SITUATIONS {
             let computer = computer(name).desktop_answering(DesktopAnswer::Cancelled);
-            let request = request(&computer, desktop, reason);
+            let request = request(&computer, reason);
             let result = request.send(&computer);
             assert!(matches!(result, Err(NotRestarted::Cancelled)), "{result:?}");
             // Nobody else is asked, and a later restart is as usual.
@@ -103,10 +141,10 @@ fn a_restart_cancelled_in_the_desktop_is_not_a_failure_and_loses_nothing() {
 
 #[test]
 fn a_restart_that_fails_gives_its_reason_and_loses_nothing() {
-    for (desktop, name) in DESKTOPS {
+    for (_, name) in DESKTOPS {
         for (reason, ..) in SITUATIONS {
             let computer = computer(name).refusing_to_restart();
-            let request = request(&computer, desktop, reason);
+            let request = request(&computer, reason);
             let result = request.send(&computer);
             let Err(NotRestarted::Failed(why)) = result else {
                 panic!("{result:?}");
@@ -121,11 +159,11 @@ fn a_restart_that_fails_gives_its_reason_and_loses_nothing() {
 
 #[test]
 fn choices_that_cannot_be_saved_do_not_prevent_the_restart() {
-    for (desktop, name) in DESKTOPS {
+    for (_, name) in DESKTOPS {
         for (reason, ..) in SITUATIONS {
             let computer = computer(name);
             prevent_saving(&computer);
-            let request = request(&computer, desktop, reason);
+            let request = request(&computer, reason);
             let ChoicesOutcome::NotSaved { remaining, reason } = &request.choices else {
                 panic!("{:?}", request.choices);
             };
@@ -163,9 +201,9 @@ impl Restarter for SlowDesktop {
 
 #[test]
 fn a_window_still_answers_while_the_desktop_waits() {
-    for (desktop, name) in DESKTOPS {
+    for (_, name) in DESKTOPS {
         let computer = Arc::new(computer(name));
-        let request = request(&computer, desktop, RestartReason::PreparedUpdates);
+        let request = request(&computer, RestartReason::PreparedUpdates);
         let (save_documents, documents_are_saved) = channel();
         let slow = SlowDesktop {
             computer: Arc::clone(&computer),

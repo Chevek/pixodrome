@@ -46,7 +46,7 @@ Une ligne de commande mal écrite donne le code 2 et un texte sur la sortie d'er
 | Champ | Contenu |
 |---|---|
 | `fedora` | un nombre, 44 ou 45 |
-| `desktop` | `gnome` ou `kde` |
+| `desktop` | `gnome` ou `kde` : le bureau de la session, ou le seul installé depuis une console ou SSH. `null` sans bureau retenu : un avertissement [`untested-desktop` ou `no-desktop`](#avant-tout) dit alors pourquoi, et nommer `dnf` et `fwupdmgr` au lieu des outils du bureau |
 | `secure_boot` | ce que Secure Boot permet et empêche ici, **à montrer avant les avertissements**. `null` sans UEFI, ou si sa présence est inconnue. Voir [Secure Boot](#secure-boot) |
 | `warnings` | à montrer avant le reste du plan. Liste souvent vide. Voir [Avertissements](#avertissements) |
 | `retained` | modifications retenues, **dans l'ordre d'application**, celles qui sont déjà faites comprises |
@@ -252,8 +252,12 @@ Les tableaux suivent l'ordre de la liste, à garder à l'affichage. *Information
 | `restart-expected` | `modifications`, `unfinished`, `mok_screen` | Des applications précédentes attendent un redémarrage, ou une demande attend l'écran MOK. Voir le détail ci-dessous |
 | `end-of-life` | `fedora`, `end`, `ended`, `last_day` | La fin de vie de cette version de Fedora est proche, ou passée : conseiller la montée de version. Voir le détail ci-dessous |
 | `kernel-of-former-fedora` | `kernel`, `kernel_fedora`, `fedora`, `replacement` | Après une [montée de version](../GLOSSARY.md), « Protected Games » garde le noyau de l'ancienne version de Fedora, qui n'a plus de mises à jour. Un avertissement, pas une information. Voir le détail ci-dessous |
+| `untested-desktop` | `found`, `installed` | La session est celle d'un autre bureau : aucune modification propre à GNOME ou à KDE n'est proposée. Dire que ce n'est pas un [bureau testé](../GLOSSARY.md), que le plan peut quand même être appliqué, et, pour chaque bureau d'`installed`, qu'y ouvrir Pixodrome donne ses modifications |
+| `no-desktop` | `installed` | Une console ou SSH, sans bureau à retenir. `installed` vide : aucun bureau trouvé. Sinon il a `gnome` et `kde` : dire d'ouvrir Pixodrome dans le bureau voulu |
 | `default-kernel-ignored` | `driver`, `kernel_choice`, `command` | Le menu de démarrage démarre toujours la même ligne : `GRUB_DEFAULT` n'est pas `saved` dans `/etc/default/grub`. Ce que les autres avertissements disent du noyau par défaut est sans effet tant que l'utilisateur ne l'a pas corrigé. Voir le détail ci-dessous |
 | `default-kernel-unknown` | `driver`, `kernel_choice`, `check_command`, `command` | Ce fichier est illisible : le menu ignore peut-être le noyau par défaut. Ne pas l'affirmer |
+
+`untested-desktop` et `no-desktop` ne bloquent rien. `installed` est une liste de `gnome` et `kde`, parfois vide. `found` est la liste des noms que la session annonce, comme `["Budgie", "GNOME"]`, sans ceux que Pixodrome ne connaît pas : elle peut donc être vide.
 
 `end-of-life` vient du 30ᵉ jour avant la date au 30ᵉ jour après, les deux compris. Rien d'autre ne change dans le plan :
 
@@ -590,8 +594,6 @@ Avec un `Obstacle`, dire de ne pas activer Secure Boot, et ne proposer aucun red
 | `version-too-recent` | `found`, `supported` | cette version de Fedora, `"46"` par exemple, est plus récente que toutes les versions acceptées : conseiller de mettre Pixodrome à jour, et dire que même le dernier ne l'accepte peut-être pas encore |
 | `past-end-of-life` | `fedora`, `end`, `today` | cette version de Fedora, `44`, est finie depuis plus de 30 jours : `end` est la date de l'avertissement [`end-of-life`](#avant-tout). Conseiller la montée de version. Montrer aussi `today`, la date du jour lue sur l'ordinateur, et conseiller de vérifier l'horloge. Ne vient que pour une version acceptée |
 | `fedora-atomic` | aucun | Fedora Atomic : DNF ne peut pas y changer le système |
-| `unsupported-desktop` | `found`, liste | ni GNOME ni KDE. Liste vide si le bureau trouvé est inconnu |
-| `no-desktop` | aucun | aucun bureau : une console ou SSH, par exemple |
 | `unreadable` | `path` | ce fichier système est illisible : `/etc/os-release` ou `/run/ostree-booted` |
 
 ### Choix impossibles
@@ -668,7 +670,7 @@ Le JSON ne contient ni nom d'utilisateur, ni nom de machine, ni numéro de séri
 - le chemin du catalogue et les messages d'erreur n'y sont jamais ;
 - `leftovers` ne cite que des restes décrits dans le catalogue, jamais une liste des paquets installés ;
 - `tool` vaut `null` si la vérification du catalogue ne nomme pas cet outil ;
-- `found` ne cite que des bureaux connus ; pour `not-fedora` et `unsupported-version`, il vaut `null` si la valeur n'a pas la forme d'un identifiant ;
+- `found` d'`untested-desktop` ne cite que des bureaux connus ; pour `not-fedora` et `unsupported-version`, il vaut `null` si la valeur n'a pas la forme d'un identifiant ;
 - `id` de `unknown` vaut `null` si la valeur n'a pas la forme d'un identifiant, un chemin par exemple.
 
 Le contenu du catalogue est repris tel quel : un catalogue personnel, donné par `--catalogue`, ne doit donc rien contenir de privé.
@@ -698,6 +700,13 @@ Retirés le 29/12/2026 avec les champs du catalogue que `role` remplace ([ticket
 |---|---|---|
 | Avertissements | `applied-replaced` | la raison dans `excluded`, avec l'état `done` |
 | Catalogue invalide | `undone-without-conflict`, `not-an-alternative`, `cannot-lift`, `default-when-without-choice` | `unknown-field` : ces champs n'existent plus |
+
+Retirés le 31/12/2026 ([ticket nº 203](https://github.com/Chevek/pixodrome/issues/203)) : le bureau ne fait plus refuser un ordinateur, ni pour le plan, ni pour le contrôle EAC.
+
+| Où | Code ou champ | À la place |
+|---|---|---|
+| Machine non prise en charge | `unsupported-desktop` | un plan, avec l'avertissement `untested-desktop` |
+| Machine non prise en charge | `no-desktop` | un plan, avec l'avertissement du même nom si aucun bureau n'est retenu |
 
 Une liste ou des choix enregistrés par une version plus ancienne peuvent encore nommer `secure-boot-key` et `kernel-cachyos-signing` :
 

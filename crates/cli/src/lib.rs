@@ -17,6 +17,7 @@ mod former_fedora_kernel;
 mod held_back;
 mod json;
 mod kept_kernel;
+mod other_desktops;
 mod requirement;
 mod restart;
 mod resume;
@@ -376,11 +377,6 @@ fn show_and_apply(
         Ok(read) => read,
         Err(failure) => return Ok(Err(failure)),
     };
-    // The updates and the restart are left to it.
-    let Some(desktop) = analysis.desktop else {
-        let refusal = Refusal::UnsupportedDesktop { found: None };
-        return Ok(Err(Failure::Machine(refusal)));
-    };
     let is_resumed = matches!(wanted, Wanted::Resumed(_));
     let planned = match wanted {
         Wanted::Given(choices) => flow::plan(machine, &catalogue, &analysis, choices),
@@ -404,7 +400,7 @@ fn show_and_apply(
         choices: &choices,
         catalogue: &catalogue,
         is_resumed,
-        desktop,
+        desktop: analysis.desktop,
         brand: analysis.brand(),
         machine,
         styles,

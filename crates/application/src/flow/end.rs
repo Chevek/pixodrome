@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::io;
 
-use pixodrome_engine::{Catalogue, Choices, Desktop, Machine, Plan, State, Warning};
+use pixodrome_engine::{Catalogue, Choices, Machine, Plan, State, Warning};
 
 use super::resume::state;
 use super::{ChoicesOutcome, CodeAdvice, During, RestartRequest};
@@ -23,7 +23,6 @@ pub struct EndInputs<'a> {
     /// Those that the plan follows: [`super::Planned::choices`].
     pub choices: &'a Choices,
     pub catalogue: &'a Catalogue,
-    pub desktop: Desktop,
     /// Whether the choices are those that were saved before a restart.
     pub is_resumed: bool,
     /// Whether the plan only prepared the computer for Secure Boot, off for now.
@@ -83,7 +82,7 @@ pub enum Question {
     /// restart: [`Answers::code_is_noted`].
     CodeIsNoted,
     /// Whether to restart now, normally or into the settings of the firmware:
-    /// [`Answers::restart`].
+    /// [`Answers::restart`]. Before it, what [`super::restarting_desktop`] says.
     Restart(During),
 }
 
@@ -130,7 +129,6 @@ impl End {
             report,
             choices,
             catalogue,
-            desktop,
             is_resumed: _,
             before_secure_boot,
         } = *inputs;
@@ -154,9 +152,10 @@ impl End {
             before_secure_boot,
         );
         let is_allowed = code.as_ref().is_none_or(CodeAdvice::allows_restart);
-        let restart = steps.restart.filter(|_| is_allowed).map(|restart| {
-            RestartRequest::after_application(machine, desktop, restart, choices, to_resume)
-        });
+        let restart = steps
+            .restart
+            .filter(|_| is_allowed)
+            .map(|restart| RestartRequest::after_application(machine, restart, choices, to_resume));
         let mut remaining = Vec::new();
         if let Err(error) = forgotten {
             let reason = error.to_string();

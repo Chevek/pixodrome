@@ -1,6 +1,6 @@
 //! Asks for a restart, once the user has said yes. The desktop does it: it closes the
 //! applications, which can then save the open documents. `systemctl reboot` would stop
-//! them at once, so it is only for a desktop that cannot be asked.
+//! them at once, so it is only without a desktop, or for one that cannot be asked.
 
 use std::io;
 use std::process::{Command, Stdio};
@@ -100,10 +100,11 @@ impl Restarter for Programs {
 /// Restarts the computer, for [`crate::flow::RestartRequest::send`]: only after the user has
 /// said yes. Returns once the restart is accepted, or once it is known that it
 /// will not take place, which can take as long as the user needs to save the documents.
-/// The terminal or the window of the interface may be closed before that.
+/// The terminal or the window of the interface may be closed before that. `desktop` is `None` to
+/// ask only systemd.
 pub(crate) fn restart(
     restarter: &dyn Restarter,
-    desktop: Desktop,
+    desktop: Option<Desktop>,
     restart: Restart,
 ) -> Result<(), NotRestarted> {
     let opens_firmware = restart == Restart::FirmwareSettings;
@@ -163,8 +164,8 @@ fn logind_property(restarter: &dyn Restarter, name: &str) -> Result<String, Refu
     )
 }
 
-fn ask_desktop(restarter: &dyn Restarter, desktop: Desktop) -> Result<(), Refusal> {
-    match desktop {
+fn ask_desktop(restarter: &dyn Restarter, desktop: Option<Desktop>) -> Result<(), Refusal> {
+    match desktop.ok_or(Refusal::NotAsked)? {
         // Answers once the user has.
         Desktop::Gnome => call(restarter, GNOME, "org.gnome.SessionManager.Reboot", &[]).map(drop),
         Desktop::Kde => {

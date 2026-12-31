@@ -1044,6 +1044,26 @@ fn refuses_an_unsupported_machine_like_the_plan() {
     }
 }
 
+/// It depends on no desktop, and says nothing of its absence.
+#[test]
+fn the_check_is_the_same_in_every_session() {
+    let (exit, in_gnome) = eac(&ready());
+    let (_, json) = eac_json(&ready());
+    for (session, installed, title) in [
+        (Some("XFCE"), &["gnome"][..], "for Fedora 45\n"),
+        (None, &["gnome"], "for Fedora 45 with GNOME\n"),
+        (None, &["gnome", "plasma"], "for Fedora 45\n"),
+        (None, &[], "for Fedora 45\n"),
+    ] {
+        let machine = ready()
+            .env("XDG_CURRENT_DESKTOP", session)
+            .with_desktops(installed);
+        let expected = in_gnome.replacen("for Fedora 45 with GNOME\n", title, 1);
+        assert_eq!(eac(&machine), (exit, expected));
+        assert_eq!(eac_json(&machine), (exit, json.clone()));
+    }
+}
+
 #[test]
 fn refuses_an_unknown_option_and_describes_itself() {
     let (exit, output, errors) = eac_in(None, &["--json", "--add"], &ready());

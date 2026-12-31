@@ -11,6 +11,7 @@ use crate::eac::blocking_option;
 use crate::end_of_life;
 use crate::former_fedora_kernel;
 use crate::kept_kernel;
+use crate::other_desktops;
 use crate::secure_boot::write_secure_boot;
 use crate::style::{Style, Styles};
 use crate::unfinished_driver;
@@ -82,7 +83,7 @@ pub fn write_plan(
             | Warning::OlderKernelPossible { .. } => "Information",
             _ => "Warning",
         };
-        let warning = format!("{label}: {}.", self::warning(warning));
+        let warning = format!("{label}: {}.", self::warning(warning, analysis.desktop));
         let warning = styles.paint_label(Style::Warning, &warning);
         writeln!(output, "\n{warning}")?;
     }
@@ -364,12 +365,6 @@ pub fn refusal(refusal: &Refusal) -> String {
             supported_fedora()
         ),
         Refusal::PastEndOfLife { fedora, end, today } => end_of_life::past(*fedora, *end, *today),
-        Refusal::UnsupportedDesktop { found: Some(found) } => {
-            format!("the {found:?} desktop is not supported: Pixodrome needs GNOME or KDE Plasma")
-        }
-        Refusal::UnsupportedDesktop { found: None } => {
-            "no desktop was found: run this command in a GNOME or KDE Plasma session".into()
-        }
         Refusal::Unreadable { path } => {
             format!("{path} cannot be read, so the system cannot be identified")
         }
@@ -758,7 +753,8 @@ pub fn starts_with(kernel: Option<StartingKernel>) -> Option<&'static str> {
     })
 }
 
-pub fn warning(warning: &Warning) -> String {
+/// `desktop` is that of the plan: the tools that are named depend on it.
+pub fn warning(warning: &Warning, desktop: Option<Desktop>) -> String {
     const NO_UNDO: &str = "Pixodrome cannot undo a modification yet: it stays on the system";
     match warning {
         Warning::DriverModuleMissing {
@@ -773,6 +769,7 @@ pub fn warning(warning: &Warning) -> String {
             drivers,
             older_kernel.as_ref(),
             unfinished.as_ref(),
+            desktop,
         ),
         Warning::RestartExpected(expected) if !expected.is_wanted() => {
             "a blue screen in English may come at the next start, for a request of an application \
@@ -802,6 +799,8 @@ pub fn warning(warning: &Warning) -> String {
         Warning::KernelOfFormerFedora { left, replacement } => {
             former_fedora_kernel::warning(left, *replacement)
         }
+        Warning::UntestedDesktop { found, installed } => other_desktops::untested(found, installed),
+        Warning::NoDesktop { installed } => other_desktops::none(installed),
         Warning::DefaultKernelIgnored {
             is_known,
             driver,
@@ -1431,7 +1430,10 @@ pub fn app_store(desktop: Desktop) -> &'static str {
     }
 }
 
-/// The version of Fedora, and the desktop of the session if there is one.
+/// What installs the updates without GNOME nor KDE Plasma.
+pub const UPDATE_WITH_DNF: &str = "sudo dnf upgrade";
+
+/// The version of Fedora, and the desktop of the plan if there is one.
 pub fn system(analysis: &Analysis) -> String {
     let fedora = format!("Fedora {}", analysis.fedora);
     match analysis.desktop {

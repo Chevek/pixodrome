@@ -549,6 +549,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
             self.restart_expected(next_pass),
             self.analysis.end_of_life.map(Warning::EndOfLife),
             former_kernel.and_then(|left| left.warning(self.analysis, selection)),
+            self.analysis.desktop_warning.clone(),
         ];
         explained.splice(place..place, first.into_iter().flatten());
         explained.extend(self.what_stays(selection, next_pass, |m| m.role.is_some()));

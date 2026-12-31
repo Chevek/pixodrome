@@ -42,7 +42,8 @@ pub struct Situation<'a> {
     pub catalogue: &'a Catalogue,
     /// Whether they were saved before a restart.
     pub is_resumed: bool,
-    pub desktop: Desktop,
+    /// The one of the plan. Not always the one that restarts the computer: see `restart.rs`.
+    pub desktop: Option<Desktop>,
     /// Whose firmware menus this computer has, if they are known.
     pub brand: Option<Brand>,
     pub machine: &'a dyn Machine,
@@ -500,13 +501,12 @@ pub fn finish(
         report,
         choices: situation.choices,
         catalogue: situation.catalogue,
-        desktop: situation.desktop,
         is_resumed: situation.is_resumed,
         before_secure_boot: situation.before_secure_boot,
     };
     let end = End::new(situation.machine, &inputs);
     for remaining in &end.remaining {
-        write_remaining(output, styles, situation.plan, mok_code, remaining)?;
+        write_remaining(output, situation, mok_code, remaining)?;
     }
     let mut answers = Answers::default();
     for question in &end.questions {
@@ -516,7 +516,7 @@ pub fn finish(
                 answers.code_is_noted
             }
             Question::Restart(during) => {
-                answers.restart = confirm_restart(*during, session.input, output, styles)?;
+                answers.restart = confirm_restart(situation, *during, session.input, output)?;
                 answers.restart
             }
         };
@@ -535,11 +535,12 @@ pub fn finish(
 /// `mok_code` is that of this application.
 fn write_remaining(
     output: &mut dyn Write,
-    styles: Styles,
-    plan: &Plan,
+    situation: &Situation,
     mok_code: Option<&Secret>,
     remaining: &Remaining,
 ) -> io::Result<()> {
+    let (styles, plan) = (situation.styles, situation.plan);
+    let warning = |about: &Warning| warning(about, situation.desktop);
     let step = styles.paint(Style::Action, "Remaining step");
     let told = match remaining {
         Remaining::ChoicesNotForgotten { reason } => {
@@ -890,7 +891,7 @@ pub fn propose_restart(
     session: Session,
     output: &mut dyn Write,
 ) -> io::Result<()> {
-    if !confirm_restart(request.during, session.input, output, situation.styles)? {
+    if !confirm_restart(situation, request.during, session.input, output)? {
         return write_not_restarted(output);
     }
     restart::restart(situation, session.restarter, request, output)
@@ -898,11 +899,13 @@ pub fn propose_restart(
 
 /// Asks, even with `--yes`: that only answers the question before the application.
 fn confirm_restart(
+    situation: &Situation,
     during: During,
     input: &mut dyn BufRead,
     output: &mut dyn Write,
-    styles: Styles,
 ) -> io::Result<bool> {
+    let styles = situation.styles;
+    let closing = restart::closing(situation.machine);
     let (question, effect) = match during {
         During::Nothing | During::InstallsUpdates { .. } => (
             "Restart now?",
@@ -917,7 +920,7 @@ fn confirm_restart(
     let prompt = styles.paint(Style::Question, "Your answer [y/N]:");
     write!(
         output,
-        "\nSave your work before restarting.\n{question}\n  y: {effect}\n  n, or Enter: do not \
+        "\nSave your work before restarting{closing}.\n{question}\n  y: {effect}\n  n, or Enter: do not \
          restart now\n{prompt} "
     )?;
     output.flush()?;

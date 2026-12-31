@@ -305,9 +305,10 @@ impl Progress<'_, '_> {
         writeln!(
             self.output,
             "\n{} They are installed while the computer restarts, which can take several \
-             minutes.\nSave your work before restarting. Without a yes, the updates are \
+             minutes.\nSave your work before restarting{}. Without a yes, the updates are \
              cancelled.",
-            styles.paint(Style::Done, "The updates are ready.")
+            styles.paint(Style::Done, "The updates are ready."),
+            restart::closing(self.situation.machine)
         )?;
         warn_if_on_battery(self.situation.machine, styles, self.output)?;
         let mut question = "Restart now to install them? [y/N]";

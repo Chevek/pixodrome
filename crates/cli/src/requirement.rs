@@ -15,7 +15,7 @@ use crate::held_back::write_held_back;
 use crate::restart;
 use crate::scheduled::{comes_first, waiting, waiting_that_blocks_an_update};
 use crate::style::Style;
-use crate::text::app_store;
+use crate::text::{UPDATE_WITH_DNF, app_store};
 use crate::update::asks;
 use crate::{Exit, Session};
 
@@ -103,7 +103,7 @@ pub fn check(
                 return Ok(Requirement::Met);
             }
             SystemUpdates::Available if confirmed => {
-                let tool = app_store(situation.desktop);
+                let tool = situation.desktop.map_or(UPDATE_WITH_DNF, app_store);
                 writeln!(
                     output,
                     "{warning}: system updates are waiting, and must be installed first. Nothing \
@@ -233,8 +233,9 @@ fn propose_restart(
     if confirmed {
         return Ok(Requirement::Met);
     }
-    let question = "Restart now? Save your work before. [y/N]";
-    if !asks(output, styles, question, session.input)? {
+    let closing = restart::closing(situation.machine);
+    let question = format!("Restart now? Save your work before{closing}. [y/N]");
+    if !asks(output, styles, &question, session.input)? {
         return Ok(Requirement::Met);
     }
     // Only now: without this restart, the application goes on.

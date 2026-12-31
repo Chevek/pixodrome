@@ -19,5 +19,5 @@ pub use before_updates::{CodeBeforeUpdates, UpdatesNext};
 pub use code::{CodeAdvice, LostCode};
 pub use end::{Answers, End, EndInputs, Question, Remaining, RestartRefusal};
 pub use plan::{Planned, plan};
-pub use restart::{ChoicesOutcome, During, RestartReason, RestartRequest};
+pub use restart::{ChoicesOutcome, During, RestartReason, RestartRequest, restarting_desktop};
 pub use resume::{Changes, LeftOut, Resumed};

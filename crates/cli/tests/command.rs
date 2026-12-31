@@ -682,10 +682,6 @@ fn explains_each_refusal_with_the_exit_code_of_unsupported_machines() {
             "No plan for this computer: the version of this Fedora cannot be read: Pixodrome needs \
              Fedora 44 or 45.\n",
         ),
-        (
-            FakeMachine::fedora("45", "XFCE"),
-            "the \"XFCE\" desktop is not supported: Pixodrome needs GNOME or KDE Plasma",
-        ),
     ] {
         // The catalogue is not even read: the fake machine would panic.
         for command_name in ["plan", "apply"] {
