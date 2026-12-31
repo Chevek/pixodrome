@@ -816,6 +816,9 @@ caller = "`pixodrome-epic-games`, `pixodrome-davinci-resolve`"
 [script."pixodrome-davinci-resolve"]
 text = "reconnaît le fichier de DaVinci Resolve sans le lancer, en sort la licence, le déplie dans le dossier personnel, avec son entrée de menu, et le retire sans toucher aux projets ; jamais en root"
 caller = "le catalogue"
+[script."pixodrome-davinci-resolve-launcher"]
+text = "ouvre DaVinci Resolve sur la carte graphique la plus puissante, pour l'affichage et pour le calcul ; copié à côté de lui, il marche sans Pixodrome ; jamais en root"
+caller = "l'entrée de menu de DaVinci Resolve"
 [script."pixodrome-epic-games"]
 text = "reconnaît le lanceur d'Epic Games sans le lancer, le range dans le dossier personnel, avec son entrée de menu, et le retire ; jamais en root"
 caller = "le catalogue"

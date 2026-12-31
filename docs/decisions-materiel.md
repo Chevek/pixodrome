@@ -878,6 +878,7 @@ Champs et conduite à tenir : [`plan-json.md`](plan-json.md).
 | `pixodrome-downloaded-file` | cherche dans le dossier Téléchargements le fichier que seul l'utilisateur peut télécharger, sans jamais le lancer | le parcours, juste avant « Appliquer » |
 | `pixodrome-appimage` | dit où commencent les fichiers que contient une AppImage, sans la lancer, et si elle est entière | `pixodrome-epic-games`, `pixodrome-davinci-resolve` |
 | `pixodrome-davinci-resolve` | reconnaît le fichier de DaVinci Resolve sans le lancer, en sort la licence, le déplie dans le dossier personnel, avec son entrée de menu, et le retire sans toucher aux projets ; jamais en root | le catalogue |
+| `pixodrome-davinci-resolve-launcher` | ouvre DaVinci Resolve sur la carte graphique la plus puissante, pour l'affichage et pour le calcul ; copié à côté de lui, il marche sans Pixodrome ; jamais en root | l'entrée de menu de DaVinci Resolve |
 | `pixodrome-epic-games` | reconnaît le lanceur d'Epic Games sans le lancer, le range dans le dossier personnel, avec son entrée de menu, et le retire ; jamais en root | le catalogue |
 | `pixodrome-flatpak-from` | dit si un Flatpak est installé pour tous les utilisateurs, et vient de ce dépôt | les vérifications et les commandes d'OBS Studio et de ses greffons |
 | `pixodrome-user-data` | dit où sont les données de l'utilisateur pour un logiciel, et leur taille | le moteur, avant une désinstallation |

@@ -346,9 +346,9 @@ try_davinci_resolve() {
     local before packages all data folder=/home/alice/.local/share/pixodrome/davinci-resolve
     local entry=/home/alice/.local/share/applications/pixodrome-davinci-resolve.desktop
     inside 'command -v python3 || dnf install -y python3' || fail "no Python for the false file"
-    as_alice '/tmp/repository/tests/davinci-resolve.sh' ||
-        fail "tests/davinci-resolve.sh fails with the tools of this Fedora"
-    ok "the script of DaVinci Resolve, with the tools of this Fedora"
+    as_alice '/tmp/repository/tests/davinci-resolve.sh; /tmp/repository/tests/davinci-resolve-launcher.sh' ||
+        fail "the tests of its scripts fail with the tools of this Fedora"
+    ok "the scripts of DaVinci Resolve, with the tools of this Fedora"
 
     only_have_resolve
     as_alice 'mkdir -p ~/Downloads ~/.config ~/Films ~/.local/share/DaVinciResolve/"Resolve Project Library"

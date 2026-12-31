@@ -123,7 +123,7 @@ steps() {
 }
 
 # Makes the AMD card of this rank, as ROCm counts them from 0, the only one that draws and computes.
-# With two of them, Resolve does not open, or computes on the small one, if nothing says which.
+# The menu entry then takes this for a choice of the user, and changes nothing.
 use_card() {
     local node rank=-1 name value
     for node in $(printf '%s\n' /sys/class/kfd/kfd/topology/nodes/* | sort -V); do
@@ -179,6 +179,7 @@ open() {
     xdotool mousemove 1075 637 click 1 # closes the news of a more recent version
     sleep 1
     picture open
+    grep -am 1 "Initialized OpenGL" "$data/logs/ResolveDebug.txt" | sed "s/.*on device '\([^(']*[^(' ]\).*/Draws with \1/" || true
     grep -aA 3 "Automatic GPU Selection" "$data/logs/ResolveDebug.txt" | grep -ao '"[^"]*"' | sed 's/^/Computes with /' || true
 }
 
