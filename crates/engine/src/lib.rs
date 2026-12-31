@@ -15,8 +15,9 @@
 //! list that it receives, which may not come from [`compute_plan`].
 //!
 //! [`session_desktop`] tells whether the session is one of a desktop that can restart the
-//! computer: the one of the analysis may only be installed. [`is_remote_session`] tells whether the
-//! user is away from it.
+//! computer: the one of the analysis may only be installed. In a console or by SSH,
+//! [`desktop_open_elsewhere`] finds the one that the same user has open. [`is_remote_session`] tells
+//! whether the user is away from the computer.
 //!
 //! Apart from the plan, [`check_eac`] tells what the startup in progress has of the
 //! conditions of Easy Anti-Cheat v2, from the first operation only.
@@ -50,6 +51,7 @@ mod kept_kernel;
 mod local_key_first;
 mod local_key_removal;
 mod machine;
+mod open_desktop;
 mod plan;
 mod precautions;
 mod remote_session;
@@ -100,6 +102,7 @@ pub use kept_kernel::{
 pub use local_key_first::LOCAL_KEY_REQUEST;
 pub use local_key_removal::{LIST_ENROLLED_KEYS, LOCAL_KEY_REMOVAL};
 pub use machine::{CommandOutput, Machine, System};
+pub use open_desktop::{OPEN_DESKTOP_CHECK, desktop_open_elsewhere};
 pub use plan::{
     ChoiceError, Choices, Excluded, ExcludedReason, FedoraDefault, LeftInPlaceReason,
     LeftoverOutcome, NotReady, NotReadyReason, OlderKernelPossible, Plan, PlannedLeftover,

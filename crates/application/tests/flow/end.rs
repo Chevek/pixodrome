@@ -195,7 +195,7 @@ fn keeps_the_choices_then_proposes_the_restart() {
         let unanswered = end.restart_request(Answers::default());
         assert_eq!(unanswered.unwrap_err(), RestartRefusal::NotAgreed);
         let restart = end.restart_request(YES).unwrap();
-        assert_eq!(restart.desktop, Some(desktop));
+        assert_eq!(restart.desktop.map(|asked| asked.desktop), Some(desktop));
         restart.send(&computer).unwrap();
         assert_eq!(computer.restarts(), [Restart::Normal]);
     }

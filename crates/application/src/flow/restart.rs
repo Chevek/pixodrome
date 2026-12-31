@@ -1,8 +1,11 @@
 //! The restart, in two steps, as the desktop may close the interface at once: the choices
 //! are saved and what comes is told, then the desktop is asked, or systemd without one.
 
-use pixodrome_engine::{Choices, Desktop, Machine, is_remote_session, session_desktop};
+use pixodrome_engine::{
+    Choices, Machine, desktop_open_elsewhere, is_remote_session, session_desktop,
+};
 
+pub use crate::desktop_restart::RestartingDesktop;
 use crate::desktop_restart::{NotRestarted, Restart, Restarter, restart};
 use crate::saved_choices::{Awaited, SavedChoices};
 
@@ -10,9 +13,19 @@ use crate::saved_choices::{Awaited, SavedChoices};
 /// without an answer, it restarts after a while. `None` if systemd does it: **the applications are
 /// then closed at once, without asking anything**, and the interface says so before its question.
 ///
-/// Never a desktop that is only installed: asking it could start its service.
-pub fn restarting_desktop(machine: &dyn Machine) -> Option<Desktop> {
-    session_desktop(machine)
+/// The one of this session or, in a console and by SSH, the one that the same user has open on this
+/// computer. Never a desktop that is only installed: asking it could start its service.
+pub fn restarting_desktop(machine: &dyn Machine) -> Option<RestartingDesktop> {
+    let of_session = session_desktop(machine).map(|desktop| RestartingDesktop {
+        desktop,
+        is_elsewhere: false,
+    });
+    of_session.or_else(|| {
+        desktop_open_elsewhere(machine).map(|desktop| RestartingDesktop {
+            desktop,
+            is_elsewhere: true,
+        })
+    })
 }
 
 /// Why an interface makes the computer restart, apart from the end of an application: only
@@ -132,7 +145,7 @@ pub struct RestartRequest {
     pub reason: Option<RestartReason>,
     restart: Restart,
     /// Who is asked: [`restarting_desktop`]. `None` for systemd.
-    pub desktop: Option<Desktop>,
+    pub desktop: Option<RestartingDesktop>,
     is_remote: bool,
     pub during: During,
     pub choices: ChoicesOutcome,

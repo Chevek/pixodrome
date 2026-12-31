@@ -3,9 +3,10 @@
 
 use std::io;
 use std::sync::Mutex;
+use std::time::Duration;
 
 use pixodrome_application::session::{Restart, Restarter};
-use pixodrome_engine::{CommandOutput, Machine};
+use pixodrome_engine::{CommandOutput, Machine, OPEN_DESKTOP_CHECK};
 
 use super::FakeComputer;
 
@@ -105,6 +106,15 @@ impl FakeComputer {
         self.restarts.state.lock().unwrap().opens_firmware
     }
 
+    /// In this session, or in another one of the same user.
+    fn has_open(&self, desktop: &str) -> bool {
+        if let Some(session) = self.machine.env_var("XDG_CURRENT_DESKTOP") {
+            return session == desktop;
+        }
+        let open = self.machine.run(OPEN_DESKTOP_CHECK, Duration::MAX);
+        open.unwrap().stdout.contains(&format!(" {desktop}\n"))
+    }
+
     fn accept(&self, state: &mut State) {
         let firmware = std::mem::take(&mut state.opens_firmware);
         state.accepted.push(match firmware {
@@ -123,7 +133,6 @@ impl Restarter for FakeComputer {
     fn run(&self, command: &[&str]) -> io::Result<CommandOutput> {
         let fake = &self.restarts;
         let mut state = fake.state.lock().unwrap();
-        let desktop = self.machine.env_var("XDG_CURRENT_DESKTOP");
         let command = command.join(" ");
         let on_session_bus = command.contains(" --session ");
         if on_session_bus && fake.desktop == DesktopAnswer::WithoutBus {
@@ -131,9 +140,12 @@ impl Restarter for FakeComputer {
             return ended(1, "", error);
         }
         let absent = |asked: &str| {
-            // The request could start the service of a desktop that is not open.
-            assert_eq!(desktop.as_deref(), Some(asked), "asks a closed desktop");
-            fake.desktop == DesktopAnswer::Absent
+            // The service of KDE starts with the request, that of GNOME does not.
+            assert!(
+                self.has_open(asked) || asked == "GNOME",
+                "asks a closed desktop"
+            );
+            fake.desktop == DesktopAnswer::Absent || !self.has_open(asked)
         };
         const ABSENT: &str = "Error: GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown: The \
                               name is not activatable\n";
@@ -207,6 +219,9 @@ impl Restarter for FakeComputer {
                 state.asked.push("KDE");
                 state.closing = 2;
                 ended(0, "()\n", "")
+            }
+            Some("org.freedesktop.DBus.NameHasOwner org.kde.ksmserver") => {
+                ended(0, &format!("({},)\n", self.has_open("KDE")), "")
             }
             Some("org.freedesktop.DBus.NameHasOwner org.kde.Shutdown") => {
                 if state.closing > 0 {

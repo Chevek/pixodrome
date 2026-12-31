@@ -18,7 +18,7 @@ use crate::code;
 use crate::end::{self, YES, assert_proposes_no_restart, end};
 use crate::fake_computer::FakeComputer;
 use crate::fake_computer::fake_machine::FakeMachine;
-use crate::support::{choices, ids, saved};
+use crate::support::{DESKTOPS, choices, ids, saved};
 
 const SSH: Option<&str> = Some("192.0.2.1 50000 192.0.2.2 22");
 
@@ -131,6 +131,54 @@ fn a_normal_restart_never_opens_the_firmware_from_there() {
         "{result:?}"
     );
     assert_eq!(kept.asked_to_restart(), [""; 0]);
+}
+
+/// The user also has a desktop open on this computer: it is asked to restart, and nothing else
+/// changes.
+fn by_ssh_with_open(desktop: &str, mut computer: FakeComputer) -> FakeComputer {
+    computer.machine = computer.machine.copy().by_ssh().with_open_desktop(desktop);
+    computer
+}
+
+#[test]
+fn a_desktop_open_there_does_not_lead_to_the_firmware_either() {
+    for (_, desktop) in DESKTOPS {
+        let computer = by_ssh_with_open(desktop, end::in_setup_mode(desktop));
+        computer.machine.change_command("check kernel", 0, "");
+        let end = end(&computer, &choices(&[], &["fonts"]));
+        assert!(end.remaining.contains(&Remaining::FirmwareOnSite));
+        assert_proposes_no_restart(&end);
+
+        let (reason, none) = (RestartReason::SecureBoot, Choices::default());
+        let request = RestartRequest::new(&computer.machine, reason, &none, Vec::new());
+        assert!(request.is_out_of_reach());
+        let result = request.send(&computer);
+        assert!(
+            matches!(result, Err(NotRestarted::OutOfReach)),
+            "{result:?}"
+        );
+        assert_eq!(computer.asked_to_restart(), [""; 0]);
+        assert!(!computer.next_restart_opens_firmware());
+    }
+}
+
+#[test]
+fn a_desktop_open_there_is_only_asked_once_the_user_is_in_front_of_the_mok_screen() {
+    for (_, desktop) in DESKTOPS {
+        let computer = by_ssh_with_open(desktop, code::computer(desktop));
+        let end = end(&computer, &choices(&[], &[]));
+        assert_eq!(end.questions, ALL_QUESTIONS);
+        let nobody = Answers {
+            is_in_front: false,
+            ..YES
+        };
+        let refusal = end.restart_request(nobody).unwrap_err();
+        assert_eq!(refusal, RestartRefusal::NobodyInFront);
+        assert_eq!(computer.asked_to_restart(), [""; 0]);
+        end.restart_request(YES).unwrap().send(&computer).unwrap();
+        assert_eq!(computer.asked_to_restart(), [desktop]);
+        assert_eq!(computer.restarts(), [Restart::Normal]);
+    }
 }
 
 const ALL_QUESTIONS: [Question; 3] = [
