@@ -1,5 +1,5 @@
-//! What remains for the user once the application has ended. Every interface
-//! shows it after the report.
+//! What remains for the user once the application has ended: [`crate::flow::End`] puts it in
+//! order for every interface.
 
 use pixodrome_engine::{
     ExpectedRestart, Machine, MokScreen, OlderKernelPossible, Plan, StartingKernel, State,
@@ -10,7 +10,7 @@ use crate::session::Restart;
 use crate::{Outcome, Report, StepReport, background};
 
 #[derive(Debug)]
-pub struct NextSteps<'a> {
+pub(crate) struct NextSteps<'a> {
     /// What earlier applications wait for, if the computer has not restarted since:
     /// to recall. The fields below count it too.
     pub expected: Option<&'a ExpectedRestart>,
@@ -33,7 +33,7 @@ pub struct NextSteps<'a> {
     pub eac_entry_later: Option<&'a Warning>,
     /// What waits for the local key, if the plan has [`Warning::LocalKeyFirst`]: to say how the
     /// next pass applies it, with the same choices.
-    pub next_pass: Option<NextPass<'a>>,
+    pub next_pass: Option<NextPass>,
     /// The kernels that this application installed without a signature: to say that
     /// Secure Boot would refuse them, as [`Warning::UnsignedKernels`] does.
     pub unsigned_kernels: Option<Warning>,
@@ -58,11 +58,11 @@ pub struct NextSteps<'a> {
 }
 
 /// From [`Warning::LocalKeyFirst`].
-#[derive(Debug)]
-pub struct NextPass<'a> {
-    pub key: &'a str,
-    pub waiting: &'a [String],
-    pub kept: &'a [String],
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NextPass {
+    pub key: String,
+    pub waiting: Vec<String>,
+    pub kept: Vec<String>,
     /// What the computer starts until then, or `None`: not to affirm.
     pub starts_on: Option<StartingKernel>,
     pub start: NextPassStart,
@@ -79,8 +79,8 @@ pub enum NextPassStart {
     OnceKeyIsAskedFor,
 }
 
-impl<'a> NextPass<'a> {
-    fn new(plan: &'a Plan, report: &Report) -> Option<Self> {
+impl NextPass {
+    fn new(plan: &Plan, report: &Report) -> Option<Self> {
         plan.warnings.iter().find_map(|warning| {
             let Warning::LocalKeyFirst {
                 key,
@@ -99,9 +99,9 @@ impl<'a> NextPass<'a> {
                 _ => NextPassStart::OnceKeyIsAskedFor,
             };
             Some(Self {
-                key,
-                waiting,
-                kept,
+                key: key.clone(),
+                waiting: waiting.clone(),
+                kept: kept.clone(),
                 starts_on: *starts_on,
                 start,
             })
@@ -125,7 +125,7 @@ impl<'a> NextSteps<'a> {
         let mut new_session = Vec::new();
         let next_pass = NextPass::new(plan, report);
         // What is there does not need this key.
-        let is_for_later = |id| next_pass.as_ref().is_some_and(|next| next.key == id);
+        let is_for_later = |id: &str| next_pass.as_ref().is_some_and(|next| next.key == id);
         for retained in &plan.retained {
             let id = retained.modification.id.as_str();
             let Some(step) = report.steps.iter().find(|step| step.id == id) else {
@@ -245,7 +245,7 @@ impl<'a> NextSteps<'a> {
 /// The report to give to [`NextSteps::new`] when a plan has nothing to run: a restart
 /// may still be proposed, for an earlier application or for the firmware, but not
 /// while a driver is being built. Needs no root.
-pub fn without_application(plan: &Plan, machine: &dyn Machine) -> Report {
+pub(crate) fn without_application(plan: &Plan, machine: &dyn Machine) -> Report {
     let mut report = Report::default();
     if NextSteps::new(plan, &report).restart.is_some() {
         report.driver_build = background::now(machine);

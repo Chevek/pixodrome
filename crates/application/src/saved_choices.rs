@@ -1,5 +1,5 @@
-//! The choices kept for after a restart, in the state directory of the user. Every
-//! interface saves them, and can resume them once the computer is back.
+//! The choices saved for after a restart, in the state directory of the user. The flow
+//! saves them, and every interface can resume them once the computer is back.
 //!
 //! The user can change this file, so it proves nothing: a new analysis says what is
 //! done, and the root helper judges the list as usual. It has neither a command nor
@@ -39,7 +39,7 @@ pub enum Awaited {
     OfflineUpdate,
 }
 
-/// What was kept.
+/// What was saved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SavedChoices {
     pub awaited: Awaited,
@@ -68,11 +68,11 @@ struct Content {
 }
 
 impl SavedChoices {
-    /// Keeps these choices, instead of the earlier ones. To call before asking for the
-    /// restart, and to tell the user, who can forget them. `remaining` is what the plan still has to
+    /// Keeps these choices, instead of the earlier ones, before asking for the restart.
+    /// `remaining` is what the plan still has to
     /// do: [`remaining`] after an application, [`pixodrome_engine::Plan::ids_to_run`]
     /// before.
-    pub fn save(
+    pub(crate) fn save(
         machine: &dyn Machine,
         awaited: Awaited,
         remaining: &[String],
@@ -175,7 +175,7 @@ fn is_id(id: &str) -> bool {
 /// What is still to do or to confirm after this application, by identifier. `None` if
 /// nothing is: there is no reason to offer to resume. Empty if only the settings of the
 /// firmware remain.
-pub fn remaining(steps: &NextSteps, report: &Report) -> Option<Vec<String>> {
+pub(crate) fn remaining(steps: &NextSteps, report: &Report) -> Option<Vec<String>> {
     let is_left =
         |outcome: &Outcome| *outcome == Outcome::AwaitingRestart || waits(outcome).is_none();
     let left = report.steps.iter().filter(|step| is_left(&step.outcome));
@@ -185,7 +185,7 @@ pub fn remaining(steps: &NextSteps, report: &Report) -> Option<Vec<String>> {
             ids.push(id.to_string());
         }
     }
-    let waiting = steps.next_pass.iter().flat_map(|next| next.waiting);
+    let waiting = steps.next_pass.iter().flat_map(|next| &next.waiting);
     ids.extend(waiting.cloned());
     let to_confirm = steps.earlier_mok_screen.is_some()
         || steps.firmware.is_some()

@@ -19,7 +19,7 @@ l'ordinateur ───────┘            │
 ```
 
 - **Le moteur** (`crates/engine`) ne change jamais rien et n'a jamais besoin de root. Il lit l'ordinateur à travers `Machine`. Ses quatre opérations publiques sont en tête de `crates/engine/src/lib.rs`.
-- **L'application** (`crates/application`) contient tout ce qui change le système : derrière `Executor` en root, `Restarter` pour le redémarrage. Elle fournit `pixodrome-helper`, `pixodrome-transaction-check` et la bibliothèque que chaque interface appelle.
+- **L'application** (`crates/application`) contient tout ce qui change le système : derrière `Executor` en root, `Restarter` pour le redémarrage. Elle fournit `pixodrome-helper`, `pixodrome-transaction-check` et la bibliothèque que chaque interface appelle. Son module `flow` est le **parcours** : ce que toute interface montre et demande, dans quel ordre, et ce qui est retenu pour l'utilisateur ([ADR 0012](adr/0012-un-parcours-commun-que-chaque-interface-mene.md)). Il est le seul accès à la reprise, à ce qui reste, aux choix retenus et au redémarrage. Une interface lui demande aussi son plan : `compute_plan`, du moteur, reste public, mais oublierait le noyau par défaut que l'utilisateur a choisi. Les mises à jour d'abord et la question sur Secure Boot n'y sont pas encore.
 - **La commande** (`crates/cli`) met le plan en phrases ou en JSON. Aucune règle n'y vit : une future interface graphique doit donner le même plan.
 - **Une interface écrite en Rust appelle ces bibliothèques**, sans passer par le JSON : celui-ci sert aux autres programmes, et aux rapports de bogue.
 - **L'assistant root ne croit pas l'interface.** Il reçoit des identifiants, jamais une commande, et juge la liste avec `crates/engine/src/review.rs`.
@@ -40,7 +40,7 @@ Le point d'entrée pour chaque question.
 | Le noyau CachyOS : un seul choix, sa variante, le pilote qu'il lui faut | `crates/engine/src/cachyos.rs` |
 | Ce que tout cela décide pour une carte, un noyau et un état de Secure Boot | [`decisions-materiel.md`](decisions-materiel.md), produit par `tools/decision-map.py` |
 | Secure Boot dans le plan | `crates/engine/src/secure_boot.rs`, `precautions.rs`. Leurs « comme si » (Secure Boot actif, autre réponse) appellent la décision avec d'autres faits |
-| Setup Mode : quand conseiller de restaurer les clés d'usine | `crates/engine/src/decided/readiness.rs`, `setup_mode.rs` ; phrases, `restore_factory_keys` et `not_ready` dans `crates/cli/src/text.rs` ; redémarrages, `crates/application/src/next_steps.rs` ; tests, `crates/engine/tests/setup_mode.rs` et `crates/cli/tests/secure_boot.rs` ; `documentations/secure-boot.md` |
+| Setup Mode : quand conseiller de restaurer les clés d'usine | `crates/engine/src/decided/readiness.rs`, `setup_mode.rs` ; phrases, `restore_factory_keys` et `not_ready` dans `crates/cli/src/text.rs` ; redémarrages, `crates/application/src/next_steps.rs`, et ce qu'il faut en dire à la fin, `secure_boot` dans `crates/application/src/flow/end.rs` ; tests, `crates/engine/tests/setup_mode.rs`, `crates/application/tests/flow/end.rs` et `crates/cli/tests/secure_boot.rs` ; `documentations/secure-boot.md` |
 | Noyau ou pilote NVIDIA que Secure Boot refuse | `system/pixodrome-signatures`, appelé par `system/pixodrome-default-kernel` et `crates/engine/src/driver_module.rs` ; avertissements : `crates/engine/src/decided/explained.rs` |
 | Noyau pour lequel le pilote NVIDIA est compilé, CachyOS compris s'il l'accepte ; archive de Fedora | `system/pixodrome-driver-kernel`, qui interroge `system/pixodrome-signatures` ; `system/pixodrome-fedora-kernel` ; `documentations/nvidia.md` |
 | Où le module NVIDIA est compilé, la place demandée, un module coupé faute de place | `system/pixodrome-build-place` ; `whole` dans `system/pixodrome-driver-module` ; `documentations/nvidia.md` |
@@ -52,8 +52,11 @@ Le point d'entrée pour chaque question.
 | Assistant root : entrée, refus, verrou | `crates/application/src/helper.rs`, `request.rs`, `executor.rs` |
 | Retrait de paquet bloqué | `crates/application/src/transaction.rs`, `check.rs`, `control.rs`, `packaging/pixodrome.actions` |
 | Mise à jour préalable | `crates/application/src/update.rs` et `update/` ; écran : `crates/cli/src/update.rs`, `requirement.rs`, `scheduled.rs` |
-| Redémarrage, reprise, rappel dans le terminal | `crates/application/src/desktop_restart.rs`, `saved_choices.rs` ; écran : `crates/cli/src/resume.rs` ; `packaging/pixodrome.sh` ; tests : `tests/reminder.sh`, `crates/cli/tests/resume.rs` |
-| Choix du noyau Fedora par défaut, retenu d'un passage à l'autre | `crates/application/src/kernel_choice.rs`, `crates/engine/src/default_kernel.rs` |
+| Fin : ce qui reste après une application, dans quel ordre, les choix à retenir ou à oublier, les questions, le redémarrage refusé | `crates/application/src/flow/end.rs`, d'après `next_steps.rs` et `saved_choices.rs` ; phrases : `finish` et `write_remaining` dans `crates/cli/src/apply.rs` ; tests : `crates/application/tests/flow/`, `crates/cli/tests/apply.rs` |
+| Redémarrage : retenir les choix, dire ce qui va se passer, le demander | `crates/application/src/flow/restart.rs`, seul à appeler `desktop_restart.rs` (GNOME, KDE, systemd) ; phrases : `crates/cli/src/restart.rs` ; tests : `crates/application/tests/flow/`, `crates/cli/tests/restart.rs` |
+| Plan d'une interface, à partir de choix donnés | `crates/application/src/flow/plan.rs`, qui appelle le moteur et `kernel_choice.rs` ; tests : `crates/application/tests/flow/` |
+| Choix retenus, reprise, rappel dans le terminal | `crates/application/src/flow/resume.rs` (ce qui a changé, choix impossibles) ; fichier : `crates/application/src/saved_choices.rs` ; écran : `crates/cli/src/resume.rs` ; `packaging/pixodrome.sh` ; tests : `tests/reminder.sh`, `crates/application/tests/flow/`, `crates/cli/tests/resume.rs` |
+| Choix du noyau Fedora par défaut, retenu d'un passage à l'autre | `crates/application/src/kernel_choice.rs`, appelé par `flow/plan.rs` et `flow/end.rs` ; `crates/engine/src/default_kernel.rs` |
 | Noyau ou pilote laissé de côté par la mise à jour | `system/pixodrome-module-build`, `crates/application/src/update/held.rs` ; écran : `crates/cli/src/held_back.rs` |
 | Clé locale : la reconnaître sans root, publier son certificat | `crates/engine/src/detections/local_key.rs`, `system/pixodrome-local-key` ; tests, `tests/local-key.sh` et `crates/application/tests/local_key.rs` |
 | Signature des noyaux CachyOS par la clé locale | `system/96-pixodrome-sign.install`, qui interroge `system/pixodrome-signatures` ; `kernel-cachyos-local-signing` dans `modifications.toml` ; tests, `tests/signing.sh` ; `documentations/noyaux.md` |
@@ -61,7 +64,7 @@ Le point d'entrée pour chaque question.
 | Décision sur le noyau, le pilote et la clé : le but et les étapes d'un côté, que le plan suit ; de l'autre, le contrôle d'une liste, que l'assistant root applique avec `review.rs` | `crates/engine/src/decision.rs` (types), `decision/decide.rs` et `decision/check.rs`, qui ne partagent aucune règle ; à lire d'abord, `decision/examples.rs`. Du plan à la décision et retour, avec les raisons et les deux passages : `crates/engine/src/decided.rs` ; ce qui est déjà là et reste, `decision/decide/kept.rs`. Règles vérifiées sur tous les ordinateurs, `decision/proof.rs` ; listes de chaque décision et de chaque plan passées au contrôle complet de root, `decision/acceptance.rs`. Faits tirés de l'analyse, `decision/facts.rs` ; choix de l'utilisateur, `decision/wish.rs` ; entrée du catalogue pour chaque étape, son `role` (`role.rs`, `decision/entries.rs`). Les avertissements sur ces sujets, un par cause, tirés des notes de la décision : `decided/explained.rs`. Aucun danger oublié, aucune cause dite deux fois : `decision/told.rs`. Ce fichier et `acceptance.rs` prennent un ordinateur sur 211 ; tous avec `PIXODROME_COMPUTERS=all` |
 | Revenir aux jeux protégés, sans la clé locale | `crates/engine/src/local_key_removal.rs` ; textes du plan, `decided/explained.rs` ; `akmods-key-removal` dans `modifications.toml`, `system/pixodrome-local-key-removal` ; tests, `crates/engine/tests/local_key_removal.rs`, `crates/cli/tests/local_key_removal.rs` et `tests/mok.sh` ; `documentations/secure-boot.md` |
 | Ancienne clé personnelle, montrée comme un reste : ce qu'elle a signé, l'étape suivante | `crates/engine/src/former_key.rs`, qui interroge `system/pixodrome-signatures cachyos` ; l'étape, `former_personal_key` dans `crates/engine/src/decided/explained.rs` ; la reconnaître, `system/pixodrome-personal-key` ; phrase, `former_personal_key` dans `crates/cli/src/text.rs` ; tests, `crates/engine/tests/former_personal_key.rs` et `crates/cli/tests/former_personal_key.rs` ; `documentations/secure-boot.md` |
-| Code de l'écran MOK | `crates/application/src/mok.rs`, `system/pixodrome-mok` ; à l'écran, `write_mok_screen` dans `crates/cli/src/apply.rs` ; tests, `tests/mok.sh` et `crates/application/tests/mok_code.rs` ; `documentations/secure-boot.md` |
+| Code de l'écran MOK | `crates/application/src/mok.rs`, `system/pixodrome-mok` ; à la fin, ce qu'il faut en faire, `crates/application/src/flow/code.rs`, et ses phrases, `write_code_advice` dans `crates/cli/src/apply.rs` ; tests, `tests/mok.sh`, `crates/application/tests/mok_code.rs` et `crates/application/tests/flow/code.rs` ; `documentations/secure-boot.md` |
 | Journal | `crates/application/src/log.rs`, `log_file.rs` |
 | Phrases du plan et du bilan | `crates/cli/src/text.rs`, `apply.rs` ; étapes dans le firmware : `firmware.rs` |
 
@@ -123,8 +126,17 @@ Une série demande aussi ses listes de cartes, ses scripts et ses phrases : [Que
 1. `Warning` dans `crates/engine/src/plan.rs`, émis par le fichier qui décide, souvent `resolution.rs`.
 2. `crates/cli/src/json.rs` et la phrase dans `crates/cli/src/text.rs` : le compilateur les réclame.
 3. Son étiquette dans `text.rs` : sans l'ajouter à la liste « Information », il s'affiche comme « Warning », et **le compilateur ne dit rien**.
-4. `crates/application/src/next_steps.rs`, s'il doit revenir après l'application.
+4. `crates/application/src/next_steps.rs`, puis `Remaining` dans `crates/application/src/flow/end.rs`, s'il doit revenir après l'application. Chaque interface ne compile alors plus tant qu'elle ne le montre pas.
 5. `crates/cli/tests/json.rs`, `crates/cli/tests/command.rs` pour le texte affiché, et `docs/plan-json.md`. `format` n'augmente pas pour un nouveau code.
+
+### Une question sur la fin, les choix retenus ou le redémarrage
+
+Elle s'écrit dans le parcours (`crates/application/src/flow/`), jamais dans une interface.
+
+1. **Où** : la fin, `Question` et `Answers` dans `end.rs` ; le code MOK, `CodeAdvice` dans `code.rs` ; ce que devient une reprise, `resume.rs` ; une nouvelle raison de redémarrer, `RestartReason` dans `restart.rs`. Une réponse dangereuse est refusée avec sa raison : `RestartRefusal`, dans `end.rs`.
+2. **Un test** dans `crates/application/tests/flow/`, qui appelle le parcours comme le ferait une fenêtre.
+3. **Les phrases et la lecture de la réponse** dans chaque interface : `finish` et `write_remaining` dans `crates/cli/src/apply.rs`, `restart.rs`, `resume.rs`. Le compilateur réclame une question ou un élément nouveau ; il ne dit rien pour une raison de redémarrer.
+4. [`evenements-json.md`](evenements-json.md#après-le-bilan) et [`interface-parcours.md`](../documentations/interface-parcours.md), avec la réponse par défaut.
 
 ### Une demande à l'assistant root
 

@@ -3,17 +3,16 @@
 
 use std::io::{self, Write};
 
-use pixodrome_application::session::Restart;
+use pixodrome_application::flow::RestartReason;
 use pixodrome_application::update::last::{LastResult, LastUpdate, last_update};
 use pixodrome_application::{
-    Awaited, SystemUpdates, UnknownUpdates, UpdateSearch, changed_since_start, system_updates,
+    SystemUpdates, UnknownUpdates, UpdateSearch, changed_since_start, system_updates,
 };
 use pixodrome_engine::Warning;
 
 use crate::apply::{Situation, printable};
 use crate::held_back::write_held_back;
-use crate::restart::{self, Notes};
-use crate::resume;
+use crate::restart;
 use crate::scheduled::{comes_first, waiting, waiting_that_blocks_an_update};
 use crate::style::Style;
 use crate::text::app_store;
@@ -238,9 +237,8 @@ fn propose_restart(
         return Ok(Requirement::Met);
     }
     // Only now: without this restart, the application goes on.
-    resume::keep(situation, Awaited::Restart, &situation.ids_to_run(), output)?;
-    let normal = Restart::Normal;
-    let notes = Notes::default();
-    restart::restart(situation, session.restarter, normal, &notes, output)?;
+    let reason = RestartReason::ChangedPackages;
+    let request = restart::prepare(situation, reason, situation.ids_to_run(), output)?;
+    restart::restart(situation, session.restarter, &request, output)?;
     Ok(Requirement::Ends(Exit::NothingApplied))
 }

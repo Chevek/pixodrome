@@ -4,14 +4,17 @@
 use std::io::{self, BufRead, Write};
 use std::path::Path;
 
-use pixodrome_application::session::{self, Ending, LogCopy, Restart};
+use pixodrome_application::flow::{
+    Answers, CodeAdvice, During, End, EndInputs, LostCode, NextPass, NextPassStart, Question,
+    Remaining, RestartRefusal, RestartRequest,
+};
+use pixodrome_application::session::{self, Ending, LogCopy};
 use pixodrome_application::transaction::{
     Package, RemovalCause, Removed, Transaction, UpdateChange,
 };
 use pixodrome_application::{
-    Awaited, DriverBuild, Event, FailureReason, InSession, LOGS, MokRequest, MokScreen, NextPass,
-    NextPassStart, NextSteps, Outcome, RefusalReason, Report, Secret, kernel_choice, saved_choices,
-    without_application,
+    DriverBuild, Event, FailureReason, InSession, LOGS, MokRequest, Outcome, RefusalReason, Report,
+    Secret,
 };
 use pixodrome_engine::{
     Brand, Catalogue, Choices, Desktop, Machine, Objection, Plan, TakesEffect, Warning,
@@ -20,7 +23,7 @@ use pixodrome_engine::{
 use crate::driver_module::{is_missing, write_nothing_allowed, write_rest};
 use crate::end_of_life;
 use crate::flatpaks::Flatpaks;
-use crate::restart::{self, Notes};
+use crate::restart;
 use crate::resume;
 use crate::scheduled::{is_unchanged, waiting, warn_of_loss};
 use crate::style::{Style, Styles};
@@ -78,8 +81,7 @@ pub fn confirm_and_apply(
         let nothing = styles.paint(Style::Done, "Nothing to apply.");
         writeln!(output, "\n{nothing}")?;
         // A key set aside, or a restart, may be all that remains.
-        let report = without_application(plan, situation.machine);
-        finish(situation, &report, None, session, output)?;
+        finish(situation, None, None, session, output)?;
         return Ok(Exit::Success);
     }
     // The repair of the NVIDIA driver waits for nothing.
@@ -119,7 +121,7 @@ pub fn confirm_and_apply(
         errors,
         |report, code, session, output| {
             write_rest(situation, output)?;
-            finish(situation, report, code, session, output)
+            finish(situation, Some(report), code, session, output)
         },
     )
 }
@@ -186,8 +188,10 @@ pub fn run_application(
         let told = write_logs(output, copy_path.as_deref(), "Log of this application");
         let _ = told.and_then(|()| match (&ending, &mok_code) {
             (Ending::Finished(report), code) => then(report, code.as_ref(), session, output),
-            (_, Some(code)) => write_uncertain_code(output, styles, plan, code),
-            _ => Ok(()),
+            (_, code) => match CodeAdvice::without_report(code.is_some()) {
+                Some(advice) => write_code_advice(output, styles, plan, code.as_ref(), &advice),
+                None => Ok(()),
+            },
         });
     }
     Ok(exit)
@@ -478,151 +482,112 @@ fn write_report(
 /// restart. The user must know all that a restart needs before the question.
 pub fn finish(
     situation: &Situation,
-    report: &Report,
+    report: Option<&Report>,
     mok_code: Option<&Secret>,
     session: Session,
     output: &mut dyn Write,
 ) -> io::Result<()> {
     let styles = situation.styles;
-    let steps = NextSteps::new(situation.plan, report);
-    let remaining = saved_choices::remaining(&steps, report);
-    if remaining.is_none() {
-        resume::settle(situation, report, output)?;
-    }
-    let kept = kernel_choice::keep(situation.machine, situation.catalogue, situation.choices);
-    if let Err(error) = kept {
-        let warning = format!(
-            "Your choice of the default kernel cannot be saved: {error}. The next plan may change it: \
-             add this choice again then."
-        );
-        writeln!(output, "\n{}", styles.paint_label(Style::Warning, &warning))?;
-    }
-    let unfinished = steps.unfinished.join(", ");
-    if steps.expected.is_some() {
-        let waiting = steps.after_restart.join(", ");
-        let expected = format!("Restart expected: it is still needed for {waiting}.");
-        writeln!(output, "\n{}", styles.paint_label(Style::Action, &expected))?;
-    }
-    let is_unsafe = !steps.unfinished.is_empty() || report.driver_build.is_some();
-    if let (Some(not_ready), false) = (steps.not_ready, is_unsafe) {
-        let not_ready = format!("{}.", warning(not_ready));
-        let not_ready = styles.paint_label(Style::Warning, &not_ready);
-        writeln!(output, "\n{not_ready}")?;
-    } else if let Some(firmware) = steps.firmware {
-        if is_unsafe {
-            writeln!(
-                output,
-                "\n{}: first run this command again, until what is above is finished.",
-                styles.paint(
-                    Style::Warning,
-                    "Secure Boot is still off. Do not turn it back on yet"
-                )
-            )?;
-        } else if !steps.after_restart.is_empty() {
-            writeln!(
-                output,
-                "\n{}: restart normally, then run Pixodrome again. The firmware is in Setup Mode: \
-                 do not restore the factory keys before Pixodrome says that this computer is ready.",
-                styles.paint(Style::Action, "Remaining step")
-            )?;
-        } else {
-            let remaining = styles.paint(Style::Action, "Remaining step");
-            writeln!(output, "\n{remaining}: {}.", warning(firmware))?;
-        }
-    }
-    if let Some(later) = steps.eac_entry_later {
-        let remaining = styles.paint(Style::Action, "Remaining step");
-        writeln!(output, "\n{remaining}: {}.", warning(later))?;
-    }
-    if let Some(next) = &steps.next_pass {
-        let remaining = styles.paint(Style::Action, "Remaining step");
-        writeln!(output, "\n{remaining}: {}.", next_pass(next))?;
-    }
-    let about_kernels = [
-        steps.unsigned_kernels.as_ref(),
-        steps.default_kernel,
-        steps.kept_kernel.as_ref(),
-    ];
-    for reminder in about_kernels.into_iter().flatten() {
-        let reminder = format!("Remember: {}.", warning(reminder));
-        let reminder = styles.paint_label(Style::Warning, &reminder);
-        writeln!(output, "\n{reminder}")?;
-    }
-    if let Some(build) = &report.driver_build {
-        write_driver_build(output, styles, build)?;
-    }
-    if !steps.unfinished.is_empty() && !(steps.after_restart.is_empty() && steps.firmware.is_none())
-    {
-        let not_yet = not_yet(&unfinished);
-        writeln!(
-            output,
-            "\n{}.",
-            styles.paint_label(Style::Warning, &not_yet)
-        )?;
-    }
-    if steps.after_restart.is_empty() && !steps.new_session.is_empty() {
-        writeln!(
-            output,
-            "\n{}: {}.",
-            styles.paint(Style::Action, "Log out, then in again, to use"),
-            steps.new_session.join(", ")
-        )?;
-    }
-    // Before any question: no answer can lose them.
-    if let (Some(restart), Some(remaining)) = (steps.restart, &remaining) {
-        let awaited = match restart {
-            Restart::FirmwareSettings => Awaited::Firmware,
-            Restart::Normal => Awaited::Restart,
-        };
-        resume::keep(situation, awaited, remaining, output)?;
-    }
-    let lost = if situation.before_secure_boot {
-        LostCode::KeyBeforeSecureBoot
-    } else if steps.gives_new_mok_code {
-        LostCode::AskedAgain(situation.plan)
-    } else {
-        LostCode::KeyLater
+    let inputs = EndInputs {
+        plan: situation.plan,
+        report,
+        choices: situation.choices,
+        catalogue: situation.catalogue,
+        desktop: situation.desktop,
+        is_resumed: situation.is_resumed,
+        before_secure_boot: situation.before_secure_boot,
     };
-    if let Some(code) = mok_code {
-        match &report.mok_screen {
-            Some(screen) if screen.requests.is_empty() => writeln!(
-                output,
-                "\nForget the code {}: no request was recorded for the blue screen, which will \
-                 not ask for it.",
-                styles.paint(Style::Code, code.reveal())
-            )?,
-            Some(screen) if screen.code_is_certain => {
-                write_mok_screen(output, styles, Some(code), screen, lost)?;
-                if steps.restart.is_some()
-                    && !confirm_code(Some(code), session.input, output, styles)?
-                {
-                    return Ok(());
-                }
+    let end = End::new(situation.machine, &inputs);
+    for remaining in &end.remaining {
+        write_remaining(output, styles, situation.plan, mok_code, remaining)?;
+    }
+    let mut answers = Answers::default();
+    for question in &end.questions {
+        let is_yes = match question {
+            Question::CodeIsNoted => {
+                answers.code_is_noted = confirm_code(mok_code, session.input, output, styles)?;
+                answers.code_is_noted
             }
-            _ => write_uncertain_code(output, styles, situation.plan, code)?,
+            Question::Restart(during) => {
+                answers.restart = confirm_restart(*during, session.input, output, styles)?;
+                answers.restart
+            }
+        };
+        if !is_yes {
+            break;
         }
     }
-    if let Some(screen) = steps.earlier_mok_screen {
-        if screen.code_is_certain {
-            write_mok_screen(output, styles, None, screen, lost)?;
-        } else {
-            writeln!(
-                output,
-                "\n{}: run this command again with {}. It cancels the \
-                 requests that may wait for the blue screen, and gives a new code. Without the right \
-                 code on that screen, choose \"Continue boot\": the requests are then lost.",
-                styles.paint(Style::Action, "Before restarting"),
-                options_again(situation.plan, "the options that you used then")
-            )?;
-        }
-        if steps.restart.is_some() && !confirm_code(None, session.input, output, styles)? {
-            return Ok(());
-        }
+    match end.restart_request(answers) {
+        Ok(request) => restart::restart(situation, session.restarter, request, output),
+        Err(RestartRefusal::NotProposed) => Ok(()),
+        Err(RestartRefusal::CodeNotNoted) => write_code_not_noted(output, styles, mok_code),
+        Err(RestartRefusal::NotAgreed) => write_not_restarted(output),
     }
-    let Some(restart) = steps.restart else {
-        return Ok(());
+}
+
+/// `mok_code` is that of this application.
+fn write_remaining(
+    output: &mut dyn Write,
+    styles: Styles,
+    plan: &Plan,
+    mok_code: Option<&Secret>,
+    remaining: &Remaining,
+) -> io::Result<()> {
+    let step = styles.paint(Style::Action, "Remaining step");
+    let told = match remaining {
+        Remaining::ChoicesNotForgotten { reason } => {
+            return resume::write_not_forgotten(output, styles, reason);
+        }
+        Remaining::DriverBuild(build) => return write_driver_build(output, styles, build),
+        Remaining::Choices(outcome) => return resume::write_outcome(outcome, styles, output),
+        Remaining::MokCode(advice) => {
+            return write_code_advice(output, styles, plan, mok_code, advice);
+        }
+        Remaining::KernelChoiceNotSaved { reason } => {
+            let warning = format!(
+                "Your choice of the default kernel cannot be saved: {reason}. The next plan may \
+                 change it: add this choice again then."
+            );
+            styles.paint_label(Style::Warning, &warning)
+        }
+        Remaining::RestartExpected { ids } => {
+            let waiting = ids.join(", ");
+            let expected = format!("Restart expected: it is still needed for {waiting}.");
+            styles.paint_label(Style::Action, &expected)
+        }
+        Remaining::NotReadyForSecureBoot(not_ready) => {
+            styles.paint_label(Style::Warning, &format!("{}.", warning(not_ready)))
+        }
+        Remaining::FinishBeforeSecureBoot => format!(
+            "{}: first run this command again, until what is above is finished.",
+            styles.paint(
+                Style::Warning,
+                "Secure Boot is still off. Do not turn it back on yet"
+            )
+        ),
+        Remaining::RestartBeforeSecureBoot => format!(
+            "{step}: restart normally, then run Pixodrome again. The firmware is in Setup Mode: \
+             do not restore the factory keys before Pixodrome says that this computer is ready."
+        ),
+        Remaining::TurnSecureBootBackOn(later) | Remaining::EacEntryLater(later) => {
+            format!("{step}: {}.", warning(later))
+        }
+        Remaining::NextPass(next) => format!("{step}: {}.", next_pass(next)),
+        Remaining::Kernel(about) => {
+            let reminder = format!("Remember: {}.", warning(about));
+            styles.paint_label(Style::Warning, &reminder)
+        }
+        Remaining::Unfinished { ids } => {
+            let not_yet = not_yet(&ids.join(", "));
+            format!("{}.", styles.paint_label(Style::Warning, &not_yet))
+        }
+        Remaining::NewSession { ids } => format!(
+            "{}: {}.",
+            styles.paint(Style::Action, "Log out, then in again, to use"),
+            ids.join(", ")
+        ),
     };
-    propose_restart(situation, restart, session, output)
+    writeln!(output, "\n{told}")
 }
 
 /// How to come to what waits for the local key.
@@ -678,15 +643,40 @@ pub fn write_driver_build(
     )
 }
 
-/// If the code is lost before the restart.
-#[derive(Clone, Copy)]
-enum LostCode<'a> {
-    /// The same options give a new one, or those that this plan names.
-    AskedAgain(&'a Plan<'a>),
-    /// The key can wait for Secure Boot.
-    KeyLater,
-    /// The user is about to turn Secure Boot on: the key is asked for before.
-    KeyBeforeSecureBoot,
+fn write_code_advice(
+    output: &mut dyn Write,
+    styles: Styles,
+    plan: &Plan,
+    code: Option<&Secret>,
+    advice: &CodeAdvice,
+) -> io::Result<()> {
+    match (advice, code) {
+        (CodeAdvice::WriteDown { requests, if_lost }, code) => {
+            write_mok_screen(output, styles, plan, code, requests, *if_lost)
+        }
+        (CodeAdvice::Find { requests, if_lost }, _) => {
+            write_mok_screen(output, styles, plan, None, requests, *if_lost)
+        }
+        (CodeAdvice::Forget, Some(code)) => writeln!(
+            output,
+            "\nForget the code {}: no request was recorded for the blue screen, which will \
+             not ask for it.",
+            styles.paint(Style::Code, code.reveal())
+        ),
+        // The user has seen none.
+        (CodeAdvice::Forget, None) => Ok(()),
+        (CodeAdvice::AskAgain { is_earlier: false }, Some(code)) => {
+            write_uncertain_code(output, styles, plan, code)
+        }
+        (CodeAdvice::AskAgain { .. }, _) => writeln!(
+            output,
+            "\n{}: run this command again with {}. It cancels the \
+             requests that may wait for the blue screen, and gives a new code. Without the right \
+             code on that screen, choose \"Continue boot\": the requests are then lost.",
+            styles.paint(Style::Action, "Before restarting"),
+            options_again(plan, "the options that you used then")
+        ),
+    }
 }
 
 /// The code again, and what to do at the next start, when Pixodrome is no longer
@@ -694,9 +684,10 @@ enum LostCode<'a> {
 fn write_mok_screen(
     output: &mut dyn Write,
     styles: Styles,
+    plan: &Plan,
     code: Option<&Secret>,
-    screen: &MokScreen,
-    lost: LostCode,
+    requests: &[MokRequest],
+    if_lost: LostCode,
 ) -> io::Result<()> {
     const TYPING: &str = "It only has lowercase letters: l is the letter L. Type it without Shift \
          nor Caps Lock, then press Enter. Nothing appears while you type. With a Dvorak, bépo or \
@@ -725,7 +716,7 @@ fn write_mok_screen(
     }
     writeln!(output, "\nOn that screen, in this order:")?;
     let mut steps = Vec::new();
-    for (index, request) in screen.requests.iter().enumerate() {
+    for (index, request) in requests.iter().enumerate() {
         let name = match request {
             MokRequest::Enroll => "Enroll MOK",
             MokRequest::Delete => "Delete MOK",
@@ -753,8 +744,8 @@ fn write_mok_screen(
         "If a countdown is shown first, press a key before its end. A request that you do not \
          confirm there is lost."
     )?;
-    match lost {
-        LostCode::AskedAgain(plan) => {
+    match if_lost {
+        LostCode::AskedAgain => {
             let options = match code {
                 Some(_) => "the same options",
                 None => "the options that you used then",
@@ -839,25 +830,29 @@ fn confirm_code(
     };
     write!(output, "\n{} ", styles.paint(Style::Question, question))?;
     output.flush()?;
-    let confirmed = is_yes(&read_answer(input)?);
-    if !confirmed {
-        match code {
-            Some(code) => writeln!(
-                output,
-                "\nNot restarted. {}: {}",
-                styles.paint(
-                    Style::Action,
-                    "Write down the code before you restart the computer"
-                ),
-                styles.paint(Style::Code, code.reveal())
-            )?,
-            None => writeln!(
-                output,
-                "\nNot restarted. Without the code, follow the advice above first."
-            )?,
-        }
+    Ok(is_yes(&read_answer(input)?))
+}
+
+fn write_code_not_noted(
+    output: &mut dyn Write,
+    styles: Styles,
+    code: Option<&Secret>,
+) -> io::Result<()> {
+    match code {
+        Some(code) => writeln!(
+            output,
+            "\nNot restarted. {}: {}",
+            styles.paint(
+                Style::Action,
+                "Write down the code before you restart the computer"
+            ),
+            styles.paint(Style::Code, code.reveal())
+        ),
+        None => writeln!(
+            output,
+            "\nNot restarted. Without the code, follow the advice above first."
+        ),
     }
-    Ok(confirmed)
 }
 
 /// An empty one if nobody can answer.
@@ -871,20 +866,32 @@ pub fn is_yes(answer: &str) -> bool {
     ["y", "yes"].contains(&answer)
 }
 
-/// Asks, even with `--yes`: that only answers the question before the application.
+/// The restart that a command proposes by itself, not at the end of an application.
 pub fn propose_restart(
     situation: &Situation,
-    restart: Restart,
+    request: &RestartRequest,
     session: Session,
     output: &mut dyn Write,
 ) -> io::Result<()> {
-    let styles = situation.styles;
-    let (question, effect) = match restart {
-        Restart::Normal => (
+    if !confirm_restart(request.during, session.input, output, situation.styles)? {
+        return write_not_restarted(output);
+    }
+    restart::restart(situation, session.restarter, request, output)
+}
+
+/// Asks, even with `--yes`: that only answers the question before the application.
+fn confirm_restart(
+    during: During,
+    input: &mut dyn BufRead,
+    output: &mut dyn Write,
+    styles: Styles,
+) -> io::Result<bool> {
+    let (question, effect) = match during {
+        During::Nothing | During::InstallsUpdates { .. } => (
             "Restart now?",
             "restart normally, without opening the firmware settings",
         ),
-        Restart::FirmwareSettings => (
+        During::OpensFirmware => (
             "Restart now into the firmware settings?",
             "restart into the firmware settings, for what is above",
         ),
@@ -897,11 +904,11 @@ pub fn propose_restart(
          restart now\n{prompt} "
     )?;
     output.flush()?;
-    if !is_yes(&read_answer(session.input)?) {
-        return writeln!(output, "\nNot restarted: do it when you are ready.");
-    }
-    let notes = Notes::default();
-    restart::restart(situation, session.restarter, restart, &notes, output)
+    Ok(is_yes(&read_answer(input)?))
+}
+
+fn write_not_restarted(output: &mut dyn Write) -> io::Result<()> {
+    writeln!(output, "\nNot restarted: do it when you are ready.")
 }
 
 /// Its first words tell the outcome, and the rest explains it.

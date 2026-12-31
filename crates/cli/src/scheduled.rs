@@ -3,18 +3,16 @@
 
 use std::io::{self, Write};
 
-use pixodrome_application::Awaited;
-use pixodrome_application::session::Restart;
+use pixodrome_application::flow::RestartReason;
 use pixodrome_application::update::last::waits_for_restart;
 use pixodrome_application::update::scheduled::{Scheduled, scheduled};
 use pixodrome_engine::Machine;
 
 use crate::apply::Situation;
 use crate::requirement::Requirement;
-use crate::restart::{self, Notes};
-use crate::resume;
+use crate::restart;
 use crate::style::Style;
-use crate::update::{UNDO, asks};
+use crate::update::asks;
 use crate::update_conditions::warn_if_on_battery;
 use crate::{Exit, Session};
 
@@ -142,8 +140,9 @@ pub fn comes_first(
     )?;
     warn_if_on_battery(situation.machine, styles, output)?;
     // Before the question: this update comes first, even if the user restarts later.
-    let ids = situation.ids_to_run();
-    resume::keep(situation, Awaited::OfflineUpdate, &ids, output)?;
+    let is_ours = waiting == Waiting::Ours;
+    let reason = RestartReason::ScheduledUpdate { is_ours };
+    let request = restart::prepare(situation, reason, situation.ids_to_run(), output)?;
     let question = "Restart now to install it? [y/N]";
     if !asks(output, styles, question, session.input)? {
         writeln!(
@@ -153,15 +152,6 @@ pub fn comes_first(
         )?;
         return Ok(Requirement::Ends(Exit::NothingApplied));
     }
-    let notes = Notes {
-        during: "The update is installed before the login screen: do not turn off this computer.",
-        waiting: "It stays scheduled: the next restart installs it.",
-        undo: match waiting {
-            Waiting::Ours => UNDO,
-            Waiting::OfOther(_) => "",
-        },
-    };
-    let normal = Restart::Normal;
-    restart::restart(situation, session.restarter, normal, &notes, output)?;
+    restart::restart(situation, session.restarter, &request, output)?;
     Ok(Requirement::Ends(Exit::NothingApplied))
 }

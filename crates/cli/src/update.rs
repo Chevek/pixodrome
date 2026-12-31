@@ -3,14 +3,13 @@
 
 use std::io::{self, BufRead, Write};
 
-use pixodrome_application::session::{Ending, LogCopy, Restart};
+use pixodrome_application::flow::RestartReason;
+use pixodrome_application::session::{Ending, LogCopy};
 use pixodrome_application::transaction::{RemovalCause, Removed, Transaction};
 use pixodrome_application::update::flatpaks::UserFlatpaks;
 use pixodrome_application::update::scheduled::downloaded_version;
 use pixodrome_application::update::session::{Interface, UpdateEnding, update};
-use pixodrome_application::{
-    Awaited, Event, FailureReason, UpdateOutcome, UpdatePhase, UpdateReport,
-};
+use pixodrome_application::{Event, FailureReason, UpdateOutcome, UpdatePhase, UpdateReport};
 
 use crate::apply::{
     Situation, create_copy, is_yes, printable, read_answer, refusal, write_logs, write_progress,
@@ -19,8 +18,7 @@ use crate::apply::{
 use crate::flatpaks::{self, Flatpaks};
 use crate::held_back::write_held_back;
 use crate::requirement::{self, Requirement};
-use crate::restart::{self, Notes};
-use crate::resume;
+use crate::restart;
 use crate::style::{Style, Styles};
 use crate::text::not_known;
 use crate::update_conditions::{show_needs, warn_if_metered, warn_if_on_battery};
@@ -168,7 +166,7 @@ fn install(
 
 const OF_UPDATE: &str = "Log of this update";
 
-/// The user agreed to this restart, and the updates wait for it. The choices are only kept
+/// The user agreed to this restart, and the updates wait for it. The choices are only saved
 /// now: a cancelled update leaves nothing to resume.
 fn restart(situation: &Situation, session: &mut Session, output: &mut dyn Write) -> io::Result<()> {
     writeln!(
@@ -178,16 +176,9 @@ fn restart(situation: &Situation, session: &mut Session, output: &mut dyn Write)
             .styles
             .paint(Style::Done, "The updates are scheduled.")
     )?;
-    let ids = situation.ids_to_run();
-    let awaited = Awaited::OfflineUpdate;
-    resume::keep(situation, awaited, &ids, output)?;
-    let notes = Notes {
-        during: "The updates are installed before the login screen: do not turn off this computer.",
-        waiting: "The updates stay ready: the next restart installs them.",
-        undo: UNDO,
-    };
-    let restart = Restart::Normal;
-    restart::restart(situation, session.restarter, restart, &notes, output)
+    let reason = RestartReason::PreparedUpdates;
+    let request = restart::prepare(situation, reason, situation.ids_to_run(), output)?;
+    restart::restart(situation, session.restarter, &request, output)
 }
 
 /// Shows the update as it goes, and asks the last question.

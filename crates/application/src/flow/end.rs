@@ -1,0 +1,264 @@
+//! The end: what remains once nothing more is to be applied, and what is saved for the user.
+
+use std::borrow::Cow;
+use std::io;
+
+use pixodrome_engine::{Catalogue, Choices, Desktop, Machine, Plan, State, Warning};
+
+use super::resume::state;
+use super::{ChoicesOutcome, CodeAdvice, During, RestartRequest};
+use crate::next_steps::{NextPass, NextSteps, without_application};
+use crate::saved_choices::{self, SavedChoices};
+use crate::{DriverBuild, Report, kernel_choice};
+
+/// What the interface knows once nothing more is to be applied.
+#[derive(Debug, Clone, Copy)]
+pub struct EndInputs<'a> {
+    /// Computed before the application.
+    pub plan: &'a Plan<'a>,
+    /// The final one. `None` only if the plan has nothing to run. After an application that ended
+    /// without one, build no [`End`]: it could forget the choices, and propose a restart. Follow
+    /// [`CodeAdvice::without_report`] instead.
+    pub report: Option<&'a Report>,
+    /// Those that the plan follows: [`super::Planned::choices`].
+    pub choices: &'a Choices,
+    pub catalogue: &'a Catalogue,
+    pub desktop: Desktop,
+    /// Whether the choices are those that were saved before a restart.
+    pub is_resumed: bool,
+    /// Whether the plan only prepared the computer for Secure Boot, off for now.
+    pub before_secure_boot: bool,
+}
+
+/// Something to show at the end. A closed list: an interface that does not know one of them does
+/// not compile.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Remaining {
+    /// The saved choices have served, but cannot be removed, for this reason: they may be
+    /// recalled for nothing.
+    ChoicesNotForgotten { reason: String },
+    /// The choice of the default kernel cannot be saved, or forgotten, for this reason: the next
+    /// plan may change this kernel, and the user has to give the choice again then.
+    KernelChoiceNotSaved { reason: String },
+    /// An earlier application already waited for a restart. All that waits for it now, by
+    /// identifier.
+    RestartExpected { ids: Vec<String> },
+    /// In Setup Mode: the factory keys must not come back yet, as Secure Boot would refuse what
+    /// [`Warning::NotReadyForSecureBoot`] names.
+    NotReadyForSecureBoot(Warning),
+    /// In Setup Mode: Secure Boot must not be turned back on before what this list also names,
+    /// [`Self::DriverBuild`] or [`Self::Unfinished`], is finished.
+    FinishBeforeSecureBoot,
+    /// In Setup Mode: to restart normally, then to run Pixodrome again. Only then can it say
+    /// whether the factory keys can come back.
+    RestartBeforeSecureBoot,
+    /// In Setup Mode, once this computer is ready: [`Warning::TurnSecureBootBackOn`]. The restart
+    /// that is proposed opens the settings of the firmware for it.
+    TurnSecureBootBackOn(Warning),
+    /// [`Warning::EacEntryLater`], which waits for this restart: to run Pixodrome again after it.
+    EacEntryLater(Warning),
+    /// What waits for a key, and when to run Pixodrome again for it with the same choices.
+    NextPass(NextPass),
+    /// Of the kernels, to repeat: [`Warning::UnsignedKernels`] with those that are installed now,
+    /// [`Warning::DefaultKernelIgnored`], or [`Warning::KernelKept`].
+    Kernel(Warning),
+    /// The display may not work after a restart: not to restart yet, and how to follow the
+    /// build.
+    DriverBuild(DriverBuild),
+    /// The next start needs these, and they did not succeed: not to restart, and to apply them
+    /// again. Refusing them changes nothing to that.
+    Unfinished { ids: Vec<String> },
+    /// To log out, then in again, to use these. No restart waits, which would do it too.
+    NewSession { ids: Vec<String> },
+    /// What became of the choices, if they are worth resuming after the restart.
+    Choices(ChoicesOutcome),
+    /// What to do with the code of the MOK screen. The last one: a question may follow about it.
+    MokCode(CodeAdvice),
+}
+
+/// A question of the end, to ask once all of [`End::remaining`] is shown. A closed list too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Question {
+    /// Whether the user has the code that [`Remaining::MokCode`] is about. Without it, no
+    /// restart: [`Answers::code_is_noted`].
+    CodeIsNoted,
+    /// Whether to restart now, normally or into the settings of the firmware:
+    /// [`Answers::restart`].
+    Restart(During),
+}
+
+/// The answers of the user, by name. Without an answer, it is no.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Answers {
+    pub code_is_noted: bool,
+    pub restart: bool,
+}
+
+/// Why the end gives no restart to ask for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestartRefusal {
+    /// There is no reason to restart, or it is not safe yet: [`End::remaining`] says what
+    /// prevents it.
+    NotProposed,
+    /// The restart would lose what waits for the MOK screen.
+    CodeNotNoted,
+    /// The user did not say yes.
+    NotAgreed,
+}
+
+/// What an interface shows and asks at the end. Giving it up does nothing more: what is to be
+/// saved already is, and nothing restarts.
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct End {
+    /// In the order to show it.
+    pub remaining: Vec<Remaining>,
+    /// In the order to ask them one by one, and to stop at the first no. All can be on one
+    /// screen too. Empty if no restart is proposed.
+    pub questions: Vec<Question>,
+    restart: Option<RestartRequest>,
+    waits_for_code: bool,
+}
+
+impl End {
+    /// Saves the choice of the default kernel, then the choices for after the restart, or
+    /// forgets them if they have served. A failure to write is one of [`Self::remaining`], and
+    /// prevents nothing.
+    pub fn new(machine: &dyn Machine, inputs: &EndInputs) -> Self {
+        let EndInputs {
+            plan,
+            report,
+            choices,
+            catalogue,
+            desktop,
+            is_resumed: _,
+            before_secure_boot,
+        } = *inputs;
+        let report = report.map_or_else(
+            || Cow::Owned(without_application(plan, machine)),
+            Cow::Borrowed,
+        );
+        let report = report.as_ref();
+        let steps = NextSteps::new(plan, report);
+        let to_resume = saved_choices::remaining(&steps, report);
+        let kernel = kernel_choice::keep(machine, catalogue, choices);
+        let forgotten = match to_resume {
+            None => forget_if_served(machine, inputs, report),
+            Some(_) => Ok(()),
+        };
+        let restart = steps.restart.map(|restart| {
+            RestartRequest::after_application(machine, desktop, restart, choices, to_resume)
+        });
+        let mut remaining = Vec::new();
+        if let Err(error) = forgotten {
+            let reason = error.to_string();
+            remaining.push(Remaining::ChoicesNotForgotten { reason });
+        }
+        if let Err(error) = kernel {
+            let reason = error.to_string();
+            remaining.push(Remaining::KernelChoiceNotSaved { reason });
+        }
+        remaining.extend(what_remains(&steps, report));
+        let outcome = restart.as_ref().map(|restart| restart.choices.clone());
+        let outcome = outcome.filter(|outcome| *outcome != ChoicesOutcome::NotNeeded);
+        remaining.extend(outcome.map(Remaining::Choices));
+        let code = CodeAdvice::new(&steps, report, before_secure_boot);
+        let waits_for_code = code.as_ref().is_some_and(CodeAdvice::holds_restart);
+        let mut questions = Vec::new();
+        if let Some(restart) = &restart {
+            if waits_for_code {
+                questions.push(Question::CodeIsNoted);
+            }
+            questions.push(Question::Restart(restart.during));
+        }
+        remaining.extend(code.map(Remaining::MokCode));
+        Self {
+            remaining,
+            questions,
+            restart,
+            waits_for_code,
+        }
+    }
+
+    /// The restart to ask for, with [`RestartRequest::send`], if these answers allow it. What became
+    /// of the choices is already in [`Self::remaining`].
+    pub fn restart_request(&self, answers: Answers) -> Result<&RestartRequest, RestartRefusal> {
+        let request = self.restart.as_ref().ok_or(RestartRefusal::NotProposed)?;
+        if self.waits_for_code && !answers.code_is_noted {
+            return Err(RestartRefusal::CodeNotNoted);
+        }
+        if !answers.restart {
+            return Err(RestartRefusal::NotAgreed);
+        }
+        Ok(request)
+    }
+}
+
+/// Forgets the saved choices once nothing is left to resume. Those that this plan does not follow
+/// stay, unless all that remained of them is done.
+fn forget_if_served(machine: &dyn Machine, inputs: &EndInputs, report: &Report) -> io::Result<()> {
+    let plan = inputs.plan;
+    let mut warnings = plan.warnings.iter();
+    // The repair of the NVIDIA driver leaves the rest for later.
+    if warnings.any(|warning| matches!(warning, Warning::DriverModuleMissing { .. })) {
+        return Ok(());
+    }
+    let Some(saved) = SavedChoices::read(machine) else {
+        return Ok(());
+    };
+    let is_applied = |id: &String| {
+        // All that this application ran succeeded: otherwise, something would be left to resume.
+        report.steps.iter().any(|step| step.id == *id) || state(plan, id) == Some(&State::Done)
+    };
+    if inputs.is_resumed || saved.remaining.iter().all(is_applied) {
+        SavedChoices::forget(machine)?;
+    }
+    Ok(())
+}
+
+/// In the order to show it.
+fn what_remains(steps: &NextSteps, report: &Report) -> Vec<Remaining> {
+    let owned = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect();
+    let mut remaining = Vec::new();
+    if steps.expected.is_some() {
+        let ids = owned(&steps.after_restart);
+        remaining.push(Remaining::RestartExpected { ids });
+    }
+    remaining.extend(secure_boot(steps, report));
+    let entry_later = steps.eac_entry_later.cloned();
+    remaining.extend(entry_later.map(Remaining::EacEntryLater));
+    remaining.extend(steps.next_pass.clone().map(Remaining::NextPass));
+    let about_kernels = [
+        steps.unsigned_kernels.as_ref(),
+        steps.default_kernel,
+        steps.kept_kernel.as_ref(),
+    ];
+    let about_kernels = about_kernels.into_iter().flatten().cloned();
+    remaining.extend(about_kernels.map(Remaining::Kernel));
+    remaining.extend(report.driver_build.clone().map(Remaining::DriverBuild));
+    let awaits_restart = !steps.after_restart.is_empty() || steps.firmware.is_some();
+    if !steps.unfinished.is_empty() && awaits_restart {
+        let ids = owned(&steps.unfinished);
+        remaining.push(Remaining::Unfinished { ids });
+    }
+    if steps.after_restart.is_empty() && !steps.new_session.is_empty() {
+        let ids = owned(&steps.new_session);
+        remaining.push(Remaining::NewSession { ids });
+    }
+    remaining
+}
+
+fn secure_boot(steps: &NextSteps, report: &Report) -> Option<Remaining> {
+    let is_unsafe = !steps.unfinished.is_empty() || report.driver_build.is_some();
+    if let (Some(not_ready), false) = (steps.not_ready, is_unsafe) {
+        return Some(Remaining::NotReadyForSecureBoot(not_ready.clone()));
+    }
+    let firmware = steps.firmware?;
+    Some(if is_unsafe {
+        Remaining::FinishBeforeSecureBoot
+    } else if !steps.after_restart.is_empty() {
+        Remaining::RestartBeforeSecureBoot
+    } else {
+        Remaining::TurnSecureBootBackOn(firmware.clone())
+    })
+}

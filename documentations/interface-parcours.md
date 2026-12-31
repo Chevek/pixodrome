@@ -4,7 +4,7 @@ Tout ce qu'une interface montre et demande, dans l'ordre, de l'ouverture au reto
 
 Ne sont pas ici : les fonctions et les champs à lire ([plan](../docs/plan-json.md), [événements](../docs/evenements-json.md)) et le fonctionnement interne des mises à jour et du redémarrage ([mises à jour](mises-a-jour.md)).
 
-**Ce qui est un fait, et ce qui ne l'est pas.** Seul `pixodrome-cli` existe. Les tableaux décrivent ce qu'il fait au 29/12/2026, relevé dans `crates/cli/src/`. La place de chaque étape dans les écrans des trois interfaces n'est décidée que dans « Décidé pour les interfaces ».
+**Ce qui est un fait, et ce qui ne l'est pas.** Seul `pixodrome-cli` existe. Les tableaux décrivent ce qu'il fait au 31/12/2026. Ses phrases sont dans `crates/cli/src/`. Ce qui est décidé pour toutes les interfaces, sur le plan, les choix retenus, la fin et le redémarrage, est dans `crates/application/src/flow/` ; les autres étapes ne sont encore que dans `crates/cli/src/`. La place de chaque étape dans les écrans des trois interfaces n'est décidée que dans « Décidé pour les interfaces ».
 
 ## Règles communes
 
@@ -37,10 +37,10 @@ La plupart des étapes n'apparaissent que si elles sont utiles. Sans rien de par
 | Étape | Quand | Ce qui est montré ou demandé | Code |
 |---|---|---|---|
 | 1. Refus | pas Fedora, version ou bureau non accepté, ou version finie depuis plus de 30 jours | la raison, puis fin. Version trop ancienne : mettre Fedora à jour. Trop récente : mettre Pixodrome à jour, et peut-être attendre. Illisible : ni l'un ni l'autre. Finie : passer à une version suivante, avec la date de fin de vie, la date du jour lue et le conseil de vérifier l'horloge | `text.rs`, `refusal` ; `end_of_life.rs` |
-| 2. Choix retenus | `apply --resume` | leur date, ce qui est fait, reste, attend encore une clé, est nouveau ou a disparu depuis, et les choix devenus impossibles avec leur raison | `resume.rs`, `write_changes` |
-| 2. Choix retenus | `apply` avec d'autres choix | une note : ils existent et ne servent pas ici | `resume.rs`, `write_unused` |
+| 2. Choix retenus | `apply --resume` | leur date, ce qui est fait, reste, attend encore une clé, est nouveau ou a disparu depuis, et les choix devenus impossibles avec leur raison | `crates/application/src/flow/resume.rs`, qui le décide ; `resume.rs`, `write_changes` |
+| 2. Choix retenus | `apply` avec d'autres choix | une note : ils existent et ne servent pas ici | `crates/application/src/flow/resume.rs`, `left_unused` ; `resume.rs`, `write_unused` |
 
-Le choix du noyau Fedora par défaut tient d'un plan au suivant, sans être redemandé ni annoncé (`kernel_choice.rs`).
+Le choix du noyau Fedora par défaut tient d'un plan au suivant, sans être redemandé ni annoncé : le parcours l'ajoute à tout plan, reprise et commande `plan` comprises (`crates/application/src/flow/plan.rs`).
 
 ## Le plan
 
@@ -84,11 +84,11 @@ Chaque modification a son titre, son équivalent Windows, sa raison, son état, 
 | 7. Code MOK | dès qu'il est tiré : le noter ou le photographier | `apply.rs`, `Event::MokCode` |
 | 7. Arrêt demandé | la modification en cours se termine, rien d'autre ne commence. Ne pas éteindre avant le bilan | `apply.rs`, `Event::StopRequested` |
 | 8. Bilan | le résultat de chaque modification, les derniers messages d'un échec, « tout n'est pas appliqué » s'il le faut, et où sont les journaux | `apply.rs`, `write_report` |
-| 9. Ce qui reste | redémarrage attendu et pour quoi ; étape suivante de Secure Boot, de l'entrée EAC ou du pilote qui attend une clé ; noyau que Secure Boot refuserait ; menu de démarrage qui ignore le noyau par défaut, si le pilote ou le choix concerné vient d'être lancé ; ancien noyau gardé pour le pilote NVIDIA ; **ne pas redémarrer** si un pilote se compile encore, ou si ce dont le démarrage dépend a échoué ; fermer la session si cela suffit | `apply.rs`, `finish` |
+| 9. Ce qui reste | redémarrage attendu et pour quoi ; étape suivante de Secure Boot, de l'entrée EAC ou du pilote qui attend une clé ; noyau que Secure Boot refuserait ; menu de démarrage qui ignore le noyau par défaut, si le pilote ou le choix concerné vient d'être lancé ; ancien noyau gardé pour le pilote NVIDIA ; **ne pas redémarrer** si un pilote se compile encore, ou si ce dont le démarrage dépend a échoué ; fermer la session si cela suffit. Dans l'ordre de la liste [Après le bilan](../docs/evenements-json.md#après-le-bilan). Dire aussi ce qui n'a pas pu être enregistré, sans rien empêcher | `crates/application/src/flow/end.rs`, qui le décide ; `apply.rs`, `write_remaining` |
 | 9. Étapes dans le firmware | seulement si le redémarrage vers le firmware est proposé, juste avant la question. En Setup Mode, « restaurer les clés d'usine » n'est dit qu'une fois l'ordinateur prêt, jamais dans le même passage que ce qui attend un redémarrage ([règle](secure-boot.md#le-setup-mode)) | `firmware.rs` |
-| 9. Choix retenus | seulement si un redémarrage est proposé et qu'il reste quelque chose à faire ou à confirmer. Sans question : ils sont gardés 30 jours, comment les reprendre, comment les abandonner. Avant les questions qui suivent, donc aucune réponse ne les perd ([règle](mises-a-jour.md#choix-retenus-rappel-et-reprise)) | `resume.rs`, `keep` |
-| 9. Écran MOK | le code de nouveau, les étapes de cet écran en anglais, quoi faire s'il est perdu, puis : l'avez-vous noté ? Sans oui, pas de redémarrage | `apply.rs`, `write_mok_screen`, `confirm_code` |
-| 10. Redémarrage | enregistrer son travail, puis : redémarrer, redémarrer dans le firmware, ou pas maintenant. Dire avant que GNOME redémarre seul après une minute, et KDE après deux. Annuler dans le bureau n'est pas un échec | `apply.rs`, `propose_restart` ; `restart.rs` |
+| 9. Choix retenus | seulement si un redémarrage est proposé et qu'il reste quelque chose à faire ou à confirmer. Sans question : ils sont gardés 30 jours, comment les reprendre, comment les abandonner. Avant les questions qui suivent, donc aucune réponse ne les perd ([règle](mises-a-jour.md#choix-retenus-rappel-et-reprise)). Oubliés d'eux-mêmes une fois qu'ils ont servi | `crates/application/src/flow/end.rs`, qui les retient ou les oublie ; `resume.rs`, `write_outcome` |
+| 9. Écran MOK | le code de nouveau, les étapes de cet écran en anglais, quoi faire s'il est perdu, puis : l'avez-vous noté ? Sans oui, pas de redémarrage. Le code d'une application précédente est à retrouver. Un code inutile est à oublier. Un code incertain est à redemander en relançant avant de redémarrer ; s'il vient de cette application, la question n'est pas posée ([chaque cas](../docs/evenements-json.md#le-code-mok)) | `crates/application/src/flow/code.rs`, qui le décide sans connaître le code ; `apply.rs`, `write_code_advice`, `confirm_code` |
+| 10. Redémarrage | enregistrer son travail, puis : redémarrer, redémarrer dans le firmware, ou pas maintenant. Dire avant que GNOME redémarre seul après une minute, et KDE après deux. Annuler dans le bureau n'est pas un échec. Le parcours refuse un redémarrage qui n'est pas proposé, ou dont le code MOK n'est pas noté | `crates/application/src/flow/end.rs`, `restart_request` ; `apply.rs`, `confirm_restart` ; `restart.rs` ; la demande, `crates/application/src/flow/restart.rs` |
 | 11. Retour | un nouveau terminal affiche une ligne de rappel. Ouvrir Pixodrome refait tout le parcours, depuis l'étape 2 | `resume.rs`, `write_reminder` |
 
 ## Les questions et leur réponse par défaut

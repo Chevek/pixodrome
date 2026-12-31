@@ -32,7 +32,7 @@ Le journal de root est le dernier fichier de `/var/log/pixodrome/`, sa copie dan
 
 | Symptôme | Regarder | Code | Essai |
 |---|---|---|---|
-| Pas de rappel dans le terminal après le redémarrage | voir juste après | `packaging/pixodrome.sh`, `crates/cli/src/resume.rs` (`write_reminder`), `crates/application/src/saved_choices.rs` (`read`) | `tests/reminder.sh`, `crates/cli/tests/resume.rs`, `tests/containers/package.sh` |
+| Pas de rappel dans le terminal après le redémarrage | voir juste après | `packaging/pixodrome.sh`, `crates/cli/src/resume.rs` (`write_reminder`), `crates/application/src/saved_choices.rs` (`read`), `crates/application/src/flow/resume.rs` (`reminder_is_due`) | `tests/reminder.sh`, `crates/cli/tests/resume.rs`, `tests/containers/package.sh` |
 | « Held back » : un noyau ou un pilote ne vient pas | `/var/lib/pixodrome/held-back` (la cause), `/var/log/pixodrome/nvidia-NOYAU.log` (la compilation, en root) | `system/pixodrome-module-build` (`hold_back`, `publish`), `crates/application/src/update/held.rs` | `tests/module-build.sh`, `tests/containers/nvidia-update.sh 45 current-held` |
 | « it would have removed other packages to prepare the NVIDIA driver », ou erreur pendant cette préparation | journal de root | `crates/application/src/update/module.rs` (`headers`), `system/pixodrome-module-build` (`prepare`) | `tests/containers/nvidia-update.sh 45 current-fedora` |
 | « DNF ended with the error », « they are not ready » | journal de root, après `preparing` ou `preparing-module` | `crates/application/src/update/module.rs` (`PREPARE_WITH_MODULE`), `system/pixodrome-module-build` (`exclusion`, `arguments`) | `tests/containers/nvidia-update.sh 45 current-held` |
@@ -48,7 +48,7 @@ Le journal de root est le dernier fichier de `/var/log/pixodrome/`, sa copie dan
 
 - Terminal : bash ou zsh, pas fish ; shell interactif dont la sortie est un terminal ; `/etc/profile.d/pixodrome.sh` installé ; `resume.json` présent et appartenant à l'utilisateur, avec le même `XDG_STATE_HOME` que pendant `apply`.
 - Fichier, `~/.local/state/pixodrome/resume.json` : son `boot_id` doit **différer** de `/proc/sys/kernel/random/boot_id`, donc l'ordinateur a redémarré ; `saved_at` date de moins de 30 jours, sinon le fichier est supprimé à la lecture ; aucun champ inconnu.
-- Fichier absent : l'utilisateur a répondu non, personne n'a répondu, il ne restait rien à faire après l'application, ou tout a été appliqué depuis.
+- Fichier absent : aucun redémarrage n'a été proposé, celui des paquets changés depuis le démarrage a été refusé, il ne restait rien à faire après l'application, ou tout a été appliqué depuis.
 
 ## Où est le code
 
@@ -62,7 +62,7 @@ Les autres questions. Vue d'ensemble : `docs/architecture.md`.
 | Mise à jour programmée par un autre outil | `crates/application/src/update/scheduled.rs`, `crates/cli/src/scheduled.rs` | `crates/cli/tests/update.rs` |
 | Flatpak, firmwares | `crates/application/src/update/flatpaks.rs`, `crates/application/src/firmware.rs` | `crates/cli/tests/flatpaks.rs` |
 | Module compilé d'avance | `system/pixodrome-module-build`, `crates/application/src/update/module.rs` | `crates/cli/tests/nvidia_module.rs`, `tests/module-build.sh` |
-| Demande de redémarrage | `crates/application/src/desktop_restart.rs`, `crates/cli/src/restart.rs` | `crates/cli/tests/restart.rs` |
+| Demande de redémarrage | `crates/application/src/flow/restart.rs`, `desktop_restart.rs`, `crates/cli/src/restart.rs` | `crates/application/tests/flow/restart.rs`, `crates/cli/tests/restart.rs` |
 
 ## Quand les mises à jour sont exigées
 
@@ -203,7 +203,7 @@ Une fois la mise à jour armée, l'assistant note dans `update.json` la date, l'
 
 ## Demander le redémarrage
 
-Toujours par `desktop_restart::restart`, après un oui, pour que le bureau laisse enregistrer les documents. `systemctl reboot` les fermerait aussitôt : il ne sert que si la demande n'a atteint personne, jamais pour contourner un refus.
+Toujours par `flow::RestartRequest`, après un oui, pour que le bureau laisse enregistrer les documents. `systemctl reboot` les fermerait aussitôt : il ne sert que si la demande n'a atteint personne, jamais pour contourner un refus.
 
 | | GNOME | KDE Plasma |
 |---|---|---|

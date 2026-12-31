@@ -54,16 +54,18 @@ Spec : [ticket nº 135](https://github.com/Chevek/pixodrome/issues/135). Décisi
 
 ## Parcours commun aux interfaces
 
-Aujourd'hui, l'ordre des questions et ce qui bloque la suite ne sont écrits que dans `crates/cli/src/`, mêlés à l'affichage. Un module commun, le **parcours** (`GLOSSARY.md`), les dira pour toutes les interfaces : [ADR 0012](adr/0012-un-parcours-commun-que-chaque-interface-mene.md).
+Un module commun, le **parcours** (`GLOSSARY.md`), dit l'ordre des questions et ce qui bloque la suite, pour toutes les interfaces. Il a déjà la fin, les choix retenus et le redémarrage. Le reste n'est encore écrit que dans `crates/cli/src/`, mêlé à l'affichage : [ADR 0012](adr/0012-un-parcours-commun-que-chaque-interface-mene.md).
 
 - **Tranche 1, avant l'étape 4** (la fin, les choix retenus, le redémarrage) : spec, [ticket nº 186](https://github.com/Chevek/pixodrome/issues/186).
-- **Tranche 2, premiers tickets de la première spec de l'étape 6 qui touche aux mises à jour** : les mises à jour d'abord, l'enchaînement depuis « Appliquer » (écrit deux fois aujourd'hui, dans `apply.rs` et `change.rs`), la question sur Secure Boot.
+- **Tranche 2, premiers tickets de la première spec de l'étape 6 qui touche aux mises à jour** : les mises à jour d'abord, l'enchaînement depuis « Appliquer » (écrit deux fois aujourd'hui, dans `apply.rs` et `change.rs`), la question sur Secure Boot, et le refus d'un redémarrage dangereux hors de la fin (`RestartRequest::new` ne vérifie rien).
 
 Décisions du mainteneur, 31/12/2026, valables aussi pour la tranche 2 :
 
 - **Déplacer du code ne change ni les textes ni les codes de sortie de `pixodrome-cli`.** Un défaut trouvé en chemin est corrigé dans une autre PR.
 - **Pas de phrases dans le parcours** : elles restent dans `pixodrome-cli` jusqu'à ce que la façon de traduire soit choisie, avant la TUI.
 - Une nouvelle question sur une partie déjà déplacée s'écrit dans le parcours, jamais dans `pixodrome-cli`.
+- **Code MOK incertain : ne plus proposer le redémarrage**, seulement le conseil de relancer, que ce code vienne de cette application ou d'une précédente. Dans une petite PR, juste après la tranche 1, qui garde le comportement actuel.
+- **Redémarrer pour des mises à jour alors qu'une demande de clé attend** : montrer d'abord les étapes de l'écran MOK et demander si l'utilisateur a encore le code. Sans oui, pas de redémarrage. Vaut pour nos mises à jour et pour celles déjà programmées. Dans la même petite PR. Défaut reproduit le 31/12/2026 sur l'ordinateur simulé.
 
 ## 4. Moteur ouvert aux autres bureaux, à la console et à SSH
 

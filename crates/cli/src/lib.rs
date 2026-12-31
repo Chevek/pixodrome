@@ -33,11 +33,12 @@ pub use restart::interrupted as interrupted_restart;
 use std::io::{self, BufRead, Write};
 
 use commands::{Display, SCRIPTS};
+use pixodrome_application::SessionExecutor;
+use pixodrome_application::flow::{self, Planned, SavedChoices};
 use pixodrome_application::session::{Helper, Restarter};
-use pixodrome_application::{SavedChoices, SessionExecutor, kernel_choice};
 use pixodrome_engine::{
     Analysis, Answer, Catalogue, CatalogueError, ChoiceError, Choices, INSTALLED_CATALOGUE,
-    Machine, Refusal, analyse, check_eac, compute_plan, load_catalogue,
+    Machine, Refusal, analyse, check_eac, load_catalogue,
 };
 use style::{Style, Styles};
 use text::Purpose;
@@ -216,10 +217,9 @@ fn run_unwrapped(
         Request::Plan(options) => {
             let result =
                 read_machine(&options.catalogue, machine).and_then(|(catalogue, analysis)| {
-                    let choices = options.choices;
-                    let choices = kernel_choice::with_kept(machine, &catalogue, &analysis, choices);
-                    let plan =
-                        compute_plan(&catalogue, &analysis, &choices).map_err(Failure::Choices)?;
+                    let Planned { plan, .. } =
+                        flow::plan(machine, &catalogue, &analysis, options.choices)
+                            .map_err(Failure::Choices)?;
                     if options.json {
                         return Ok(json::write_plan(output, &analysis, &plan));
                     }
@@ -334,6 +334,12 @@ impl Failure {
     }
 }
 
+/// The choices to apply, once it is known that there are some.
+enum Wanted {
+    Given(Choices),
+    Resumed(SavedChoices),
+}
+
 /// `apply`: the questions, the plan, then its application.
 fn show_and_apply(
     choices: ApplyChoices,
@@ -344,22 +350,24 @@ fn show_and_apply(
     errors: &mut dyn Write,
 ) -> io::Result<Result<Exit, Failure>> {
     let styles = Styles::new(session.terminal.is_some(), machine);
-    let saved = SavedChoices::read(machine);
-    let (mut choices, resumed) = match (choices, &saved) {
-        (ApplyChoices::Given(choices), Some(saved)) => {
-            resume::write_unused(saved, styles, output)?;
-            (choices, None)
+    let wanted = match choices {
+        ApplyChoices::Given(choices) => {
+            if let Some(unused) = SavedChoices::left_unused(machine) {
+                resume::write_unused(&unused, styles, output)?;
+            }
+            Wanted::Given(choices)
         }
-        (ApplyChoices::Given(choices), None) => (choices, None),
-        (ApplyChoices::Saved, Some(saved)) => (saved.choices.clone(), Some(saved)),
-        (ApplyChoices::Saved, None) => {
-            writeln!(
-                errors,
-                "There is nothing to resume: no choices are saved, they are more than 30 days \
-                 old, or they cannot be read. Nothing was changed. To start again: pixodrome-cli \
-                 apply"
-            )?;
-            return Ok(Ok(Exit::NothingApplied));
+        ApplyChoices::Saved => {
+            let Some(saved) = SavedChoices::read(machine) else {
+                writeln!(
+                    errors,
+                    "There is nothing to resume: no choices are saved, they are more than 30 days \
+                     old, or they cannot be read. Nothing was changed. To start again: \
+                     pixodrome-cli apply"
+                )?;
+                return Ok(Ok(Exit::NothingApplied));
+            };
+            Wanted::Resumed(saved)
         }
     };
     // The helper only reads the installed catalogue.
@@ -367,18 +375,21 @@ fn show_and_apply(
         Ok(read) => read,
         Err(failure) => return Ok(Err(failure)),
     };
-    let mut left_out = Vec::new();
-    if let Some(saved) = resumed {
-        (choices, left_out) = resume::still_valid(saved, &catalogue, &analysis);
-    }
-    let choices = kernel_choice::with_kept(machine, &catalogue, &analysis, choices);
-    let plan = match compute_plan(&catalogue, &analysis, &choices) {
-        Ok(plan) => plan,
+    let is_resumed = matches!(wanted, Wanted::Resumed(_));
+    let planned = match wanted {
+        Wanted::Given(choices) => flow::plan(machine, &catalogue, &analysis, choices),
+        Wanted::Resumed(saved) => match saved.resume(machine, &catalogue, &analysis) {
+            Ok(resumed) => {
+                resume::write_changes(&saved, &resumed, styles, output)?;
+                Ok(resumed.planned)
+            }
+            Err(error) => Err(error),
+        },
+    };
+    let Planned { plan, choices, .. } = match planned {
+        Ok(planned) => planned,
         Err(error) => return Ok(Err(Failure::Choices(error))),
     };
-    if let Some(saved) = resumed {
-        resume::write_changes(saved, &left_out, &plan, styles, output)?;
-    }
     let display = Display::new(session.terminal, machine);
     let purpose = Purpose::Apply;
     text::write_plan(output, styles, &analysis, &plan, purpose, Some(&display))?;
@@ -386,7 +397,7 @@ fn show_and_apply(
         plan: &plan,
         choices: &choices,
         catalogue: &catalogue,
-        is_resumed: resumed.is_some(),
+        is_resumed,
         desktop: analysis.desktop,
         brand: analysis.brand(),
         machine,
