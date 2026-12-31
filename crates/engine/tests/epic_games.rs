@@ -17,6 +17,20 @@ const INSTALLED: &str = "/usr/libexec/pixodrome/pixodrome-epic-games installed";
 const KEPT: &str = "/usr/libexec/pixodrome/pixodrome-epic-games kept";
 const OPEN: &str = "/usr/libexec/pixodrome/pixodrome-epic-games open";
 
+/// What the uninstallation erases.
+const ERASED: &str = "'~/.local/share/pixodrome/epic-games' \
+                      '~/.local/share/applications/pixodrome-epic-games.desktop'";
+
+/// The command that says which of these are there.
+fn places(quoted: &str) -> String {
+    format!("/usr/libexec/pixodrome/pixodrome-user-data places {quoted}")
+}
+
+/// What finds the one of Flathub.
+const LISTED: &str = "command -v flatpak || exit 1\n\
+                      applications=\"$(flatpak list --app --columns=application)\" || exit 126\n\
+                      grep -qxF com.epicgames.launcher <<< \"$applications\"";
+
 fn catalogue() -> Catalogue {
     load_catalogue(include_str!("../../../modifications.toml")).unwrap()
 }
@@ -77,10 +91,7 @@ fn a_missing_menu_entry_is_repaired_without_the_file() {
 #[test]
 fn the_one_of_flathub_stays_and_is_told_before_a_second_one_comes() {
     let catalogue = catalogue();
-    let listed = "command -v flatpak || exit 1\n\
-                  applications=\"$(flatpak list --app --columns=application)\" || exit 126\n\
-                  grep -qxF com.epicgames.launcher <<< \"$applications\"";
-    let with_flathub = || machine("KDE").command(listed, 0, "");
+    let with_flathub = || machine("KDE").command(LISTED, 0, "");
     let outcome = |plan: &Plan| {
         let mut leftovers = plan.leftovers.iter();
         let planned = leftovers.find(|planned| planned.leftover.id == FLATHUB);
@@ -117,6 +128,25 @@ fn the_one_of_flathub_stays_and_is_told_before_a_second_one_comes() {
     assert_eq!(outcome(&plan(&catalogue, &machine("KDE"), &[])), None);
 }
 
+/// The user sees it in the menu.
+#[test]
+fn an_uninstallation_says_how_the_one_of_flathub_leaves() {
+    let catalogue = catalogue();
+    let machine = machine("GNOME")
+        .command(&places(ERASED), 0, "")
+        .command(LISTED, 0, "");
+    let run = |script: &str, limit| pixodrome_engine::Machine::run(&machine, script, limit);
+    let another = Objection::AnotherForm {
+        id: LAUNCHER.into(),
+        leftover: FLATHUB.into(),
+        title: "Epic Games Launcher from Flathub".into(),
+        removed_with: "flatpak uninstall com.epicgames.launcher".into(),
+        replaceable: false,
+    };
+    let objections = uninstall_objections(&[LAUNCHER], &catalogue, &run);
+    assert_eq!(objections, [another]);
+}
+
 /// The path of the file is given to the script as it is, whatever it holds.
 #[test]
 fn a_wrong_file_is_refused_with_its_reason() {
@@ -148,7 +178,8 @@ fn it_leaves_once_closed_and_its_games_stay() {
             .command(INSTALLED, installed, "")
             .command(KEPT, kept, "")
             .command(OPEN, open, "")
-            .other_commands(0);
+            .other_commands(0)
+            .command(LISTED, 1, "");
         let run = |script: &str, limit| pixodrome_engine::Machine::run(&machine, script, limit);
         uninstall_objections(&[LAUNCHER], &catalogue, &run)
     };
@@ -157,21 +188,26 @@ fn it_leaves_once_closed_and_its_games_stay() {
     assert_eq!(there(1, 0, 1), []);
     assert_eq!(there(0, 0, 0), [Objection::SoftwareOpen { id: id() }]);
     assert_eq!(there(1, 1, 1), [Objection::NotInstalled { id: id() }]);
+    // The file was cut or deleted, and its entry in the menu is still there.
+    let entry = "/home/alice/.local/share/applications/pixodrome-epic-games.desktop";
+    let cut = machine("GNOME")
+        .command(OPEN, 1, "")
+        .other_commands(0)
+        .command(INSTALLED, 1, "")
+        .command(KEPT, 1, "")
+        .command(LISTED, 0, "")
+        .printing_command(&places(ERASED), &format!("{entry}\0{entry}\0"));
+    let run = |script: &str, limit| pixodrome_engine::Machine::run(&cut, script, limit);
+    assert_eq!(uninstall_objections(&[LAUNCHER], &catalogue, &run), []);
 
     // The folder of the launcher would be erased, and a game was put in it.
-    let places = |place: &str| {
-        let script = "/usr/libexec/pixodrome/pixodrome-user-data places";
-        format!("{script} {place}")
-    };
-    let erased = "'~/.local/share/pixodrome/epic-games' \
-                  '~/.local/share/applications/pixodrome-epic-games.desktop'";
     let folder = "/home/alice/.local/share/pixodrome/epic-games";
     let game = format!("{folder}/game");
     let machine = machine("GNOME")
         .command(INSTALLED, 0, "")
         .other_commands(0)
         .command(OPEN, 1, "")
-        .printing_command(&places(erased), &format!("{folder}\0{folder}\0"))
+        .printing_command(&places(ERASED), &format!("{folder}\0{folder}\0"))
         .printing_command(&places("'~/Games'"), &format!("{game}\0{game}\0"));
     let run = |script: &str, limit| pixodrome_engine::Machine::run(&machine, script, limit);
     assert_eq!(

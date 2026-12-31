@@ -17,7 +17,7 @@ Ce que `user_data` déclare dans `modifications.toml`. Aucune désinstallation n
 
 ## Lanceur d'Epic Games
 
-Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script est `system/pixodrome-epic-games`. **Pixodrome n'a jamais installé le vrai lanceur** : les essais emploient de fausses AppImage. « Lu » : fichier officiel 0.139.0 lu sans être lancé, dans des conteneurs Fedora 44 et 45, 31/12/2026. « Constaté » : relevé le 31/12/2026 sur ce qu'a laissé un usage du lanceur 0.139.0, sans Pixodrome, le 27/12/2026 (un PC AMD, Fedora 45 KDE).
+Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script est `system/pixodrome-epic-games`. **Pixodrome n'a jamais installé le vrai lanceur** : les essais emploient de fausses AppImage. « Lu » : fichier officiel 0.139.0 lu sans être lancé, dans des conteneurs Fedora 44 et 45, 31/12/2026. « Constaté » : comportement du vrai lanceur 0.139.0, sans Pixodrome, Fedora 45 KDE, 31/12/2026.
 
 **Fichier**
 
@@ -31,11 +31,11 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 - **Complet si la taille du fichier atteint position + taille utile.** Il reste ensuite jusqu'à 4095 octets de remplissage, dont la perte ne gêne pas ; `unsquashfs` accepte et refuse les mêmes fichiers. Un trou au milieu échappe à ce contrôle. Seule une extraction complète le verrait : 574 Mo écrits, donc écartée.
 - `unsquashfs -o POSITION -cat FICHIER '*.desktop'` donne le `.desktop` de la racine, un lien que cette commande suit dans l'image, sans jamais en sortir. `.DirIcon` est un lien cassé. L'icône est dans `usr/share/icons/hicolor/256x256/apps/EpicGamesLauncher.png`.
 - Ce lanceur se reconnaît à `StartupWMClass=EpicGamesLauncher` et `MimeType=x-scheme-handler/com.epicgames.launcher;`, sans version. Une fausse AppImage peut les copier.
-- `squashfs-tools` n'est pas toujours là (absent du PC du relevé) : le paquet de Pixodrome l'exige. Versions 4.6.1 (Fedora 44) et 4.7.4 (Fedora 45).
+- `squashfs-tools` n'est pas toujours là : le paquet de Pixodrome l'exige. Versions 4.6.1 (Fedora 44) et 4.7.4 (Fedora 45).
 
 **Le lancer**
 
-- [P] libfuse est intégrée : `fuse-libs` est inutile. Il faut `fusermount3`, du paquet `fuse3`, exigé par `xdg-desktop-portal` (`rpm -q --whatrequires fuse3`, Fedora 45, 31/12/2026), donc là sous GNOME et KDE. Constaté : `fuse3` est là, l'AppImage démarre.
+- [P] libfuse est intégrée : `fuse-libs` est inutile. Il faut `fusermount3`, du paquet `fuse3`, exigé par `xdg-desktop-portal` (`rpm -q --whatrequires fuse3`, Fedora 45, 31/12/2026), donc là sous GNOME et KDE. Constaté : l'AppImage démarre.
 - [P] Tant qu'elle est ouverte, un processus dont l'exécutable est l'AppImage elle-même sert ses fichiers ([code du runtime](https://github.com/AppImage/type2-runtime/blob/main/src/runtime/runtime.c)). Pixodrome sait ainsi que le lanceur est ouvert, même s'il vient de se remplacer. La variable `APPIMAGE` ne convient pas : un navigateur ouvert par le lanceur peut en hériter [D].
 
 **Mise à jour**
@@ -114,7 +114,7 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 - À écarter : InputOverlay ([ne se charge pas](https://github.com/flathub/com.obsproject.Studio.Plugin.InputOverlay/issues/10)), Ocr et WebSocket, de 2024 ; NVFBC et NDI, en fin de vie.
 - [P] Déjà dans OBS : encodage VAAPI, NVENC, QSV et x264, navigateur, WebSocket, capture d'écran par PipeWire.
 
-**Installer les greffons** (vérifié en conteneur, 31/12/2026)
+**Installer les greffons** (vérifié en conteneur, 31/12/2026 : Fedora 45, et Fedora 44 pour ce qui demande d'ouvrir OBS)
 
 - Un nom inconnu dans une liste fait échouer toute la commande `flatpak install`, avant tout changement : les installer un par un.
 - La casse compte : `GStreamerVaapi`, mais `Gstreamer`.
@@ -167,7 +167,7 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 
 **Données et désinstallation**
 
-- `flatpak uninstall com.obsproject.Studio` retire OBS et **tous** ses greffons : ceux que l'utilisateur a ajoutés, d'un autre dépôt, ou épinglés. Les runtimes et les autres Flatpaks restent. Il affiche « Failed to uninstall … not installed » pour des greffons déjà retirés, avec le code 0. Si OBS n'est pas là : code 1. Réinstaller OBS ne ramène aucun greffon (vérifié en conteneur, 31/12/2026).
+- `flatpak uninstall com.obsproject.Studio` retire OBS et **tous** ses greffons : ceux que l'utilisateur a ajoutés, d'un autre dépôt, ou épinglés. Les runtimes et les autres Flatpaks restent. Il affiche « Failed to uninstall … not installed » pour des greffons déjà retirés, avec le code 0. Si OBS n'est pas là : code 1. Réinstaller OBS ne ramène aucun greffon (vérifié en conteneur, Fedora 44 et 45, 31/12/2026 ; greffon épinglé : Fedora 45).
 - [P] `flatpak uninstall` garde `~/.var/app/com.obsproject.Studio` (scènes, réglages) ; `--delete-data` l'efface : ne pas l'employer. Les enregistrements vont dans le dossier personnel par défaut.
 - [D] Les réglages d'un OBS en paquet, dans `~/.config/obs-studio`, ne sont pas repris par le Flatpak. Ceux du Flatpak de Fedora le sont : même identifiant, donc même dossier que celui de Flathub.
 
@@ -176,7 +176,9 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 - Flatpak refuse d'installer celui de Flathub par-dessus celui de Fedora : `flatpak install --reinstall flathub com.obsproject.Studio` le remplace en une fois. Dépôt injoignable : l'ancien reste, avec ses greffons. **Ne jamais désinstaller d'abord.**
 - `--reinstall` peut échouer en rendant 0 (« Update is older than current version », vu avec DroidCam) : relire l'origine.
 - Un greffon de Fedora reste après ce remplacement, et empêche celui de Flathub de venir. Le retirer, puis installer l'autre, marche.
-- En paquet : `obs-studio`, `obs-studio-libs` et leurs sept greffons partent ensemble. La bibliothèque de capture reste. `rpm -e --test` dit avant tout changement si un autre paquet en a besoin.
+- OBS ouvert (`pgrep -x obs`) : les commandes refusent avant tout changement, et disent de le quitter.
+- **Celui d'un seul utilisateur** (`flatpak install --user`) : root ne le voit pas. Il est dans `~/.local/share/flatpak`, que déplacent `XDG_DATA_HOME` et `FLATPAK_USER_DIR`. Pixodrome le signale, le compte comme installé et n'y touche pas : en installer un second pour tous donnerait deux OBS avec les mêmes réglages.
+- En paquet : `obs-studio`, `obs-studio-libs`, `obs-studio-devel` et leurs neuf greffons partent ensemble. Sept viennent de Fedora ; `obs-studio-plugin-x264` vient de RPM Fusion *free*, et `obs-studio-plugin-distroav` de *nonfree*. Terra n'en a aucun (`dnf repoquery --whatrequires`, Fedora 44 et 45, 31/12/2026). La bibliothèque de capture reste. `rpm -e --test` dit avant tout changement si un autre paquet en a besoin.
 
 ## Ce que font les outils d'AppImage
 
@@ -190,16 +192,10 @@ Aucun n'efface les données du logiciel dans le dossier personnel [D].
 
 ## À vérifier par un essai
 
-- [ ] Epic : le fichier garde-t-il son nom et sa place quand le lanceur se met à jour ? L'entrée de menu marche-t-elle encore, et Pixodrome le voit-il toujours installé ? Impossible tant que la 0.139.0 est la dernière.
-- [ ] Epic : le vrai lanceur, installé par Pixodrome sous GNOME et KDE : entrée de menu, icône, fenêtre rattachée à cette entrée, connexion par le navigateur.
-- [ ] Epic : un lien `com.epicgames.launcher://` s'ouvre-t-il dans le lanceur sous KDE, et depuis un navigateur ?
-- [ ] Epic : la désinstallation est-elle refusée tant que le vrai lanceur est ouvert, fenêtre fermée mais icône encore dans la barre comprise ?
-- [ ] Epic : le nom du service d'Easy Anti-Cheat, une fois un jeu protégé installé : `systemctl list-unit-files '*nti*heat*'`. Le bilan en dépend.
-- [ ] Epic : un jeu installé dans un autre dossier que `~/Games` est-il montré avant la désinstallation ?
+Seulement pour des fonctions futures. Ce qui manque à celles qui existent est dans [`reste-a-verifier.md`](reste-a-verifier.md).
+
 - [ ] Resolve 21.2.2 sur Fedora 45 : installation, réparation, mise à jour par-dessus. Aucun essai publié n'a été trouvé.
 - [ ] Resolve : où sont vraiment les projets, et que laisse `-u`, règles udev comprises ?
-- [ ] OBS : la caméra virtuelle avec chaque module, vue par un navigateur et par Discord, sous GNOME et KDE.
-- [ ] OBS : GStreamerVaapi le fait-il planter dans une vraie session, avec une carte AMD, Intel ou NVIDIA ? WaylandHotkeys se charge-t-il sous Wayland ?
-- [ ] OBS : la capture directe d'un jeu lancé par Steam.
+- [ ] OBS : la caméra virtuelle avec le module d'Universal Blue, puis avec celui d'un noyau CachyOS.
 - [ ] Module d'Universal Blue sans verrou du noyau : que fait DNF de ce paquet quand il retire l'ancien noyau ?
 - [ ] EAC v2 accepte-t-il un démarrage avec `v4l2loopback` signé par Universal Blue ?

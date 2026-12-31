@@ -297,8 +297,9 @@ fn the_real_catalogue_declares_what_its_checks_need() {
     );
     // Only the session of the user can turn them on, and check that they are.
     let extensions = ["gsconnect", "appindicator", "caffeine"];
-    let in_session = having(|m| m.user_commands.is_some() && !m.is_software());
-    assert_eq!(in_session, extensions);
+    // The first is in the home directory.
+    let in_session = having(|m| m.user_commands.is_some());
+    assert_eq!(in_session, [&["epic-games"][..], &extensions].concat());
     assert_eq!(having(|m| m.check_extensions_off.is_some()), extensions);
     // Their commands ask for what only the next start does.
     assert_eq!(

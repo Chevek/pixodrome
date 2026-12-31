@@ -6,6 +6,7 @@ mod harness;
 use harness::fake_computer::fake_machine::FakeMachine;
 use harness::fake_computer::{Execution, FakeComputer};
 use harness::{run_apply, run_command};
+use pixodrome_application::update::flatpaks::Installation;
 use pixodrome_cli::Exit;
 use pixodrome_engine::INSTALLED_CATALOGUE;
 use serde_json::{Value, json};
@@ -260,6 +261,19 @@ fn a_wrong_file_is_refused_with_its_reason_before_any_change() {
     assert_eq!(exit, Exit::NothingApplied);
     assert_eq!(computer.executed_in_session(), [""; 0]);
     assert_eq!(computer.copies(), [""; 0]);
+}
+
+/// DNF finds nothing to update, but the Flatpaks of the user are already updated.
+#[test]
+fn a_wrong_file_does_not_hide_the_flatpaks_updated_before_it() {
+    let computer = with_downloads(&[DOWNLOADED])
+        .with_updates(Execution::succeeds().transaction(&[]))
+        .with_flatpaks(Installation::User, Execution::succeeds());
+    judged(&computer.machine, DOWNLOADED, 0, (1, "it is not complete"));
+    let (_, output) = apply(&computer, &["fonts", "launcher"], "y\ny\n\nn\n");
+    let refusal = "This file cannot be used: it is not complete. No system package was changed, \
+                   but Flatpak applications may already be updated.\n";
+    assert!(output.contains(refusal), "{output}");
 }
 
 #[test]

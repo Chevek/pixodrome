@@ -691,7 +691,11 @@ impl<'a, 'i> Resolution<'a, 'i> {
                 warnings.push(Warning::AppliedIncompatibleLeftover { applied, leftovers });
             }
             if refused {
-                warnings.push(Warning::AppliedRefused { id: id.clone() });
+                let id = id.clone();
+                warnings.push(match left_out.is_software() {
+                    true => Warning::InstalledSoftwareRefused { id },
+                    false => Warning::AppliedRefused { id },
+                });
             }
         }
         warnings

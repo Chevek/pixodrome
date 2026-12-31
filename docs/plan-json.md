@@ -436,7 +436,7 @@ Un seul des deux, au plus. Juste avant ceux de la carte NVIDIA. Pendant une rép
 
 ### Ce qui est déjà là, et reste
 
-`applied-…` suit l'ordre du catalogue, modification par modification. Pour le noyau, le pilote et la clé, `applied-incompatible` et `applied-kept` ne viennent pas : la raison dans `excluded` et l'état `done` le disent. Pixodrome ne sait pas encore annuler une modification : le dire.
+`applied-…` suit l'ordre du catalogue, modification par modification. Pour le noyau, le pilote et la clé, `applied-incompatible` et `applied-kept` ne viennent pas : la raison dans `excluded` et l'état `done` le disent. Pixodrome ne sait pas encore annuler une modification, sauf un logiciel : le dire.
 
 | Code | Champs | Sens et conduite |
 |---|---|---|
@@ -447,6 +447,7 @@ Un seul des deux, au plus. Juste avant ceux de la carte NVIDIA. Pendant une rép
 | `applied-incompatible-leftover` | `applied`, `leftovers` | `applied` est écartée, car incompatible avec ces restes. Tout reste en place |
 | `software-lost` | `id`, `cause` | Ce logiciel installé ne servira plus. `cause` : `{ "code": "removed-by", "by": … }`, les commandes de `by`, un pilote retenu, le retirent ; `{ "code": "secure-boot" }`, Secure Boot refuse son module, et il reste installé |
 | `applied-refused` | `id` | L'utilisateur l'a refusée, mais elle est déjà appliquée : elle reste |
+| `installed-software-refused` | `id` | La même chose pour un [logiciel](evenements-json.md#désinstallation) : il reste aussi, mais il se désinstalle, par une action à part. Le dire |
 | `unsupported-replacement` | `leftover`, `by` | Ce reste est là, ou peut-être, et les commandes de `by`, retenue, ne sont pas faites pour le remplacer. Elles peuvent échouer, ou laisser les deux |
 
 ## Module NVIDIA manquant
@@ -633,6 +634,7 @@ Les suivants ont aussi `modification` : son `id`, `#N` si elle n'en a pas, ou `n
 | `prerequisite-below` | `field`, `id` | ce prérequis vient après elle dans le fichier |
 | `essential-needs-refusable` | `field`, `id` | une indispensable dépend d'une modification qui peut être refusée |
 | `outside-group` | `field`, `id` | un reste nomme, dans `replaced_on_request_by`, une modification d'un autre groupe `choice`, qui n'est pas un logiciel |
+| `other-form-outside-software` | `field` | un reste a `counts_as` ou `removed_with`, réservés à une autre forme d'un logiciel, sans en nommer un |
 | `missing-role` | `role` | des entrées ont un `role`, mais aucune n'a celui-ci |
 | `duplicate-role` | `role` | une entrée plus haut dans le fichier a déjà ce `role` |
 | `one-sided-conflict` | `id` | le conflit n'est déclaré que d'un côté |

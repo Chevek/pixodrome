@@ -303,7 +303,13 @@ fn afterwards(plan: &Plan, report: &Report) -> impl Iterator<Item = Remaining> {
             )
         })
     };
+    // That of the user may lack what this needs.
+    let is_another_form = |id: &str| {
+        let mut leftovers = plan.leftovers.iter();
+        leftovers.any(|planned| planned.leftover.counts_as() == Some(id))
+    };
     let retained = plan.retained.iter();
+    let retained = retained.filter(move |r| !is_another_form(&r.modification.id));
     retained.filter_map(move |retained| {
         let modification = retained.modification;
         let told = modification.afterwards.clone()?;

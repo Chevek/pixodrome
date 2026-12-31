@@ -1,7 +1,7 @@
 //! Runs steps one after the other: their order, what a failure or a request to stop leaves out,
 //! and what became of each one. The same whoever runs them.
 
-use pixodrome_engine::Step;
+use pixodrome_engine::{Modification, State, Step};
 
 use crate::rules::outcome_without_running;
 use crate::{Event, Outcome, StepReport, StopRequest};
@@ -21,6 +21,18 @@ pub(crate) trait Performer {
 
     /// After its [`Event::StepFinished`].
     fn finished(&mut self, _: &Step, _: &Outcome, _: &mut dyn FnMut(&Event)) {}
+}
+
+/// [`Performer::has`], among all those of the catalogue. `state` is that of one now, or `None` without
+/// a check.
+pub(crate) fn is_there(
+    id: &str,
+    modifications: &[Modification],
+    state: impl Fn(&Modification) -> Option<State>,
+) -> bool {
+    let modification = modifications.iter().find(|m| m.id == id);
+    let state = modification.and_then(state);
+    state.is_some_and(|state| state.is_applied())
 }
 
 /// Runs these steps in this order, after the first ones, that `reports` tells the end of. Tells the

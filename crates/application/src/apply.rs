@@ -7,7 +7,7 @@ use std::time::Duration;
 use pixodrome_engine::{Catalogue, Machine, Modification, RunCheck, State, Step, kept_kernel};
 
 use crate::control::{Control, Problem};
-use crate::in_order::{Performer, run_in_order};
+use crate::in_order::{Performer, is_there, run_in_order};
 use crate::mok::MokCode;
 use crate::restart::RestartRecord;
 use crate::transaction::Removals;
@@ -104,10 +104,7 @@ struct Root<'a> {
 
 impl Performer for Root<'_> {
     fn has(&self, id: &str) -> bool {
-        let mut modifications = self.catalogue.modifications.iter();
-        let modification = modifications.find(|modification| modification.id == id);
-        let state = modification.and_then(|m| self.checks.state(m));
-        state.is_some_and(|state| state.is_applied())
+        is_there(id, &self.catalogue.modifications, |m| self.checks.state(m))
     }
 
     fn run(&mut self, step: &Step, listener: &mut dyn FnMut(&Event)) -> Outcome {

@@ -24,6 +24,7 @@ use crate::downloaded_file;
 use crate::driver_module::{is_missing, write_nothing_allowed, write_rest};
 use crate::end_of_life;
 use crate::flatpaks::Flatpaks;
+use crate::follow::{Followed, write_why};
 use crate::remote;
 use crate::restart;
 use crate::resume;
@@ -112,7 +113,13 @@ pub fn confirm_and_apply(
     let files = if confirmed {
         downloaded_file::leave_out(situation, output)?
     } else {
-        downloaded_file::ask(situation, session.input, session.executor, output)?
+        downloaded_file::ask(
+            situation,
+            &unchanged,
+            session.input,
+            session.executor,
+            output,
+        )?
     };
     let count = ids.len() - flow::left_out(plan, &files).len();
     remote::warn_of_mok_screen(situation, output)?;
@@ -175,41 +182,23 @@ pub fn run_application(
         executor: session.executor,
         files,
     };
-    // Once started, the application goes on even if nobody reads the output.
-    let (mut written, mut in_progress, mut mok_code) = (Ok(()), None, None);
+    let (mut followed, mut mok_code) = (Followed::new(output), None);
     let ending = session::apply(session.helper, &ids, copy, &in_session, &mut |event| {
-        match event {
-            Event::StepStarted { id, .. } | Event::SessionStepStarted { id } => {
-                in_progress = Some(id.clone());
-            }
-            Event::StepFinished { .. } => in_progress = None,
-            Event::MokCode { code } => mok_code = Some(code.clone()),
-            _ => {}
+        if let Event::MokCode { code } = event {
+            mok_code = Some(code.clone());
         }
-        if written.is_ok() {
-            written = write_progress(
-                output,
-                styles,
-                situation.catalogue,
-                event,
-                in_progress.as_deref(),
-            )
-            .and_then(|()| output.flush());
-        }
+        followed.tell(event, |output, in_progress| {
+            write_progress(output, styles, situation.catalogue, event, in_progress)
+        });
     });
+    let written = followed.written();
     let exit = exit_after(&ending);
     // The exit code matters more than an output that cannot be written.
     let _ = written.and_then(|()| match &ending {
         Ending::Finished(report) => write_report(output, styles, situation.catalogue, report),
         other => {
-            let style = match other {
-                Ending::Dismissed => Style::Warning,
-                _ => Style::Failed,
-            };
-            let why = situation
-                .error_styles
-                .paint_label(style, &no_report(other, unchanged));
-            writeln!(errors, "{why}")
+            let why = no_report(other, unchanged);
+            write_why(other, &why, situation.error_styles, errors)
         }
     });
     if matches!(ending, Ending::Finished(_) | Ending::Interrupted) {
@@ -1260,6 +1249,25 @@ fn objection(objection: &Objection) -> String {
             format!("{id} is not software: Pixodrome cannot uninstall it")
         }
         Objection::NotInstalled { id } => format!("{id} is not installed"),
+        Objection::AnotherForm {
+            id,
+            leftover: _,
+            title,
+            removed_with,
+            replaceable,
+        } => {
+            let mut text = format!(
+                "{id} is there in another form, that Pixodrome does not uninstall: {title}. To \
+                 remove it yourself, run \"{removed_with}\""
+            );
+            if *replaceable {
+                text.push_str(&format!(
+                    ". To replace it with the one that Pixodrome installs, run \"pixodrome-cli \
+                     apply --add {id}\""
+                ));
+            }
+            text
+        }
         Objection::InstalledUndetermined { id, reason } => {
             let reason = undetermined_reason(reason);
             format!("whether {id} is installed is undetermined, {reason}")

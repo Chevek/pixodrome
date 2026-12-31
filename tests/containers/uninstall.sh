@@ -274,6 +274,16 @@ try_epic_games() {
     inside '[[ ! -e /home/alice/.local/share/pixodrome ]]
         [[ -z $(runuser -u alice -- xdg-mime query default x-scheme-handler/com.epicgames.launcher) ]]' ||
         fail "a link still leads to it"
+    # Only the start of its file is left, and nothing recognises it any more.
+    as_alice 'cp ~/Mine.AppImage ~/Copy.AppImage
+        /usr/libexec/pixodrome/pixodrome-epic-games install ~/Copy.AppImage
+        truncate -s 1M "$HOME/.local/share/pixodrome/epic-games/EpicGamesLauncher-x86_64.AppImage"
+        ! /usr/libexec/pixodrome/pixodrome-epic-games kept' || fail "the launcher is not cut"
+    uninstall 0 epic-games --yes
+    [[ $(home) == "$after" ]] || fail "something stays of a launcher that was cut"
+    uninstall 7 epic-games --yes
+    shown "epic-games is not installed"
+    ok "a launcher that was cut leaves too"
     [[ $(whole) == "$packages" ]] || fail "the packages changed"
     [[ $(podman exec "$container" ls /var/log/pixodrome) == "$logs" ]] || fail "root did something"
     ok "the launcher of Epic Games leaves without root. The games, the settings and another AppImage stay"
