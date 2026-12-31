@@ -172,16 +172,18 @@ start none
 is "nothing of Fedora is there" "" "$(found)"
 own() { field check obs-studio-user | grep fails || echo there; }
 is "nor one of the user alone" "fails: 1" "$(own)"
-for folder in "$HOME/.local/share" "$work/data"; do
-    [[ $folder == "$HOME"* ]] || export XDG_DATA_HOME="$folder"
-    mkdir -p "$folder/flatpak/app/$obs"
-    is "one of the user that Flatpak cannot read" "fails: 126" "$(own)"
-    echo flathub > "$folder/flatpak/app/$obs/origin"
-    is "one of the user alone, in ${folder##*/}" there "$(own)"
-    is "it is not the one of all the users" "fails: 1" "$(field check)"
-    rm -r "$folder/flatpak"
-done
-unset XDG_DATA_HOME
+folder="$HOME/.local/share/flatpak"
+mkdir -p "$folder/app/$obs"
+is "one of the user that Flatpak cannot read" "fails: 126" "$(own)"
+echo flathub > "$folder/app/$obs/origin"
+is "one of the user alone" there "$(own)"
+is "it is not the one of all the users" "fails: 1" "$(field check)"
+# Root asks with the rights of the user, but never has these variables: both must answer the same.
+is "whatever the session says of its folders" there "$(XDG_DATA_HOME="$work/data" FLATPAK_USER_DIR="$work/data/flatpak" own)"
+rm -r "$folder"
+mkdir -p "$work/data/flatpak/app/$obs"
+is "one in another folder, that root cannot find, is not looked for" "fails: 1" \
+    "$(XDG_DATA_HOME="$work/data" FLATPAK_USER_DIR="$work/data/flatpak" own)"
 is "none is left" "fails: 1" "$(own)"
 is "without Flatpak, there is none" "fails: 1" "$(PATH=/nowhere /usr/bin/bash -p "$work/field" || echo "fails: $?")"
 

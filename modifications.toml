@@ -2071,14 +2071,16 @@ replaced_on_request_by = ["obs-studio"]
 uninstalled_as = "obs-studio"
 
 # Celui d'un seul utilisateur, d'où qu'il vienne : root ne le voit pas, et n'y touche pas. Regarder
-# d'abord le dossier, car Flatpak le crée en lisant.
+# d'abord le dossier, car Flatpak le crée en lisant. Seulement le dossier habituel : l'assistant root
+# relance cette vérification sans les variables de la session, et doit répondre comme l'interface.
 [[leftover]]
 id = "obs-studio-user"
 title = "OBS Studio Installed for Your Account Only"
 explanation = "OBS Studio is already installed as a Flatpak, but only for you. Pixodrome leaves it as it is: it adds no plugin to it, and does not install a second one for all the users. To have the one that Pixodrome installs, first remove this one, with \"flatpak uninstall --user com.obsproject.Studio\": its scenes and settings stay, and the other one uses them."
 check = '''
 command -v flatpak || exit 1
-[[ -e "${FLATPAK_USER_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/flatpak}/app/com.obsproject.Studio" ]] || exit 1
+unset FLATPAK_USER_DIR XDG_DATA_HOME
+[[ -e ~/.local/share/flatpak/app/com.obsproject.Studio ]] || exit 1
 flatpak info --user com.obsproject.Studio || exit 126
 '''
 counts_as = "obs-studio"
