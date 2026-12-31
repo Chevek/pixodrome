@@ -1587,6 +1587,7 @@ for plugin in OBSVkCapture PipeWireAudioCapture BackgroundRemoval MoveTransition
         *) exit 126 ;;
     esac
 done
+rpm -q rpm > /dev/null || exit 126
 rpm -q obs-studio-plugin-vkcapture-hook-libs.x86_64 obs-studio-plugin-vkcapture-hook-libs.i686 > /dev/null ||
     echo "library that captures games"
 '''
@@ -1598,6 +1599,7 @@ rpm -q obs-studio-plugin-vkcapture-hook-libs.x86_64 obs-studio-plugin-vkcapture-
 # manque, et relancer ces commandes le retire. « rpm -e --test » ne retire rien, et refuse si un
 # autre paquet a besoin des siens. Un greffon de Fedora empêche celui de Flathub de venir.
 commands = '''
+rpm -q rpm || exit 126
 old=
 if rpm -q obs-studio; then
     old="$(rpm -qa --qf '%{name}\n' obs-studio obs-studio-libs obs-studio-plugin-{browser,droidcam,pwvideo,vaapi,vkcapture,vlc-video,webkitgtk})"

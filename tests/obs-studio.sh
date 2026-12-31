@@ -74,7 +74,7 @@ esac
 END
 chmod +x "$work"/bin/*
 library="obs-studio-plugin-vkcapture-hook-libs"
-printf '%s\n' "$library.x86_64" "$library.i686" > "$work/packages"
+printf '%s\n' rpm "$library.x86_64" "$library.i686" > "$work/packages"
 
 # An application or one of its plugins, from this repository.
 bring() {
@@ -119,11 +119,15 @@ for plugin in "${plugins[@]}"; do bring runtime "$obs.Plugin.$plugin" flathub; d
 bring runtime "$obs.Plugin.SceneSwitcher" flathub
 is "nothing is missing" "" "$(field check_parts)"
 bring runtime "$obs.Plugin.DroidCam" fedora
-echo "$library.x86_64" > "$work/packages"
+printf '%s\n' rpm "$library.x86_64" > "$work/packages"
 is "a plugin of another repository and half of the library" \
     $'plugin DroidCam\nlibrary that captures games' "$(field check_parts)"
 : > "$installation/runtime/$obs.Plugin.OBSVkCapture/origin"
 is "a plugin that Flatpak cannot read" "fails: 126" "$(field check_parts)"
+bring runtime "$obs.Plugin.OBSVkCapture" flathub
+# RPM answers as if nothing were installed.
+: > "$work/packages"
+is "RPM cannot read its packages: the library is not said to be missing" $'plugin DroidCam\nfails: 126' "$(field check_parts)"
 
 # The computer as at first, with this OBS Studio of Fedora, or none.
 start() {
@@ -179,6 +183,10 @@ start flatpak
 echo "install --system --noninteractive --reinstall flathub $obs" > "$work/too-old"
 is "Flatpak says that it succeeds, but keeps the one of Fedora" "flatpak --reinstall flathub $obs" "$(applied)"
 is "its plugins stay too" "2 fedora" "$(origins)"
+
+start flatpak
+: > "$work/packages"
+is "RPM cannot tell whether the packages of Fedora are there: nothing changes" "" "$(applied)"
 
 for kind in package flatpak; do
     start "$kind"
