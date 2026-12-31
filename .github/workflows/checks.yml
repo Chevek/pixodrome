@@ -29,7 +29,7 @@ jobs:
         run: >-
           dnf install -y --setopt=install_weak_deps=False
           cargo clippy rustfmt gcc git-core ShellCheck openssl python3 diffutils findutils
-          jq procps-ng squashfs-tools tmux util-linux
+          jq procps-ng squashfs-tools tmux util-linux xdg-user-dirs
       - uses: actions/checkout@v7
       # As a developer does: some tests check what a user other than root is refused.
       - name: Run the checks
