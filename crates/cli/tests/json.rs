@@ -262,6 +262,33 @@ fn gives_the_whole_plan() {
 }
 
 #[test]
+fn gives_software_its_own_category() {
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, include_str!("../../../modifications.toml"))
+        .other_commands(1)
+        .command("rpm -q steam", 0, "");
+    let software = |arguments: &[&str], list: &str| {
+        let (exit, plan) = plan_json(arguments, &machine);
+        assert_eq!((exit, &plan["format"]), (Exit::Success, &json!(1)));
+        let entries = plan[list].as_array().unwrap().iter();
+        let software = entries.filter(|entry| entry["category"] == "software");
+        let shown = software.map(|entry| json!([entry["id"], entry["state"]["code"]]));
+        Value::from_iter(shown)
+    };
+    let all = json!([
+        ["steam", "done"],
+        ["openrgb", "to-do"],
+        ["fastfetch", "to-do"]
+    ]);
+    let added = ["--add", "steam", "--add", "openrgb", "--add", "fastfetch"];
+
+    assert_eq!(software(&[], "excluded"), all);
+    assert_eq!(software(&[], "retained"), json!([]));
+    assert_eq!(software(&added, "retained"), all);
+    assert_eq!(software(&added, "excluded"), json!([]));
+}
+
+#[test]
 fn gives_the_refusal_of_an_unsupported_machine() {
     let fedora = || FakeMachine::fedora("45", "GNOME");
     for (machine, error) in [
@@ -394,6 +421,8 @@ modification = [
     { id = "high", mode = "optional", title = "", windows = "", summary = "", commands = "", requires = ["none"], typo = 1, check_pending = "", needed_to_start = true, check_extensions_off = "" },
     { id = "high", mode = "wrong", windows = "", summary = "", commands = "", default = true },
     { id = "last", mode = "auto", title = "", windows = "", summary = "", commands = "", default = true },
+    { id = "game", mode = "optional", category = "software", title = "", windows = "", summary = "", commands = "", default = true },
+    { id = "store", mode = "auto", category = "software", title = "", windows = "", summary = "", commands = "" },
     { id = "base", mode = "essential", title = "", windows = "", summary = "", commands = "", requires = ["last"] },
 ]
 leftover = [
@@ -433,6 +462,8 @@ leftover = [
                 { "modification": "high", "code": "invalid-value", "field": "mode" },
                 { "modification": "high", "code": "missing-field", "field": "title" },
                 { "modification": "last", "code": "misplaced-default" },
+                { "modification": "game", "code": "software-selected-at-first", "field": "default" },
+                { "modification": "store", "code": "software-not-optional" },
                 { "modification": "base", "code": "essential-needs-refusable", "field": "requires", "id": "last" },
                 { "modification": "low", "code": "prerequisite-below", "field": "requires", "id": "high" },
                 { "modification": "low", "code": "one-sided-conflict", "id": "high" },
@@ -1114,7 +1145,10 @@ fn text_and_json_show_the_same_plan() {
 
     let mut position = 0;
     for list in ["retained", "excluded"] {
-        for modification in plan[list].as_array().unwrap() {
+        // The text shows the software that is left out before the rest.
+        let mut modifications = plan[list].as_array().unwrap().clone();
+        modifications.sort_by_key(|m| list == "excluded" && m["category"] != "software");
+        for modification in modifications {
             let id = modification["id"].as_str().unwrap();
             let line = format!("\n   {id}, ");
             let found = text[position..].find(&line);

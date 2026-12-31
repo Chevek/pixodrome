@@ -204,6 +204,26 @@ fn needs_a_default_for_optional_modifications_only() {
 }
 
 #[test]
+fn software_is_optional_and_never_selected_at_first() {
+    let with = |mode, fields: &str| {
+        let fields = format!("category = \"software\"\n{fields}");
+        violations(&catalogue(&[("steam", mode, &fields)]))
+    };
+    let selected = |field: &str| {
+        let field = field.into();
+        of("steam", Rule::SoftwareSelectedAtFirst { field })
+    };
+    assert_eq!(with("optional", "default = false"), []);
+    assert_eq!(with("optional", "default = true"), [selected("default")]);
+    // The first possible one of a group is retained, whatever its default.
+    let grouped = "default = false\nchoice = \"store\"";
+    assert_eq!(with("optional", grouped), [selected("choice")]);
+    for mode in ["essential", "auto"] {
+        assert_eq!(with(mode, ""), [of("steam", Rule::SoftwareNotOptional)]);
+    }
+}
+
+#[test]
 fn reports_all_the_errors_at_once() {
     let source = catalogue(&[
         ("first", "sometimes", "wen = []\nguidded = true"),

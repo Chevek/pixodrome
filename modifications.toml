@@ -3,11 +3,14 @@
 # id           nom stable, en minuscules et tirets : --add, --refuse et le JSON l'emploient
 # title        ce que l'utilisateur lit dans la liste, en anglais, sans jargon
 # category     pour regrouper à l'écran, l'une de : base, desktop, fonts, gaming,
-#              graphics, kernel, multimedia, privacy, security, tools
+#              graphics, kernel, multimedia, privacy, security, software, tools
 # source       page officielle qui documente ce qui est fait
 # mode         "essential" : indispensable, ne peut pas être refusée
 #              "auto"      : retenue d'office, peut être refusée
 #              "optional"  : au choix ; "default" dit si elle est cochée au départ
+#              Un logiciel (category = "software", voir GLOSSARY.md), que le plan montre à
+#              part, est toujours optionnel, avec default = false et sans choice : ce champ
+#              retient d'office le premier possible de son groupe
 # when         détections toutes nécessaires     when_any  une seule suffit
 # when_none    aucune ne doit être présente
 # desktops     bureaux concernés (absent = tous)
@@ -1156,7 +1159,7 @@ dnf install -y libcec
 id = "steam"
 mode = "optional"
 default = false
-category = "gaming"
+category = "software"
 requires = ["terra"]
 title = "Steam"
 windows = "Steam"
@@ -1437,7 +1440,7 @@ flatpak install --system --noninteractive flathub com.github.tchx84.Flatseal
 id = "openrgb"
 mode = "optional"
 default = false
-category = "tools"
+category = "software"
 title = "RGB Lighting Control (OpenRGB)"
 windows = "iCUE, Aura Sync"
 summary = "Installs OpenRGB, an app to control the lights of the computer and its devices."
@@ -1452,7 +1455,7 @@ dnf install -y openrgb
 id = "fastfetch"
 mode = "optional"
 default = false
-category = "tools"
+category = "software"
 title = "System Information in the Terminal (Fastfetch)"
 windows = "dxdiag, msinfo32"
 summary = "Installs Fastfetch, a command that shows a summary of the computer in the terminal."

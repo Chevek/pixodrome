@@ -643,6 +643,92 @@ Would not be applied (1):
     );
 }
 
+/// The identifiers under each heading of a plan, in order.
+fn groups(plan: &str) -> Vec<(&str, Vec<&str>)> {
+    let mut groups: Vec<(&str, Vec<&str>)> = Vec::new();
+    let mut lines = plan.lines();
+    while let Some(line) = lines.next() {
+        if line.starts_with("- ") || line.starts_with(|c: char| c.is_ascii_digit()) {
+            let id = lines
+                .next()
+                .unwrap()
+                .trim_start()
+                .split(',')
+                .next()
+                .unwrap();
+            groups.last_mut().unwrap().1.push(id);
+        } else if line.ends_with("):") {
+            groups.push((line, Vec::new()));
+        }
+    }
+    groups
+}
+
+#[test]
+fn shows_software_in_its_own_group_until_it_is_added() {
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED, REAL_CATALOGUE)
+        .other_commands(1)
+        .command("rpm -q steam", 0, "")
+        .command("rpm -q openrgb", 1, "");
+    let software = |plan: &str| {
+        let groups = groups(plan);
+        let named = |start: &str| {
+            let mut groups = groups.iter();
+            let found = groups.find(|(heading, _)| heading.starts_with(start));
+            found.map(|(heading, ids)| (heading.to_string(), ids.join(" ")))
+        };
+        let rest = named("Would not be applied").unwrap().1;
+        for id in ["steam", "openrgb", "fastfetch"] {
+            assert!(!rest.split(' ').any(|other| other == id), "{rest}");
+        }
+        for id in ["refine", "caffeine", "xwayland-video-bridge"] {
+            assert!(rest.split(' ').any(|other| other == id), "{rest}");
+        }
+        named("Software")
+    };
+
+    let (exit, plan, _) = command(&["plan"], &machine);
+    assert_eq!(exit, Exit::Success);
+    assert_eq!(
+        software(&plan),
+        Some((
+            "Software, only applied if you add it (3):".into(),
+            "steam openrgb fastfetch".into()
+        ))
+    );
+    // Installed by the user, without Pixodrome.
+    assert!(
+        plan.contains(
+            "   steam, optional\n   On Windows: Steam\n   \
+             Why not: optional, not selected at first\n   State: already done\n"
+        ),
+        "{plan}"
+    );
+
+    let (_, plan, _) = command(&["plan", "--add", "steam", "--add", "openrgb"], &machine);
+    assert_eq!(
+        software(&plan),
+        Some((
+            "Software, only applied if you add it (1):".into(),
+            "fastfetch".into()
+        ))
+    );
+    let in_group = |start: &str, id: &str| {
+        let groups = groups(&plan);
+        let group = groups
+            .iter()
+            .find(|(heading, _)| heading.starts_with(start));
+        assert!(group.unwrap().1.contains(&id), "{id}: {plan}");
+    };
+    in_group("Already done", "steam");
+    in_group("Would be applied", "openrgb");
+
+    let all = ["--add", "steam", "--add", "openrgb", "--add", "fastfetch"];
+    let (_, plan, _) = command(&[&["plan"], &all[..]].concat(), &machine);
+    assert_eq!(software(&plan), None);
+}
+
 #[test]
 fn reads_another_catalogue_on_request() {
     let machine = FakeMachine::fedora("44", "KDE").file("mine.toml", SMALL_CATALOGUE);

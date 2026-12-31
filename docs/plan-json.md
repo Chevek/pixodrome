@@ -67,7 +67,7 @@ Les mêmes champs dans `retained` et dans `excluded`.
 |---|---|---|
 | `id` | texte | son identifiant, celui des choix et de l'assistant |
 | `mode` | code | `essential` : indispensable, ne peut pas être refusée. `auto` : retenue d'office, peut être refusée. `optional` : au choix |
-| `category` | texte ou `null` | pour regrouper : `base`, `desktop`, `fonts`, `gaming`, `graphics`, `kernel`, `multimedia`, `privacy`, `security`, `tools` |
+| `category` | texte ou `null` | pour regrouper : `base`, `desktop`, `fonts`, `gaming`, `graphics`, `kernel`, `multimedia`, `privacy`, `security`, `software`, `tools`. `software` : un **logiciel** (`GLOSSARY.md`), à montrer dans son propre groupe, décoché. Déjà installé, même sans Pixodrome, son état est `done` |
 | `choice` | texte ou `null` | son groupe : une seule modification du groupe peut être retenue |
 | `on_demand` | booléen | ne vient que si une autre en a besoin |
 | `title`, `windows` | textes | le terme Linux, et son équivalent Windows |
@@ -630,6 +630,8 @@ Les suivants ont aussi `modification` : son `id`, `#N` si elle n'en a pas, ou `n
 | `duplicate-role` | `role` | une entrée plus haut dans le fichier a déjà ce `role` |
 | `one-sided-conflict` | `id` | le conflit n'est déclaré que d'un côté |
 | `missing-default`, `misplaced-default` | | `default` manque à une optionnelle, ou n'a pas sa place |
+| `software-not-optional` | | un logiciel (`category = "software"`) n'est pas optionnel |
+| `software-selected-at-first` | `field` | un logiciel serait retenu sans être demandé, à cause de `default` ou de `choice` |
 | `check-pending-without-restart` | | `check_pending` sans `takes_effect = "restart"` |
 | `needed-to-start-without-restart` | | `needed_to_start` sans `takes_effect = "restart"` |
 | `check-extensions-off-without-user-commands` | | `check_extensions_off` sans `user_commands` |
