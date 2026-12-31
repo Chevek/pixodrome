@@ -285,6 +285,7 @@ END
             > /root/output 2>&1 < <(echo y; exec sleep 60) &
         prepared /root/output
         [[ $(state) == "status = \"download-complete\"" && ! -L /system-update ]]
+        grep -E "/system[.]slice/pixodrome-helper-[0-9]+[.]scope$" "/proc/$(pgrep -x pixodrome-helpe)/cgroup"
         # Sleep and shutdown are not blocked while the user thinks.
         [[ -z $(systemd-inhibit --list --no-legend --no-pager) ]]
         pkill -KILL -x pixodrome-cli; helper_ended; nothing_waits'

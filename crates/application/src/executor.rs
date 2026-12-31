@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 use pixodrome_engine::{CommandOutput, EXPECTED_RESTART, System};
 
 use crate::check;
+use crate::own_unit;
 use crate::transaction::{Record, Removals};
 use crate::update::last::ARMED_UPDATE;
 use crate::update::module::STOP;
@@ -36,6 +37,10 @@ pub trait Executor: Sync {
     /// Runs a script that only reads the system, like
     /// [`pixodrome_engine::Machine::run`], with the rights of this user.
     fn run_as_user(&self, user: &User, script: &str, limit: Duration) -> io::Result<CommandOutput>;
+
+    /// Takes this process, and all that it will start, out of the session of the user: the end
+    /// of that session, even forced, then ends none of them. To call first, before any command.
+    fn leave_session(&self) -> io::Result<()>;
 
     /// Prevents any other application on this machine. Returns `None` if one is
     /// already in progress.
@@ -301,6 +306,10 @@ impl Executor for RootSystem {
 
     fn pause(&self, duration: Duration) {
         thread::sleep(duration);
+    }
+
+    fn leave_session(&self) -> io::Result<()> {
+        own_unit::enter()
     }
 
     fn be_alone(&self) -> io::Result<Option<Hold>> {

@@ -29,6 +29,13 @@ pub enum Event {
         format: u32,
         steps: Vec<String>,
     },
+    /// The end of the session of the user, if it is forced, may end the helper in the middle of
+    /// its work, which goes on: the user must not log out. Just after [`Event::Started`] or
+    /// [`Event::UpdateStarted`].
+    SessionNotLeft {
+        /// The untranslated message of the system.
+        detail: String,
+    },
     /// The computer may go to sleep or shut down in the middle of the application,
     /// which goes on: the user must see to it.
     SleepNotBlocked {
