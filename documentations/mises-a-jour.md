@@ -215,6 +215,7 @@ Toujours par `flow::RestartRequest`, après un oui, pour que le bureau laisse en
 - Konsole demande s'il faut fermer la fenêtre où `pixodrome-cli` attend. C'est le prix pour pouvoir dire qu'un redémarrage a été annulé. Le texte affiché avant en prévient.
 - GNOME : si Logiciels a préparé des mises à jour, sa fenêtre propose de les installer, case cochée. Si DNF en a armé, le bouton devient « Redémarrer et installer les mises à jour », et annuler les laisse armées.
 - **Firmware** : `SetRebootToFirmwareSetup` de logind, puis la demande au bureau. logind garde ce choix. Il est effacé après une annulation, après `Ctrl+C`, et avant tout redémarrage normal demandé par Pixodrome. La fermeture du terminal ne l'efface pas : KDE ferme Konsole pendant un redémarrage voulu. Un redémarrage depuis le menu du bureau peut alors encore ouvrir le firmware.
+- **Firmware, à distance** : jamais ([règle](interface-parcours.md#à-distance)). Pour effacer un choix laissé par quelqu'un d'autre, `org.freedesktop.login1.policy` demande un mot de passe (`allow_any` vaut `auth_admin_keep`), que `gdbus` ne peut pas demander dans un terminal [lu, Fedora 45]. Si l'effacement échoue, Pixodrome ne redémarre donc pas.
 
 Essayé [VM P] : GNOME et KDE, Fedora 44 et 45.
 
@@ -251,7 +252,6 @@ Les fichiers de Pixodrome et leur auteur : `docs/architecture.md`, « Fichiers �
 
 ## Limites
 
-- Sans session GNOME ou KDE, en console ou par SSH, `pixodrome-cli` refuse avant de lancer l'assistant : étape 4 de la feuille de route.
 - Coupure de courant pendant l'installation : l'état reste `transaction-incomplete`, donc un échec [code].
 
 Ce qui n'est pas essayé, sur une vraie carte NVIDIA ou ailleurs : `reste-a-verifier.md`.
