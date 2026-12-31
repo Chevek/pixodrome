@@ -124,6 +124,7 @@ impl UninstallRequest<'_> {
             machine,
             executor,
             files: GivenFiles::default(),
+            left_out: Vec::new(),
         };
         let ids = [self.step.id()];
         session::run(helper, Some(ARGUMENT), &ids, copy, &in_session, on_event)

@@ -17,7 +17,8 @@ use pixodrome_application::{
     RefusalReason, Report, Secret,
 };
 use pixodrome_engine::{
-    Afterwards, Brand, Catalogue, Choices, Desktop, Machine, Objection, Plan, TakesEffect, Warning,
+    Afterwards, Brand, Catalogue, Choices, Desktop, Machine, Objection, Plan, Step, TakesEffect,
+    Warning,
 };
 
 use crate::downloaded_file;
@@ -121,11 +122,12 @@ pub fn confirm_and_apply(
             output,
         )?
     };
-    let count = ids.len() - flow::left_out(plan, &files).len();
+    let to_run = flow::still_to_run(plan, &files);
+    let needs_root = to_run.iter().any(Step::needs_root);
     remote::warn_of_mok_screen(situation, output)?;
     // Without anything to run, only the report remains.
-    if !confirmed && count > 0 {
-        let count = counted(count);
+    if !confirmed && !to_run.is_empty() {
+        let count = counted(to_run.len());
         let question = format!("Apply {count} to this computer? [y/N]");
         write!(output, "\n{} ", styles.paint(Style::Question, &question))?;
         output.flush()?;
@@ -133,7 +135,7 @@ pub fn confirm_and_apply(
             writeln!(output, "\n{unchanged}")?;
             return Ok(Exit::NothingApplied);
         }
-        if !is_unchanged(situation, scheduled, &unchanged, output)? {
+        if needs_root && !is_unchanged(situation, scheduled, &unchanged, output)? {
             return Ok(Exit::NothingApplied);
         }
     }
@@ -165,10 +167,12 @@ pub fn run_application(
 ) -> io::Result<Exit> {
     let (plan, styles) = (situation.plan, situation.styles);
     let ids = plan.ids_to_run();
+    let to_run = flow::still_to_run(plan, &files);
+    let needs_root = to_run.iter().any(Step::needs_root);
     let copy = create_copy(
         situation.machine,
         situation.error_styles,
-        plan.needs_root(),
+        needs_root,
         errors,
     )?;
     let copy_path = copy.as_ref().map(|copy| copy.path().to_owned());
@@ -180,6 +184,7 @@ pub fn run_application(
         modifications: &situation.catalogue.modifications,
         machine: situation.machine,
         executor: session.executor,
+        left_out: flow::left_out(plan, &files),
         files,
     };
     let (mut followed, mut mok_code) = (Followed::new(output), None);
@@ -205,7 +210,7 @@ pub fn run_application(
         let told = write_logs(
             output,
             copy_path.as_deref(),
-            plan.needs_root(),
+            needs_root,
             "Log of this application",
         );
         let _ = told.and_then(|()| match (&ending, &mok_code) {
@@ -1019,7 +1024,8 @@ pub fn styled_outcome(
         Outcome::ExtensionsOff
         | Outcome::PartsMissing { .. }
         | Outcome::Skipped { .. }
-        | Outcome::FileNotGiven => Style::Warning,
+        | Outcome::FileNotGiven
+        | Outcome::NotNeeded { .. } => Style::Warning,
         Outcome::Failed { .. } => Style::Failed,
     };
     styles.paint_label(style, &self::outcome(catalogue, id, outcome))
@@ -1028,6 +1034,10 @@ pub fn styled_outcome(
 fn outcome(catalogue: &Catalogue, id: &str, outcome: &Outcome) -> String {
     let mut modifications = catalogue.modifications.iter();
     let modification = modifications.find(|modification| modification.id == id);
+    let titles = |ids: &[String]| {
+        let titles: Vec<_> = ids.iter().map(|id| title(catalogue, id)).collect();
+        titles.join(", ")
+    };
     match outcome {
         Outcome::Applied => match modification.and_then(|m| m.takes_effect) {
             None => "applied",
@@ -1055,11 +1065,14 @@ fn outcome(catalogue: &Catalogue, id: &str, outcome: &Outcome) -> String {
         }
         Outcome::Failed { reason, .. } => format!("failed: {}", failure(reason)),
         Outcome::Skipped { failed } => {
-            let titles: Vec<_> = failed.iter().map(|id| title(catalogue, id)).collect();
-            format!("skipped, because this is not done: {}", titles.join(", "))
+            format!("skipped, because this is not done: {}", titles(failed))
         }
         Outcome::FileNotGiven => {
             "skipped: only you can download the file that it needs, and none was given".into()
+        }
+        Outcome::NotNeeded { left_out } => {
+            let left_out = titles(left_out);
+            format!("skipped: it only comes for what is left out: {left_out}")
         }
         Outcome::NotStarted => "not started".into(),
         Outcome::Other(unknown) => {

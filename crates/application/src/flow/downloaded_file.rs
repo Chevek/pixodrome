@@ -4,13 +4,11 @@
 //! The answer is not saved: after a restart, the question comes again.
 
 use pixodrome_engine::{
-    DownloadedFile, FileRefusal, FoundFile, GuidedStep, Machine, Modification, Plan, State, Step,
+    DownloadedFile, FileRefusal, FoundFile, GuidedStep, Machine, Modification, Plan, Step,
     is_remote_session,
 };
 
-use super::resume::state;
-use crate::rules::outcome_without_running;
-use crate::{GivenFiles, Outcome, SessionExecutor, StepReport};
+use crate::{GivenFiles, SessionExecutor};
 
 /// "Which file is it?", for a modification that this plan runs.
 #[derive(Debug)]
@@ -29,7 +27,8 @@ pub struct FileQuestion<'a> {
 pub enum FileAnswer {
     /// Its full path: the one that [`FileQuestion::look`] proposes, or another one.
     File(String),
-    /// Goes on without this modification, and without what needs it: see [`left_out`].
+    /// Goes on without this modification, what needs it and what only it needs: see
+    /// [`super::left_out`].
     #[default]
     Without,
 }
@@ -98,23 +97,4 @@ impl FileQuestion<'_> {
         files.give(&self.modification.id, path);
         Ok(())
     }
-}
-
-/// What this plan would run, but not without the files that are missing, by identifier: the
-/// modifications that need one, and those that need them.
-pub fn left_out<'a>(plan: &Plan<'a>, files: &GivenFiles) -> Vec<&'a str> {
-    let steps = plan.steps_to_run();
-    let is_applied = |id: &str| state(plan, id).is_some_and(State::is_applied);
-    let mut reports: Vec<StepReport> = Vec::new();
-    for step in &steps {
-        let without = outcome_without_running(&steps, &reports, &is_applied);
-        let without = without.or_else(|| files.lacks(step).then_some(Outcome::FileNotGiven));
-        reports.push(StepReport {
-            id: step.id().to_owned(),
-            outcome: without.unwrap_or(Outcome::Applied),
-        });
-    }
-    let steps = steps.iter().zip(&reports);
-    let left_out = steps.filter(|(_, report)| report.outcome != Outcome::Applied);
-    left_out.map(|(step, _)| step.id()).collect()
 }

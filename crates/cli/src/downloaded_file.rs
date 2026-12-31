@@ -5,7 +5,7 @@ use std::io::{self, BufRead, Write};
 use std::path::absolute;
 
 use pixodrome_application::flow::{FileAnswer, FileQuestion, file_questions, left_out};
-use pixodrome_application::{GivenFiles, SessionExecutor};
+use pixodrome_application::{GivenFiles, SessionExecutor, StepReport};
 use pixodrome_engine::{FileRefusal, Machine};
 
 use crate::apply::{Situation, printable, read_line};
@@ -66,8 +66,9 @@ pub fn leave_out(situation: &Situation, output: &mut dyn Write) -> io::Result<Gi
     Ok(files)
 }
 
-fn titles(situation: &Situation, ids: &[&str]) -> String {
-    let titles: Vec<_> = ids.iter().map(|id| situation.title(id)).collect();
+fn titles(situation: &Situation, left_out: &[StepReport]) -> String {
+    let titles = left_out.iter().map(|step| situation.title(&step.id));
+    let titles: Vec<_> = titles.collect();
     titles.join(", ")
 }
 

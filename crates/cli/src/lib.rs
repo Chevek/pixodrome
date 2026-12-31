@@ -85,7 +85,8 @@ Only for apply:
                     the password is still asked, if one is needed.
                     If system updates must come first, or if this is not known,
                     nothing is done and the exit code is 10.
-                    Software whose file only you can download is left out
+                    Software whose file only you can download is left out,
+                    with what only comes for it
   --resume          take the choices saved before a restart, show what has
                     changed since, then ask as usual. Goes alone
   --forget          only forget these choices. Goes alone

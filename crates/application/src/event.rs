@@ -290,6 +290,9 @@ pub enum Outcome {
     /// Not run: it needs a file that only the user can download, and that was not given. Comes from
     /// the interface itself, as root never has such a file.
     FileNotGiven,
+    /// Not run: it is only applied on demand, and all that needs it is left out with these, which
+    /// were [`Self::FileNotGiven`]. Comes from the interface too.
+    NotNeeded { left_out: Vec<String> },
     /// The application ended before it, after a request to stop or a failure.
     NotStarted,
     /// That of a newer helper.
@@ -302,7 +305,7 @@ impl Outcome {
     pub(crate) fn was_run(&self) -> bool {
         !matches!(
             self,
-            Self::Skipped { .. } | Self::FileNotGiven | Self::NotStarted
+            Self::Skipped { .. } | Self::FileNotGiven | Self::NotNeeded { .. } | Self::NotStarted
         )
     }
 }

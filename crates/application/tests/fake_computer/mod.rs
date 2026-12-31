@@ -445,6 +445,7 @@ impl FakeComputer {
             machine: &self.machine,
             executor: self,
             files: GivenFiles::default(),
+            left_out: Vec::new(),
         }
     }
 

@@ -55,6 +55,8 @@ try_downloaded_file() {
     apply 8 --add launcher
     shown "The page opens in your browser."
     shown "- Launcher (launcher): skipped: only you can download the file that it needs"
+    shown "- Launcher Libraries (launcher-libraries): skipped: it only comes for what is left out: Launcher"
+    expect "nothing is installed for the launcher without its file" "refute test -e /launcher-libraries"
     expect "the page opens with the language of alice, and stays open" '
         [[ $(cat /tmp/pages) == "https://launcher.example/ []" ]]; pkill -x sleep'
     inside 'runuser -u alice -- bash -c "
@@ -64,6 +66,7 @@ try_downloaded_file() {
     shown "This file cannot be used: it is another program. Nothing was changed."
     shown "Found in your downloads folder: /home/alice/Téléchargements/Launcher (1).AppImage"
     shown "- Launcher (launcher): applied"
+    shown "- Launcher Libraries (launcher-libraries): applied"
     expect "the downloaded file goes to the session alone, and no log has its path" '
         [[ $(stat -c %U /home/alice/launcher) == alice && $(wc -l < /tmp/pages) == 1 ]]
         refute grep -rF "Launcher (1)" /var/log/pixodrome /home/alice/.local/state/pixodrome'
@@ -237,11 +240,23 @@ windows = "None"
 summary = "Kills the administrator program."
 commands = "echo just before; sleep 1; kill -9 $PPID; sleep 1"
 
+[[modification]]
+id = "launcher-libraries"
+mode = "optional"
+default = false
+on_demand = true
+title = "Launcher Libraries"
+windows = "None"
+summary = "Installs what only the launcher needs."
+check = "test -e /launcher-libraries"
+commands = "touch /launcher-libraries"
+
 # Only needs the user, who downloads its file.
 [[modification]]
 id = "launcher"
 mode = "optional"
 default = false
+requires = ["launcher-libraries"]
 title = "Launcher"
 windows = "None"
 summary = "Keeps the downloaded file."

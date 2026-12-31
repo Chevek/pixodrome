@@ -54,11 +54,7 @@ fn failures_behind(
     }
     // The keys for Secure Boot and the drivers for NVIDIA cards only suit a machine that needs
     // one of them: a failed one in the list is enough to know that this is such a machine.
-    for alternatives in [
-        modification.requires_any.as_slice(),
-        modification.signed_by.as_slice(),
-        modification.requires_if_nvidia.as_slice(),
-    ] {
+    for alternatives in alternatives(modification) {
         let known: Vec<_> = alternatives
             .iter()
             .map(|id| (id, failures_of(id, reports)))
@@ -76,6 +72,22 @@ fn failures_behind(
     let mut seen = HashSet::new();
     failed.retain(|id| seen.insert(id.clone()));
     failed
+}
+
+/// Whether it is among what this modification needs, or can do with.
+pub(crate) fn needs(modification: &Modification, id: &str) -> bool {
+    let alternatives = alternatives(modification).into_iter().flatten();
+    let mut needed = modification.requires.iter().chain(alternatives);
+    needed.any(|needed| needed == id)
+}
+
+/// The groups of prerequisites of which one is enough.
+fn alternatives(modification: &Modification) -> [&[String]; 3] {
+    [
+        modification.requires_any.as_slice(),
+        modification.signed_by.as_slice(),
+        modification.requires_if_nvidia.as_slice(),
+    ]
 }
 
 /// The failures that left this modification undone, none if it went well, or

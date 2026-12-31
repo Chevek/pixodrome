@@ -22,7 +22,7 @@ use crate::control::Problem;
 use crate::executor::follow;
 use crate::helper::SaysTheEnd;
 use crate::in_order::{Performer, is_there, run_in_order};
-use crate::{Event, FORMAT, FailureReason, Outcome, Output, Report, Stop, StopRequest};
+use crate::{Event, FORMAT, FailureReason, Outcome, Output, Report, StepReport, Stop, StopRequest};
 
 /// Changes what belongs to the user, without root. An application has its own thread, hence
 /// `Sync`.
@@ -180,8 +180,9 @@ pub struct InSession<'a> {
     /// Read with the rights of the user.
     pub machine: &'a dyn Machine,
     pub executor: &'a dyn SessionExecutor,
-    /// A step whose file is not there is left out: [`Outcome::FileNotGiven`].
     pub files: GivenFiles,
+    /// [`crate::flow::left_out`], for these files: neither root nor the session runs them.
+    pub left_out: Vec<StepReport>,
 }
 
 /// What root did before the session.
@@ -192,15 +193,24 @@ pub(crate) struct AfterRoot {
 }
 
 impl<'a> InSession<'a> {
-    /// The step of this identifier, if root has nothing to do of it.
+    /// The step of this identifier, if root has nothing to do of it, or if it is left out.
     pub(crate) fn without_root(&self, id: &str) -> Option<Step<'a>> {
         let mut steps = self.steps.iter();
-        steps.find(|s| s.id() == id && !s.needs_root()).copied()
+        let step = steps.find(|step| step.id() == id)?;
+        (!step.needs_root() || self.why_left_out(id).is_some()).then_some(*step)
+    }
+
+    fn why_left_out(&self, id: &str) -> Option<&Outcome> {
+        let mut left_out = self.left_out.iter();
+        left_out
+            .find(|step| step.id == id)
+            .map(|step| &step.outcome)
     }
 
     /// Finishes what root began, which a request to stop does not prevent, then runs `alone`: the
-    /// steps where root has nothing to do. Returns the report of the whole, without root if it did
-    /// nothing. The listener receives everything in the thread of the caller.
+    /// steps where root has nothing to do, and those that are left out. Returns the report of the
+    /// whole, without root if it did nothing. The listener receives everything in the thread of the
+    /// caller.
     pub(crate) fn run(
         &self,
         alone: &[Step],
@@ -348,8 +358,9 @@ impl Performer for Work<'_> {
     }
 
     fn cannot_run(&self, step: &Step) -> Option<Outcome> {
-        let lacks = self.session.files.lacks(step);
-        lacks.then_some(Outcome::FileNotGiven)
+        let left_out = self.session.why_left_out(step.id()).cloned();
+        let lacks = || self.session.files.lacks(step);
+        left_out.or_else(|| lacks().then_some(Outcome::FileNotGiven))
     }
 
     fn run(&mut self, step: &Step, _: &mut dyn FnMut(&Event)) -> Outcome {

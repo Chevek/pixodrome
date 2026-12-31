@@ -28,7 +28,7 @@ La source est `crates/application/src/event.rs`. `crates/application/tests/event
 | `pkexec /usr/libexec/pixodrome/pixodrome-helper --update-system` | la **mise à jour préalable**, sans autre argument |
 | `pkexec /usr/libexec/pixodrome/pixodrome-helper --uninstall ID…` | la **désinstallation** de ces logiciels, et de rien d'autre : voir [Désinstallation](#désinstallation) |
 
-**Seulement s'il a quelque chose à faire** (`Plan::needs_root`, `Uninstallation::needs_root`) : voir [Sans root](#étapes-sans-root). Il ne reçoit jamais l'identifiant d'une étape qui n'a que des commandes de session, et la refuse (`nothing-for-root`).
+**Seulement s'il a quelque chose à faire** (`Plan::needs_root`, ou `flow::still_to_run` une fois les [fichiers](#fichier-à-télécharger) demandés, `Uninstallation::needs_root`) : voir [Sans root](#étapes-sans-root). Il ne reçoit jamais l'identifiant d'une étape qui n'a que des commandes de session, et la refuse (`nothing-for-root`).
 
 L'assistant ne reçoit rien d'autre : l'utilisateur vient de `pkexec`, et les commandes du catalogue installé. Il cherche lui-même les bureaux installés, refait les détections, et refuse toute la liste si elle ne convient pas à la machine. Il accepte tout plan calculé sur la même machine : un refus vient d'une interface boguée, ou d'une machine qui a changé depuis l'analyse. Montrer la raison et proposer une nouvelle analyse.
 
@@ -79,14 +79,14 @@ Pour la mise à jour préalable, `UpdateEnding` est `Finished`, avec `update-rep
 5. Avec `session::apply` : pour chaque étape de root qui a aussi des commandes de session, `session-step-started`, des `output`, puis un second `step-finished`. Ensuite, pour chaque [étape sans root](#étapes-sans-root) : `step-started`, des `output`, `step-finished`.
 6. `report`, toujours en dernier.
 
-`stop-requested` et `log-incomplete` peuvent venir à tout moment entre `started` et `report`. Une étape sautée, sans son fichier ou non commencée n'a ni `step-started` ni `step-finished` : seul le bilan la cite. Des commandes qui échouent parce que la base des clés de RPM est occupée sont relancées, trois fois au plus : leurs `output` et leurs `transaction` peuvent donc se répéter.
+`stop-requested` et `log-incomplete` peuvent venir à tout moment entre `started` et `report`. Une étape sautée, sans son fichier, inutile sans un autre ou non commencée n'a ni `step-started` ni `step-finished` : seul le bilan la cite. Des commandes qui échouent parce que la base des clés de RPM est occupée sont relancées, trois fois au plus : leurs `output` et leurs `transaction` peuvent donc se répéter.
 
 ## Événements d'une application
 
 | `event` | Champs | Sens et conduite |
 |---|---|---|
 | `refused` | `format`, `reasons` | toute la liste est refusée, aucune commande n'a été lancée. Voir [Refus](#refus) |
-| `started` | `format`, `steps` : identifiants | la liste est acceptée. `session::apply` y ajoute les étapes sans root, à la fin, et les compte dans `total` |
+| `started` | `format`, `steps` : identifiants | la liste est acceptée. `session::apply` y ajoute les étapes sans root et celles qui sont laissées de côté, à la fin, et les compte dans `total` |
 | `session-not-left` | `detail` : message du système | l'assistant n'a pas pu se placer dans sa propre unité systemd : fermer la session de force pourrait le tuer pendant une transaction. L'application continue : demander à l'utilisateur de ne pas fermer sa session avant le bilan |
 | `sleep-not-blocked` | `detail` : message du système | la veille et l'extinction n'ont pas pu être bloquées. L'application continue : demander à l'utilisateur d'y veiller jusqu'au bilan |
 | `step-started` | `id`, `position` à partir de 1, `total` | le tour de cette modification, ou de ce reste, commence : ses commandes, ou d'abord sa vérification si seul root peut la faire |
@@ -191,6 +191,7 @@ Les codes de `outcome`, dans `step-finished` et dans `report`.
 | `failed` (`reason`, `messages`) | échec. `messages` : les dix dernières lignes non vides de sa sortie, la plus ancienne d'abord ; vide si elle n'a rien écrit |
 | `skipped` (`failed`) | pas lancée, car ce qu'elle requiert a échoué, ou n'a pas eu son fichier (`file-not-given`). `failed` nomme les causes de départ, même si elles ont d'abord fait sauter une autre modification |
 | `file-not-given` | pas lancée : il lui faut un [fichier à télécharger](#fichier-à-télécharger), que l'utilisateur n'a pas donné. Ni un échec, ni une réussite. Seul `session::apply` le donne |
+| `not-needed` (`left_out`) | pas lancée : elle ne vient que [sur demande](../GLOSSARY.md), et tout ce qui la requiert est laissé de côté. `left_out` nomme les logiciels en cause, en `file-not-given`. Root ne l'a pas reçue. Ni un échec, ni une réussite. Seul `session::apply` le donne |
 | `not-started` | l'application s'est arrêtée avant, sur demande ou après l'échec d'une indispensable |
 
 Un échec n'arrête que ce qui en dépend, et celui d'une modification indispensable arrête tout. Quand une modification requise parmi plusieurs suffit, celle qui vient d'échouer ne compte pas, même si une ancienne version reste installée (décision du mainteneur, 25/12/2026).
@@ -241,9 +242,10 @@ Une étape de session peut avoir besoin d'un fichier que seul l'utilisateur peut
 | `FileQuestion::look(machine)` | le fichier à proposer : le plus récent du dossier Téléchargements qui porte un tel nom, sauf s'il vient d'être refusé et n'a pas changé. À rappeler chaque fois que la question est montrée |
 | `FileQuestion::can_open_page(machine)`, puis `open_page(executor)` | si l'utilisateur a un navigateur devant lui (un bureau, et pas à distance), puis l'ouvre. `false` : la page n'a pas pu s'ouvrir. L'adresse, `file.page`, se montre toujours |
 | `FileQuestion::answer(machine, réponse, files)` | `FileAnswer::File`, un chemin complet, est jugé sans rien changer, et retenu dans `files`. `FileAnswer::Without`, la valeur par défaut, continue sans. Une erreur (`FileRefusal`) dit pourquoi le fichier ne va pas : la montrer, puis reposer la question |
-| `flow::left_out(plan, files)` | ce qui ne sera pas exécuté : sans fichier, et ce qui en dépend |
+| `flow::left_out(plan, files)` | ce qui ne sera pas exécuté, dans l'ordre du plan, avec le résultat que le bilan donnera : sans fichier, ce qui en dépend, et ce qui ne vient que pour eux. À montrer, puis à donner à `InSession` : ni root ni la session ne l'exécutent |
+| `flow::still_to_run(plan, files)` | le reste : à compter dans la question « Appliquer ». Si aucune de ces étapes n'a besoin de root, il n'y a pas de mot de passe |
 
-`files` commence par `GivenFiles::for_plan(plan)`, qui sait quels fichiers sont déjà à leur place, puis va dans `InSession`. Sans aucune réponse, comme avec `--yes`, ces étapes finissent en `file-not-given`, et le reste continue. Le chemin n'est donné qu'aux commandes de session de cette étape, dans `$DOWNLOADED_FILE` : ni l'assistant root, ni un événement, ni les choix retenus ne l'ont, et Pixodrome ne l'écrit dans aucun journal. Après un redémarrage, la question revient donc.
+`files` commence par `GivenFiles::for_plan(plan)`, qui sait quels fichiers sont déjà à leur place, puis va dans `InSession`. Sans aucune réponse, comme avec `--yes`, ces étapes finissent en `file-not-given`, ce qui ne vient que pour elles en `not-needed`, et le reste continue. Une interface qui se trompe de liste ne fait rien exécuter de plus : root en reçoit seulement moins, et la refuse s'il y manque un prérequis. Le chemin n'est donné qu'aux commandes de session de cette étape, dans `$DOWNLOADED_FILE` : ni l'assistant root, ni un événement, ni les choix retenus ne l'ont, et Pixodrome ne l'écrit dans aucun journal. Après un redémarrage, la question revient donc.
 
 | `FileRefusal` | Sens |
 |---|---|

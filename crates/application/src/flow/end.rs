@@ -150,7 +150,7 @@ impl End {
             before_secure_boot,
         } = *inputs;
         let report = match report {
-            Some(report) if plan.needs_root() => Cow::Borrowed(report),
+            Some(report) if was_for_root(plan, report) => Cow::Borrowed(report),
             report => {
                 let report = report.cloned().unwrap_or_default();
                 Cow::Owned(without_root(plan, machine, report))
@@ -231,6 +231,16 @@ impl End {
         }
         Ok(request)
     }
+}
+
+/// Whether root received a part of this plan, and knows whether a driver is being built.
+fn was_for_root(plan: &Plan, report: &Report) -> bool {
+    let is_left_out = |id: &str| {
+        let mut steps = report.steps.iter();
+        steps.any(|step| step.id == id && matches!(step.outcome, Outcome::NotNeeded { .. }))
+    };
+    let mut steps = plan.steps_to_run().into_iter();
+    steps.any(|step| step.needs_root() && !is_left_out(step.id()))
 }
 
 /// Forgets the saved choices once nothing is left to resume. Those that this plan does not follow

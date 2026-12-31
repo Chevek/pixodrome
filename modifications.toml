@@ -33,7 +33,9 @@
 #              docs/architecture.md
 # conflicts    modifications incompatibles
 # choice       groupe dont une seule modification peut être retenue
-# on_demand    appliquée seulement si une modification retenue la requiert
+# on_demand    appliquée seulement si une modification retenue la requiert. Si l'utilisateur ne
+#              donne pas le fichier d'un logiciel, ce que lui seul requiert est sauté avec lui, mais
+#              seulement avec ce champ : le mettre à ce qui ne sert qu'à un logiciel
 # notice       avertissement affiché avant le choix
 # windows      équivalent dans l'univers Windows
 # summary      une phrase simple qui dit ce que font toutes les commandes, à la
@@ -115,9 +117,10 @@
 # guided       étape guidée (voir GLOSSARY.md), ce que seul l'utilisateur peut faire :
 #              "mok-screen"      : confirmer une clé à l'écran MOK, au démarrage suivant
 #              "downloaded-file" : télécharger un fichier, demandé juste avant « Appliquer ».
-#              Sans lui, la modification est sautée, avec ce qui la requiert. Les trois champs
-#              suivants vont avec, tous obligatoires, et user_commands sans commands : root ne
-#              reçoit jamais ce fichier (docs/adr/0013)
+#              Sans lui, la modification est sautée, avec ce qui la requiert, et avec ce qui est
+#              on_demand et ne vient que pour elle. Les trois champs suivants vont avec, tous
+#              obligatoires, et user_commands sans commands : root ne reçoit jamais ce fichier
+#              (docs/adr/0013). Ce qu'il lui faut en root est une autre modification, on_demand
 # file_page    adresse de la page officielle, en https://, ouverte dans le navigateur
 # file_names   motifs de bash pour le nom du fichier, sans tenir compte des majuscules :
 #              ["Launcher*.AppImage"]. Le plus récent du dossier Téléchargements est proposé

@@ -3,13 +3,16 @@
 
 use std::io::{self, BufRead, Write};
 
-use pixodrome_application::flow::{CodeBeforeUpdates, RestartReason, UpdatesNext};
+use pixodrome_application::flow::{CodeBeforeUpdates, RestartReason, UpdatesNext, still_to_run};
 use pixodrome_application::session::{Ending, LogCopy};
 use pixodrome_application::transaction::{RemovalCause, Removed, Transaction};
 use pixodrome_application::update::flatpaks::UserFlatpaks;
 use pixodrome_application::update::scheduled::downloaded_version;
 use pixodrome_application::update::session::{Interface, UpdateEnding, update};
-use pixodrome_application::{Event, FailureReason, UpdateOutcome, UpdatePhase, UpdateReport};
+use pixodrome_application::{
+    Event, FailureReason, GivenFiles, UpdateOutcome, UpdatePhase, UpdateReport,
+};
+use pixodrome_engine::Step;
 
 use crate::apply::{
     Situation, create_copy, is_yes, printable, read_answer, refusal, write_logs, write_progress,
@@ -49,7 +52,15 @@ pub fn come_first(
     output: &mut dyn Write,
     errors: &mut dyn Write,
 ) -> io::Result<Before> {
-    if !situation.plan.needs_root() {
+    let plan = situation.plan;
+    // The files are only asked for once the updates are there, but --yes never gives any.
+    let needs_root = if confirmed {
+        let to_run = still_to_run(plan, &GivenFiles::for_plan(plan));
+        to_run.iter().any(Step::needs_root)
+    } else {
+        plan.needs_root()
+    };
+    if !needs_root {
         return Ok(Before::GoesOn(Flatpaks::default()));
     }
     firmware_updates::announce(situation, output)?;

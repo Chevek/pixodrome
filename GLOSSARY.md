@@ -34,7 +34,7 @@ _En anglais_: optional
 _Avoid_: extra, bonus
 
 **Sur demande**:
-Se dit d'une modification qui ne vient jamais seule : une autre modification retenue la requiert, comme une clé dont un pilote a besoin.
+Se dit d'une modification qui ne vient jamais seule : une autre modification retenue la requiert, comme une clé dont un pilote a besoin. Si tout ce qui la requiert est sauté faute de **fichier à télécharger**, elle l'est aussi.
 _En anglais_: on demand (`on_demand`)
 _Avoid_: automatique, cachée
 
@@ -59,7 +59,7 @@ _En anglais_: guided step (`guided = "mok-screen"` ou `"downloaded-file"`)
 _Avoid_: étape manuelle
 
 **Fichier à télécharger**:
-Fichier que seul l'utilisateur peut prendre sur la page officielle d'un logiciel, comme l'AppImage d'un lanceur de jeux. Pixodrome le vérifie sans le lancer, mais rien ne prouve son origine. Il ne va jamais à l'**assistant root**. Sans lui, la modification est sautée.
+Fichier que seul l'utilisateur peut prendre sur la page officielle d'un logiciel, comme l'AppImage d'un lanceur de jeux. Pixodrome le vérifie sans le lancer, mais rien ne prouve son origine. Il ne va jamais à l'**assistant root**. Sans lui, la modification est sautée, avec ce qui ne vient que pour elle.
 _En anglais_: downloaded file
 _Avoid_: installeur, pièce jointe
 
