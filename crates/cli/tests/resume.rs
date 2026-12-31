@@ -35,6 +35,7 @@ commands = "request key"
 id = "tool"
 mode = "optional"
 default = false
+category = "software"
 title = "Tool"
 windows = "None"
 summary = "Installs a tool."

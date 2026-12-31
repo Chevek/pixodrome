@@ -13,6 +13,9 @@ use crate::{Desktop, Detection, LeftoverRole, Role};
 /// The only version of the file format that is understood.
 const FORMAT: i64 = 1;
 
+/// The category of software, the only one with rules of its own.
+const SOFTWARE: &str = "software";
+
 /// They held the rules about the kernel, the driver and the key before `role` (docs/adr/0011):
 /// refused like any unknown field, but whoever still writes one learns where its meaning went.
 const FORMER_FIELDS: [&str; 10] = [
@@ -219,6 +222,11 @@ pub struct Modification {
 }
 
 impl Modification {
+    /// Whether it installs an application that the user chooses: the interfaces show it apart.
+    pub fn is_software(&self) -> bool {
+        self.category.as_deref() == Some(SOFTWARE)
+    }
+
     /// Whether it installs a CachyOS kernel, that no key of the firmware has signed: Secure Boot
     /// only lets it start once the local key has.
     pub fn is_cachyos_kernel(&self) -> bool {
@@ -379,6 +387,13 @@ pub enum Rule {
     MissingDefault,
     /// Only an optional modification can be selected at first.
     MisplacedDefault,
+    /// The user alone chooses software.
+    SoftwareNotOptional,
+    /// This field would retain software that nobody asked for: `default`, or `choice`, whose
+    /// first possible member is retained.
+    SoftwareSelectedAtFirst {
+        field: String,
+    },
     /// Only what takes effect at the restart can wait for it.
     CheckPendingWithoutRestart,
     /// Only what the next start uses can prevent it.
@@ -479,6 +494,11 @@ impl fmt::Display for Rule {
             Self::MisplacedDefault => {
                 write!(f, "`default` is only for optional modifications")
             }
+            Self::SoftwareNotOptional => write!(f, "software must be optional"),
+            Self::SoftwareSelectedAtFirst { field } => write!(
+                f,
+                "`{field}` would select it at first, but only the user adds software"
+            ),
             Self::CheckPendingWithoutRestart => {
                 write!(
                     f,
@@ -651,6 +671,20 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         mok_request: fields.optional("mok_request"),
         check_extensions_off: fields.optional("check_extensions_off"),
     };
+    if modification.is_software() {
+        if mode.is_some_and(|mode| mode != Mode::Optional) {
+            fields.refuse(Rule::SoftwareNotOptional);
+        }
+        for (field, selects) in [
+            ("default", modification.default),
+            ("choice", modification.choice.is_some()),
+        ] {
+            if selects {
+                let field = field.into();
+                fields.refuse(Rule::SoftwareSelectedAtFirst { field });
+            }
+        }
+    }
     fields.finish();
     modification
 }

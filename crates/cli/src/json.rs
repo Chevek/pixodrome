@@ -298,6 +298,10 @@ fn violation(violation: &Violation) -> Value {
         Rule::OneSidedConflict { id } => json!({ "code": "one-sided-conflict", "id": id }),
         Rule::MissingDefault => json!({ "code": "missing-default" }),
         Rule::MisplacedDefault => json!({ "code": "misplaced-default" }),
+        Rule::SoftwareNotOptional => json!({ "code": "software-not-optional" }),
+        Rule::SoftwareSelectedAtFirst { field } => {
+            json!({ "code": "software-selected-at-first", "field": field })
+        }
         Rule::CheckPendingWithoutRestart => {
             json!({ "code": "check-pending-without-restart" })
         }

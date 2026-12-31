@@ -52,8 +52,9 @@ Dans cet ordre (`text.rs`, `write_plan`) :
 4. Les avertissements, celui du module NVIDIA manquant toujours en premier, puis le redémarrage attendu, puis la fin de vie de Fedora, comme un avertissement et non une information : sa date, si elle est passée, et le dernier jour où Pixodrome agit (`end_of_life.rs`). Ensuite, avec « Protected Games » après une montée de version, le noyau resté sur l'ancienne version de Fedora, comme un avertissement aussi : lequel, ce que cela coûte, et si ce plan le remplace, sinon de revenir plus tard, sans confondre « rien de plus récent » et « recherche impossible » (`former_fedora_kernel.rs`). Puis, hors de GNOME et de KDE, bureau non testé ou aucun bureau, avec ce qui est installé et comment avoir ses modifications (`other_desktops.rs`, [tableau](../docs/adr/0001-moteur-commun-deux-interfaces-natives.md#hors-de-gnome-et-de-kde)) : il ne bloque rien. Si le menu de démarrage ignore le noyau par défaut, ou si on ne peut pas le savoir (`default_kernel.rs`), le dire avant tout ce qui parle de ce noyau, avec la commande qui le corrige. Avec « Performance » à appliquer, l'ancien noyau de Fedora qui viendra peut-être, avec sa taille (pas tant que ce pilote attend la clé locale) ; puis, dans les plans suivants, le noyau gardé (`kept_kernel.rs`), ou le module NVIDIA inachevé du dernier noyau, sa cause seulement si elle est prouvée, et sa réparation (`unfinished_driver.rs`).
 5. Déjà fait. Puis ce qui serait appliqué, numéroté dans l'ordre.
 6. Ce qui viendra plus tard, une fois la clé locale, ou celle d'Universal Blue, acceptée par Secure Boot.
-7. Ce qui est écarté, avec toutes les raisons.
-8. Les restes, et ce que Pixodrome en fait.
+7. Les logiciels que l'utilisateur n'a pas ajoutés, dans leur propre groupe, absent s'il est vide. Aucun n'est coché au départ. Celui qui est déjà installé, même sans Pixodrome, y est « déjà fait ». Une fois ajouté, un logiciel passe au point 5, à sa place dans l'ordre.
+8. Le reste de ce qui est écarté, avec toutes les raisons.
+9. Les restes, et ce que Pixodrome en fait.
 
 Chaque modification a son titre, son équivalent Windows, sa raison, son état, son avertissement (`notice`) s'il y en a un, et ses commandes exactes avec ce qu'elles font.
 

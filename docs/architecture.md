@@ -104,7 +104,7 @@ Installés par le RPM : les scripts de `system/` et les deux programmes root dan
 
 ### Une modification ou un reste
 
-1. L'en-tête de `modifications.toml` explique chaque champ. Modèle d'un Flatpak décoché au départ : `refine`. Garder une ligne `desktops` si l'application ne sert qu'à GNOME ou à KDE : sans elle, elle est proposée partout, même dans un autre bureau ou sans bureau.
+1. L'en-tête de `modifications.toml` explique chaque champ. Modèle d'un Flatpak décoché au départ : `refine` ; d'un logiciel : `steam`, avec `category = "software"`, que le plan montre à part. Garder une ligne `desktops` si l'application ne sert qu'à GNOME ou à KDE : sans elle, elle est proposée partout, même dans un autre bureau ou sans bureau.
 2. Vérifier que le paquet existe sur chaque Fedora : `dnf repoquery … < /dev/null` (sans quoi DNF peut attendre une réponse sans fin), ou `flatpak remote-info flathub ID`.
 3. Ajouter un cas à `crates/engine/tests/real_catalogue.rs` si la modification dépend de la machine ou d'une autre.
 4. Lancer `tests/containers/leftovers.sh` si ses commandes remplacent ou retirent un paquet : il affiche ce qui va dans `removes`. Aucun cas n'installe un Flatpak : le cas `flathub` n'essaie que le dépôt.

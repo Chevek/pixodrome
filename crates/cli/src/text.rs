@@ -127,6 +127,18 @@ pub fn write_plan(
         entry.write(output, styles)?;
     }
 
+    let (software, excluded): (Vec<_>, Vec<_>) = excluded
+        .into_iter()
+        .partition(|excluded| excluded.modification.is_software());
+    if !software.is_empty() {
+        let count = software.len();
+        let title = format!("Software, only applied if you add it ({count}):");
+        writeln!(output, "\n{}", heading(&title))?;
+    }
+    for excluded in software {
+        Entry::excluded(excluded, analysis.desktop, not_now).write(output, styles)?;
+    }
+
     let title = format!("Would not be applied ({}):", excluded.len());
     writeln!(output, "\n{}", heading(&title))?;
     for excluded in excluded {
