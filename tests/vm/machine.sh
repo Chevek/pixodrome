@@ -37,7 +37,8 @@
 #   FIRMWARE secure-boot: turned on, with the keys of Microsoft
 #            setup-mode: without any key, as after they are erased in the firmware
 #            off: a firmware without Secure Boot
-#   CARD amd|nvidia|nvidia-580: the last two for the current driver and the series 580
+#   CARD amd|nvidia|nvidia-580|intel: the two of NVIDIA for the current driver and the series 580.
+#        That of Intel alone makes Pixodrome propose the software that needs a card to compute
 #
 # The user is "test", with the password "pixodrome". The files are in
 # PIXODROME_VM_DIRECTORY (default: ~/.cache/pixodrome-vm): about 10 GB for each clean
@@ -372,6 +373,7 @@ card() {
         amd) vendor=0x1002 device=0x73bf ;;
         nvidia) vendor=0x10de device=0x2684 ;;
         nvidia-580) vendor=0x10de device=0x1b81 ;;
+        intel) vendor=0x8086 device=0x56a0 ;;
         *) usage ;;
     esac
     connect "root@$machine" bash -euo pipefail -s "$vendor" "$device" <<'END'

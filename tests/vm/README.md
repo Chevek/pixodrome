@@ -101,7 +101,7 @@ Pixodrome y fonctionne aussi. Essai complet : [AE](../../documentations/essai-ma
 
 | Situation | Comment |
 |---|---|
-| Carte AMD ou NVIDIA | `machine.sh card MACHINE amd`, `nvidia` (série actuelle) ou `nvidia-580`. Fausse carte, sans pilote, perdue à chaque redémarrage : la relancer |
+| Carte AMD, NVIDIA ou Intel | `machine.sh card MACHINE amd`, `nvidia` (série actuelle), `nvidia-580` ou `intel`. Fausse carte, sans pilote, perdue à chaque redémarrage : la relancer. Celle d'AMD ne fait pas venir ROCm, qui dépend de ce que dit son pilote. Celle d'Intel suffit pour que DaVinci Resolve soit proposé |
 | Des mises à jour en attente, noyau compris | Une Fedora neuve est à jour, donc la vieillir. En root : démarrer sur le noyau du dépôt `fedora` (`grubby --set-default`), retirer le plus récent (`dnf remove --no-autoremove`), puis `dnf --repo=fedora downgrade` de quelques paquets |
 | Des mises à jour à volonté | Un dépôt local dans la machine, avec de petits paquets dont on publie une version plus récente |
 | Une mise à jour qui échoue au redémarrage | Dans ce dépôt, un paquet dont `%pre` échoue tant que `/fails` existe ; `touch /fails` |

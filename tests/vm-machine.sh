@@ -139,7 +139,7 @@ stop
 # The card that Pixodrome will read, as the machine receives it by SSH.
 printf '#!/usr/bin/bash\nprintf "%%s\\n" "$*" > "$CALLS/ssh"\n' > "$work/bin/ssh"
 chmod +x "$work/bin/ssh"
-for card in "amd 0x1002 0x73bf" "nvidia 0x10de 0x2684" "nvidia-580 0x10de 0x1b81"; do
+for card in "amd 0x1002 0x73bf" "nvidia 0x10de 0x2684" "nvidia-580 0x10de 0x1b81" "intel 0x8086 0x56a0"; do
     machine card $name "${card%% *}" > /dev/null || true
     expect "card ${card%% *}" "$(grep -oE '0x[0-9a-f]{4} 0x[0-9a-f]{4}$' "$CALLS/ssh")" "${card#* }"
     rm -f "$CALLS/ssh"
