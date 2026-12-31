@@ -17,6 +17,7 @@ use crate::apply::{
 };
 use crate::flatpaks::{self, Flatpaks};
 use crate::held_back::write_held_back;
+use crate::remote;
 use crate::requirement::{self, Requirement};
 use crate::restart;
 use crate::style::{Style, Styles};
@@ -55,7 +56,7 @@ pub fn come_first(
     match code_before_updates::check(situation, session, output)? {
         UpdatesNext::Updates => {}
         UpdatesNext::ApplyFirst => return Ok(Before::GoesOn(Flatpaks::default())),
-        UpdatesNext::CancelScheduled | UpdatesNext::FollowAdvice => {
+        UpdatesNext::CancelScheduled | UpdatesNext::FollowAdvice | UpdatesNext::OnceInFront => {
             return Ok(Before::Ends(Exit::NothingApplied));
         }
     }
@@ -310,6 +311,7 @@ impl Progress<'_, '_> {
             styles.paint(Style::Done, "The updates are ready."),
             restart::closing(self.situation.machine)
         )?;
+        remote::recall_presence(self.situation, self.output)?;
         warn_if_on_battery(self.situation.machine, styles, self.output)?;
         let mut question = "Restart now to install them? [y/N]";
         if !leaving.is_empty() {

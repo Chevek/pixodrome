@@ -23,6 +23,7 @@ use pixodrome_engine::{
 use crate::driver_module::{is_missing, write_nothing_allowed, write_rest};
 use crate::end_of_life;
 use crate::flatpaks::Flatpaks;
+use crate::remote;
 use crate::restart;
 use crate::resume;
 use crate::scheduled::{is_unchanged, waiting, warn_of_loss};
@@ -101,6 +102,7 @@ pub fn confirm_and_apply(
         }
     };
     let unchanged = flatpaks.nothing_was("changed");
+    remote::warn_of_mok_screen(situation, output)?;
     if !confirmed {
         let count = counted(ids.len());
         let question = format!("Apply {count} to this computer? [y/N]");
@@ -515,6 +517,10 @@ pub fn finish(
                 answers.code_is_noted = confirm_code(mok_code, session.input, output, styles)?;
                 answers.code_is_noted
             }
+            Question::IsInFront => {
+                answers.is_in_front = remote::confirm_presence(session.input, output, styles)?;
+                answers.is_in_front
+            }
             Question::Restart(during) => {
                 answers.restart = confirm_restart(situation, *during, session.input, output)?;
                 answers.restart
@@ -528,6 +534,7 @@ pub fn finish(
         Ok(request) => restart::restart(situation, session.restarter, request, output),
         Err(RestartRefusal::NotProposed) => Ok(()),
         Err(RestartRefusal::CodeNotNoted) => write_code_not_noted(output, styles, mok_code),
+        Err(RestartRefusal::NobodyInFront) => remote::write_nobody_in_front(output),
         Err(RestartRefusal::NotAgreed) => write_not_restarted(output),
     }
 }
@@ -546,6 +553,7 @@ fn write_remaining(
         Remaining::ChoicesNotForgotten { reason } => {
             return resume::write_not_forgotten(output, styles, reason);
         }
+        Remaining::FirmwareOnSite => return remote::write_firmware(output, styles),
         Remaining::DriverBuild(build) => return write_driver_build(output, styles, build),
         Remaining::Choices(outcome) => return resume::write_outcome(outcome, styles, output),
         Remaining::MokCode(advice) => {

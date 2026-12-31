@@ -11,7 +11,8 @@ use pixodrome_engine::{
     CommandOutput, DRIVER_ELSEWHERE_CHECK, DRIVER_LOCAL_KEY_CHECK, DRIVER_MODULE_CHECK,
     DRIVER_SIGNATURE_CHECK, EXPECTED_RESTART, FEDORA_SIGNATURE_CHECK, FORMER_KEY_KERNELS_CHECK,
     FORMER_LOCAL_KEY, KEPT_KERNEL_CHECK, KERNEL_IN_USE_CHECK, LOCAL_KEY, MOK_KERNELS_CHECK,
-    Machine, NO_LOCAL_KEY, OTHER_KERNELS_CHECK, SIGNED_DRIVER_KERNEL, UNFINISHED_DRIVER_CHECK,
+    Machine, NO_LOCAL_KEY, OTHER_KERNELS_CHECK, REMOTE_SESSION_CHECK, SIGNED_DRIVER_KERNEL,
+    UNFINISHED_DRIVER_CHECK,
 };
 
 /// Where the hook of the EAC entry says which startup options prevent it.
@@ -81,6 +82,9 @@ impl FakeMachine {
             .command(&format!("{SIGNED_DRIVER} older-kernel open"), 0, "")
             .command(&format!("{SIGNED_DRIVER} older-kernel lts"), 0, "")
             .env("XDG_CURRENT_DESKTOP", Some(desktop))
+            // The user is in front of it.
+            .env("SSH_CONNECTION", None)
+            .printing_command(REMOTE_SESSION_CHECK, "no\n")
             .with_desktops(match desktop {
                 "GNOME" | "GNOME-Classic:GNOME" => &["gnome"],
                 "KDE" => &["plasma"],
@@ -113,6 +117,13 @@ impl FakeMachine {
             other_commands: self.other_commands,
             now: self.now,
         }
+    }
+
+    /// The user is connected from another computer, without a desktop.
+    pub fn by_ssh(self) -> Self {
+        self.env("XDG_CURRENT_DESKTOP", None)
+            .env("SSH_CONNECTION", Some("192.0.2.1 50000 192.0.2.2 22"))
+            .printing_command(REMOTE_SESSION_CHECK, "yes\n")
     }
 
     /// The installed desktops, whatever the session: the names of their Wayland sessions.

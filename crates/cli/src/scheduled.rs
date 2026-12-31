@@ -9,6 +9,7 @@ use pixodrome_application::update::scheduled::{Scheduled, scheduled};
 use pixodrome_engine::Machine;
 
 use crate::apply::Situation;
+use crate::remote;
 use crate::requirement::Requirement;
 use crate::restart;
 use crate::style::Style;
@@ -126,6 +127,7 @@ pub fn comes_first(
             output,
             "Nothing was changed. Restart this computer, then run this command again."
         )?;
+        remote::warn_of_own_restart(situation, output)?;
         return Ok(Requirement::Ends(Exit::UpdatesFirst));
     }
     // DNF refuses it then, without an error at the start.

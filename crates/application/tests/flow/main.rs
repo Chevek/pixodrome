@@ -8,6 +8,7 @@ mod end;
 #[path = "../fake_computer/mod.rs"]
 mod fake_computer;
 mod plan;
+mod remote;
 mod restart;
 mod resume;
 mod support;

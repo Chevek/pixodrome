@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::io;
 
-use pixodrome_engine::{Catalogue, Choices, Machine, Plan, State, Warning};
+use pixodrome_engine::{Catalogue, Choices, Machine, Plan, State, Warning, is_remote_session};
 
 use super::resume::state;
 use super::{ChoicesOutcome, CodeAdvice, During, RestartRequest};
@@ -54,6 +54,9 @@ pub enum Remaining {
     /// In Setup Mode, once this computer is ready: [`Warning::TurnSecureBootBackOn`]. The restart
     /// that is proposed opens the settings of the firmware for it.
     TurnSecureBootBackOn(Warning),
+    /// The session is remote, so that restart is not proposed: once in the settings of the firmware,
+    /// nobody could reach the computer any more. To do what comes before in front of it.
+    FirmwareOnSite,
     /// [`Warning::EacEntryLater`], which waits for this restart: to run Pixodrome again after it.
     EacEntryLater(Warning),
     /// What waits for a key, and when to run Pixodrome again for it with the same choices.
@@ -81,6 +84,9 @@ pub enum Question {
     /// Whether the user has the code that [`Remaining::MokCode`] is about. Without it, no
     /// restart: [`Answers::code_is_noted`].
     CodeIsNoted,
+    /// Only from a remote session, if the MOK screen may come: whether the user will be in front of
+    /// the computer, which waits there. Without it, no restart: [`Answers::is_in_front`].
+    IsInFront,
     /// Whether to restart now, normally or into the settings of the firmware:
     /// [`Answers::restart`]. Before it, what [`super::restarting_desktop`] says.
     Restart(During),
@@ -90,6 +96,7 @@ pub enum Question {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Answers {
     pub code_is_noted: bool,
+    pub is_in_front: bool,
     pub restart: bool,
 }
 
@@ -101,6 +108,8 @@ pub enum RestartRefusal {
     NotProposed,
     /// The restart would lose what waits for the MOK screen.
     CodeNotNoted,
+    /// The computer would wait on the MOK screen, with nobody in front of it.
+    NobodyInFront,
     /// The user did not say yes.
     NotAgreed,
 }
@@ -117,6 +126,7 @@ pub struct End {
     pub questions: Vec<Question>,
     restart: Option<RestartRequest>,
     waits_for_code: bool,
+    waits_for_presence: bool,
 }
 
 impl End {
@@ -165,15 +175,23 @@ impl End {
             let reason = error.to_string();
             remaining.push(Remaining::KernelChoiceNotSaved { reason });
         }
-        remaining.extend(what_remains(&steps, report));
+        remaining.extend(what_remains(machine, &steps, report));
         let outcome = restart.as_ref().map(|restart| restart.choices.clone());
         let outcome = outcome.filter(|outcome| *outcome != ChoicesOutcome::NotNeeded);
         remaining.extend(outcome.map(Remaining::Choices));
+        // The steps and the choices stay for the day when the user is in front of it.
+        let restart = restart.filter(|restart| !restart.is_out_of_reach());
         let waits_for_code = code.as_ref().is_some_and(CodeAdvice::holds_restart);
+        let waits_for_presence = restart.is_some()
+            && code.as_ref().is_some_and(CodeAdvice::may_bring_screen)
+            && is_remote_session(machine);
         let mut questions = Vec::new();
         if let Some(restart) = &restart {
             if waits_for_code {
                 questions.push(Question::CodeIsNoted);
+            }
+            if waits_for_presence {
+                questions.push(Question::IsInFront);
             }
             questions.push(Question::Restart(restart.during));
         }
@@ -183,6 +201,7 @@ impl End {
             questions,
             restart,
             waits_for_code,
+            waits_for_presence,
         }
     }
 
@@ -192,6 +211,9 @@ impl End {
         let request = self.restart.as_ref().ok_or(RestartRefusal::NotProposed)?;
         if self.waits_for_code && !answers.code_is_noted {
             return Err(RestartRefusal::CodeNotNoted);
+        }
+        if self.waits_for_presence && !answers.is_in_front {
+            return Err(RestartRefusal::NobodyInFront);
         }
         if !answers.restart {
             return Err(RestartRefusal::NotAgreed);
@@ -223,14 +245,19 @@ fn forget_if_served(machine: &dyn Machine, inputs: &EndInputs, report: &Report) 
 }
 
 /// In the order to show it.
-fn what_remains(steps: &NextSteps, report: &Report) -> Vec<Remaining> {
+fn what_remains(machine: &dyn Machine, steps: &NextSteps, report: &Report) -> Vec<Remaining> {
     let owned = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect();
     let mut remaining = Vec::new();
     if steps.expected.is_some_and(|expected| expected.is_wanted()) {
         let ids = owned(&steps.after_restart);
         remaining.push(Remaining::RestartExpected { ids });
     }
-    remaining.extend(secure_boot(steps, report));
+    let secure_boot = secure_boot(steps, report);
+    let opens_firmware = matches!(secure_boot, Some(Remaining::TurnSecureBootBackOn(_)));
+    remaining.extend(secure_boot);
+    if opens_firmware && is_remote_session(machine) {
+        remaining.push(Remaining::FirmwareOnSite);
+    }
     let entry_later = steps.eac_entry_later.cloned();
     remaining.extend(entry_later.map(Remaining::EacEntryLater));
     remaining.extend(steps.next_pass.clone().map(Remaining::NextPass));

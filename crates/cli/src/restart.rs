@@ -9,6 +9,7 @@ use pixodrome_engine::{Desktop, Machine};
 
 use crate::Terminal;
 use crate::apply::Situation;
+use crate::remote::FORGET_FIRMWARE;
 use crate::resume::write_outcome;
 use crate::style::Style;
 use crate::text::desktop;
@@ -106,6 +107,17 @@ pub fn restart(
             let later = "Do it when you are ready.";
             let told = sentences(&[&cancelled, notes.waiting, later, notes.undo]);
             writeln!(output, "\n{told}")
+        }
+        Err(NotRestarted::OutOfReach) => {
+            let failed = "The computer did not restart";
+            let failed = situation.styles.paint(Style::Failed, failed);
+            let failed = format!(
+                "{failed}: its next start would open the firmware settings, as someone asked for \
+                 earlier, and you could no longer reach it from this remote session."
+            );
+            let how = format!("To cancel that: {FORGET_FIRMWARE}. Then run this command again.");
+            let told = sentences(&[&failed, notes.waiting, &how, notes.undo]);
+            writeln!(output, "{told}")
         }
         Err(NotRestarted::Failed(reason)) => {
             let styles = situation.styles;

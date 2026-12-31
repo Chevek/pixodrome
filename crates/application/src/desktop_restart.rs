@@ -25,6 +25,10 @@ pub enum NotRestarted {
     /// The user cancelled it in the desktop, or an application prevented it there. This
     /// is an answer, not a failure.
     Cancelled,
+    /// It would open the settings of the firmware, for this request or for an earlier one that
+    /// cannot be undone from here, and the session is remote: nobody could reach the computer any
+    /// more. Nothing was asked for.
+    OutOfReach,
     /// It could not be asked for, or it was refused, for this reason.
     Failed(String),
 }
@@ -101,13 +105,17 @@ impl Restarter for Programs {
 /// said yes. Returns once the restart is accepted, or once it is known that it
 /// will not take place, which can take as long as the user needs to save the documents.
 /// The terminal or the window of the interface may be closed before that. `desktop` is `None` to
-/// ask only systemd.
+/// ask only systemd. `is_remote`: the settings of the firmware must not open.
 pub(crate) fn restart(
     restarter: &dyn Restarter,
     desktop: Option<Desktop>,
     restart: Restart,
+    is_remote: bool,
 ) -> Result<(), NotRestarted> {
     let opens_firmware = restart == Restart::FirmwareSettings;
+    if opens_firmware && is_remote {
+        return Err(NotRestarted::OutOfReach);
+    }
     let result = if opens_firmware {
         // Before the request: Ctrl+C may come at any time.
         restarter.opens_firmware(true);
@@ -115,7 +123,11 @@ pub(crate) fn restart(
     } else {
         // An earlier request that was cut short may have left this.
         if firmware_opens_next(restarter) {
-            let _ = open_firmware_next(restarter, false);
+            let is_undone = open_firmware_next(restarter, false).is_ok();
+            // polkit wants a password for it from there, which gdbus cannot ask for.
+            if is_remote && !is_undone {
+                return Err(NotRestarted::OutOfReach);
+            }
         }
         ask_desktop(restarter, desktop)
     };

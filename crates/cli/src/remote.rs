@@ -1,0 +1,109 @@
+//! What is said to a user who is connected from another computer: the MOK screen and the settings
+//! of the firmware need someone in front of this one. The flow decides when.
+
+use std::io::{self, BufRead, Write};
+
+use pixodrome_application::flow::{CodeBeforeUpdates, OnSite};
+use pixodrome_engine::{Machine, Plan};
+
+use crate::apply::{Situation, is_yes, read_answer};
+use crate::style::{Style, Styles};
+
+/// Undoes the request for the settings of the firmware, whoever made it.
+pub const FORGET_FIRMWARE: &str = "sudo busctl call org.freedesktop.login1 /org/freedesktop/login1 \
+     org.freedesktop.login1.Manager SetRebootToFirmwareSetup b false";
+
+/// Right before the application, or the question about it.
+pub fn warn_of_mok_screen(situation: &Situation, output: &mut dyn Write) -> io::Result<()> {
+    if !OnSite::new(situation.machine, situation.plan).mok_screen {
+        return Ok(());
+    }
+    writeln!(
+        output,
+        "\n{}: this session is remote, and this plan may ask to confirm a key. If it does, the next \
+         start of this computer stops on a blue screen, and waits there for someone in front of it: \
+         until then, you cannot reach it. You can apply this plan from here, but only restart once \
+         you can be in front of this computer.",
+        situation.styles.paint(Style::Warning, "Warning")
+    )
+}
+
+/// After the plan, if it names steps in the settings of the firmware.
+pub fn write_firmware_of_plan(
+    output: &mut dyn Write,
+    styles: Styles,
+    machine: &dyn Machine,
+    plan: &Plan,
+) -> io::Result<()> {
+    if OnSite::new(machine, plan).firmware {
+        write_firmware(output, styles)?;
+    }
+    Ok(())
+}
+
+/// After the steps to follow in the settings of the firmware.
+pub fn write_firmware(output: &mut dyn Write, styles: Styles) -> io::Result<()> {
+    writeln!(
+        output,
+        "\n{}: do this in front of this computer. Pixodrome does not restart it into the firmware \
+         settings from here, as you could no longer reach it.",
+        styles.paint(Style::Warning, "This session is remote")
+    )
+}
+
+/// Why someone has to be there at the next start.
+fn write_screen_waits(output: &mut dyn Write, styles: Styles) -> io::Result<()> {
+    writeln!(
+        output,
+        "\n{}: at the next start, this computer may stop on the blue screen, and wait there for \
+         someone in front of it. Until then, you cannot reach it.",
+        styles.paint(Style::Warning, "This session is remote")
+    )
+}
+
+/// Whether the user will be there for the blue screen. Asked even with `--yes`.
+pub fn confirm_presence(
+    input: &mut dyn BufRead,
+    output: &mut dyn Write,
+    styles: Styles,
+) -> io::Result<bool> {
+    write_screen_waits(output, styles)?;
+    let question = "Will you be in front of this computer when it restarts? [y/N]";
+    write!(output, "\n{} ", styles.paint(Style::Question, question))?;
+    output.flush()?;
+    Ok(is_yes(&read_answer(input)?))
+}
+
+pub fn write_nobody_in_front(output: &mut dyn Write) -> io::Result<()> {
+    writeln!(
+        output,
+        "\nNot restarted. Run this command again once you can be in front of this computer: what \
+         waits for the blue screen is kept until the next start."
+    )
+}
+
+fn needs_presence(situation: &Situation) -> bool {
+    let (machine, plan) = (situation.machine, situation.plan);
+    CodeBeforeUpdates::new(machine, plan, situation.before_secure_boot)
+        .is_some_and(|code| code.needs_presence)
+}
+
+/// To a user who has to restart without Pixodrome.
+pub fn warn_of_own_restart(situation: &Situation, output: &mut dyn Write) -> io::Result<()> {
+    if needs_presence(situation) {
+        write_screen_waits(output, situation.styles)?;
+    }
+    Ok(())
+}
+
+/// Before the question about the restart that installs the updates: the user said to be there
+/// before they were prepared, which takes a while.
+pub fn recall_presence(situation: &Situation, output: &mut dyn Write) -> io::Result<()> {
+    if needs_presence(situation) {
+        writeln!(
+            output,
+            "Be in front of this computer then: the blue screen comes first."
+        )?;
+    }
+    Ok(())
+}
