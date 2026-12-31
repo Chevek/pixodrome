@@ -141,6 +141,7 @@ rm "$work/tools/unsquashfs"
 is "nothing of all this is left" "" "$(home)"
 
 prepare "$zip" > /dev/null
+sum="$(sha256sum < "$zip")"
 is "it is installed" "Unpacking DaVinci Resolve" "$(install)"
 all="./.local/share/applications/pixodrome-davinci-resolve.desktop
 ./.local/share/pixodrome/davinci-resolve/icon.png
@@ -148,7 +149,7 @@ all="./.local/share/applications/pixodrome-davinci-resolve.desktop
 is "all is there, and nothing else" "$all" "$(home)"
 is "it is seen" "yes yes" "$(state)"
 is "none of its files is changed" "$reference" "$(tree "$folder/resolve")"
-is "the .zip file stays" "" "$(answer judge "$zip")"
+is "the .zip file stays" "$sum" "$(sha256sum < "$zip")"
 is "the license that was accepted" "1. You may use this software." "$(tail -n 1 "$folder/license.txt")"
 # Resolve makes files that every user can change.
 is "it is for this user alone" 700 "$(stat -c %a "$folder")"
@@ -242,6 +243,33 @@ install > /dev/null
 is "another one takes its place" "yes yes" "$(state)"
 is "with the color tables" mine "$(cat "$tables/ACES/two.cube")"
 is "nothing of the former one is left" davinci-resolve "$(ls -A "$store")"
+# An update: a more recent file among the downloads, whatever is there beside.
+sed -i '$a XDG_DOWNLOAD_DIR="$HOME/Mes téléchargements"' "$HOME/.config/user-dirs.dirs"
+rm "$zip" "$run"
+older="$work/DaVinci_Resolve_21.0.4_Linux.run"
+"$here/tests/fake-resolve" "$older" 21.0.4
+"$here/tests/fake-resolve" "$work/21.2.zip" 21.2
+"$here/tests/fake-resolve" "$work/21.10.run" 21.10
+is "without any file" "" "$(answer installed)"
+cp "$older" "$downloads/"
+is "with the file of the version that is there" "" "$(answer installed)"
+"$here/tests/fake-resolve" "$downloads/DaVinci_Resolve_20.3.2_Linux.zip" 20.3.2
+"$here/tests/fake-resolve" "$downloads/DaVinci_Resolve_Studio_21.10_Linux.zip" 21.10 Studio
+head -c 4000 "$work/21.2.zip" > "$downloads/DaVinci_Resolve_21.2_Linux.zip"
+is "with older ones, Studio, and a part of a recent one" "" "$(answer installed)"
+rm "$downloads/DaVinci_Resolve_21.2_Linux.zip"
+for file in "$work/21.2.zip" "$work/21.10.run"; do
+    cp "$file" "$downloads/DaVinci_Resolve_new_Linux.${file##*.}"
+    is "with a more recent one: ${file##*/}" "fails: 10" "$(answer installed)"
+    is "and an entry that is missing" "fails: 10" "$(mv "$entry" "$work/entry"; answer installed; mv "$work/entry" "$entry")"
+    rm "$downloads/DaVinci_Resolve_new_Linux.${file##*.}"
+done
+refused "the version that is there" "it is DaVinci Resolve 21.0.4, which is already installed" "$older"
+refused "an older .zip file" "it is DaVinci Resolve 20.3.2, older than the 21.0.4 that is installed: your projects may not open with it" \
+    "$downloads/DaVinci_Resolve_20.3.2_Linux.zip"
+rm "$downloads"/*
+run="$older"
+
 "$script" remove
 rm -r "$projects" "$HOME/.config" "$HOME/Mes vidéos" "$HOME/Papiers"
 
@@ -255,8 +283,11 @@ done
 export LEFT="$work/left"
 # In a group of its own. Fails once it was not killed.
 killed_before() {
+    local code=0
     echo "$1" > "$LEFT"
-    ! (PATH="$work/killing:$PATH" setsid --wait "$script" "${@:2}" || exit) > /dev/null 2>&1
+    (PATH="$work/killing:$PATH" setsid --wait "$script" "${@:2}" || exit) > "$work/last" 2>&1 || code=$?
+    [[ $code != 0 ]] || return 1
+    [[ $code == 137 ]] || { echo "FAIL it ends by itself with $code: $(cat "$work/last")"; exit 1; }
 }
 whole_or_absent() {
     if "$script" kept; then
