@@ -7,5 +7,7 @@
 //! no interface forgets it.
 
 mod restart;
+mod plan;
 
 pub use restart::{During, Kept, RestartReason, RestartRequest};
+pub use plan::{Planned, plan};

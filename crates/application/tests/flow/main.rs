@@ -5,4 +5,5 @@
 #[path = "../fake_computer/mod.rs"]
 mod fake_computer;
 mod restart;
+mod plan;
 mod support;
