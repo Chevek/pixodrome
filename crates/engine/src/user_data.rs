@@ -206,7 +206,7 @@ fn look_for(
 }
 
 /// One word for bash, whatever it holds.
-fn quoted(text: &str) -> String {
+pub(crate) fn quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 

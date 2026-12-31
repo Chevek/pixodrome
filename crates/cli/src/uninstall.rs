@@ -73,8 +73,8 @@ pub fn run(
             return Ok(Ok(exit_of(&reasons)));
         }
         Err(reasons) => {
-            let why = format!("Not uninstalled: {}. {UNCHANGED}", sentences(&reasons));
-            writeln!(errors, "{}", error_styles.paint_label(Style::Failed, &why))?;
+            let why = error_styles.paint_label(Style::Failed, &not_uninstalled(&reasons));
+            writeln!(errors, "{why}")?;
             return Ok(Ok(exit_of(&reasons)));
         }
     };
@@ -100,7 +100,7 @@ pub fn run(
         writeln!(output, "\n{UNCHANGED}")?;
         return Ok(Ok(Exit::NothingApplied));
     };
-    let copy = create_copy(machine, error_styles, errors)?;
+    let copy = create_copy(machine, error_styles, uninstallation.needs_root(), errors)?;
     let copy_path = copy.as_ref().map(|copy| copy.path().to_owned());
     writeln!(output)?;
     output.flush()?;
@@ -141,19 +141,27 @@ pub fn run(
                 &uninstallation,
                 report,
             )?;
-            write_logs(output, copy_path.as_deref(), "Log of this uninstallation")
+            write_logs(
+                output,
+                copy_path.as_deref(),
+                uninstallation.needs_root(),
+                "Log of this uninstallation",
+            )
         }
         other => {
             let style = match other {
                 Ending::Dismissed => Style::Warning,
                 _ => Style::Failed,
             };
-            let why = error_styles.paint_label(style, &without_report(other, title));
+            let why = error_styles.paint_label(style, &without_report(other, &uninstallation));
             writeln!(errors, "{why}")?;
             match other {
-                Ending::Interrupted => {
-                    write_logs(output, copy_path.as_deref(), "Log of this uninstallation")
-                }
+                Ending::Interrupted => write_logs(
+                    output,
+                    copy_path.as_deref(),
+                    uninstallation.needs_root(),
+                    "Log of this uninstallation",
+                ),
                 _ => Ok(()),
             }
         }
@@ -179,7 +187,7 @@ fn write_in_json(
         return Ok(Exit::NothingApplied);
     };
     let error_styles = Styles::new(session.errors_in_terminal, machine);
-    let copy = create_copy(machine, error_styles, errors)?;
+    let copy = create_copy(machine, error_styles, uninstallation.needs_root(), errors)?;
     let (helper, executor) = (session.helper, session.executor);
     let ending = request.send(helper, machine, executor, copy, &mut |_| {});
     // The exit code matters more than an output that cannot be written.
@@ -220,16 +228,19 @@ fn write_before(
         uninstall,
         kept,
         data,
+        ..
     } = uninstallation;
     let title = styles.paint(Style::Entry, &software.title);
     writeln!(output, "{title} ({})", software.id)?;
     Steps::from(*uninstall).write(output, display)?;
-    let packages = format!(
-        "Packages that leave, if they are there: {}. If any other one would leave too, nothing \
-         is done.",
-        uninstall.removes.join(", ")
-    );
-    write_text(output, display, &packages)?;
+    if !uninstall.removes.is_empty() {
+        let packages = format!(
+            "Packages that leave, if they are there: {}. If any other one would leave too, \
+             nothing is done.",
+            uninstall.removes.join(", ")
+        );
+        write_text(output, display, &packages)?;
+    }
     let stays = format!("What stays: {}.", self::kept(kept));
     write_text(output, display, &stays)?;
     write_data(output, display, data)
@@ -308,9 +319,16 @@ fn outcome_of(styles: Styles, catalogue: &Catalogue, id: &str, outcome: &Outcome
     styles.paint_label(Style::Failed, &format!("not uninstalled: {why}"))
 }
 
+/// Why nothing even asked for the password.
+fn not_uninstalled(reasons: &[RefusalReason]) -> String {
+    format!("Not uninstalled: {}. {UNCHANGED}", sentences(reasons))
+}
+
 /// Why there is no report.
-fn without_report(ending: &Ending, title: &str) -> String {
+fn without_report(ending: &Ending, uninstallation: &Uninstallation) -> String {
+    let title = &uninstallation.software.title;
     match ending {
+        Ending::Refused(reasons) if !uninstallation.needs_root() => not_uninstalled(reasons),
         Ending::Refused(reasons) => format!(
             "The administrator program refused to uninstall {title}: {}. {UNCHANGED}",
             sentences(reasons)

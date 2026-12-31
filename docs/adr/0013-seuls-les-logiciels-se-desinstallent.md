@@ -8,7 +8,7 @@ Un logiciel comme l'AppImage d'Epic Games ou DaVinci Resolve s'installe avec des
 
 **Un fichier téléchargé par l'utilisateur ne va jamais à l'assistant root.** Rien ne prouve son origine, et l'assistant exécuterait en root ce qu'une interface compromise lui désigne. Une AppImage s'installe sans root, dans le dossier personnel. L'installeur de DaVinci Resolve, qui exige root, est lancé par le système, avec un mot de passe à part : l'utilisateur voit qu'il autorise le programme de Blackmagic, et non Pixodrome.
 
-Au 31/12/2026, le groupe des logiciels dans le plan, leur désinstallation (`crates/application/src/flow/uninstall.rs`) et ce qu'elle dit des données de l'utilisateur (`crates/engine/src/user_data.rs`) sont écrits, mais ni les étapes sans root, ni les mises à jour : [ticket nº 214](https://github.com/Chevek/pixodrome/issues/214), étape 5 de la [feuille de route](../feuille-de-route.md#5-infrastructure-des-logiciels).
+Au 31/12/2026, le groupe des logiciels dans le plan, leur désinstallation (`crates/application/src/flow/uninstall.rs`) et ce qu'elle dit des données de l'utilisateur (`crates/engine/src/user_data.rs`) sont écrits, comme les étapes sans root et la question sur le fichier téléchargé (`crates/application/src/flow/downloaded_file.rs`), mais pas les mises à jour : [ticket nº 214](https://github.com/Chevek/pixodrome/issues/214), étape 5 de la [feuille de route](../feuille-de-route.md#5-infrastructure-des-logiciels).
 
 ## Considered Options
 
@@ -21,4 +21,4 @@ Au 31/12/2026, le groupe des logiciels dans le plan, leur désinstallation (`cra
 
 - Chaque logiciel demande trois essais, sur chaque version de Fedora : installer, mettre à jour, désinstaller. La sélection reste donc courte.
 - DaVinci Resolve demandera deux ou trois mots de passe.
-- Une désinstallation est refusée si une mise à jour attend le redémarrage : DNF abandonnerait celle-ci, car la base des paquets aurait changé.
+- Une désinstallation qui a besoin de root est refusée si une mise à jour attend le redémarrage : DNF abandonnerait celle-ci, car la base des paquets aurait changé. Sans root, aucun paquet ne change : elle reste possible.

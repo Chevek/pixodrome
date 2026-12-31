@@ -310,6 +310,7 @@ fn says_the_same_in_json() {
             "summary": "Removes the store.",
             "commands": "remove game",
             "removes": ["game", "game-menu"],
+            "user_commands": null,
             "kept": ["data", "libraries"],
             "data": [],
         });

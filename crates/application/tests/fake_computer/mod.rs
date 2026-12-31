@@ -33,12 +33,12 @@ use pixodrome_application::update::last::{ARMED_UPDATE, STATE};
 use pixodrome_application::update::module::NEEDED;
 use pixodrome_application::update::scheduled::SCHEDULED;
 use pixodrome_application::{
-    CHANGED_SINCE_START, CHECK_UPDATES, Commands, Executor, FIRMWARE_UPDATES, HISTORY, Hold,
-    InSession, LogFile, Output, PROOF, Secret, SessionExecutor, Stop, User, helper,
+    CHANGED_SINCE_START, CHECK_UPDATES, Commands, Executor, FIRMWARE_UPDATES, GivenFiles, HISTORY,
+    Hold, InSession, LogFile, Output, PROOF, Secret, SessionExecutor, Stop, User, helper,
 };
 use pixodrome_engine::{
     CommandOutput, EXPECTED_RESTART, FORMER_LOCAL_KEY, LOCAL_KEY, Machine, Modification,
-    NO_LOCAL_KEY,
+    NO_LOCAL_KEY, Step,
 };
 use restarts::Restarts;
 use serde_json::{Value, json};
@@ -59,6 +59,10 @@ pub struct FakeComputer {
     mok_codes: Mutex<Vec<Option<Secret>>>,
     session_executions: HashMap<String, Execution>,
     executed_in_session: Mutex<Vec<String>>,
+    /// The downloaded file that each of them was given.
+    given_files: Mutex<Vec<Option<String>>>,
+    opened_pages: Mutex<Vec<String>>,
+    without_browser: bool,
     helper_runs: AtomicBool,
     checked_as_root: HashSet<String>,
     checked_as_user: HashSet<String>,
@@ -87,6 +91,10 @@ pub struct FakeComputer {
     offline: Mutex<offline::Offline>,
     module_build: module::ModuleBuild,
     published_key: Option<PublishedKey>,
+    /// What this check answers once the user is asked something.
+    before_answer: Option<(String, i32)>,
+    /// What this command prints then.
+    printed_before_answer: Option<(String, String)>,
     /// The logs of root and the state directory of alice.
     files: TestDirectory,
 }
@@ -377,6 +385,9 @@ impl FakeComputer {
             mok_codes: Mutex::default(),
             session_executions: HashMap::new(),
             executed_in_session: Mutex::default(),
+            given_files: Mutex::default(),
+            opened_pages: Mutex::default(),
+            without_browser: false,
             helper_runs: AtomicBool::new(false),
             checked_as_root: HashSet::new(),
             checked_as_user: HashSet::new(),
@@ -399,6 +410,8 @@ impl FakeComputer {
             offline: Mutex::default(),
             module_build: module::ModuleBuild::default(),
             published_key: None,
+            before_answer: None,
+            printed_before_answer: None,
             files,
         }
     }
@@ -409,6 +422,14 @@ impl FakeComputer {
         self
     }
 
+    /// What the root commands of this modification do, if it has some.
+    pub fn when_applied(self, modification: &Modification, execution: Execution) -> Self {
+        match &modification.commands {
+            Some(script) => self.when_run(script, execution),
+            None => self,
+        }
+    }
+
     /// What these commands do in the session of alice.
     pub fn when_run_in_session(mut self, script: &str, execution: Execution) -> Self {
         self.session_executions
@@ -416,18 +437,36 @@ impl FakeComputer {
         self
     }
 
-    /// The side of alice, for these modifications.
-    pub fn in_session<'a>(&'a self, modifications: &[&'a Modification]) -> InSession<'a> {
+    /// The side of alice, for these steps.
+    pub fn in_session<'a>(&'a self, steps: &[Step<'a>]) -> InSession<'a> {
         InSession {
-            modifications: modifications.to_vec(),
+            steps: steps.to_vec(),
+            modifications: &[],
             machine: &self.machine,
             executor: self,
+            files: GivenFiles::default(),
         }
     }
 
     /// The commands that have run in the session of alice, in order.
     pub fn executed_in_session(&self) -> Vec<String> {
         self.executed_in_session.lock().unwrap().clone()
+    }
+
+    /// The path of the downloaded file that each step of the session was given, in order.
+    pub fn given_files(&self) -> Vec<Option<String>> {
+        self.given_files.lock().unwrap().clone()
+    }
+
+    /// The pages that were to open in the browser of alice, in order. None does.
+    pub fn opened_pages(&self) -> Vec<String> {
+        self.opened_pages.lock().unwrap().clone()
+    }
+
+    /// Nothing can open a page.
+    pub fn without_browser(mut self) -> Self {
+        self.without_browser = true;
+        self
     }
 
     /// This check gives no answer without root.
@@ -522,6 +561,18 @@ impl FakeComputer {
     /// lines, of which it may make several.
     pub fn writing_instead(mut self, known: &str, newer: &str) -> Self {
         self.newer.push((known.to_owned(), newer.to_owned()));
+        self
+    }
+
+    /// This check answers this once the user is asked something.
+    pub fn changing_before_an_answer(mut self, check: &str, code: i32) -> Self {
+        self.before_answer = Some((check.into(), code));
+        self
+    }
+
+    /// This command succeeds and prints this once the user is asked something.
+    pub fn printing_before_an_answer(mut self, script: &str, text: &str) -> Self {
+        self.printed_before_answer = Some((script.into(), text.into()));
         self
     }
 
@@ -687,7 +738,29 @@ impl SessionExecutor for FakeComputer {
         let Some(execution) = self.session_executions.get(script) else {
             panic!("unexpected commands in the session {script}");
         };
+        if execution.stopped_meanwhile {
+            assert!(self.stop.request(), "nothing to stop");
+        }
         execution.run(&self.machine, on_line)
+    }
+
+    fn execute_step(
+        &self,
+        script: &str,
+        file: Option<&str>,
+        on_line: &mut dyn FnMut(&str),
+    ) -> io::Result<Option<i32>> {
+        let file = file.map(str::to_owned);
+        self.given_files.lock().unwrap().push(file);
+        self.execute_in_session(script, on_line)
+    }
+
+    fn open_page(&self, address: &str) -> io::Result<()> {
+        self.opened_pages.lock().unwrap().push(address.into());
+        if self.without_browser {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        Ok(())
     }
 }
 

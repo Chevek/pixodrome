@@ -45,7 +45,9 @@
 #              de simples échecs
 # commands     bash -e, exécuté en root : s'arrête à la première erreur ;
 #              TARGET_USER est l'utilisateur de la session. Leur entrée est vide,
-#              sauf avec mok_request
+#              sauf avec mok_request. Absent si root n'a rien à faire : user_commands est
+#              alors obligatoire. Sans elles, ni role, ni check_needs_root, ni mok_request, ni
+#              removes, ni takes_effect = "restart"
 # mok_request  bash, exécuté en root juste avant les commandes, mêmes règles que
 #              check : réussit si elles vont faire une demande à l'écran MOK. Sans
 #              réponse, c'est oui. Pixodrome tire alors un code, le même pour toute
@@ -62,7 +64,10 @@
 # user_commands  bash -e, exécuté dans la session, sans root, une fois toutes les
 #              commandes root terminées, et seulement si celles-ci ont réussi ;
 #              check vient après, dans la session. L'application a pu s'arrêter
-#              entre les deux : check ne doit pas réussir avant elles
+#              entre les deux : check ne doit pas réussir avant elles.
+#              Sans commands, l'étape entière se passe de root : ni mot de passe, ni mise à jour
+#              préalable pour elle seule. Elle vient après toutes celles de root : une
+#              modification qui a des commands ne peut donc pas la requérir
 # takes_effect  "restart" : l'effet attend le redémarrage ; "new-session" : la
 #              prochaine ouverture de session. Absent : l'effet est immédiat, ou
 #              vient à la prochaine ouverture de l'application concernée
@@ -94,16 +99,33 @@
 #              les réessaient. Un échec : état indéterminé
 # afterwards   { explanation = "…", line = "…" } : une ligne que l'utilisateur colle lui-même
 #              ailleurs, et ce qu'elle fait, en anglais. Montrées après le bilan si elle est là
-# guided       demande une action de l'utilisateur
+# guided       étape guidée (voir GLOSSARY.md), ce que seul l'utilisateur peut faire :
+#              "mok-screen"      : confirmer une clé à l'écran MOK, au démarrage suivant
+#              "downloaded-file" : télécharger un fichier, demandé juste avant « Appliquer ».
+#              Sans lui, la modification est sautée, avec ce qui la requiert. Les trois champs
+#              suivants vont avec, tous obligatoires, et user_commands sans commands : root ne
+#              reçoit jamais ce fichier (docs/adr/0013)
+# file_page    adresse de la page officielle, en https://, ouverte dans le navigateur
+# file_names   motifs de bash pour le nom du fichier, sans tenir compte des majuscules :
+#              ["Launcher*.AppImage"]. Le plus récent du dossier Téléchargements est proposé
+# check_file   mêmes règles que check : réussit si $DOWNLOADED_FILE, un chemin complet, est ce
+#              fichier, sans jamais le lancer. Sinon, sa dernière ligne dit pourquoi, en anglais,
+#              sans majuscule ni point : "it is not complete". user_commands a la même variable, et
+#              peut venir bien plus tard, une fois root passé : échouer si le fichier n'y est plus
 #
-# Seulement pour un logiciel, qui a toujours les deux premiers (docs/adr/0013) :
+# Seulement pour un logiciel, qui a toujours le premier, et au moins l'un des deux suivants
+# (docs/adr/0013) :
 # uninstall_summary  une phrase simple qui dit ce qui part, mêmes règles que summary
 # uninstall_commands  bash -e, exécuté en root, comme commands : retire le logiciel et ce qui
 #              n'est venu que pour lui, d'où qu'il vienne, jamais les données de l'utilisateur.
 #              Réussi si check échoue ensuite
-# uninstall_removes  les paquets qui partent, mêmes règles que removes. Un autre paquet qui en a
-#              besoin n'y est pas : il bloque alors la désinstallation, exprès
-# uninstall_erases  fichiers et dossiers que uninstall_commands efface lui-même, avec tout leur
+# uninstall_user_commands  bash -e, exécuté dans la session, sans root, une fois celles de root
+#              réussies. Seules, elles n'exigent aucun mot de passe. Avec celles de root, check doit
+#              réussir jusqu'à leur fin : sinon, arrêtées entre les deux, rien ne les relancerait
+# uninstall_removes  seulement avec uninstall_commands : les paquets qui partent, mêmes règles
+#              que removes. Un autre paquet qui en a besoin n'y est pas : il bloque alors la
+#              désinstallation, exprès
+# uninstall_erases  fichiers et dossiers que ces commandes effacent elles-mêmes, avec tout leur
 #              contenu : si une donnée de user_data s'y trouve, ou si rien ne permet de le
 #              savoir, le logiciel n'est pas désinstallé. Pas ce que DNF ou Flatpak retire.
 #              Chemins complets, ou qui commencent par ~/, le dossier personnel
@@ -275,7 +297,7 @@ when = ["secure-boot"]
 # Pour ce qu'elle signe : le pilote « Performance », et le noyau CachyOS, qui exige ce processeur.
 when_any = ["gpu-nvidia-current", "gpu-nvidia-580xx", "cpu-x86-64-v2"]
 conflicts = ["nvidia-signed", "nvidia-signed-580xx", "akmods-key-removal", "eac-boot-entry"]
-guided = true
+guided = "mok-screen"
 title = "Secure Boot Key of This Computer (MOK)"
 notice = "Games that use Easy Anti-Cheat v2 refuse to start while this key is enrolled. At the next start, a blue screen in English, the MOK screen, asks for a code: Pixodrome creates it, shows it as soon as it needs it, and again at the end. Write it down or take a photo of it. If another program already asked for something on that screen, its request is cancelled: ask that program for it again."
 windows = "Driver signature enforcement"
@@ -329,7 +351,7 @@ role = "enrol-universal-blue-key"
 mode = "auto"
 category = "security"
 on_demand = true
-guided = true
+guided = "mok-screen"
 title = "Secure Boot Key of Universal Blue (MOK)"
 notice = "The NVIDIA driver for protected games cannot load with Secure Boot until this key is enrolled. At the next start, a blue screen in English, the MOK screen, asks for a code: Pixodrome creates it, shows it as soon as it needs it, and again at the end. Write it down or take a photo of it. If another program already asked for something on that screen, its request is cancelled: ask that program for it again."
 windows = "Driver signature enforcement"
@@ -503,7 +525,7 @@ when = ["gpu-nvidia-current", "secure-boot-available"]
 when_none = ["unknown-mok"]
 requires = ["terra"]
 conflicts = ["secure-boot-mok", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
-guided = true
+guided = "mok-screen"
 title = "NVIDIA Driver: Protected Games"
 notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and driver updates arrive together, a little later. Downloads about 800 MB. Removes akmods and kernel-devel-matched, tools that build drivers on this computer, even if you installed them yourself, unless something else needs them. If its key is not enrolled yet, at the next start a blue screen in English, the MOK screen, asks for a code: Pixodrome creates it, shows it as soon as it needs it, and again at the end. Write it down or take a photo of it. If another program already asked for something on that screen, its request is cancelled: ask that program for it again."
 windows = "GeForce driver"
@@ -554,7 +576,7 @@ when = ["gpu-nvidia-580xx", "secure-boot-available"]
 when_none = ["unknown-mok"]
 requires = ["terra"]
 conflicts = ["secure-boot-mok", "kernel-cachyos-gcc", "kernel-cachyos-lts"]
-guided = true
+guided = "mok-screen"
 title = "NVIDIA Driver for GTX 900 and 10 Series: Protected Games"
 notice = "Works with Easy Anti-Cheat v2. Keeps the Fedora kernel; kernel and driver updates arrive together, a little later. Downloads about 800 MB. Removes akmods and kernel-devel-matched, tools that build drivers on this computer, even if you installed them yourself, unless something else needs them. If its key is not enrolled yet, at the next start a blue screen in English, the MOK screen, asks for a code: Pixodrome creates it, shows it as soon as it needs it, and again at the end. Write it down or take a photo of it. If another program already asked for something on that screen, its request is cancelled: ask that program for it again."
 windows = "GeForce driver (legacy)"
@@ -948,7 +970,7 @@ when = ["secure-boot-available", "unknown-mok", "removable-mok"]
 requires = ["kernel-fedora-default"]
 requires_if_nvidia = ["nvidia-signed", "nvidia-signed-580xx"]
 conflicts = ["secure-boot-mok", "kernel-cachyos-local-signing"]
-guided = true
+guided = "mok-screen"
 title = "Remove the Secure Boot Key of This Computer (MOK)"
 notice = """
 At the next start, a blue screen in English, the MOK screen, asks you to confirm with a code: Pixodrome \

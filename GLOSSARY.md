@@ -54,9 +54,14 @@ _En anglais_: choice, group of exclusive choices
 _Avoid_: alternative, variante
 
 **Étape guidée**:
-Partie d'une modification que seul l'utilisateur peut accomplir, comme l'enrôlement de la clé Secure Boot.
-_En anglais_: guided step
+Partie d'une modification que seul l'utilisateur peut accomplir. Elle a deux formes : confirmer une clé à l'**écran MOK**, au démarrage suivant, ou donner un **fichier à télécharger**, juste avant « Appliquer ».
+_En anglais_: guided step (`guided = "mok-screen"` ou `"downloaded-file"`)
 _Avoid_: étape manuelle
+
+**Fichier à télécharger**:
+Fichier que seul l'utilisateur peut prendre sur la page officielle d'un logiciel, comme l'AppImage d'un lanceur de jeux. Pixodrome le vérifie sans le lancer, mais rien ne prouve son origine. Il ne va jamais à l'**assistant root**. Sans lui, la modification est sautée.
+_En anglais_: downloaded file
+_Avoid_: installeur, pièce jointe
 
 **Équivalent Windows**:
 Nom connu d'un utilisateur de Windows pour ce que fait une modification.

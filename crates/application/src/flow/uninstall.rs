@@ -2,14 +2,14 @@
 //! update comes first, and no restart is proposed after it (docs/adr/0013).
 
 use pixodrome_engine::{
-    Catalogue, DataFound, Machine, Modification, Uninstall, uninstall_objections, user_data,
+    Catalogue, DataFound, Machine, Modification, Step, Uninstall, uninstall_objections, user_data,
 };
 
 use super::Answers;
 use crate::session::{self, Ending, Helper, LogCopy};
 use crate::uninstall::ARGUMENT;
 use crate::update::scheduled::scheduled;
-use crate::{Event, InSession, RefusalReason, SessionExecutor};
+use crate::{Event, GivenFiles, InSession, RefusalReason, SessionExecutor};
 
 /// What the user reads before the question: "Uninstall it?".
 #[derive(Debug)]
@@ -21,6 +21,7 @@ pub struct Uninstallation<'a> {
     pub kept: Vec<Kept>,
     /// Those of [`Kept::Data`] that Pixodrome knows of and that are there, with their size.
     pub data: Vec<DataFound>,
+    catalogue: &'a Catalogue,
 }
 
 /// What an uninstallation leaves on the computer.
@@ -33,50 +34,71 @@ pub enum Kept {
 }
 
 /// Prepares the uninstallation of this software, or tells all that prevents it, before any
-/// question and any password. The root helper judges it again.
+/// question and any password. It is judged again once the user has agreed.
 pub fn uninstall<'a>(
     machine: &dyn Machine,
     catalogue: &'a Catalogue,
     id: &str,
 ) -> Result<Uninstallation<'a>, Vec<RefusalReason>> {
-    let run = |script: &str, limit| machine.run(script, limit);
-    let objections = uninstall_objections(&[id], catalogue, &run);
-    let mut reasons: Vec<_> = objections.into_iter().map(RefusalReason::List).collect();
-    if reasons.is_empty() && scheduled(machine).is_some() {
+    let mut reasons = judge(machine, catalogue, id);
+    let step = catalogue.uninstall_step(id);
+    let needs_root = step.is_some_and(|step| step.needs_root());
+    // Without root, no package changes: that update stays as it is.
+    if reasons.is_empty() && needs_root && scheduled(machine).is_some() {
         reasons.push(RefusalReason::OtherUpdateScheduled);
     }
-    let mut modifications = catalogue.modifications.iter();
-    let software = modifications.find(|modification| modification.id == id);
-    let found = software.and_then(|software| Some((software, software.uninstall.as_ref()?)));
-    match found {
-        Some((software, uninstall)) if reasons.is_empty() => Ok(Uninstallation {
+    match step {
+        Some(Step::Uninstall(software, uninstall)) if reasons.is_empty() => Ok(Uninstallation {
             software,
             uninstall,
-            kept: vec![Kept::Data, Kept::Libraries],
+            kept: if needs_root {
+                vec![Kept::Data, Kept::Libraries]
+            } else {
+                vec![Kept::Data]
+            },
             data: user_data(uninstall, machine),
+            catalogue,
         }),
         _ => Err(reasons),
     }
 }
 
-impl Uninstallation<'_> {
+fn judge(machine: &dyn Machine, catalogue: &Catalogue, id: &str) -> Vec<RefusalReason> {
+    let run = |script: &str, limit| machine.run(script, limit);
+    let objections = uninstall_objections(&[id], catalogue, &run);
+    objections.into_iter().map(RefusalReason::List).collect()
+}
+
+impl<'a> Uninstallation<'a> {
+    /// Whether root removes a part of it. If not, there is no password, and root has no log of it.
+    pub fn needs_root(&self) -> bool {
+        self.step().needs_root()
+    }
+
     /// `None` unless the user said yes: Enter, or no answer, uninstalls nothing.
-    pub fn request(&self, answers: Answers) -> Option<UninstallRequest> {
-        answers.uninstall.then(|| UninstallRequest {
-            id: self.software.id.clone(),
-        })
+    pub fn request(&self, answers: Answers) -> Option<UninstallRequest<'a>> {
+        let step = self.step();
+        let catalogue = self.catalogue;
+        answers
+            .uninstall
+            .then_some(UninstallRequest { step, catalogue })
+    }
+
+    fn step(&self) -> Step<'a> {
+        Step::Uninstall(self.software, self.uninstall)
     }
 }
 
 /// The user agreed to uninstall this software. Only [`Uninstallation::request`] gives it.
 #[derive(Debug)]
-pub struct UninstallRequest {
-    id: String,
+pub struct UninstallRequest<'a> {
+    step: Step<'a>,
+    catalogue: &'a Catalogue,
 }
 
-impl UninstallRequest {
-    /// Asks for the password, uninstalls, and gives each event as it comes: see
-    /// [`session::apply`].
+impl UninstallRequest<'_> {
+    /// Asks for the password if root has something to remove, uninstalls, and gives each event as
+    /// it comes: see [`session::apply`].
     pub fn send(
         self,
         helper: &dyn Helper,
@@ -85,11 +107,21 @@ impl UninstallRequest {
         copy: Option<LogCopy>,
         on_event: &mut dyn FnMut(&Event),
     ) -> Ending {
+        // Root judges it again by itself. Without root, nobody else would.
+        if !self.step.needs_root() {
+            let reasons = judge(machine, self.catalogue, self.step.id());
+            if !reasons.is_empty() {
+                return Ending::Refused(reasons);
+            }
+        }
         let in_session = InSession {
-            modifications: Vec::new(),
+            steps: vec![self.step],
+            modifications: &[],
             machine,
             executor,
+            files: GivenFiles::default(),
         };
-        session::apply(helper, &[ARGUMENT, &self.id], copy, &in_session, on_event)
+        let ids = [self.step.id()];
+        session::run(helper, Some(ARGUMENT), &ids, copy, &in_session, on_event)
     }
 }

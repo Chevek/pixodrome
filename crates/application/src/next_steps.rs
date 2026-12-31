@@ -242,11 +242,10 @@ impl<'a> NextSteps<'a> {
     }
 }
 
-/// The report to give to [`NextSteps::new`] when a plan has nothing to run: a restart
-/// may still be proposed, for an earlier application or for the firmware, but not
-/// while a driver is being built. Needs no root.
-pub(crate) fn without_application(plan: &Plan, machine: &dyn Machine) -> Report {
-    let mut report = Report::default();
+/// The report to give to [`NextSteps::new`] when a plan has nothing to run for root, which says
+/// it otherwise: a restart may still be proposed, for an earlier application or for the firmware,
+/// but not while a driver is being built. `report` is that of the session, empty if nothing ran.
+pub(crate) fn without_root(plan: &Plan, machine: &dyn Machine, mut report: Report) -> Report {
     if NextSteps::new(plan, &report).restart.is_some() {
         report.driver_build = background::now(machine);
     }
@@ -268,6 +267,7 @@ pub(crate) fn waits(outcome: &Outcome) -> Option<bool> {
         | Outcome::SessionPending
         | Outcome::Failed { .. }
         | Outcome::Skipped { .. }
+        | Outcome::FileNotGiven
         | Outcome::NotStarted
         // Nothing says that it succeeded.
         | Outcome::Other(_) => None,

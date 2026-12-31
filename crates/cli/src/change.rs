@@ -4,8 +4,8 @@
 
 use std::io::{self, BufRead, Write};
 
-use pixodrome_application::background;
 use pixodrome_application::flow::{RestartReason, is_remote_session};
+use pixodrome_application::{GivenFiles, background};
 use pixodrome_engine::{
     Analysis, Answer, Catalogue, Choices, Detection, KernelRefusal, Obstacle, Precautions,
     SecureBootState, Warning, precautions, refused_kernels,
@@ -170,6 +170,8 @@ pub fn prepare(
     let mut told = false;
     let exit = run_application(
         situation,
+        // It only has what Secure Boot needs: a driver, a kernel and their key.
+        GivenFiles::default(),
         &unchanged,
         session,
         output,

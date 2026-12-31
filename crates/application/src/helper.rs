@@ -107,10 +107,10 @@ impl Write for Lines {
     }
 }
 
-/// Even if the application panics.
-struct SaysTheEnd(Sender<Option<Vec<u8>>>);
+/// Sends `None` once it is dropped, even if the application panics.
+pub(crate) struct SaysTheEnd<T>(pub(crate) Sender<Option<T>>);
 
-impl Drop for SaysTheEnd {
+impl<T> Drop for SaysTheEnd<T> {
     fn drop(&mut self) {
         let _ = self.0.send(None);
     }
@@ -296,8 +296,9 @@ pub(crate) fn start(
             channel.send(event);
             if let Event::StepStarted { id, .. } = event
                 && let Some(step) = steps.iter().find(|step| step.id() == id)
+                && let Some(commands) = step.commands()
             {
-                channel.log_commands(step.commands());
+                channel.log_commands(commands);
             }
         },
     );

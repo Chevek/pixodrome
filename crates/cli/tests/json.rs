@@ -31,6 +31,19 @@ impl SessionExecutor for NoHelper {
     fn execute_in_session(&self, _: &str, _: &mut dyn FnMut(&str)) -> std::io::Result<Option<i32>> {
         panic!("nothing must change in the session");
     }
+
+    fn execute_step(
+        &self,
+        script: &str,
+        _: Option<&str>,
+        on_line: &mut dyn FnMut(&str),
+    ) -> std::io::Result<Option<i32>> {
+        self.execute_in_session(script, on_line)
+    }
+
+    fn open_page(&self, _: &str) -> std::io::Result<()> {
+        panic!("no page must open");
+    }
 }
 
 impl Restarter for NoHelper {
@@ -80,7 +93,7 @@ format = 1
 [[modification]]
 id = "key"
 mode = "essential"
-guided = true
+guided = "mok-screen"
 title = "Local Key"
 notice = "Have your recovery keys at hand."
 windows = "Driver signature enforcement"
@@ -186,6 +199,7 @@ fn gives_the_whole_plan() {
                     "notice": "Have your recovery keys at hand.",
                     "source": null,
                     "guided": true,
+                    "guided_step": { "code": "mok-screen" },
                     "requires": [],
                     "requires_any": [],
                     "requires_if_secure_boot": [],
@@ -212,6 +226,7 @@ fn gives_the_whole_plan() {
                     "notice": null,
                     "source": "https://example.org/phone",
                     "guided": false,
+                    "guided_step": null,
                     "requires": ["key"],
                     "requires_any": [],
                     "requires_if_secure_boot": [],
@@ -240,6 +255,7 @@ fn gives_the_whole_plan() {
                     "notice": null,
                     "source": null,
                     "guided": false,
+                    "guided_step": null,
                     "requires": [],
                     "requires_any": [],
                     "requires_if_secure_boot": [],
@@ -430,6 +446,10 @@ modification = [
     { id = "store", mode = "auto", category = "software", title = "", windows = "", summary = "", commands = "" },
     { id = "tool", mode = "auto", title = "", windows = "", summary = "", commands = "", uninstall_commands = "" },
     { id = "base", mode = "essential", title = "", windows = "", summary = "", commands = "", requires = ["last"] },
+    { id = "menu", mode = "auto", title = "", windows = "", summary = "", user_commands = "", removes = ["menu"] },
+    { id = "theme", mode = "auto", title = "", windows = "", summary = "", commands = "", requires = ["menu"] },
+    { id = "disc", mode = "auto", title = "", windows = "", summary = "", commands = "", guided = "downloaded-file", file_page = "https://a.example/", file_names = ["a"], check_file = "" },
+    { id = "book", mode = "auto", title = "", windows = "", summary = "", commands = "", check_file = "" },
 ]
 leftover = [
     { id = "low", title = "", explanation = "", check = "", windows = "" },
@@ -473,6 +493,10 @@ leftover = [
                 { "modification": "store", "code": "software-without-uninstallation" },
                 { "modification": "tool", "code": "uninstallation-outside-software", "field": "uninstall_commands" },
                 { "modification": "base", "code": "essential-needs-refusable", "field": "requires", "id": "last" },
+                { "modification": "menu", "code": "root-field-without-commands", "field": "removes" },
+                { "modification": "theme", "code": "root-needs-session", "field": "requires", "id": "menu" },
+                { "modification": "disc", "code": "downloaded-file-for-root" },
+                { "modification": "book", "code": "file-field-outside-guided-step", "field": "check_file" },
                 { "modification": "low", "code": "prerequisite-below", "field": "requires", "id": "high" },
                 { "modification": "low", "code": "one-sided-conflict", "id": "high" },
                 { "modification": "high", "code": "unknown-reference", "field": "requires", "id": "none" },

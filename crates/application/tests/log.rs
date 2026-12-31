@@ -7,7 +7,7 @@ use fake_computer::fake_machine::FakeMachine;
 use fake_computer::{Execution, FakeComputer};
 use pixodrome_application::session::{self, Ending, Helper, LogCopy};
 use pixodrome_application::{Event, Log, Outcome, RefusalReason, helper};
-use pixodrome_engine::{INSTALLED_CATALOGUE, load_catalogue};
+use pixodrome_engine::{INSTALLED_CATALOGUE, Step, load_catalogue};
 
 const CATALOGUE: &str = r#"
 format = 1
@@ -225,7 +225,7 @@ fn the_copy_also_has_what_ran_in_the_session() {
         .when_run_in_session("notify", Execution::succeeds().printing("told"));
     let catalogue = load_catalogue(&source).unwrap();
     let copy = LogCopy::create(&computer.machine).unwrap();
-    let in_session = computer.in_session(&[&catalogue.modifications[1]]);
+    let in_session = computer.in_session(&[Step::Modification(&catalogue.modifications[1])]);
     let mut last = None;
     let ending = session::apply(
         &computer,

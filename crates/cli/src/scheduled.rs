@@ -87,13 +87,16 @@ pub fn warn_of_loss(
 }
 
 /// Whether nothing else was scheduled while the user was asked, which the application would
-/// cancel. `before` is what the user knows of.
+/// cancel. `before` is what the user knows of. Without root, the application cancels nothing.
 pub fn is_unchanged(
     situation: &Situation,
     before: Option<Waiting>,
     unchanged: &str,
     output: &mut dyn Write,
 ) -> io::Result<bool> {
+    if !situation.plan.needs_root() {
+        return Ok(true);
+    }
     let now = waiting(situation.machine);
     let Some(waiting) = now.filter(|_| now != before) else {
         return Ok(true);

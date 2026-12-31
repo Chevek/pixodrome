@@ -110,14 +110,14 @@ fn case_with(card: (&str, &str), there: Option<&str>, mok_list: Option<&[u8]>) -
         .changing(LOCAL_KEY_CHECK, 1);
     let mut computer = FakeComputer::new(machine)
         .listing_mok_requests("[key 1]", "")
-        .when_run(&key.commands, asked);
+        .when_applied(key, asked);
     for m in catalogue.modifications.iter().filter(|m| m.id != KEY) {
         let Some(check) = &m.check else { continue };
         let mut done = Execution::succeeds().changing(check, 0);
         if let Some(there) = there.filter(|_| m.choice.as_deref() == Some("nvidia")) {
             done = done.changing(&check_of(&catalogue, there), 1);
         }
-        computer = computer.when_run(&m.commands, done);
+        computer = computer.when_applied(m, done);
     }
     Case {
         catalogue,
@@ -136,7 +136,8 @@ impl Case {
         let scripts = self.computer.executed().into_iter();
         let id = |script: String| {
             let mut modifications = self.catalogue.modifications.iter();
-            let found = modifications.find(|m| m.commands.trim() == script);
+            let found =
+                modifications.find(|m| m.commands.as_deref().map(str::trim) == Some(&*script));
             found.unwrap().id.clone()
         };
         scripts.map(id).collect()
@@ -341,12 +342,12 @@ fn performance_is_completed_without_asking_for_its_key_again() {
 #[test]
 fn a_request_that_fails_leaves_the_driver_and_does_not_forbid_to_restart() {
     let mut case = case(RTX_5090, "nvidia-signed", None);
-    let commands = find(&case.catalogue, KEY).commands.clone();
+    let key = find(&case.catalogue, KEY);
     let computer = std::mem::replace(
         &mut case.computer,
         FakeComputer::new(FakeMachine::fedora("45", "GNOME")),
     );
-    case.computer = computer.when_run(&commands, Execution::fails(1));
+    case.computer = computer.when_applied(key, Execution::fails(1));
     let (exit, output) = case.apply(&["--add", "nvidia-driver", "--add", KEY], "\ny\n");
     assert_eq!(exit, Exit::Incomplete);
     assert_eq!(case.executed(), [KEY]);
@@ -698,8 +699,8 @@ fn the_kernel_of_fedora_that_the_user_chose_stays_by_default() {
         for (id, other) in [(FEDORA, cachyos), (DEFAULT, fedora)] {
             let check = check_of(&case.catalogue, id);
             let chosen = Execution::succeeds().changing(&check, 0).changing(other, 1);
-            let commands = &find(&case.catalogue, id).commands;
-            case.computer = case.computer.when_run(commands, chosen);
+            let modification = find(&case.catalogue, id);
+            case.computer = case.computer.when_applied(modification, chosen);
         }
         let planned = |case: &Case, options: &[&str]| {
             let arguments = [&["plan", "--json"], options].concat();

@@ -284,8 +284,12 @@ pub enum Outcome {
         /// first. Raw, like [`Event::Output`], and empty if they said nothing.
         messages: Vec<String>,
     },
-    /// Not run, because it needs what these failures left undone.
+    /// Not run, because it needs what these left undone: they failed, or were
+    /// [`Self::FileNotGiven`].
     Skipped { failed: Vec<String> },
+    /// Not run: it needs a file that only the user can download, and that was not given. Comes from
+    /// the interface itself, as root never has such a file.
+    FileNotGiven,
     /// The application ended before it, after a request to stop or a failure.
     NotStarted,
     /// That of a newer helper.
@@ -296,7 +300,10 @@ pub enum Outcome {
 impl Outcome {
     /// Whether its commands were started, whatever became of them.
     pub(crate) fn was_run(&self) -> bool {
-        !matches!(self, Self::Skipped { .. } | Self::NotStarted)
+        !matches!(
+            self,
+            Self::Skipped { .. } | Self::FileNotGiven | Self::NotStarted
+        )
     }
 }
 

@@ -8,6 +8,7 @@
 
 mod before_updates;
 mod code;
+mod downloaded_file;
 mod end;
 mod plan;
 mod remote;
@@ -19,6 +20,7 @@ pub use crate::next_steps::{NextPass, NextPassStart};
 pub use crate::saved_choices::{Awaited, SavedChoices};
 pub use before_updates::{CodeBeforeUpdates, UpdatesNext};
 pub use code::{CodeAdvice, LostCode};
+pub use downloaded_file::{FileAnswer, FileQuestion, file_questions, left_out};
 pub use end::{Answers, End, EndInputs, Question, Remaining, RestartRefusal};
 pub use pixodrome_engine::is_remote_session;
 pub use plan::{Planned, plan};

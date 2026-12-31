@@ -7,8 +7,11 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use toml::{Table, Value};
 
+use crate::downloaded_file::{is_file_name, is_official_page};
 use crate::role::check_roles;
-use crate::{DataPath, Desktop, Detection, LeftoverRole, Role, UserData};
+use crate::{
+    DataPath, Desktop, Detection, DownloadedFile, GuidedStep, LeftoverRole, Role, UserData,
+};
 
 /// The only version of the file format that is understood.
 const FORMAT: i64 = 1;
@@ -17,14 +20,18 @@ const FORMAT: i64 = 1;
 const SOFTWARE: &str = "software";
 
 /// The fields that only software has.
-const OF_UNINSTALLATION: [&str; 6] = [
+const OF_UNINSTALLATION: [&str; 7] = [
     "uninstall_summary",
     "uninstall_commands",
+    "uninstall_user_commands",
     "uninstall_removes",
     "uninstall_erases",
     "check_open",
     "user_data",
 ];
+
+/// The fields of `guided = "downloaded-file"`.
+const OF_DOWNLOADED_FILE: [&str; 3] = ["file_page", "file_names", "check_file"];
 
 /// They held the rules about the kernel, the driver and the key before `role` (docs/adr/0011):
 /// refused like any unknown field, but whoever still writes one learns where its meaning went.
@@ -182,8 +189,8 @@ pub struct Modification {
     pub notice: Option<String>,
     /// The page that documents it.
     pub source: Option<String>,
-    /// Whether a part of it needs an action from the user.
-    pub guided: bool,
+    /// The part of it that only the user can do.
+    pub guided: Option<GuidedStep>,
     /// Succeeds if the modification is already applied; changes nothing.
     pub check: Option<String>,
     /// The check reads what only root can read.
@@ -199,8 +206,8 @@ pub struct Modification {
     pub check_parts: Option<String>,
     /// One plain sentence: what all its commands do.
     pub summary: String,
-    /// Run as root.
-    pub commands: String,
+    /// Run as root. `None` if root has nothing to do.
+    pub commands: Option<String>,
     /// The packages that its root commands may remove, or replace by one of
     /// another name. A final `*` stands for the end of a name. DNF may remove no
     /// other (docs/adr/0007).
@@ -244,11 +251,13 @@ pub struct Modification {
 pub struct Uninstall {
     /// One plain sentence: what its commands do.
     pub summary: String,
-    /// Run as root.
-    pub commands: String,
+    /// Run as root. `None` if root has nothing to do.
+    pub commands: Option<String>,
     /// The packages that leave. The same as [`Modification::removes`]: a package that needs one of
     /// them, and that is not here, blocks the transaction.
     pub removes: Vec<String>,
+    /// Run in the session of the user, without root, once those of root have succeeded.
+    pub user_commands: Option<String>,
     /// What its commands erase by themselves, with all that is inside: it is not uninstalled if data
     /// of the user are there. Not what only DNF or Flatpak removes.
     pub erases: Vec<DataPath>,
@@ -302,13 +311,28 @@ impl<'a> Step<'a> {
         }
     }
 
-    /// Run as root.
-    pub fn commands(&self) -> &'a str {
+    /// Run as root. `None` if root has nothing to do.
+    pub fn commands(&self) -> Option<&'a str> {
         match self {
-            Self::Modification(modification) => &modification.commands,
-            Self::Leftover(_, action) => &action.commands,
-            Self::Uninstall(_, uninstall) => &uninstall.commands,
+            Self::Modification(modification) => modification.commands.as_deref(),
+            Self::Leftover(_, action) => Some(&action.commands),
+            Self::Uninstall(_, uninstall) => uninstall.commands.as_deref(),
         }
+    }
+
+    /// Run in the session of the user, without root, once those of root have succeeded.
+    pub fn user_commands(&self) -> Option<&'a str> {
+        match self {
+            Self::Modification(modification) => modification.user_commands.as_deref(),
+            Self::Uninstall(_, uninstall) => uninstall.user_commands.as_deref(),
+            Self::Leftover(..) => None,
+        }
+    }
+
+    /// Whether root runs a part of it. Without any such step, an application needs neither a
+    /// password nor the preliminary update.
+    pub fn needs_root(&self) -> bool {
+        self.commands().is_some()
     }
 
     /// The packages that its commands may remove.
@@ -452,6 +476,21 @@ pub enum Rule {
     UninstallationOutsideSoftware {
         field: String,
     },
+    /// Root would read this field, but it has no commands for root.
+    RootFieldWithoutCommands {
+        field: String,
+    },
+    /// Its root commands would run before what they need, which only has commands for the session.
+    RootNeedsSession {
+        field: String,
+        id: String,
+    },
+    /// Only the commands of the session can have the file that the user downloads.
+    DownloadedFileForRoot,
+    /// This field describes the file of `guided = "downloaded-file"`.
+    FileFieldOutsideGuidedStep {
+        field: String,
+    },
     /// Only what takes effect at the restart can wait for it.
     CheckPendingWithoutRestart,
     /// Only what the next start uses can prevent it.
@@ -559,13 +598,30 @@ impl fmt::Display for Rule {
             ),
             Self::SoftwareWithoutUninstallation => write!(
                 f,
-                "missing `uninstall_commands`: software must say how to uninstall it"
+                "missing `uninstall_commands` or `uninstall_user_commands`: software must say how \
+                 to uninstall it"
             ),
             Self::UninstallationOutsideSoftware { field } => {
                 write!(
                     f,
                     "`{field}` is only for software: nothing else is uninstalled"
                 )
+            }
+            Self::RootFieldWithoutCommands { field } => write!(
+                f,
+                "`{field}` is only for what root runs, and it has no commands for root"
+            ),
+            Self::RootNeedsSession { field, id } => write!(
+                f,
+                "`{field}` names `{id}`, which only runs in the session, after the commands of root"
+            ),
+            Self::DownloadedFileForRoot => write!(
+                f,
+                "a downloaded file is only for `user_commands`: root never receives it, so there \
+                 can be no `commands`"
+            ),
+            Self::FileFieldOutsideGuidedStep { field } => {
+                write!(f, "`{field}` is only for `guided = \"downloaded-file\"`")
             }
             Self::CheckPendingWithoutRestart => {
                 write!(
@@ -701,6 +757,7 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
     }
     let category: Option<String> = fields.optional("category");
     let uninstall = read_uninstall(category.as_deref() == Some(SOFTWARE), &mut fields);
+    let guided = read_guided(&mut fields);
     let modification = Modification {
         id: name,
         role: fields.optional("role"),
@@ -723,14 +780,14 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         windows: fields.required("windows").unwrap_or_default(),
         notice: fields.optional("notice"),
         source: fields.optional("source"),
-        guided: fields.optional("guided").unwrap_or_default(),
+        guided,
         check: fields.optional("check"),
         check_needs_root: fields.optional("check_needs_root").unwrap_or_default(),
         check_without_root: fields.optional("check_without_root"),
         check_reports_updates: fields.optional("check_reports_updates").unwrap_or_default(),
         check_parts: fields.optional("check_parts"),
         summary: fields.required("summary").unwrap_or_default(),
-        commands: fields.required("commands").unwrap_or_default(),
+        commands: fields.commands("commands", "user_commands"),
         removes: fields.package_names("removes"),
         user_commands: fields.optional("user_commands"),
         takes_effect,
@@ -758,8 +815,78 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
             }
         }
     }
+    if modification.commands.is_none() && modification.user_commands.is_some() {
+        for (field, is_there) in [
+            ("role", modification.role.is_some()),
+            ("check_needs_root", modification.check_needs_root),
+            ("mok_request", modification.mok_request.is_some()),
+            ("removes", !modification.removes.is_empty()),
+            // Root remembers that the restart is expected.
+            ("takes_effect", takes_effect == Some(TakesEffect::Restart)),
+        ] {
+            if is_there {
+                let field = field.into();
+                fields.refuse(Rule::RootFieldWithoutCommands { field });
+            }
+        }
+    }
     fields.finish();
     modification
+}
+
+/// The value of `guided`.
+#[derive(Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum Guided {
+    MokScreen,
+    DownloadedFile,
+}
+
+/// Reads all the fields of the file, even where they are refused, as [`read_uninstall`].
+fn read_guided(fields: &mut Fields) -> Option<GuidedStep> {
+    let guided = fields.optional("guided");
+    if guided != Some(Guided::DownloadedFile) {
+        for field in OF_DOWNLOADED_FILE {
+            if fields.table.remove(field).is_some() {
+                let field = field.into();
+                fields.refuse(Rule::FileFieldOutsideGuidedStep { field });
+            }
+        }
+        return guided.map(|_| GuidedStep::MokScreen);
+    }
+    if fields.table.contains_key("commands") {
+        fields.refuse(Rule::DownloadedFileForRoot);
+    }
+    let page: Option<String> = fields.required("file_page");
+    let names: Option<Vec<String>> = fields.required("file_names");
+    let check = fields.required("check_file");
+    let mut invalid = |field: &str, message: &str| {
+        fields.refuse(Rule::InvalidValue {
+            field: field.into(),
+            message: message.into(),
+        });
+    };
+    if page.as_deref().is_some_and(|page| !is_official_page(page)) {
+        invalid(
+            "file_page",
+            "it must be an address that starts with `https://`",
+        );
+    }
+    let find_nothing = |names: &Vec<String>| !names.iter().all(|n| is_file_name(n));
+    if names
+        .as_ref()
+        .is_some_and(|n| n.is_empty() || find_nothing(n))
+    {
+        invalid(
+            "file_names",
+            "it must be names of files, without their directory",
+        );
+    }
+    Some(GuidedStep::DownloadedFile(DownloadedFile {
+        page: page.unwrap_or_default(),
+        names: names.unwrap_or_default(),
+        check: check.unwrap_or_default(),
+    }))
 }
 
 /// Reads all the fields of the uninstallation, even where they are refused: they would be unknown
@@ -774,21 +901,30 @@ fn read_uninstall(is_software: bool, fields: &mut Fields) -> Option<Uninstall> {
         }
         return None;
     }
-    if !fields.table.contains_key("uninstall_commands") {
+    let has_commands = ["uninstall_commands", "uninstall_user_commands"]
+        .iter()
+        .any(|field| fields.table.contains_key(*field));
+    if !has_commands {
         fields.refuse(Rule::SoftwareWithoutUninstallation);
         for field in OF_UNINSTALLATION {
             fields.table.remove(field);
         }
         return None;
     }
-    Some(Uninstall {
+    let uninstall = Uninstall {
         summary: fields.required("uninstall_summary").unwrap_or_default(),
-        commands: fields.required("uninstall_commands").unwrap_or_default(),
+        commands: fields.commands("uninstall_commands", "uninstall_user_commands"),
         removes: fields.package_names("uninstall_removes"),
+        user_commands: fields.optional("uninstall_user_commands"),
         erases: fields.list("uninstall_erases"),
         check_open: fields.optional("check_open"),
         user_data: fields.list("user_data"),
-    })
+    };
+    if uninstall.commands.is_none() && !uninstall.removes.is_empty() {
+        let field = "uninstall_removes".into();
+        fields.refuse(Rule::RootFieldWithoutCommands { field });
+    }
+    Some(uninstall)
 }
 
 /// Always returns a leftover, for the same reason as [`read_modification`].
@@ -953,6 +1089,16 @@ fn check_references(modifications: &[Modification], violations: &mut Vec<Violati
                     refuse(Rule::EssentialNeedsRefusable { field, id });
                 }
             }
+            if modification.commands.is_some() {
+                let only_in_session = |id: &String| {
+                    let mut named = modifications.iter().filter(|other| other.id == *id);
+                    named.any(|other| other.commands.is_none() && other.user_commands.is_some())
+                };
+                for id in ids.iter().filter(|id| only_in_session(id)) {
+                    let (field, id) = (field.into(), id.clone());
+                    refuse(Rule::RootNeedsSession { field, id });
+                }
+            }
             for id in ids.iter().filter(|id| !exists_in(above, id)) {
                 let (field, id) = (field.into(), id.clone());
                 refuse(if exists_in(modifications, &id) {
@@ -1027,6 +1173,15 @@ impl<'a> Fields<'a> {
             });
         }
         self.optional(field)
+    }
+
+    /// Those of root, which only `of_session` can do without. To take before the latter.
+    fn commands(&mut self, of_root: &str, of_session: &str) -> Option<String> {
+        if self.table.contains_key(of_session) {
+            self.optional(of_root)
+        } else {
+            self.required(of_root)
+        }
     }
 
     /// Empty if absent. Each wrong element is recorded.

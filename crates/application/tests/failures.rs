@@ -99,6 +99,7 @@ fn summary(report: &Report) -> Vec<String> {
             Outcome::SessionPending => format!("{id}: session-pending"),
             Outcome::Failed { .. } => format!("{id}: failed"),
             Outcome::Skipped { failed } => format!("{id}: skipped, {}", failed.join(" ")),
+            Outcome::FileNotGiven => format!("{id}: file-not-given"),
             Outcome::NotStarted => format!("{id}: not-started"),
             Outcome::AlreadyDone => format!("{id}: already-done"),
             Outcome::AwaitingRestart => format!("{id}: awaiting-restart"),

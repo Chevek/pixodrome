@@ -7,6 +7,7 @@ mod change;
 mod code_before_updates;
 mod commands;
 mod default_kernel;
+mod downloaded_file;
 mod driver_module;
 mod eac;
 mod end_of_life;
@@ -62,6 +63,7 @@ password of an administrator, and does it. Then proposes to restart if needed.
 If system updates are waiting, they must come first: it proposes to prepare them
 and to restart, which installs them. Without your agreement to restart, they are
 cancelled.
+What only changes your own files and settings needs neither password nor update.
 Before that, on a computer with Secure Boot, it asks whether to keep it as it
 is: only you can change it, and Pixodrome shows how instead of applying.
 With the firmware in Setup Mode, it does not ask: it prepares this computer,
@@ -79,9 +81,10 @@ Only for plan:
 
 Only for apply:
   --yes             do not ask for confirmation, and keep Secure Boot as it is;
-                    the password is still asked.
+                    the password is still asked, if one is needed.
                     If system updates must come first, or if this is not known,
-                    nothing is done and the exit code is 10
+                    nothing is done and the exit code is 10.
+                    Software whose file only you can download is left out
   --resume          take the choices saved before a restart, show what has
                     changed since, then ask as usual. Goes alone
   --forget          only forget these choices. Goes alone
@@ -89,9 +92,12 @@ Only for apply:
 uninstall shows what leaves and what stays, asks for confirmation, then for the
 password of an administrator, and uninstalls this software, even if Pixodrome did
 not install it. ID is the one that plan shows. Your own files and settings stay.
-Refused while the software is open, or while an update waits for the restart.
+Software that is only in your own files needs no password.
+Refused while the software is open. If the password is needed, also refused while
+an update waits for the restart.
 
-  --yes             do not ask for confirmation; the password is still asked
+  --yes             do not ask for confirmation; the password is still asked, if
+                    one is needed
   --json            write what leaves and what stays in JSON, or the result with
                     --yes. Without --yes, nothing is uninstalled
 
