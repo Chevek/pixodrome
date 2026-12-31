@@ -13,6 +13,7 @@ Pour une vraie session, un vrai démarrage ou Secure Boot : [`tests/vm/README.md
 | Application d'un plan : assistant root, `pkexec`, journal | `apply.sh` |
 | Listes que l'assistant root refuse : noyau, pilote, clés, avec le vrai catalogue | `refusals.sh` |
 | Arrêt et interruption d'une application ; application par une vraie session SSH, avec et sans bureau installé | `stop.sh` |
+| Redémarrage demandé par SSH, à côté de vraies sessions GNOME et KDE sans écran ; mot de passe de systemd | `restart.sh`, trois minutes par version |
 | Mise à jour préalable, installée au démarrage du conteneur | `update.sh` |
 | Module NVIDIA de Terra compilé avant le redémarrage (`system/pixodrome-module-build`) | `nvidia-update.sh [44\|45] [CAS]`, plusieurs minutes par cas |
 | Vraie montée de version : dépôts, paquets gardés, plan d'après | `release-upgrade.sh [44] [CAS]`, une minute et demie à quatre minutes par cas |
@@ -56,7 +57,7 @@ Durées mesurées ici le 30/12/2026, de Fedora 44 à 45, avec les téléchargeme
 
 **Aucun de ces cas ne prouve un démarrage** : ni qu'un noyau démarre, ni qu'un module se charge, ni que l'écran affiche. La carte, le noyau en cours, le firmware et ses clés sont simulés ; ce qu'`akmods` ferait au démarrage est lancé à la main.
 
-**Ne jamais lancer hors d'un conteneur** les commandes de `stop.sh`, `update.sh`, `nvidia-update.sh` et `release-upgrade.sh` : elles demandent l'extinction, arment une mise à jour ou changent la version de Fedora.
+**Ne jamais lancer hors d'un conteneur** les commandes de `stop.sh`, `restart.sh`, `update.sh`, `nvidia-update.sh` et `release-upgrade.sh` : elles demandent l'extinction, arment une mise à jour ou changent la version de Fedora.
 
 Chaque script lance lui-même Fedora 44 et 45 côte à côte. Pendant un travail à plusieurs branches, chaque branche ne lance que ses cas ; l'ensemble des cas touchés tourne une seule fois, après la dernière fusion.
 
