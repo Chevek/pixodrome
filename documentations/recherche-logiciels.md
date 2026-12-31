@@ -136,20 +136,32 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 **Caméra virtuelle**
 
 - [P] `v4l2loopback` seulement. La version par PipeWire est un brouillon ouvert depuis 2021 ([PR 5377](https://github.com/obsproject/obs-studio/pull/5377)).
-- [P] Au démarrage, OBS cherche le module sur l'hôte ; absent, il ne propose pas de caméra virtuelle. À l'activation, s'il n'est pas chargé, il lance `pkexec modprobe v4l2loopback exclusive_caps=1 card_label='OBS Virtual Camera'` hors du bac à sable ([code](https://github.com/obsproject/obs-studio/blob/33.1.0/plugins/linux-v4l2/v4l2-output.c)). Les permissions du Flatpak suffisent. [D] Chargé au démarrage de l'ordinateur, il ne demande pas de mot de passe.
+- [P] Au démarrage, OBS cherche le module sur l'hôte ; absent, il ne propose pas de caméra virtuelle. À l'activation, s'il n'est pas chargé, il lance `pkexec modprobe v4l2loopback exclusive_caps=1 card_label='OBS Virtual Camera'` hors du bac à sable ([code](https://github.com/obsproject/obs-studio/blob/33.1.0/plugins/linux-v4l2/v4l2-output.c)). Les permissions du Flatpak suffisent. [D] Chargé au démarrage de l'ordinateur, il ne demande pas de mot de passe : c'est ce que fait le catalogue.
 - [P] Le module n'est ni dans Linux, ni dans les paquets de Fedora.
 
 | Noyau | Où est le module | Signé par |
 |---|---|---|
-| Fedora | `akmod-v4l2loopback` 0.15.4 de Terra (Fedora 44 et 45, `dnf repoquery`, 31/12/2026), ou de RPM Fusion, compilé sur place | clé locale, qu'EAC v2 refuse |
+| Fedora | `akmod-v4l2loopback` 0.15.4 de Terra (Fedora 44 et 45, 31/12/2026), ou de RPM Fusion, compilé sur place | rien, ou la clé locale, qu'EAC v2 refuse, si elle existait avant la compilation |
 | Fedora | image `akmods:main-44` ou `main-45` d'Universal Blue, tout prêt | clé d'Universal Blue |
 | OGC | image `akmods:ogc-44`, `ogc-45` ou `ogc-lts-45`, tout prêt | clé d'Universal Blue |
-| CachyOS | déjà dans ses paquets `*-modules` | clé de compilation du noyau [D] |
+| CachyOS | déjà dans ses paquets `*-modules`, sans aucun réglage : 0.15.4 pour 7.4.0-5, GCC et LTO, 0.15.3 pour LTS 6.18.70, bien qu'ils annoncent 0.14.0 (conteneur, 31/12/2026) | clé de compilation du noyau |
 
 - **Terra est retenu, pas RPM Fusion**, que l'[ADR 0004](../docs/adr/0004-terra-plutot-que-rpm-fusion.md) limite à FFmpeg. Avec « Protected Games », ni l'un ni l'autre : ce module garde `akmods`, et DNF refuse alors la montée de version ([essai](recherche-montee-de-version.md)).
 - [P] Images du 29/12/2026, lues sans rien installer : module 0.15.4 pour 7.3.11-200.fc44, 7.3.11-300.fc45, 7.3.9-ogc2.1.fc45 et 6.18.68-ogc1.1.fc45. Chaque module exige la version exacte de son noyau.
-- [P] Le paquet `v4l2loopback` de RPM Fusion pose `/usr/lib/modules-load.d/v4l2loopback.conf` et `/usr/lib/modprobe.d/98-v4l2loopback.conf`. [D] Avec CachyOS, il tirerait l'akmod pour rien, car ce noyau annonce une version 0.14.0 : écrire seulement ces deux réglages. Contenu du paquet de Terra : non lu.
+- [P] Le paquet `v4l2loopback` de RPM Fusion pose `/usr/lib/modules-load.d/v4l2loopback.conf` et `/usr/lib/modprobe.d/98-v4l2loopback.conf`. Terra les met dans deux paquets, ci-dessous. Avec CachyOS, celui des options tire l'akmod pour rien, car ce noyau annonce une version 0.14.0 (conteneur, 31/12/2026) : écrire seulement ces deux réglages.
 - [T] Des utilisateurs signalent « Unknown symbol » avec l'akmod ([Fedora 44](https://discussion.fedoraproject.org/t/v4l2loopback-error/197933), [Fedora 45](https://discussion.fedoraproject.org/t/attempts-to-get-v4l2loopback/208509)), sans cause confirmée.
+
+**Le module de Terra** (`system/pixodrome-camera`, version 0.15.4-1 ; vérifié en conteneur, Fedora 44 et 45, 31/12/2026, sauf mention ; module jamais chargé)
+
+- `akmod-v4l2loopback` amène `v4l2loopback`, dont les options sont exactement celles d'OBS, mais **pas `v4l2loopback-akmod-modules`, sans lequel rien ne le charge au démarrage** : le nommer.
+- **Sans `help2man`, de Fedora, il ne se compile pas**, et DNF comme `akmods` rendent quand même 0. Juger sur `modinfo -k NOYAU v4l2loopback`, une fois finie la compilation que le paquet lance en arrière-plan. Environ 10 s.
+- `akmods` a besoin de `kernel-devel-matched`, qui a besoin du noyau de sa version : avec un noyau plus ancien que celui des dépôts, **DNF apporterait le dernier noyau**. Nommer `kernel-devel-NOYAU` et `kernel-devel-matched-NOYAU` l'évite (compilé ainsi pour 6.19.10-300.fc44, alors que 7.3.11 était dans les dépôts).
+- Une compilation en échec ne fait pas échouer `akmods@NOYAU.service` : `akmods` finit toujours par 0, sauf sans les en-têtes du noyau (lu dans 0.6.2-14, 31/12/2026). Pixodrome propose donc quand même le redémarrage.
+- Après un échec, `akmods` seul ne réessaie plus ; `akmods --kernels NOYAU` réessaie, et réussit une fois la cause levée (Fedora 44).
+- Retirer `v4l2loopback*`, `akmod-v4l2loopback` et `kmod-v4l2loopback*` ensemble, avec `clean_requirements_on_remove=False` : retirer l'akmod seul laisse le module et ses réglages. Restent les compilateurs, `help2man` et les en-têtes du noyau.
+- `akmods` part aussi s'il est venu avec la caméra, ce que DNF retient (raison « Dependency »), et si `rpm -e --test` ne trouve rien qui en ait besoin. **Piège** : `dnf install akmods` ne change pas cette raison s'il est déjà là ; seul `dnf mark user` le fait (Fedora 44).
+- `akmods.service` crée une paire de clés au premier démarrage, que rien n'enrôle : le module peut donc être signé par une clé que Secure Boot refuse. Une clé enrôlée ensuite ne le signe pas : `akmods --force --rebuild --kernels NOYAU --akmod v4l2loopback`.
+- Pas encore vu : le module chargé après un vrai redémarrage, la caméra dans une autre application, et OBS sans mot de passe.
 
 **Webcams et cartes d'acquisition** : [D] un appareil USB standard (UVC) ne demande rien. [P] Les cartes Blackmagic et certaines Elgato demandent un pilote à part.
 

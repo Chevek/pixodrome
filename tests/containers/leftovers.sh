@@ -43,7 +43,7 @@ here="$(cd "$(dirname "$0")/../.." && pwd)"
 # shellcheck source=tests/containers/common.sh
 . "$here/tests/containers/common.sh"
 all_versions=(44 45)
-all_cases=(no_answer lact archive_formats mesa_freeworld kernel_headers intel_drivers codecs_new codecs_rpmfusion codecs_mesa
+all_cases=(no_answer lact virtual_camera archive_formats mesa_freeworld kernel_headers intel_drivers codecs_new codecs_rpmfusion codecs_mesa
     nvidia_rpmfusion nvidia_rpmfusion_580xx
     signed_rpmfusion signed_terra signed_terra_580xx
     signed_update series_terra series_signed
@@ -75,7 +75,7 @@ all_cases=(no_answer lact archive_formats mesa_freeworld kernel_headers intel_dr
 # work: a case that is not here counts as 1.
 declare -A minutes=([nvidia_rpmfusion]=2 [nvidia_rpmfusion_580xx]=3 [signed_rpmfusion]=3 [signed_terra]=4
     [signed_terra_580xx]=4 [signed_update]=3 [series_terra]=8 [series_signed]=8 [boot_states]=2
-    [default_kernel]=1 [default_kernel_nvidia]=8 [driver_default]=6 [driver_default_580xx]=5 [lts_580xx]=6 [small_tmp_580xx]=6 [kept_kernel_580xx]=6 [no_kernel_580xx]=8 [kept_kernel_dnf_580xx]=9 [kept_kernel_updates_580xx]=11 [kept_kernel_new_driver_580xx]=14 [refused_kernel]=3 [local_signing]=5 [cachyos_local_key]=3 [former_personal_key]=3 [former_personal_key_driver]=6 [driver_kernel]=3 [cachyos_nvidia]=5 [cachyos_nvidia_580xx]=5)
+    [default_kernel]=1 [default_kernel_nvidia]=8 [driver_default]=6 [driver_default_580xx]=5 [lts_580xx]=6 [small_tmp_580xx]=6 [kept_kernel_580xx]=6 [no_kernel_580xx]=8 [kept_kernel_dnf_580xx]=9 [kept_kernel_updates_580xx]=11 [kept_kernel_new_driver_580xx]=14 [refused_kernel]=3 [local_signing]=5 [cachyos_local_key]=3 [former_personal_key]=3 [former_personal_key_driver]=6 [driver_kernel]=3 [virtual_camera]=2 [cachyos_nvidia]=5 [cachyos_nvidia_580xx]=5)
 
 # What a case does first and does not try, on this computer: find_beginning in container.sh. The parts
 # are the ones of first_commands, or a kernel: first or last, then its packages. Nothing of Pixodrome
@@ -85,7 +85,7 @@ whole=core,modules,devel-matched
 declare -A beginnings=([boot_states]=tools [default_kernel]=tools [refused_kernel]=tools [signed_default]=tools
     [local_signing]=tools [akmods_cachyos]=tools [eac_options]=tools [kept_kernel_dnf_580xx]="tools menu"
     [kept_kernel_updates_580xx]="tools menu" [kept_kernel_new_driver_580xx]="tools menu"
-    [driver_kernel]="tools menu first:core" [cachyos_local_key]="tools menu last:core"
+    [virtual_camera]="tools menu first:core,modules" [driver_kernel]="tools menu first:core" [cachyos_local_key]="tools menu last:core"
     [default_kernel_nvidia]="tools menu first:$whole" [driver_default]="tools menu first:$whole"
     [driver_default_580xx]="tools menu first:$whole" [lts_580xx]="tools menu last:$whole"
     [small_tmp_580xx]="tools menu last:$whole" [kept_kernel_580xx]="tools menu last:$whole"

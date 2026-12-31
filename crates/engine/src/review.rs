@@ -13,8 +13,11 @@ use crate::former_key::is_signed_by_former_key;
 use crate::local_key_first::LOCAL_KEY_REQUEST;
 use crate::resolution::{NVIDIA_DRIVERS, alternatives};
 use crate::role::LeftoverRole;
+use crate::software_conflicts::in_the_way;
 use crate::states::{LIMIT, Presence, interpret};
-use crate::suitability::{exclude_each_other, lift_of, may_have_its_hardware, unsuited_reasons};
+use crate::suitability::{
+    exclude_each_other, is_relevant, lift_of, may_have_its_hardware, unsuited_reasons,
+};
 use crate::{
     Analysis, Answer, Catalogue, Desktop, Detection, ExcludedReason, Leftover, Modification,
     OwnAction, RunCheck, State, Step, UndeterminedReason,
@@ -430,6 +433,20 @@ impl<'a> Review<'a> {
                 candidates: vec![lift.id.clone()],
             });
         }
+        let comes = |m: &Modification| self.ids.contains(&m.id.as_str());
+        // As the plan does, nothing is said of what cannot be for this computer.
+        let is_there = |m: &'a Modification| {
+            is_relevant(m, self.catalogue, self.analysis) && self.is_applied(&m.id)
+        };
+        let others = in_the_way(modification, self.catalogue, comes, is_there);
+        objections.extend(
+            others
+                .iter()
+                .map(|other| Objection::IncompatibleWithComputer {
+                    id: modification.id.clone(),
+                    with: other.id.clone(),
+                }),
+        );
         let required = modification.requires.iter().map(std::slice::from_ref);
         for candidates in required.chain(alternatives(modification, self.analysis)) {
             objections.extend(self.prerequisite(modification, index, candidates));

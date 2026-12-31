@@ -85,11 +85,13 @@ Tout ce qui reste à y voir :
 - Fedora 44.
 - Mise à jour du firmware d'un vrai appareil, coupure de courant pendant une mise à jour.
 - DisplayLink ou carte de capture, dans le contrôle EAC.
+- Caméra virtuelle d'OBS Studio : dans une application de visioconférence. Son module n'est vu que compilé, en conteneur (31/12/2026).
 
 ## Possible sans autre matériel
 
 En machine virtuelle ou en conteneur :
 
+- La caméra virtuelle d'OBS Studio après un vrai redémarrage : module chargé, OBS sans mot de passe, puis un nouveau noyau, et sa désinstallation pendant qu'une application s'en sert.
 - Une étape qui échoue après avoir enregistré sa demande de clé, sans rien d'autre qui attende un redémarrage : Pixodrome s'en souvient, prévient de l'écran MOK et applique avant les mises à jour. Vu sur l'ordinateur simulé seulement (31/12/2026, PR nº 198).
 - Un code MOK incertain, ou une mise à jour déjà programmée, alors qu'une demande de clé attend : ce que dit Pixodrome n'est vu que sur l'ordinateur simulé (31/12/2026). Le reste est [vérifié en machine virtuelle](resultats-machine-virtuelle.md#tableau).
 - Par SSH, une clé demandée avant des mises à jour, sur Fedora 45 : fait sur Fedora 44 seulement (essai AE, étape 10).

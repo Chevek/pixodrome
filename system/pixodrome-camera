@@ -1,0 +1,94 @@
+#!/usr/bin/bash
+# The virtual camera of OBS Studio on a kernel of Fedora: v4l2loopback, a module of the kernel, that
+# Terra gives with the settings that OBS Studio expects. akmods builds it on this computer.
+#
+#   pixodrome-camera install   as root: installs it, and builds it for the kernel that starts by
+#                              default. A build that fails is not a failure: "missing" then names it
+#   pixodrome-camera missing   without root: what is missing once it is installed, one line each
+#   pixodrome-camera remove    as root: removes it, then akmods if it came with it and serves nothing
+#                              else. 3: another package needs this camera, and nothing is changed
+#
+# A kernel is never locked for it: the next one only does without this camera until akmods builds it.
+# Without its module, the computer starts as usual.
+set -euo pipefail
+
+root="${PIXODROME_ROOT:-}"
+driver_module="${0%/*}/pixodrome-driver-module"
+of_fedora='^[0-9]+(\.[0-9]+)+-[0-9]+\.fc[0-9]+\.x86_64$'
+module=v4l2loopback
+
+die() { echo "pixodrome-camera: $*" >&2; exit 1; }
+
+# Its package starts a build in the background. Only that of root: anyone can give this name to a
+# program.
+wait_for_akmods() {
+    timeout 600 bash -c 'while pgrep -U 0 -x akmods > /dev/null; do sleep 5; done' ||
+        die "akmods is still building a module"
+}
+
+has_module() { modinfo -k "$1" "$module" > /dev/null 2>&1; }
+
+# Without root, the startup menu cannot be read: the newest kernel of Fedora starts by default, unless
+# an older one waits for the NVIDIA driver (pixodrome-default-kernel).
+expected_kernel() {
+    local kept="" file
+    read -r _ kept 2> /dev/null < "$root/var/lib/pixodrome/waiting-kernel" || true
+    if [[ $kept =~ $of_fedora && -e $root/boot/vmlinuz-$kept ]]; then echo "$kept"; return; fi
+    for file in "$root"/boot/vmlinuz-*; do echo "${file##*/vmlinuz-}"; done |
+        { grep -E "$of_fedora" || true; } | sort -V | tail -n 1
+}
+
+install() {
+    local kernel headers=()
+    kernel="$(grubby --default-kernel 2> /dev/null)" || kernel=""
+    kernel="${kernel##*/vmlinuz-}"
+    [[ -n $kernel ]] || kernel="$(expected_kernel)"
+    [[ $kernel =~ $of_fedora ]] || die "the kernel that starts by default, ${kernel:-unknown}, is not one of Fedora"
+    [[ $("$driver_module" origin) != signed ]] ||
+        die "the NVIDIA driver \"Protected Games\" does without akmods, which this camera needs"
+    # The headers of this kernel: without their version, those of a newer one would come, with that
+    # kernel. The build also needs help2man, that no package asks for.
+    for name in help2man "kernel-devel-$kernel"; do rpm -q "$name" > /dev/null || headers+=("$name"); done
+    rpm -q kernel-devel-matched > /dev/null || headers+=("kernel-devel-matched-$kernel")
+    [[ ${#headers[@]} -eq 0 ]] || dnf install -y "${headers[@]}" ||
+        die "what builds this camera for the kernel $kernel could not be installed"
+    dnf install -y --from-repo=terra akmod-v4l2loopback v4l2loopback-akmod-modules
+    wait_for_akmods
+    # DNF and akmods succeed even if they built nothing: only the module counts. With the name of the
+    # kernel, akmods tries again what failed.
+    has_module "$kernel" || akmods --kernels "$kernel" >&2 || true
+    has_module "$kernel" ||
+        echo "pixodrome-camera: the virtual camera could not be built for the kernel $kernel. If akmods tried, the reason is in /var/cache/akmods/$module" >&2
+}
+
+missing() {
+    local kernel
+    rpm -q v4l2loopback-akmod-modules > /dev/null || echo "loading at each startup"
+    kernel="$(expected_kernel)"
+    [[ -z $kernel ]] || has_module "$kernel" || echo "module for the kernel $kernel"
+}
+
+# What it needed stays, except what would keep the next version of Fedora out: see
+# pixodrome-nvidia-signed.
+remove() {
+    local packages reason
+    wait_for_akmods
+    mapfile -t packages < <(rpm -qa "$module*" "akmod-$module" "kmod-$module*")
+    [[ ${#packages[@]} -gt 0 ]] || return 0
+    rpm -e --test "${packages[@]}" || {
+        echo "pixodrome-camera: another package needs this camera, which stays" >&2
+        exit 3
+    }
+    reason="$(dnf repoquery --installed --qf '%{reason}\n' akmods < /dev/null)" || reason=""
+    dnf remove -y --setopt=clean_requirements_on_remove=False "${packages[@]}"
+    # If an app still uses it, it only leaves the memory at the next start.
+    modprobe -r "$module" 2> /dev/null || true
+    [[ $reason == Dependency ]] || return 0
+    rpm -e --test kernel-devel-matched akmods 2> /dev/null || return 0
+    dnf remove -y --setopt=clean_requirements_on_remove=False kernel-devel-matched akmods
+}
+
+case "${1:-}" in
+    install | missing | remove) "$1" ;;
+    *) die "usage: install, missing, remove" ;;
+esac

@@ -17,8 +17,8 @@ use pixodrome_engine::{
     KERNEL_IN_USE_CHECK, KernelRefusal, LOCAL_KEY, LeftInPlaceReason, LeftoverOutcome,
     LeftoverRole, Machine, Modification, Objection, Obstacle, OlderKernelPossible, Plan,
     REBUILD_DRIVER, RefusedKernels, RetainedReason, Role, SecureBootEffect, SecureBootState,
-    StartingKernel, State, TakesEffect, UndeterminedReason, Warning, WayOut, analyse, compute_plan,
-    load_catalogue, objections, precautions, uninstall_objections, user_data,
+    SoftwareLoss, StartingKernel, State, TakesEffect, UndeterminedReason, Warning, WayOut, analyse,
+    compute_plan, load_catalogue, objections, precautions, uninstall_objections, user_data,
 };
 
 const V2_FLAGS: &str = "cx16 lahf_lm pni popcnt sse4_1 sse4_2 ssse3";
@@ -91,15 +91,31 @@ fn the_catalogue_carries_out_every_step_of_the_decision() {
 }
 
 /// Whoever installed it: its package or its Flatpak alone tells it, and the user can see whether it is open.
+/// What the virtual camera needs to come from this computer.
+const CAMERA_REMOVES: [&str; 5] = [
+    "v4l2loopback*",
+    "akmod-v4l2loopback",
+    "kmod-v4l2loopback*",
+    "akmods",
+    "kernel-devel-matched",
+];
+
 #[test]
 fn each_software_is_uninstalled_only_once_installed_and_closed() {
     let catalogue = catalogue();
     let software = catalogue.modifications.iter().filter(|m| m.is_software());
     let software: Vec<_> = software.map(|m| m.id.as_str()).collect();
-    // epic_games.rs tests the second.
+    // epic_games.rs tests the second, virtual_camera.rs the fourth.
     assert_eq!(
         software,
-        ["steam", "epic-games", "obs-studio", "openrgb", "fastfetch"]
+        [
+            "steam",
+            "epic-games",
+            "obs-studio",
+            "obs-virtual-camera",
+            "openrgb",
+            "fastfetch"
+        ]
     );
     for (id, is_installed, is_open, removes) in [
         (
@@ -112,7 +128,11 @@ fn each_software_is_uninstalled_only_once_installed_and_closed() {
             "obs-studio",
             "/usr/libexec/pixodrome/pixodrome-flatpak-from flathub com.obsproject.Studio",
             "pgrep -x obs",
-            &["obs-studio-plugin-vkcapture-hook-libs"],
+            &[
+                &["obs-studio-plugin-vkcapture-hook-libs"],
+                &CAMERA_REMOVES[..],
+            ]
+            .concat(),
         ),
         (
             "openrgb",
@@ -147,6 +167,14 @@ fn each_software_is_uninstalled_only_once_installed_and_closed() {
             );
         }
     }
+    // Nothing says whether an app uses the virtual camera. It leaves before OBS Studio, whose check
+    // tells whether its removal has to be tried again.
+    let camera = catalogue.uninstall_step("obs-virtual-camera").unwrap();
+    let command = "/usr/libexec/pixodrome/pixodrome-camera remove";
+    assert_eq!(camera.commands().map(str::trim), Some(command));
+    assert_eq!(camera.removes(), CAMERA_REMOVES);
+    let obs = catalogue.uninstall_step("obs-studio").unwrap();
+    assert!(obs.commands().unwrap().trim().starts_with(command));
     for other in catalogue.modifications.iter().filter(|m| !m.is_software()) {
         assert!(catalogue.uninstall_step(&other.id).is_none());
     }
@@ -169,6 +197,7 @@ fn each_software_says_where_the_data_of_the_user_are() {
                 "~/fastfetch",
                 "~/.local/share/fastfetch",
             ],
+            "obs-virtual-camera" => &[],
             _ => panic!("{id}: where are its data?"),
         };
         // All of them are there, in the home directory of alice.
@@ -2947,6 +2976,7 @@ fn no_command_escapes_the_control_of_the_transactions() {
         include_str!("../../../system/pixodrome-driver-module"),
         include_str!("../../../system/pixodrome-nouveau"),
         include_str!("../../../system/pixodrome-default-kernel"),
+        include_str!("../../../system/pixodrome-camera"),
         include_str!("../../../system/pixodrome-signatures"),
         include_str!("../../../system/98-pixodrome-driver-default.install"),
         include_str!("../../../system/98-pixodrome-fedora-default.install"),
@@ -3415,6 +3445,10 @@ impl Entry {
         self.keys().contains(&id) || fields.iter().any(|field| self.list(field).contains(&id))
     }
 
+    fn is_software(&self) -> bool {
+        self.text("category") == Some("software")
+    }
+
     /// Optional, and not to retain unless the user asks for it.
     fn only_on_request(&self) -> bool {
         self.text("mode") == Some("optional")
@@ -3714,9 +3748,15 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
     let answer = *apart.pick(&[0, 0, 0, 1, 126]);
     machine = machine.command(KERNEL_IN_USE_CHECK, answer, "");
     let kernel_in_use_accepted = answer == 0;
+    let mut with_software = Random(random.0.rotate_left(16));
     for entry in catalogue {
         let Some(check) = entry.text("check") else {
             continue;
+        };
+        // What comes with other software too: the other draws stay the same.
+        let (random, apart) = match entry.text("selected_with") {
+            Some(_) => (&mut with_software, None),
+            None => (&mut *random, Some(&mut apart)),
         };
         let succeeds = random.one_in(if mostly_done { 2 } else { 8 });
         // Shim says that it has no key.
@@ -3771,7 +3811,7 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
             _ => machine.command(check.trim(), 1, ""),
         };
         if let Some(parts) = entry.text("check_parts") {
-            let missing = apart.one_in(2);
+            let missing = apart.unwrap_or(random).one_in(2);
             machine = machine.printing_command(parts, if missing { "a plugin\n" } else { "" });
             if missing && done.remove(&entry.id) {
                 outdated.insert(entry.id.clone());
@@ -4150,7 +4190,22 @@ fn is_acceptable(
             None if simulated.known_to_root.contains(*id) => true,
             None => simulated.applied.contains(*id) && !simulated.incomplete.contains(*id),
         };
-        lift.map_or(suits(one, simulated), lift_comes)
+        // Software does not come next to what is there and that this list does not replace.
+        let is_replaced = |other: &Entry| {
+            let mut listed = list.iter().filter_map(modification);
+            let choice = other.text("choice");
+            listed.any(|l| choice.is_some() && l.text("choice") == choice)
+        };
+        let is_free = !one.is_software()
+            || !catalogue.iter().any(|other| {
+                in_conflict(one, other)
+                    && listed(&other.id).is_none()
+                    && simulated.applied.contains(&other.id)
+                    && is_checked(other, catalogue, simulated)
+                    && !is_replaced(other)
+            });
+        is_free
+            && lift.map_or(suits(one, simulated), lift_comes)
             && needed.iter().all(|candidates| candidates.iter().any(ready))
             && !earlier.contains(id)
             && (listed(MOK).is_none()
@@ -4267,6 +4322,18 @@ fn is_asked(one: &Entry, retained: &[&Entry], choices: &Choices) -> bool {
         || retained
             .iter()
             .any(|other| other.needs(&one.id) && is_asked(other, retained, choices))
+}
+
+/// Whether the plan knows its state: it can come, or excludes what can, or is a kernel that Secure
+/// Boot would refuse, or software to uninstall. What software alone excludes does not count.
+fn is_checked(one: &Entry, catalogue: &[Entry], simulated: &Simulated) -> bool {
+    let can_come =
+        |one: &Entry| suits(one, simulated) || !lifted(one, catalogue, simulated).is_empty();
+    let mut others = catalogue.iter().filter(|other| !other.is_software());
+    can_come(one)
+        || one.is_cachyos()
+        || one.is_software()
+        || others.any(|other| other.id != one.id && in_conflict(one, other) && can_come(other))
 }
 
 /// What is wrong with a plan. An empty list is the only good answer.
@@ -4545,7 +4612,8 @@ fn violations(
                 && simulated.facts["personal-key"] != Some(true)
                 && after_key.iter().any(|one| is_completed(one));
             let kept = id == MOK && (simulated.done.contains(MOK) || completes)
-                || id == FEDORA && !refused_kernels.is_empty();
+                || id == FEDORA && !refused_kernels.is_empty()
+                || one.text("selected_with").is_some_and(is_retained);
             let asked =
                 kept || added(id) || !choices.added.is_empty() && planned.iter().any(|o| needs(o));
             check(asked, id, "retained although nobody asked for it");
@@ -4564,7 +4632,14 @@ fn violations(
         }
         let shown = plan.excluded.iter().filter(|e| e.modification.id == id);
         let shown = shown.count() + usize::from(is_retained(id));
-        let silent = one.flag("on_demand") && !added(id) && !refused(id)
+        // What completes other software goes unsaid without it.
+        let completes_nothing = one.text("selected_with").is_some_and(|software| {
+            !is_retained(software)
+                && !simulated.applied.contains(software)
+                && !simulated.applied.contains(id)
+        });
+        let is_silent = one.flag("on_demand") || completes_nothing;
+        let silent = is_silent && !added(id) && !refused(id)
             || one.is_cachyos() && !simulated.applied.contains(id) && variant(simulated) != id;
         check(shown == 1 || silent && shown == 0, id, "not shown once");
     }
@@ -4574,7 +4649,22 @@ fn violations(
     for excluded in &plan.excluded {
         let one = entry(&excluded.modification.id);
         let id = one.id.as_str();
-        let rival = |other: &String| is_planned(other) && in_conflict(one, entry(other));
+        // Software also gives way to what is there and that nothing of the plan replaces.
+        let is_replaced = |other: &Entry| {
+            let same = |r: &&Entry| r.text("choice") == other.text("choice") && r.id != other.id;
+            other.text("choice").is_some() && planned.iter().copied().any(|r| same(&r))
+        };
+        let gives_way_to = |other: &Entry| {
+            one.is_software()
+                && in_conflict(one, other)
+                && simulated.applied.contains(&other.id)
+                && is_checked(other, catalogue, simulated)
+                && !is_replaced(other)
+        };
+        let rival = |other: &String| {
+            let other = entry(other);
+            is_planned(&other.id) && in_conflict(one, other) || gives_way_to(other)
+        };
         // These detections, named by one of these fields, all have this answer.
         let answered = |detections: &[Detection], fields: &[&str], answer| {
             let listed: Vec<_> = fields.iter().flat_map(|field| one.list(field)).collect();
@@ -4823,12 +4913,7 @@ fn violations(
         // What excludes a modification that suits the machine is checked too.
         let can_come =
             |one: &Entry| suits(one, simulated) || !lifted(one, catalogue, simulated).is_empty();
-        // So is a kernel that Secure Boot would refuse.
-        let relevant = can_come(one)
-            || one.is_cachyos()
-            || catalogue
-                .iter()
-                .any(|other| other.id != one.id && in_conflict(one, other) && can_come(other));
+        let relevant = is_checked(one, catalogue, simulated);
         check(
             excluded.state.is_some() == relevant,
             id,
@@ -4885,8 +4970,11 @@ fn violations(
                     == ExcludedReason::Incompatible {
                         with: vec![REMOVAL.into()],
                     };
+            // What is there stays, and the reasons above name it.
+            let gives_way = one.is_software() && catalogue.iter().any(|other| rival(&other.id));
             let excused = excused
                 || key_is_refused
+                || gives_way
                 || key_leaves
                 || [EAC, REMOVAL, MOK].contains(&id) && is_about_driver(&excluded.reason);
             check(excused, id, "added by the user, but left out");
@@ -4923,6 +5011,37 @@ fn violations(
         // Except if the commands of one of them end what is applied.
         if rivals.iter().any(|r| r.undoes().contains(&id)) {
             rivals.clear();
+        }
+        // Software leaves with what the commands of this driver remove, or does nothing with Secure
+        // Boot: the plan says it apart.
+        let leaves_with = rivals.iter().find(|rival| {
+            one.is_software()
+                && rival.is_for_protected_games()
+                && plan.ids_to_run().contains(&rival.id.as_str())
+        });
+        let is_stopped = one.list("when_none").contains(&"secure-boot")
+            && simulated.facts["secure-boot"] == Some(true);
+        let expected = match leaves_with {
+            Some(driver) => Some(SoftwareLoss::RemovedBy {
+                by: driver.id.clone(),
+            }),
+            None => (one.is_software() && is_stopped).then_some(SoftwareLoss::SecureBoot),
+        };
+        let told = plan.warnings.iter().filter_map(|warning| match warning {
+            Warning::SoftwareLost { id: lost, cause } if lost == id => Some(cause.clone()),
+            _ => None,
+        });
+        check(
+            Vec::from_iter(told) == Vec::from_iter(expected),
+            id,
+            "wrongly said to be lost, or not",
+        );
+        if leaves_with.is_some() {
+            rivals.clear();
+        }
+        // The plan does not look for a driver that is not for this computer.
+        if !is_checked(one, catalogue, simulated) {
+            rivals.retain(|rival| !rival.is_software());
         }
         // Of the kernel, the driver and the key, one explanation is enough: see below.
         rivals.retain(|rival| !one.has_role() || !rival.has_role());

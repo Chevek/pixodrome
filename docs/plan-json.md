@@ -78,6 +78,7 @@ Les mêmes champs dans `retained` et dans `excluded`.
 | `guided_step` | objet ou `null` | l'[étape guidée](../GLOSSARY.md). `mok-screen` : confirmer une clé à l'écran MOK, au démarrage suivant. `downloaded-file` : donner un fichier que seul l'utilisateur peut télécharger, demandé juste avant l'application ([règles](evenements-json.md#fichier-à-télécharger)) ; `page`, son adresse officielle, à montrer ; `names`, les motifs de son nom |
 | `requires` | liste | à appliquer avant, toutes |
 | `requires_any` | liste | à appliquer avant, au moins une |
+| `selected_with` | texte ou `null` | le logiciel avec lequel elle vient d'office, sauf refus. Sans lui, elle n'est nulle part, sauf si elle est là, ajoutée ou refusée |
 | `requires_if_secure_boot` | liste | la clé qui signe ce qu'elle apporte, vide ou d'un seul élément, déduite du `role` : à appliquer avant si Secure Boot est actif, ou à réactiver (Setup Mode). Pas pour ce qui est déjà là et qu'une ancienne clé personnelle a signé |
 | `requires_if_nvidia` | liste | au moins une si une carte NVIDIA a un pilote du catalogue, ou peut-être |
 | `conflicts` | liste | incompatibles avec elle |
@@ -152,6 +153,7 @@ Conséquence : le JSON seul ne dit pas quels redémarrages sont sans danger, car
 | `first-of-group` | la première possible de son groupe, sans autre raison |
 | `chosen` | l'utilisateur l'a ajoutée |
 | `required-by` (`choice`) | nécessaire à `choice`, que l'utilisateur a ajoutée |
+| `selected-with` (`software`) | vient avec `software`, un logiciel retenu, tant que l'utilisateur ne la refuse pas |
 | `needed-by` (`modifications`) | nécessaire à ces modifications retenues. Elle ne vient pas d'elle-même |
 | `refused-kernels` (`kernels`, `cause`) | retour au noyau Fedora par défaut, retenu d'office car ces noyaux ne conviennent pas avec Secure Boot. `cause` : voir [Noyau refusé](#noyau-refusé). L'utilisateur peut le refuser |
 
@@ -443,6 +445,7 @@ Un seul des deux, au plus. Juste avant ceux de la carte NVIDIA. Pendant une rép
 | `applied-incompatible` | `applied`, `with` | `applied` est incompatible avec ces modifications retenues, et reste en place |
 | `applied-kept` | `id` | Appliquée, dans un groupe exclusif, mais impossible à retenir. Elle reste, et rien ne la remplace sauf si l'utilisateur en ajoute une autre du groupe |
 | `applied-incompatible-leftover` | `applied`, `leftovers` | `applied` est écartée, car incompatible avec ces restes. Tout reste en place |
+| `software-lost` | `id`, `cause` | Ce logiciel installé ne servira plus. `cause` : `{ "code": "removed-by", "by": … }`, les commandes de `by`, un pilote retenu, le retirent ; `{ "code": "secure-boot" }`, Secure Boot refuse son module, et il reste installé |
 | `applied-refused` | `id` | L'utilisateur l'a refusée, mais elle est déjà appliquée : elle reste |
 | `unsupported-replacement` | `leftover`, `by` | Ce reste est là, ou peut-être, et les commandes de `by`, retenue, ne sont pas faites pour le remplacer. Elles peuvent échouer, ou laisser les deux |
 
@@ -572,7 +575,7 @@ Absent du JSON : une interface en Rust pose elle-même la question « garder ou 
 - **Quand poser la question** : `state` vaut `on` ou `off`, et aucun redémarrage n'est attendu (`restart-expected` absent, ou `modifications` vide). Une exception : Secure Boot inactif et `unfinished` de `restart-expected` non vide, car la question sert alors à reprendre la préparation. Pas avec `driver-module-missing`.
 - **D'abord, dans les deux sens** : si `background::now` (`crates/application/src/background.rs`) dit qu'un pilote se compile encore, ou que sa compilation a échoué, ne rien proposer.
 - **Désactiver** : rien à préparer, montrer les étapes.
-- **Activer** : `precautions` rend `Precautions` ou `Obstacle`.
+- **Activer** : nommer d'abord les noyaux que Secure Boot refuserait (`refused_kernels`) et les logiciels installés qu'il arrêterait (`lost_with_secure_boot`), que `precautions` ne donne pas. Puis `precautions` rend `Precautions` ou `Obstacle`.
 
 | Réponse | Conduite |
 |---|---|
@@ -636,6 +639,7 @@ Les suivants ont aussi `modification` : son `id`, `#N` si elle n'en a pas, ou `n
 | `missing-default`, `misplaced-default` | | `default` manque à une optionnelle, ou n'a pas sa place |
 | `software-not-optional` | | un logiciel (`category = "software"`) n'est pas optionnel |
 | `software-selected-at-first` | `field` | un logiciel serait retenu sans être demandé, à cause de `default` ou de `choice` |
+| `selected-without-need` | `id` | `selected_with` nomme `id`, mais elle n'est pas un logiciel, ou ne le cite pas dans `requires` |
 | `software-without-uninstallation` | | un logiciel n'a ni `uninstall_commands` ni `uninstall_user_commands` : Pixodrome désinstalle tout logiciel qu'il installe |
 | `uninstallation-outside-software` | `field` | `field`, réservé aux logiciels, est sur une autre modification |
 | `root-field-without-commands` | `field` | seul root lit ce champ, mais elle n'a aucune commande root |
