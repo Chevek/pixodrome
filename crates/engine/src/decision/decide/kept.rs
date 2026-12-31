@@ -125,7 +125,9 @@ impl Steps<'_> {
             .map(Some)
             .contains(&self.verdict())
             || self.now.contains(&Step::EnrolLocalKey) && !self.drops_local_key;
-        let is_kept = is_usable
+        // Next to the kernel of Fedora, the user can have one that does not start: a warning says so.
+        let is_asked = self.wanted_kernel == Some(variant);
+        let is_kept = (is_usable || is_asked)
             && self.request.variant() == Ok(variant)
             && self.request.wish.kernel != Some(KernelWish::NoCachyos)
             && !is_protected(self.driver);
