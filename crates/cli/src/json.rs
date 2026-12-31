@@ -948,6 +948,9 @@ pub fn warning(warning: &Warning) -> Value {
             "leftovers": leftovers,
         }),
         Warning::AppliedRefused { id } => json!({ "code": "applied-refused", "id": id }),
+        Warning::InstalledSoftwareRefused { id } => {
+            json!({ "code": "installed-software-refused", "id": id })
+        }
     }
 }
 

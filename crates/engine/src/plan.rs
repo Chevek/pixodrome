@@ -338,6 +338,8 @@ pub enum Warning {
     },
     /// The user refused it, but it is applied. It stays on the system too.
     AppliedRefused { id: String },
+    /// The same for software: it stays too, but its own action can uninstall it.
+    InstalledSoftwareRefused { id: String },
 }
 
 /// The plan runs this driver, which is built on this computer. If it cannot be for a recent kernel,

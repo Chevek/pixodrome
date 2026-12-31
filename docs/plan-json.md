@@ -434,7 +434,7 @@ Un seul des deux, au plus. Juste avant ceux de la carte NVIDIA. Pendant une rép
 
 ### Ce qui est déjà là, et reste
 
-`applied-…` suit l'ordre du catalogue, modification par modification. Pour le noyau, le pilote et la clé, `applied-incompatible` et `applied-kept` ne viennent pas : la raison dans `excluded` et l'état `done` le disent. Pixodrome ne sait pas encore annuler une modification : le dire.
+`applied-…` suit l'ordre du catalogue, modification par modification. Pour le noyau, le pilote et la clé, `applied-incompatible` et `applied-kept` ne viennent pas : la raison dans `excluded` et l'état `done` le disent. Pixodrome ne sait pas encore annuler une modification, sauf un logiciel : le dire.
 
 | Code | Champs | Sens et conduite |
 |---|---|---|
@@ -444,6 +444,7 @@ Un seul des deux, au plus. Juste avant ceux de la carte NVIDIA. Pendant une rép
 | `applied-kept` | `id` | Appliquée, dans un groupe exclusif, mais impossible à retenir. Elle reste, et rien ne la remplace sauf si l'utilisateur en ajoute une autre du groupe |
 | `applied-incompatible-leftover` | `applied`, `leftovers` | `applied` est écartée, car incompatible avec ces restes. Tout reste en place |
 | `applied-refused` | `id` | L'utilisateur l'a refusée, mais elle est déjà appliquée : elle reste |
+| `installed-software-refused` | `id` | La même chose pour un [logiciel](evenements-json.md#désinstallation) : il reste aussi, mais il se désinstalle, par une action à part. Le dire |
 | `unsupported-replacement` | `leftover`, `by` | Ce reste est là, ou peut-être, et les commandes de `by`, retenue, ne sont pas faites pour le remplacer. Elles peuvent échouer, ou laisser les deux |
 
 ## Module NVIDIA manquant

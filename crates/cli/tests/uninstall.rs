@@ -427,3 +427,24 @@ fn a_plan_never_uninstalls_software() {
         assert_eq!(computer.executed(), [""; 0]);
     }
 }
+
+/// It stays, but unlike the rest of the catalogue, the user can take it away.
+#[test]
+fn refusing_software_in_the_plan_says_how_to_uninstall_it() {
+    let computer = computer();
+    let plan = |options: &[&str]| {
+        let arguments = [&["plan", "--refuse", "game"], options].concat();
+        run_command(None, &computer, &arguments, "").1
+    };
+    let text = plan(&[]);
+    assert!(
+        text.contains(
+            "Warning: you refused game, which is already installed. A plan never removes anything: \
+             to uninstall it, run \"pixodrome-cli uninstall game\".\n"
+        ),
+        "{text}"
+    );
+    let document: Value = serde_json::from_str(&plan(&["--json"])).unwrap();
+    let warning = json!({ "code": "installed-software-refused", "id": "game" });
+    assert_eq!(document["warnings"], json!([warning]));
+}

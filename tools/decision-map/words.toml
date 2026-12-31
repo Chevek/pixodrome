@@ -687,6 +687,7 @@ nvidia-key-missing = "Secure Boot refuse le pilote en place ; voici les solution
 applied-incompatible = "une modification déjà là est incompatible avec le plan, et reste. Jamais pour un noyau, un pilote ou une clé"
 applied-kept = "une modification déjà là ne convient plus, et reste. Même exception"
 applied-refused = "l'utilisateur refuse une modification déjà là : elle reste"
+installed-software-refused = "l'utilisateur refuse un logiciel déjà là : il reste, et se désinstalle à part"
 leftover-incompatible = "une demande est incompatible avec quelque chose de déjà installé"
 unsupported-replacement = "ce remplacement n'est pas encore pris en charge"
 applied-incompatible-leftover = "une modification déjà là est incompatible avec quelque chose d'installé"
