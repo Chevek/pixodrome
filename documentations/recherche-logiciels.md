@@ -81,10 +81,12 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 **Installation sans root** (mesuré)
 
 - `./DaVinci_Resolve_…_Linux.run --appimage-extract` déplie tout dans le dossier en cours, en une dizaine de secondes : 6,9 Go pour la 21.0.4, 8,5 Go pour la 21.2.2. `bin/resolve` s'ouvre ensuite tel quel, sans aucune réparation. Il écrit beaucoup de lignes : les envoyer dans un fichier.
-- **Sans même lancer le fichier** : une fois le `.run` sorti du `.zip` (4 Go, 10 s, presque aucune compression), `unsquashfs -o DÉBUT -d DOSSIER` donne les mêmes 6,9 Go en une seconde sur un disque rapide, et `-cat` lit aussitôt `License.html`, 64 lignes de texte. `DÉBUT` se calcule comme dans `system/pixodrome-epic-games`. Essayé avec la 21.0.4, Fedora 45, 31/12/2026. Il faut donc environ 13 Go libres pour la 21.2.2 : le `.run`, puis le dossier déplié.
-- Le dossier `LUT` du logiciel contient celles de l'éditeur ; l'utilisateur peut y ajouter les siennes [D].
-- Paquets installés avant : la liste est dans `tools/resolve/inside.sh`, sous « What Resolve asks for ». `libxcrypt-compat` manque sur un Fedora ordinaire, et `rocm-opencl` est nécessaire avec une carte AMD.
-- Déplier saute la licence, que l'installeur officiel fait accepter. Elle est dans `License.html`, dans le dossier `docs` du logiciel déplié : la clause 7 interdit de modifier et de copier le logiciel.
+- **Sans même lancer le fichier** : une fois le `.run` sorti du `.zip` (4 Go, 10 s, presque aucune compression), `unsquashfs -o DÉBUT -d DOSSIER` donne les mêmes 6,9 Go en une seconde sur un disque rapide, et `-cat` lit aussitôt `License.html`, 64 lignes de texte. `DÉBUT` est donné par `system/pixodrome-appimage`. Essayé avec la 21.0.4 et la 21.2.2, Fedora 45, 31/12/2026. Dépliées, elles prennent 1,81 et 2,03 fois la taille de leur `.run` : 13,5 Go en tout pour la 21.2.2, avec le `.run`. Pixodrome demande 3,25 fois le `.run`, car la taille exacte n'est lisible qu'une fois celui-ci sorti.
+- **Reconnaître le fichier sans le lancer** (mesuré, 21.0.4 et 21.2.2) : le titre de la page `ReadMe.html`, dans son dossier `docs`, est « DaVinci Resolve » et la version, et `bin/resolve` contient son numéro suivi de `_lite`. [D] Studio a « DaVinci Resolve Studio » pour titre, et pas `_lite`. Ne pas chercher le mot « Studio » : les textes de la version gratuite le contiennent. Un `.zip` coupé fait échouer `unzip -Z1`.
+- Le dossier `LUT` du logiciel contient celles de l'éditeur. L'utilisateur y ajoute les siennes : ce sont les fichiers absents de `filelist.txt`, que l'archive contient (mesuré).
+- L'entrée de menu livrée est un modèle, sans `StartupWMClass` : la fenêtre s'appelle `resolve`. La seule icône est `graphics/DV_Resolve.png`, en 128 × 128. Rien d'autre n'est à écrire : ni droits spéciaux, ni type de fichier (mesuré).
+- Paquets installés avant : la liste est dans `tools/resolve/inside.sh`, sous « What Resolve asks for ». `libxcrypt-compat` manque sur un Fedora ordinaire, et `rocm-opencl` est nécessaire avec une carte AMD. `bin/resolve` demande aussi `libOpenCL.so.1` (`objdump -p`), même avec une carte NVIDIA : `ocl-icd` ou `OpenCL-ICD-Loader` le donnent et s'excluent, donc Pixodrome demande la bibliothèque, pas un paquet.
+- Déplier saute la licence, que l'installeur officiel fait accepter. Elle est dans `License.html`, dans le dossier `docs` du logiciel déplié : elle interdit de modifier et de copier le logiciel. Son texte change d'une version à l'autre, et le numéro de cette clause aussi (7 dans la 21.0.4, 8 dans la 21.2.2) : n'en citer aucun.
 - **Pourquoi pas l'installeur en root** (scripts de la 21.0.4 lus, pas lancés) : il donne `/opt/resolve` à l'utilisateur (`chown -R`), donc plus rien n'y serait sûr à lancer en root ; il ouvre à tous les périphériques `hidraw*` (règle udev, mode 0777) et `/var/BlackmagicDesign`. Il refuse aussi Fedora, faute d'un paquet nommé `zlib`, sauf avec `SKIP_PACKAGE_CHECK=1`. Ses règles udev servent aux pupitres de l'éditeur : sans root, [D] ceux-ci ne marcheront pas.
 
 **La réparation de glib ne sert plus** (mesuré)
@@ -122,13 +124,17 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 **Mise à jour**
 
 - Resolve annonce lui-même une nouvelle version à son ouverture. « Download » ouvre dans le navigateur le lien direct du `.zip`, sans formulaire (mesuré).
-- Installer par-dessus l'ancienne version garde ses anciennes bibliothèques (mesuré avec l'installeur, sans root) : déplier dans un nouveau dossier, puis y reprendre `.license` et `LUT`.
-- [P] Un projet ouvert en 21.2.2 ne s'ouvre plus en 20.3.2.
+- Installer par-dessus l'ancienne version garde ses anciennes bibliothèques (mesuré avec l'installeur, sans root) : déplier dans un nouveau dossier, puis y reprendre les `LUT` ajoutées, avec leurs sous-dossiers. Sans elles, un projet affiche « Missing LUT » et de fausses couleurs. `.license` n'existe pas dans la version gratuite.
+- La 21.2.2, mise à la place de la 21.0.4, retrouve les projets et les réglages (mesuré) : ils sont dans le dossier personnel.
+- [P] Un projet ouvert en 21.2.2 ne s'ouvre plus en 20.3.2. Il s'est rouvert en 21.0.4 (mesuré) : dire « peut ne plus s'ouvrir ».
 - [P] Depuis la 21.1, la version gratuite n'accepte plus les scripts Python ([notes](https://www.blackmagicdesign.com/support/content/readme/59dd4eef1f4941c29fb8dc48b33f5c87)). Nos essais par script demandent donc la 21.0.4.
 
 **Données et désinstallation**
 
-- Les projets sont dans `~/.local/share/DaVinciResolve/Resolve Project Library`. Resolve crée aussi `~/DaVinci Resolve Media` et `~/Documents/BlackmagicDesign`. Dans son propre dossier, il n'a écrit que `logs/` (mesuré).
+- Les projets sont dans `~/.local/share/DaVinciResolve/Resolve Project Library`. Ce dossier seul suffit à les rouvrir. L'utilisateur peut en ajouter ailleurs : une ligne `Nom:/dossier:*:::DISK` par bibliothèque dans `~/.local/share/DaVinciResolve/configs/.dblist` (mesuré ; [D] pour un autre dossier).
+- Resolve crée aussi, dans le dossier Vidéos de l'utilisateur, `Resolve Project Backups`, `.gallery` et `CacheClip` ; dans son dossier Documents, `BlackmagicDesign` ; et parfois `~/DaVinci Resolve Media`. Vidéos et Documents suivent `~/.config/user-dirs.dirs` (mesuré).
+- Dans son propre dossier, il écrit `logs/` et crée des dossiers vides : ce dossier doit rester inscriptible. Ses fichiers sont ouverts à tous (666 et 777) : le dossier qui le contient est donc en 700 (mesuré).
+- **Savoir s'il est ouvert** : par le premier argument de `/proc/PID/cmdline`. La 21.2.2 cache `exe` même à son utilisateur, et son processus change de nom (mesuré).
 - [T] Une ancienne version, installée en root, a pu mettre la base de projets dans `/opt/resolve`. Ne jamais effacer ce dossier, ni `/var/BlackmagicDesign`, sans avoir regardé.
 - Pour une installation officielle dans `/opt/resolve` : [P] relancer l'installeur et choisir la désinstallation ; [T] ou `/opt/resolve/installer -u`, en root.
 
@@ -268,7 +274,6 @@ Seulement pour des fonctions futures. Ce qui manque à celles qui existent est d
 - [ ] Resolve sur un vrai PC sans micro, ou micro désactivé : l'export finit-il ?
 - [ ] Resolve sur un PC à deux puces graphiques : laquelle calcule, et comment désigner la bonne à coup sûr ?
 - [ ] Resolve avec NVIDIA, puis avec Intel seul.
-- [ ] Resolve : une mise à jour dans un nouveau dossier retrouve-t-elle les projets, les réglages et l'accord de licence ?
 - [ ] Convertisseur : ce qui manque est dans [`recherche-convertisseur.md`](recherche-convertisseur.md#à-vérifier-avant-ou-pendant-la-spec).
 - [ ] OBS : la caméra virtuelle avec le module d'Universal Blue, puis avec celui d'un noyau CachyOS.
 - [ ] Module d'Universal Blue sans verrou du noyau : que fait DNF de ce paquet quand il retire l'ancien noyau ?

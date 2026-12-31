@@ -503,6 +503,7 @@ L'appeler une fois le bilan reçu, et aussi quand le plan n'a rien à exécuter.
 | `DriverBuild` | un pilote se compile encore, ou sa compilation a échoué : dire de ne pas redémarrer, et comment la suivre |
 | `Unfinished` | ce dont le démarrage a besoin et qui n'a pas abouti (`ids`). Déconseiller de redémarrer, dire d'appliquer de nouveau **sans refuser la modification** : la refuser ne lève pas la prudence |
 | `Afterwards` | une ligne que l'utilisateur colle lui-même ailleurs, comme dans les options de lancement d'un jeu (`told` : `explanation`, `line`), pour une modification (`id`) qui est là et qu'il a demandée, même déjà faite. Montrer la ligne telle quelle, facile à copier. Pixodrome ne la colle jamais lui-même |
+| `AppliedNotice` | ce que l'utilisateur ne devinerait pas (`says`), pour une modification (`id`) que cette application vient de faire : le fichier téléchargé ne sert plus, par exemple. À montrer tel quel. Rien si elle était déjà faite ou a échoué |
 | `NewSession` | ce qui attend la prochaine session (`ids`), si rien n'attend un redémarrage |
 | `Choices` | ce que sont devenus les choix, si un redémarrage est proposé, ou s'il ne l'est pas seulement parce que la session est à distance, et qu'il reste quelque chose à faire ou à confirmer : comme `choices` dans [Demander le redémarrage](#demander-le-redémarrage) |
 | `MokCode` | quoi faire du code MOK, s'il y en a un : voir [Le code MOK](#le-code-mok) |

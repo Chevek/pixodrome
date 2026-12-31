@@ -15,7 +15,8 @@
 # when_none    aucune ne doit être présente
 # desktops     bureaux concernés (absent = tous)
 # requires     modifications à appliquer avant ; requires_any : au moins une ;
-#              une indispensable ne peut dépendre que d'indispensables
+#              une indispensable ne peut dépendre que d'indispensables. requires_any fait venir un
+#              pilote ou un noyau s'il ne cite qu'eux ; sinon, il se contente de ce que le plan retient
 # selected_with  seulement un logiciel, et un logiciel que son requires cite : retenu avec lui, sauf
 #              refus. Sans lui, le plan n'en dit rien, sauf s'il est déjà là
 # needs_module  seulement un logiciel : il ne sert à rien sans un module du noyau, compilé ici pour
@@ -1369,7 +1370,7 @@ category = "software"
 requires = ["davinci-resolve-packages"]
 requires_any = ["rocm", "cuda", "cuda-580xx", "nvidia-signed", "nvidia-signed-580xx", "intel-opencl"]
 title = "DaVinci Resolve"
-notice = "This is the free version. It reads neither H.264 nor H.265 video, nor AAC sound, which most phones, cameras and screen recorders make: such a video has no image or no sound in it, often without any error. It cannot export them either. Convert these videos before you edit them."
+notice = "This is the free version. It reads neither H.264 nor H.265 video, nor AAC sound, which most phones, cameras and screen recorders make: such a video has no image, or is silent without any error. It cannot export an ordinary MP4 video either. Convert these videos before you edit them."
 windows = "DaVinci Resolve"
 summary = "Unpacks the file that you downloaded in a folder of Pixodrome in your home directory, without running the installer that it contains, and adds DaVinci Resolve to the menu of the apps, for your account only."
 source = "https://www.blackmagicdesign.com/products/davinciresolve"

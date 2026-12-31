@@ -704,10 +704,14 @@ Nombre de résultats différents selon la carte, toutes situations comprises :
 | `file_page` | page officielle du fichier que seul l'utilisateur peut télécharger |
 | `file_names` | noms que ce fichier peut avoir |
 | `check_file` | réussit si le fichier donné est le bon, sans le lancer |
+| `space_needed` | place que prennent ce fichier, une fois préparé, et le logiciel installé |
+| `prepare_file` | sort de ce fichier ce qu'il faut pour l'installer, et le texte de sa licence |
+| `accepted_license` | où est gardé le texte de la licence déjà acceptée |
 | `commands` | commandes exécutées en root |
 | `check_lost` | réussit si ces parties manquent parce que le noyau ou la clé a changé : elle revient alors sans être demandée |
 | `check_parts` | nomme les parties qui manquent, comme un greffon, à ce qui est installé |
 | `afterwards` | une ligne à coller ailleurs, montrée après le bilan, et ce qu'elle fait |
+| `applied_notices` | ce que l'utilisateur doit savoir de plus, dit après le bilan si cette application vient de la faire |
 | `user_commands` | commandes exécutées dans la session |
 | `removes` | paquets que ses commandes peuvent retirer ; tout autre retrait bloque |
 | `mok_request` | dit si elle fera une demande à l'écran MOK |
@@ -870,6 +874,8 @@ Champs et conduite à tenir : [`plan-json.md`](plan-json.md).
 | `pixodrome-local-key` | laisse à tous une copie du certificat de la clé locale, jamais de sa partie secrète | l'assistant root, le catalogue |
 | `pixodrome-local-key-removal` | demande la suppression de la clé locale, une fois que rien n'a plus besoin d'elle | le catalogue |
 | `pixodrome-downloaded-file` | cherche dans le dossier Téléchargements le fichier que seul l'utilisateur peut télécharger, sans jamais le lancer | le parcours, juste avant « Appliquer » |
+| `pixodrome-appimage` | dit où commencent les fichiers que contient une AppImage, sans la lancer, et si elle est entière | `pixodrome-epic-games`, `pixodrome-davinci-resolve` |
+| `pixodrome-davinci-resolve` | reconnaît le fichier de DaVinci Resolve sans le lancer, en sort la licence, le déplie dans le dossier personnel, avec son entrée de menu, et le retire sans toucher aux projets ; jamais en root | le catalogue |
 | `pixodrome-epic-games` | reconnaît le lanceur d'Epic Games sans le lancer, le range dans le dossier personnel, avec son entrée de menu, et le retire ; jamais en root | le catalogue |
 | `pixodrome-flatpak-from` | dit si un Flatpak est installé pour tous les utilisateurs, et vient de ce dépôt | les vérifications et les commandes d'OBS Studio et de ses greffons |
 | `pixodrome-user-data` | dit où sont les données de l'utilisateur pour un logiciel, et leur taille | le moteur, avant une désinstallation |

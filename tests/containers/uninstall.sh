@@ -246,8 +246,13 @@ open_program() {
 }
 close_program() { inside 'systemctl stop program' || fail "the program stays open"; }
 
-# What alice has, but not the list of the links that the system makes from the menu entries.
-home() { podman exec "$container" find /home/alice -not -name mimeinfo.cache -not -path '*/.local/state/*' -type f | sort; }
+# What alice has, but not the list of the links that the system makes from the menu entries, nor what
+# DNF keeps when it looks for updates.
+home() {
+    podman exec "$container" find /home/alice -not -name mimeinfo.cache -not -path '*/.local/state/*' \
+        -not -path '/home/alice/.cache/*' -type f | sort
+}
+same_home() { diff <(echo "$1") <(echo "$2") >> "$work/log"; }
 as_alice() { inside 'runuser -u alice -- bash -euo pipefail -c "$1"' "$1"; }
 
 # The catalogue only has the entries of this software: the rest of the plan is not the subject.
@@ -310,7 +315,7 @@ try_epic_games() {
     done
     twice "games, perhaps with those of other launchers, 4.0 KiB: /home/alice/Games"
     after="$(home)"
-    [[ $after == "$(sort <<< "$before"$'\n'/home/alice/Mine.AppImage)" ]] || { diff <(echo "$before") <(echo "$after") >> "$work/log" || true; fail "something of it stays, or something else left"; }
+    same_home "$(sort <<< "$before"$'\n'/home/alice/Mine.AppImage)" "$after" || fail "something of it stays, or something else left"
     inside '[[ ! -e /home/alice/.local/share/pixodrome ]]
         [[ -z $(runuser -u alice -- xdg-mime query default x-scheme-handler/com.epicgames.launcher) ]]' ||
         fail "a link still leads to it"
@@ -347,7 +352,7 @@ try_davinci_resolve() {
         /tmp/repository/tests/fake-resolve ~/Downloads/DaVinci_Resolve_21.0.4_Linux.zip' || fail "no false file"
     before="$(home)" packages="$(names)"
     podman exec --interactive --user alice "$container" pixodrome-cli apply --add davinci-resolve \
-        > "$work/output" 2>&1 <<< $'y\naccept\ny' || { cat "$work/output" >> "$work/log"; fail "it is not applied"; }
+        > "$work/output" 2>&1 <<< $'y\ny\ny' || { cat "$work/output" >> "$work/log"; fail "it is not applied"; }
     cat "$work/output" >> "$work/log"
     for text in "It reads neither H.264 nor H.265 video, nor AAC sound" "1. You may use this software." \
         "(davinci-resolve-packages): applied" "- DaVinci Resolve (davinci-resolve): applied" \
@@ -359,7 +364,7 @@ try_davinci_resolve() {
         [[ $(stat -c "%U %a" "$2") == "alice 700" ]]
         refute grep -rF /home/alice /var/log/pixodrome' "$entry" "$folder" || fail "it is not well installed"
     [[ -z $(comm -23 <(echo "$packages") <(names)) ]] || fail "a package left"
-    [[ $(home | grep -vF -e "$folder/" -e "$entry") == "$before" ]] || fail "something else is there"
+    same_home "$before" "$(home | grep -vF -e "$folder/" -e "$entry")" || fail "something else is there"
     ok "DaVinci Resolve is there, in its menu entry, and its file stays"
 
     # What a power cut leaves goes away the next time, and its file is not asked for.
@@ -371,7 +376,7 @@ try_davinci_resolve() {
         fail "it is not repaired"
     shown "- DaVinci Resolve (davinci-resolve): applied"
     inside 'cmp "/root/${1##*/}" "$1"' "$entry" || fail "the entry is not the same"
-    [[ $(home) == "$all" ]] || fail "half of a copy stays, or something is missing"
+    same_home "$all" "$(home)" || fail "half of a copy stays, or something is missing"
     ok "a missing entry is repaired without the file, and half of a copy is removed"
 
     have_all
@@ -391,7 +396,7 @@ try_davinci_resolve() {
     twice "projects, 6.0 MiB: /home/alice/.local/share/DaVinciResolve/Resolve Project Library"
     twice "backups of projects, gallery images and temporary files, 2.0 MiB: /home/alice/Films/Resolve Project Backups"
     said_twice "The color tables (LUTs) that you added"
-    [[ $(home) == "$(sort <<< "$data"$'\n'"/home/alice/.local/share/DaVinciResolve/Added LUTs/mine.cube")" ]] ||
+    same_home "$(sort <<< "$data"$'\n'"/home/alice/.local/share/DaVinciResolve/Added LUTs/mine.cube")" "$(home)" ||
         fail "something of it stays, or something else left"
     inside '[[ ! -e /home/alice/.local/share/pixodrome ]]' || fail "its folder stays"
     [[ $(whole) == "$packages" ]] || fail "the packages changed"
