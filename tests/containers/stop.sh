@@ -2,6 +2,7 @@
 # Builds the local RPM, then stops applications of a small harmless catalogue in
 # every way, in rootless containers of Fedora 44 and 45 where systemd, logind and
 # polkit really run. The step in progress must end, and the next one not start.
+# It also applies a whole plan through a real SSH session, with and without a desktop installed.
 # Needs the network, hence apart from the other tests.
 #
 #   tests/containers/stop.sh [44|45]...     default: both
@@ -60,6 +61,31 @@ windows = "None"
 summary = "Must not start after a stop."
 check = "test -e /next"
 commands = "touch /next"
+END
+
+# For the plan by SSH.
+cat > "$work/desktops.toml" <<'END'
+format = 1
+
+[[modification]]
+id = "everywhere"
+mode = "auto"
+title = "For Every Desktop"
+windows = "None"
+summary = "Suits every computer."
+check = "test -e /everywhere"
+commands = "touch /everywhere"
+takes_effect = "restart"
+
+[[modification]]
+id = "gnome-only"
+mode = "auto"
+desktops = ["gnome"]
+title = "For GNOME"
+windows = "None"
+summary = "Suits GNOME."
+check = "test -e /gnome-only"
+commands = "touch /gnome-only"
 END
 
 # In place of the one of Fedora: its transaction lasts long enough to be interrupted.
@@ -157,7 +183,8 @@ cat > "$work/lib.sh" <<'END'
 as_alice=(runuser -u alice -- env NO_COLOR=1 HOME=/home/alice XDG_CURRENT_DESKTOP=GNOME XDG_RUNTIME_DIR=/run/user/1000)
 apply=("${as_alice[@]}" pixodrome-cli apply --yes)
 by_ssh=(ssh -i /root/key -o StrictHostKeyChecking=no -o BatchMode=yes alice@localhost
-    env NO_COLOR=1 XDG_CURRENT_DESKTOP=GNOME)
+    env NO_COLOR=1)
+catalogue=/usr/share/pixodrome/modifications.toml
 in_terminal() { timeout 300 python3 /root/terminal.py "$@" 2>&1 | tee /root/output; }
 # pgrep only knows the first 15 characters of a name.
 helper_ended() { for _ in {1..100}; do pgrep -x pixodrome-helpe > /dev/null || return 0; sleep 0.2; done; false; }
@@ -166,18 +193,17 @@ begun() { appears /root/begun; }
 again() { helper_ended; rm -f /root/{begun,ended,unit,in-transaction} /next; ! rpm -q tree || rpm -e tree; }
 # "! command" would not end a script run with "bash -e".
 refute() { if "$@"; then echo "succeeds: $*"; return 1; fi; }
-# As a user has one at the screen: runuser plays the display manager.
-log_into_gnome() {
-    systemctl stop display-manager-test || true
-    systemd-run --unit=display-manager-test --collect --setenv=XDG_CURRENT_DESKTOP=GNOME \
-        --setenv=XDG_SESSION_TYPE=wayland --setenv=XDG_SESSION_CLASS=user \
-        runuser --login --whitelist-environment=XDG_CURRENT_DESKTOP alice --command 'sleep infinity'
-    for _ in {1..50}; do
-        session="$(loginctl show-user alice --property=Display --value)" && [[ $session ]] &&
-            [[ $(loginctl show-session "$session" --property=State --value) != closing ]] && return
-        sleep 0.2
-    done
-    false
+# Applies the plan of desktops.toml by SSH, with only these desktops installed: yes, then no to the
+# restart, which systemd would do without asking the applications.
+apply_by_ssh() {
+    local sessions=/usr/share/wayland-sessions name
+    helper_ended; rm -rf /everywhere /gnome-only /run/pixodrome-restart.json $sessions; mkdir $sessions
+    for name; do touch "$sessions/$name.desktop"; done
+    printf 'y\nn\n' | "${by_ssh[@]}" pixodrome-cli apply > /root/output 2>&1 || { cat /root/output; return 1; }
+    cat /root/output; tr -s '[:space:]' ' ' < /root/output > /root/sentences
+    test -e /everywhere
+    grep -F "all your applications will be closed at once, without asking you anything" /root/sentences
+    refute grep -F "Restarting." /root/sentences
 }
 inhibitors() { systemd-inhibit --list --no-legend --no-pager; }
 finished_alone() {
@@ -194,18 +220,18 @@ END
 try_version() {
     version="$1"
     : > "$work/log"
-    # Outside of a container, root may always read the environment of alice.
     wait_for_memory "Fedora $version" || fail "the memory is short"
     prepare_image "$version" "dnf upgrade -y --refresh
         dnf install -y $(requirements) systemd dbus-broker python3 procps-ng util-linux \
             openssh-server openssh-clients rpm-build" || fail "the image cannot be prepared"
-    podman run --detach --rm --systemd=always --cap-add=SYS_PTRACE --name "$container" "$image" \
+    podman run --detach --rm --systemd=always --name "$container" "$image" \
         bash -c 'until test -e /root/ready; do sleep 0.2; done; exec /usr/sbin/init' >> "$work/log" 2>&1 ||
         fail "the container cannot start"
     podman cp "$rpm" "$container:/root/pixodrome.rpm"
     podman cp "$work/lib.sh" "$container:/root/lib.sh"
     podman cp "$work/terminal.py" "$container:/root/terminal.py"
     podman cp "$work/tree.spec" "$container:/root/tree.spec"
+    podman cp "$work/desktops.toml" "$container:/root/desktops.toml"
     # The unit of polkit has a sandbox that a rootless container cannot set up. Nothing is
     # applied before the updates of the system.
     inside 'dnf upgrade -y --refresh; dnf install -y /root/pixodrome.rpm systemd dbus-broker python3 procps-ng util-linux \
@@ -233,7 +259,7 @@ END' || fail "the container cannot be prepared"
         for _ in {1..100}; do
             ! systemctl is-active systemd-logind || break; sleep 0.2
         done
-        systemctl start polkit sshd; log_into_gnome; systemctl start user@1000' || fail "logind and polkit do not start"
+        systemctl start polkit sshd user@1000' || fail "logind and polkit do not start"
     inotify_is_taken
 
     expect "Ctrl+C lets the step end, says so, and starts nothing else" '
@@ -262,16 +288,28 @@ END' || fail "the container cannot be prepared"
         again
         "${as_alice[@]}" systemd-run --user -E XDG_CURRENT_DESKTOP=GNOME pixodrome-cli apply --yes
         begun; systemctl stop user@1000; refute pgrep -x pixodrome-cli; refute test -e /root/ended
-        finished_alone; log_into_gnome; systemctl start user@1000'
+        finished_alone; systemctl start user@1000'
 
     expect "so does a session by SSH that is ended by force in the middle of a transaction of DNF" '
-        again; catalogue=/usr/share/pixodrome/modifications.toml; cp $catalogue /root/
+        again; cp $catalogue /root/
         sed -i "s|dnf install -y tree|dnf install -y /root/repo/noarch/tree-99-1.noarch.rpm|" $catalogue
         "${by_ssh[@]}" pixodrome-cli apply --yes > /root/output 2>&1 & appears /root/in-transaction
         loginctl terminate-user alice; wait || true; cat /root/output
         refute pgrep -x pixodrome-cli; refute test -e /root/ended; refute rpm -q tree
         finished_alone; rpm -q tree-99; rpm -V tree
-        mv /root/modifications.toml $catalogue; log_into_gnome; systemctl start user@1000'
+        mv /root/modifications.toml $catalogue'
+
+    expect "by SSH, the plan is the one of the only desktop installed" '
+        again; cp $catalogue /root/; cp /root/desktops.toml $catalogue
+        "${by_ssh[@]}" env > /root/environment; refute grep XDG_CURRENT_DESKTOP /root/environment
+        apply_by_ssh gnome; test -e /gnome-only; refute grep -F "installed. This plan" /root/sentences'
+    expect "by SSH without any desktop, it has what suits every computer, and says so" '
+        apply_by_ssh; refute test -e /gnome-only
+        grep -F "neither GNOME nor KDE Plasma is installed. This plan has what suits every computer" /root/sentences'
+    expect "by SSH with both, it asks to run Pixodrome in one of them" '
+        apply_by_ssh gnome plasma; refute test -e /gnome-only
+        grep -F "GNOME and KDE Plasma are both installed" /root/sentences
+        rm -r /usr/share/wayland-sessions; mv /root/modifications.toml $catalogue'
 
     expect "a second application is refused, sleep and shutdown too, and the first one goes on" '
         again
@@ -318,7 +356,7 @@ END' || fail "the container cannot be prepared"
         "${apply[@]}" > /root/output 2>&1; tail -n 40 /root/output
         grep -F "did not let Pixodrome block sleep and shutdown" /root/output
         grep -F -- "- Next Step (next): applied" /root/output
-        systemctl unmask --runtime systemd-logind; systemctl start systemd-logind; log_into_gnome'
+        systemctl unmask --runtime systemd-logind; systemctl start systemd-logind'
     expect "Ctrl+C at the password changes nothing, and gives the terminal back" '
         again; rm /etc/polkit-1/rules.d/00-test.rules; sleep 2
         in_terminal ctrl-c-at-the-password "${apply[@]}"

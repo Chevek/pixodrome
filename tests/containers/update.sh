@@ -58,19 +58,11 @@ nothing_waits() { ls -l / "$offline"; [[ ! -L /system-update && -z $(ls "$offlin
 helper_ended() { for _ in {1..300}; do pgrep -x pixodrome-helpe > /dev/null || return 0; sleep 0.2; done; false; }
 # The question that precedes the restart, or this other text.
 prepared() { for _ in {1..300}; do ! grep -qF "${2:-Restart now to install them?}" "$1" || return 0; sleep 0.1; done; false; }
-# As a user has one at the screen: runuser plays the display manager.
-log_into_gnome() {
+# Once logind answers.
+start_polkit() {
     for _ in {1..300}; do busctl status org.freedesktop.login1 > /dev/null 2>&1 && break; sleep 0.2; done
     systemd-run --unit=polkitd-test /usr/lib/polkit-1/polkitd --no-debug
-    systemd-run --unit=display-manager-test --collect --setenv=XDG_CURRENT_DESKTOP=GNOME \
-        --setenv=XDG_SESSION_TYPE=wayland --setenv=XDG_SESSION_CLASS=user \
-        runuser --login --whitelist-environment=XDG_CURRENT_DESKTOP alice --command 'sleep infinity'
-    for _ in {1..300}; do
-        session="$(loginctl show-user alice --property=Display --value)" && [[ $session ]] &&
-            [[ $(loginctl show-session "$session" --property=State --value) != closing ]] &&
-            pkaction --action-id io.github.chevek.pixodrome.apply && return
-        sleep 0.2
-    done
+    for _ in {1..300}; do pkaction --action-id io.github.chevek.pixodrome.apply && return; sleep 0.2; done
     false
 }
 END
@@ -234,7 +226,7 @@ END
         chmod +x /usr/bin/systemctl
         rpm -q dnf5 systemd; touch /ready; for _ in {1..600}; do [[ $(< /proc/1/comm) != systemd ]] || exit 0; sleep 0.1; done
         exit 1'
-    prepare log_into_gnome
+    prepare start_polkit
     inotify_is_taken
 
     # Whether updates wait, before any password.
@@ -292,7 +284,7 @@ END
     expect "nor Ctrl+C at the question" "python3 /root/interrupt.py; helper_ended; nothing_waits"
     restart
     sleep 5
-    expect "a start after that installs nothing" "rpm -q app-1; log_into_gnome"
+    expect "a start after that installs nothing" "rpm -q app-1; start_polkit"
 
     flatpaks
 
@@ -387,7 +379,7 @@ END
     shown "Restarting."
     prepare "rpm -e other; rm /var/tmp/restarts"
     restart_twice
-    expect "a package removed after the preparation prevents the updates" "log_into_gnome; rpm -q app-1; ls -l / \$offline"
+    expect "a package removed after the preparation prevents the updates" "start_polkit; rpm -q app-1; ls -l / \$offline"
     apply 10 "" --yes
     shown " were not installed by the restart: "
 
@@ -396,7 +388,7 @@ END
     apply 7 $'y\ny'
     shown "Restarting."
     restart_twice
-    expect "a failure of the start leaves the old version" "log_into_gnome; rpm -q app-1; rm /fails /var/tmp/restarts
+    expect "a failure of the start leaves the old version" "start_polkit; rpm -q app-1; rm /fails /var/tmp/restarts
         [[ ! -L /system-update && \$(state) == 'status = \"transaction-incomplete\"' ]]"
     apply 10 "" --yes
     shown " failed during the restart."
@@ -416,7 +408,7 @@ END
     restart_twice
     expect "the start installs it with the replacement, then restarts" '
         rpm -q app-2 new-name; refute rpm -q old-name; nothing_waits; dnf history list | tee /dev/stderr | grep -F "dnf upgrade --offline"
-        log_into_gnome'
+        start_polkit'
 
     # Ours is less than 24 hours old, so nothing takes the place of that of GNOME Software.
     expect "GNOME Software prepares newer updates" '
@@ -476,13 +468,12 @@ try_version() {
         podman pull --quiet "$image:$version" > /dev/null
         pulled="$image:$version"
     fi
-    # systemd takes over once everything is installed. Outside of a container, root may
-    # always read the environment of a process of alice.
+    # systemd takes over once everything is installed.
     # Podman would empty the journal at each start.
     mkdir "$work/journal"
     wait_for_memory "Fedora $version" || fail "the memory is short"
     prepare_image "$version" "$tools" || fail "the image cannot be prepared"
-    podman run --detach --volume "$work/journal:/var/log/journal:Z" --systemd=always --tmpfs /boot:size=20M --cap-add=SYS_PTRACE --name "$container" "$image" \
+    podman run --detach --volume "$work/journal:/var/log/journal:Z" --systemd=always --tmpfs /boot:size=20M --name "$container" "$image" \
         bash -c 'until [[ -e /ready ]]; do sleep 0.1; done; exec /sbin/init' > "$work/log" 2>&1 ||
         fail "the container cannot start"
     podman cp "$work/lib.sh" "$container:/root/lib.sh"
