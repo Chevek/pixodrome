@@ -296,15 +296,17 @@ fn gives_software_its_own_category() {
     };
     let all = json!([
         ["steam", "done"],
+        ["epic-games", "to-do"],
         ["openrgb", "to-do"],
         ["fastfetch", "to-do"]
     ]);
-    let added = ["--add", "steam", "--add", "openrgb", "--add", "fastfetch"];
+    let added = ["steam", "epic-games", "openrgb", "fastfetch"].map(|id| ["--add", id]);
+    let added = added.as_flattened();
 
     assert_eq!(software(&[], "excluded"), all);
     assert_eq!(software(&[], "retained"), json!([]));
-    assert_eq!(software(&added, "retained"), all);
-    assert_eq!(software(&added, "excluded"), json!([]));
+    assert_eq!(software(added, "retained"), all);
+    assert_eq!(software(added, "excluded"), json!([]));
 }
 
 #[test]

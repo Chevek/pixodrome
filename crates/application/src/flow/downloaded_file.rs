@@ -34,8 +34,8 @@ pub enum FileAnswer {
     Without,
 }
 
-/// The questions of this plan, in its order: none for a file that is already in place. To ask only once nothing else comes before the
-/// application, and never if the user is not there to answer.
+/// The questions of this plan, in its order: none for a file that is already in place. To ask only
+/// once nothing else comes before the application, and never if the user is not there to answer.
 pub fn file_questions<'a>(plan: &Plan<'a>) -> Vec<FileQuestion<'a>> {
     let files = GivenFiles::for_plan(plan);
     let steps = plan.steps_to_run().into_iter();
