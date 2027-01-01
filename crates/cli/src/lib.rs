@@ -29,6 +29,7 @@ mod scheduled;
 mod secure_boot;
 mod style;
 mod text;
+mod unfinished_before_updates;
 mod unfinished_driver;
 mod uninstall;
 mod update;
