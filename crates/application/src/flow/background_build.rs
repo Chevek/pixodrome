@@ -10,15 +10,17 @@ use pixodrome_engine::{Machine, Plan, Warning};
 use crate::background::{BUILDING_ENDS, is_building};
 
 /// The installed kernels without the module of the NVIDIA driver, the newest first. Nothing
-/// without this driver, or if nothing builds its module here. Needs no root.
+/// without this driver, or if nothing builds its module here. Fails without an answer, also if no
+/// kernel is found. Needs no root.
 pub const WITHOUT_MODULE: &str = r#"
 set -o pipefail
 tool=/usr/libexec/pixodrome/pixodrome-driver-module
 origin="$("$tool" origin)" || exit 126
 [[ $origin == built ]] || exit 0
+compgen -G "/boot/vmlinuz-*" > /dev/null || exit 126
 for file in /boot/vmlinuz-*; do
     kernel="${file##*/vmlinuz-}" status=0
-    [[ $kernel != "*" && $kernel != 0-rescue-* ]] || continue
+    [[ $kernel != 0-rescue-* ]] || continue
     "$tool" check "$kernel" || status=$?
     case $status in 0) ;; 1) echo "$kernel" ;; *) exit 126 ;; esac
 done | "$tool" order

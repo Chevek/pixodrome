@@ -44,11 +44,13 @@ jobs:
           - { trial: nvidia-update, fedora: 44, case: current-cachyos }
           - { trial: nvidia-update, fedora: 44, case: 580xx-cachyos-lts }
           - { trial: nvidia-update, fedora: 44, case: current-held }
+          - { trial: nvidia-update, fedora: 44, case: current-background }
           - { trial: nvidia-update, fedora: 45, case: current-fedora }
           - { trial: nvidia-update, fedora: 45, case: 580xx-fedora }
           - { trial: nvidia-update, fedora: 45, case: current-cachyos }
           - { trial: nvidia-update, fedora: 45, case: 580xx-cachyos-lts }
           - { trial: nvidia-update, fedora: 45, case: current-held }
+          - { trial: nvidia-update, fedora: 45, case: current-background }
           # Every upgrade between two accepted versions: the script finds them.
           - { trial: release-upgrade, fedora: "", case: no_nvidia }
           - { trial: release-upgrade, fedora: "", case: lost_repositories }

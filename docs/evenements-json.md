@@ -343,7 +343,7 @@ La réparation du pilote NVIDIA reste possible, mais annule ce qui est programm�
 | `update::last::last_update` | ce qu'est devenue la dernière mise à jour armée, après le redémarrage : `date`, et `result` | `Installed` : `is_recent` vaut `true` pendant 24 heures. `Failed` : `messages` de DNF, vide si l'utilisateur ne peut pas les lire. `NotRun` : rien n'a été installé. `None` aussi si le système a été mis à jour autrement depuis un échec |
 | `system_updates` | `updates` | `None` : à jour. `Available` : la mise à jour vient d'abord, sauf si `is_recent` vaut `true` : avertir et continuer. `HeldBack` : il ne reste que les [paquets en attente](#paquets-en-attente), les nommer avec leur cause, sans bloquer. `Unknown`, avec sa cause : **bloque aussi**, avec la même exception. Jamais à prendre pour « à jour » |
 | | `unreachable` | dépôts tiers sans réponse, à montrer sans bloquer |
-| `changed_since_start` | paquets du système changés depuis le démarrage | proposer de redémarrer |
+| `changed_since_start` | paquets du système changés depuis le démarrage | proposer de redémarrer, après avoir regardé si [un pilote se compile](#un-pilote-se-compile-avant-les-mises-à-jour) |
 
 **3. La mise à jour est-elle possible maintenant ?**
 
@@ -552,6 +552,23 @@ Installer des mises à jour redémarre l'ordinateur : si une demande de clé d'u
 | `CancelScheduled` | pas de code sûr, une application en redonnerait un, mais une mise à jour est déjà programmée | s'arrêter, et dire de l'annuler avant de relancer : l'assistant root refuse toute application d'ici là |
 | `FollowAdvice` | pas de code sûr, et ce plan n'en redonne pas | s'arrêter, et renvoyer au conseil de `advice` |
 
+### Un pilote se compile avant les mises à jour
+
+`flow::BuildBeforeRestart::new` (`crates/application/src/flow/background_build.rs`) dit si le pilote NVIDIA empêche un redémarrage. L'appeler sans root, avant tout téléchargement et avant de proposer le redémarrage, avec le `UpdateRestart` concerné : `ToInstall`, `Scheduled` ou `ChangedPackages`. `None` : rien ne l'empêche. Pour les mises à jour, avant la question sur le code MOK.
+
+- `InProgress` : il se compile, ou rien ne permet de le savoir. Proposer d'attendre. Après un oui, appeler `wait`, hors du fil de l'interface, jusqu'à ce qu'il ne rende plus `None` : chaque appel dure 10 secondes au plus, et le tout 30 minutes. Ne plus l'appeler suffit pour abandonner.
+- `Failed` : une compilation précédente a échoué, et le module manque toujours.
+
+| Résultat | Suite |
+|---|---|
+| `BuildEnd::Ready` | reprendre là où l'on en était, sans refaire la recherche |
+| `Failed`, `next` vaut `Restart` (à installer, ou déjà programmée) | le dire, avec `kernels`, et proposer quand même la mise à jour ou son redémarrage |
+| `Failed`, `next` vaut `WithoutRestart` (système à jour, échec déjà là) | le dire, ne pas proposer de redémarrer, et continuer : ce plan connaît l'échec |
+| `Failed`, `next` vaut `RunAgain` (système à jour, échec pendant l'attente) | le dire, ne pas proposer de redémarrer, s'arrêter et dire de relancer : un nouveau plan peut réparer |
+| `BuildEnd::Unfinished`, refus ou abandon | s'arrêter sans rien changer, et dire de relancer plus tard. Une mise à jour déjà programmée le reste |
+
+Sans personne pour répondre (`--yes`), n'attendre jamais : avertir seulement.
+
 ### Demander le redémarrage
 
 `flow::RestartRequest` (`crates/application/src/flow/restart.rs`) est la seule façon de redémarrer, vers le firmware comprise. Elle va en deux temps, car le bureau peut fermer l'interface aussitôt :
@@ -563,7 +580,7 @@ Après une application, ou sans rien à appliquer, `End` prépare cette demande 
 
 **À distance**, une demande vers les réglages du firmware retient les choix, mais ne peut pas être envoyée : `is_out_of_reach` le dit. Ne rien demander alors, et dire de le faire devant l'ordinateur. `send` la refuse de toute façon.
 
-**Limite : pour le reste, `RestartRequest::new` ne refuse rien.** Cette fonction est publique et ne vérifie aucun de ces trois dangers, même s'ils viennent d'une application précédente. Pour les redémarrages ci-dessous, c'est donc encore à l'interface d'y veiller : pour le code MOK, avec [`CodeBeforeUpdates`](#le-code-mok-avant-les-mises-à-jour). Une interface qui l'appellerait après une application, au lieu de passer par `End`, perdrait aussi cette protection. Ces vérifications viendront avec la [tranche 2](feuille-de-route.md#parcours-commun-aux-interfaces).
+**Limite : pour le reste, `RestartRequest::new` ne refuse rien.** Cette fonction est publique et ne vérifie aucun de ces trois dangers, même s'ils viennent d'une application précédente. Pour les redémarrages ci-dessous, c'est donc encore à l'interface d'y veiller : pour le code MOK, avec [`CodeBeforeUpdates`](#le-code-mok-avant-les-mises-à-jour), et pour un pilote qui se compile, avec [`BuildBeforeRestart`](#un-pilote-se-compile-avant-les-mises-à-jour). Une interface qui l'appellerait après une application, au lieu de passer par `End`, perdrait aussi cette protection. Ces vérifications viendront avec la [tranche 2](feuille-de-route.md#parcours-commun-aux-interfaces).
 
 **Qui redémarre ?** `flow::restarting_desktop` le dit, à appeler avant chaque question sur un redémarrage. `Some` : GNOME ou KDE, qui laisse enregistrer les documents. C'est celui de la session ou, depuis une console ou par SSH, celui que **le même utilisateur** a ouvert sur l'ordinateur. `screen` dit où il affiche sa demande : `OfThisSession`, `OtherConsole` (l'utilisateur est devant l'ordinateur, dans une console : lui dire de passer à son bureau) ou `Distant` (la session est à distance). Hors d'`OfThisSession`, dire avant la question que des documents y sont peut-être ouverts, et après le oui, où la demande s'affiche. `None`, dans un autre bureau ou si aucun des deux n'est ouvert : `systemctl reboot`. **Dire alors avant la question que toutes les applications seront fermées sans rien demander.** Ce n'est pas toujours le `desktop` du plan : un bureau installé peut être fermé, et le lui demander pourrait lancer son service. Le constat : [mises-a-jour.md](../documentations/mises-a-jour.md#bureau-ouvert-vu-dune-console-ou-de-ssh).
 
