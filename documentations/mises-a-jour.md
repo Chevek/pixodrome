@@ -37,7 +37,7 @@ Le journal de root est le dernier fichier de `/var/log/pixodrome/`, sa copie dan
 | « it would have removed other packages to prepare the NVIDIA driver », ou erreur pendant cette préparation | journal de root | `crates/application/src/update/module.rs` (`headers`), `system/pixodrome-module-build` (`prepare`) | `tests/containers/nvidia-update.sh 45 current-fedora` |
 | « DNF ended with the error », « they are not ready » | journal de root, après `preparing` ou `preparing-module` | `crates/application/src/update/module.rs` (`PREPARE_WITH_MODULE`), `system/pixodrome-module-build` (`exclusion`, `arguments`) | `tests/containers/nvidia-update.sh 45 current-held` |
 | « system updates are waiting » sans fin | `/usr/libexec/pixodrome/pixodrome-check-updates; echo $?` : 0 rien, 100 oui, 101 seulement des paquets en attente. Il affiche les dépôts sans réponse | `system/pixodrome-check-updates`, `crates/application/src/updates.rs` | `tests/check-updates.sh` |
-| « could not find out whether system updates are waiting » | la même commande | les mêmes, `crates/cli/src/requirement.rs` | `tests/check-updates.sh` |
+| « could not find out whether system updates are waiting » | la même commande | les mêmes, `crates/cli/src/search.rs` | `tests/check-updates.sh` |
 | « Not enough space » | `/usr/libexec/pixodrome/pixodrome-update-needs` : `place BESOIN LIBRE DISQUE DOSSIER` | `system/pixodrome-update-needs` | `tests/update-needs.sh` |
 | « the next restart would not install them » (`not-armed`) | `readlink /system-update` : un autre outil est passé devant | `crates/application/src/update/helper.rs` (`arm`), `update/scheduled.rs` | `tests/containers/update.sh` |
 | « failed during the restart » | `sudo journalctl --unit=dnf5-offline-transaction.service`, `dnf history list` | `crates/application/src/update/last.rs` | `tests/containers/update.sh` |
@@ -56,7 +56,7 @@ Les autres questions. Vue d'ensemble : `docs/architecture.md`.
 
 | Question | Code | Tests |
 |---|---|---|
-| Quand les mises à jour sont-elles exigées ? | `crates/cli/src/requirement.rs`, `crates/application/src/updates.rs` | `crates/cli/tests/update.rs` |
+| Quand les mises à jour sont-elles exigées ? | `crates/application/src/flow/preliminaries.rs`, `crates/application/src/updates.rs` ; phrases, `crates/cli/src/search.rs` | `crates/application/tests/flow/search.rs`, `crates/cli/tests/update.rs` |
 | Un pilote se compile encore, avant ces redémarrages | `crates/application/src/flow/background_build.rs`, `crates/cli/src/background_build.rs` | `crates/application/tests/flow/background_build.rs`, `crates/cli/tests/background_build.rs`, `tests/containers/nvidia-update.sh 44 current-background` |
 | Taille, place, connexion, batterie | `crates/application/src/update/conditions.rs`, `system/pixodrome-update-needs`, `system/pixodrome-dnf-plan` | `crates/cli/tests/update_conditions.rs` |
 | Déroulement en root, commandes DNF | `crates/application/src/update.rs`, `update/helper.rs`, `update/prepared.rs`, `update/answers.rs` | `crates/application/tests/update.rs`, `tests/containers/update.sh` |

@@ -320,7 +320,7 @@ Un seul objet, écrit à la fin. Sans `--yes`, rien n'est demandé et rien n'est
 
 ## Avant la mise à jour préalable
 
-L'assistant ne vérifie pas que le système est à jour : **c'est à l'interface de ne rien appliquer avant**, sauf si le plan n'a [aucune étape de root](#étapes-sans-root). Elle se renseigne elle-même, sans root et sans télécharger de paquet. Rien de cela ne passe par les événements. Exemple complet : `crates/cli/src/preliminaries.rs`, `requirement.rs` et `update.rs`.
+L'assistant ne vérifie pas que le système est à jour : **c'est à l'interface de ne rien appliquer avant**, sauf si le plan n'a [aucune étape de root](#étapes-sans-root). Elle se renseigne elle-même, sans root et sans télécharger de paquet. Rien de cela ne passe par les événements. Les [préalables](#les-préalables) le font pour elle jusqu'aux mises à jour à installer. Exemple complet : `crates/cli/src/preliminaries.rs`, puis `update.rs`.
 
 Exception : avec [`driver-module-missing`](plan-json.md#module-nvidia-manquant), la réparation du pilote passe avant toute mise à jour. Deux autres : [une étape inachevée dont le démarrage a besoin](#une-étape-inachevée-avant-les-mises-à-jour), et [un code MOK perdu ou incertain](#le-code-mok-avant-les-mises-à-jour).
 
@@ -332,20 +332,39 @@ Exception : avec [`driver-module-missing`](plan-json.md#module-nvidia-manquant),
 |---|---|
 | `NothingAllowed` | le module du pilote NVIDIA manque et ce plan ne le répare pas : rien ne peut être appliqué. [`driver-module-missing`](plan-json.md#module-nvidia-manquant) dit quoi faire |
 | `RepairCancels` | la réparation annule cette mise à jour programmée : le dire avant l'accord |
+| `FirmwareUpdates` | annoncer ces mises à jour du firmware : `device`, `installed`, `available`. Pixodrome ne les installe pas. Sans cette étape, rien ne prouve qu'il n'y en a aucune |
 | `Unfinished` | dire [ce qui est inachevé](#une-étape-inachevée-avant-les-mises-à-jour). Rien ne suit |
 | `ScheduledUpdate` | dire qu'une mise à jour est déjà programmée, par qui, et qu'elle passe d'abord |
 | `Build` | [un pilote se compile](#un-pilote-se-compile-avant-les-mises-à-jour), ou n'a pas pu l'être. S'il se compile, proposer d'attendre, puis rendre `build` à `waited` |
 | `ScheduledRestart` | dire ce que fait le redémarrage. Avec un `code`, poser [ses questions](#le-code-mok-avant-les-mises-à-jour), puis donner les réponses à `answer`. Sans personne pour répondre, dire de redémarrer sans Pixodrome, après la compilation si `is_building` |
 | `Restart` | les choix sont déjà retenus : le dire, [proposer ce redémarrage](#demander-le-redémarrage), et l'envoyer après un oui. Rien ne suit, même après un non |
-| `SystemUpdates` | le système doit être à jour : suivre la suite de cette partie. Si l'application peut commencer sans notre mise à jour préalable, appeler `updates_can_wait`, puis `next_step` |
+| `AgreedRestart` | l'utilisateur vient d'accepter ce redémarrage, et les choix sont retenus depuis : le dire, et l'envoyer sans autre question. Rien ne suit, même s'il n'a pas lieu |
+| `Search` | dire que la recherche peut durer quelques minutes, la lancer avec `run` hors du fil de l'interface, puis la rendre à `searched`. Voir [la recherche](#la-recherche) |
+| `Searched` | la recherche est finie. `last` : ce qu'est devenue la dernière mise à jour préalable, si cela dit encore quelque chose. `unreachable` : dépôts tiers sans réponse, à montrer sans bloquer |
+| `HeldBack` | il ne reste que les [paquets en attente](#paquets-en-attente) : les nommer avec leur cause, sans bloquer. `all_answered` vaut `false` si un dépôt n'a pas répondu : ne pas dire que le reste est à jour |
+| `ChangedPackages` | le système est à jour, mais ces paquets ont changé depuis le démarrage : les nommer. Si `is_restart_advised`, proposer de redémarrer, puis donner la réponse à `answer` (`restart`). Sans oui, l'application continue, et rien n'est retenu |
+| `UpdatesCanWait` | d'autres mises à jour sont sorties, mais les nôtres ont moins de 24 heures : avertir et continuer |
+| `UnknownUpdates` | personne ne sait si des mises à jour attendent, avec la cause. **Jamais à dire « à jour ».** `can_wait` : les nôtres ont moins de 24 heures, cela suffit. Sinon rien ne peut être appliqué : proposer de réessayer, puis appeler `search_again` |
+| `UpdatesToInstall` | des mises à jour passent d'abord : suivre [la suite de cette partie](#installer-les-mises-à-jour-dabord), que les préalables ne font pas encore |
 | `Ready` | plus rien de cette liste ne passe avant l'application |
 | `Stopped` | s'arrêter : les étapes précédentes ont dit pourquoi, ou l'utilisateur n'a pas dit oui |
 
 `is_attended` : `false` si personne ne peut répondre (`--yes`). Les étapes sont alors seulement à dire : rien n'est attendu, retenu ni redémarré.
 
-### Chercher, puis installer
+### La recherche
 
-**1. Une mise à jour est-elle déjà programmée ?** Une seule peut l'être à la fois. Les préalables le regardent avant toute recherche, et après `updates_can_wait`. L'interface le regarde de nouveau après la question sur l'application, avec `flow::ScheduledUpdate::now`. Ce que disent les fonctions :
+Les préalables la donnent, et disent seuls ce que sa réponse permet. L'interface n'appelle donc pas `system_updates`, `last_update`, `changed_since_start` ni `firmware_updates`.
+
+- Elle commence à « Appliquer » et **vaut pour cette tentative**. Revenir aux choix abandonne les préalables, et le prochain « Appliquer » cherche de nouveau. Aucune limite en heures. Le résultat d'une recherche précédente est refusé.
+- `SearchInProgress::run` demande toujours aux dépôts, sans root et sans télécharger de paquet : 5 minutes au plus. L'abandonner ne change rien.
+- Seuls les dépôts de Fedora doivent répondre. Sans eux, l'état est inconnu, même si les autres n'ont rien.
+- Une dernière mise à jour préalable réussie depuis moins de 24 heures suffit pour commencer, même si d'autres attendent ou si l'état est inconnu.
+- `last` n'est donné qu'une fois, et seulement s'il dit quelque chose de l'ordinateur d'aujourd'hui : une réussite de moins de 24 heures (`Installed`), ou un problème tant que le système n'est pas à jour. `Failed` : `messages` de DNF, vide si l'utilisateur ne peut pas les lire. `NotRun` : rien n'a été installé.
+- Le redémarrage conseillé (`ChangedPackages`) vient après la question sur [un pilote qui se compile](#un-pilote-se-compile-avant-les-mises-à-jour). Il n'est pas proposé si le plan rappelle déjà un redémarrage.
+
+### Mise à jour déjà programmée
+
+Une seule peut l'être à la fois. Les préalables le regardent avant toute recherche, et après elle si l'application peut commencer sans notre mise à jour préalable. L'interface le regarde de nouveau après la question sur l'application, avec `flow::ScheduledUpdate::now`. Ce que disent les fonctions :
 
 | Fonction | Réponse | Conduite |
 |---|---|---|
@@ -357,23 +376,15 @@ Exception : avec [`driver-module-missing`](plan-json.md#module-nvidia-manquant),
 
 La réparation du pilote NVIDIA reste possible, mais annule ce qui est programmé : le dire avant l'accord.
 
-**2. Le système est-il à jour ?**
+### Installer les mises à jour d'abord
 
-| Fonction | Réponse | Conduite |
-|---|---|---|
-| `update::last::last_update` | ce qu'est devenue la dernière mise à jour armée, après le redémarrage : `date`, et `result` | `Installed` : `is_recent` vaut `true` pendant 24 heures. `Failed` : `messages` de DNF, vide si l'utilisateur ne peut pas les lire. `NotRun` : rien n'a été installé. `None` aussi si le système a été mis à jour autrement depuis un échec |
-| `system_updates` | `updates` | `None` : à jour. `Available` : la mise à jour vient d'abord, sauf si `is_recent` vaut `true` : avertir et continuer. `HeldBack` : il ne reste que les [paquets en attente](#paquets-en-attente), les nommer avec leur cause, sans bloquer. `Unknown`, avec sa cause : **bloque aussi**, avec la même exception. Jamais à prendre pour « à jour » |
-| | `unreachable` | dépôts tiers sans réponse, à montrer sans bloquer |
-| `changed_since_start` | paquets du système changés depuis le démarrage | proposer de redémarrer, après avoir regardé si [un pilote se compile](#un-pilote-se-compile-avant-les-mises-à-jour) |
-
-**3. La mise à jour est-elle possible maintenant ?**
+À `UpdatesToInstall`. Avant le premier accord, regarder ce qui passe avant elles : [une étape inachevée](#une-étape-inachevée-avant-les-mises-à-jour), [un pilote qui se compile](#un-pilote-se-compile-avant-les-mises-à-jour), puis [le code MOK](#le-code-mok-avant-les-mises-à-jour). Ensuite, la mise à jour est-elle possible maintenant ?
 
 | Fonction | Conduite |
 |---|---|
 | `update::conditions::update_needs` | montrer `download`, en octets, avant l'accord. Si `shortages` n'est pas vide, dire où (`mount`), combien il faut (`needed`) et ce qui est libre (`free`), et ne pas lancer l'assistant. La compilation du module NVIDIA y est comptée, avec sa place dans `/tmp`, ou dans `/var/tmp` si `/tmp` est trop petit. `None` : taille inconnue, le dire et continuer |
 | `update::conditions::is_metered` | demander l'accord de télécharger sur cette connexion. Un état inconnu rend `false` : pas de question |
 | `update::conditions::is_on_battery` | à `update-ready` : conseiller de brancher l'ordinateur, sans bloquer |
-| `firmware_updates` | mises à jour du firmware que le bureau connaît : `device`, `installed`, `available`. Les annoncer seulement, Pixodrome ne les installe pas. Une liste vide ne prouve pas qu'il n'y en a aucune |
 
 ## Mise à jour préalable
 
@@ -600,20 +611,20 @@ Installer des mises à jour redémarre l'ordinateur : si une demande de clé d'u
 
 Sans personne pour répondre (`--yes`), n'attendre jamais : avertir seulement.
 
-Pour une mise à jour déjà programmée, les [préalables](#les-préalables) posent eux-mêmes cette question, comme les deux précédentes, dans le bon ordre.
+Pour une mise à jour déjà programmée et pour des paquets changés depuis le démarrage, les [préalables](#les-préalables) posent eux-mêmes cette question, dans le bon ordre, comme les deux précédentes pour la première. Seul `ToInstall` est encore à demander par l'interface.
 
 ### Demander le redémarrage
 
 `flow::RestartRequest` (`crates/application/src/flow/restart.rs`) est la seule façon de redémarrer, vers le firmware comprise. Elle va en deux temps, car le bureau peut fermer l'interface aussitôt :
 
-1. `RestartRequest::new` retient les [choix](#choix-retenus) et rend ce qu'il faut montrer. L'appeler avant de poser la question. Exception, `ChangedPackages` : après le oui, car sans ce redémarrage l'application continue. S'arrêter là ne redémarre rien, et les choix restent retenus.
+1. `RestartRequest::new` retient les [choix](#choix-retenus) et rend ce qu'il faut montrer. L'appeler avant de poser la question. Exception, `ChangedPackages`, que les préalables donnent après le oui, car sans ce redémarrage l'application continue. S'arrêter là ne redémarre rien, et les choix restent retenus.
 2. `send`, seulement après un oui, demande le redémarrage.
 
 Après une application, ou sans rien à appliquer, `End` prépare cette demande et seul `End::restart_request` la donne : elle la refuse tant que le code MOK n'est pas noté, qu'une étape nécessaire au démarrage n'a pas abouti ou qu'un pilote se compile. `reason` y vaut `None`.
 
 **À distance**, une demande vers les réglages du firmware retient les choix, mais ne peut pas être envoyée : `is_out_of_reach` le dit. Ne rien demander alors, et dire de le faire devant l'ordinateur. `send` la refuse de toute façon.
 
-**Limite : pour le reste, `RestartRequest::new` ne refuse rien.** Cette fonction est publique et ne vérifie aucun de ces trois dangers, même s'ils viennent d'une application précédente. `ScheduledUpdate` fait exception : seuls les [préalables](#les-préalables) donnent ce redémarrage, une fois tout vérifié, et une interface qui le demanderait à `new` ne compile pas. Pour les autres redémarrages ci-dessous, c'est donc encore à l'interface d'y veiller : pour une étape inachevée, avec [`UnfinishedBeforeUpdates`](#une-étape-inachevée-avant-les-mises-à-jour), pour un pilote qui se compile, avec [`BuildBeforeRestart`](#un-pilote-se-compile-avant-les-mises-à-jour), puis pour le code MOK, avec [`CodeBeforeUpdates`](#le-code-mok-avant-les-mises-à-jour). Une interface qui l'appellerait après une application, au lieu de passer par `End`, perdrait aussi cette protection. Ces vérifications viendront avec la [tranche 2](feuille-de-route.md#parcours-commun-aux-interfaces).
+**Limite : pour le reste, `RestartRequest::new` ne refuse rien.** Cette fonction est publique et ne vérifie aucun de ces trois dangers, même s'ils viennent d'une application précédente. `ScheduledUpdate` et `ChangedPackages` font exception : seuls les [préalables](#les-préalables) donnent ces redémarrages, et une interface qui les demanderait à `new` ne compile pas. Pour les autres redémarrages ci-dessous, c'est donc encore à l'interface d'y veiller : pour une étape inachevée, avec [`UnfinishedBeforeUpdates`](#une-étape-inachevée-avant-les-mises-à-jour), pour un pilote qui se compile, avec [`BuildBeforeRestart`](#un-pilote-se-compile-avant-les-mises-à-jour), puis pour le code MOK, avec [`CodeBeforeUpdates`](#le-code-mok-avant-les-mises-à-jour). Une interface qui l'appellerait après une application, au lieu de passer par `End`, perdrait aussi cette protection. Ces vérifications viendront avec la [tranche 2](feuille-de-route.md#parcours-commun-aux-interfaces).
 
 **Qui redémarre ?** `flow::restarting_desktop` le dit, à appeler avant chaque question sur un redémarrage. `Some` : GNOME ou KDE, qui laisse enregistrer les documents. C'est celui de la session ou, depuis une console ou par SSH, celui que **le même utilisateur** a ouvert sur l'ordinateur. `screen` dit où il affiche sa demande : `OfThisSession`, `OtherConsole` (l'utilisateur est devant l'ordinateur, dans une console : lui dire de passer à son bureau) ou `Distant` (la session est à distance). Hors d'`OfThisSession`, dire avant la question que des documents y sont peut-être ouverts, et après le oui, où la demande s'affiche. `None`, dans un autre bureau ou si aucun des deux n'est ouvert : `systemctl reboot`. **Dire alors avant la question que toutes les applications seront fermées sans rien demander.** Ce n'est pas toujours le `desktop` du plan : un bureau installé peut être fermé, et le lui demander pourrait lancer son service. Le constat : [mises-a-jour.md](../documentations/mises-a-jour.md#bureau-ouvert-vu-dune-console-ou-de-ssh).
 
@@ -624,7 +635,7 @@ Les redémarrages qu'elle sert à demander :
 | `SecureBoot` | vers les réglages du firmware, pour changer Secure Boot |
 | `PreparedUpdates` | nos mises à jour viennent d'être programmées |
 | `ScheduledUpdate` | une mise à jour l'était déjà, par Pixodrome (`is_ours`) ou par un autre programme. Seulement par les [préalables](#les-préalables) |
-| `ChangedPackages` | des paquets ont changé depuis le démarrage |
+| `ChangedPackages` | des paquets ont changé depuis le démarrage. Seulement par les préalables |
 
 | Champ | Ce que l'interface en fait |
 |---|---|
@@ -657,7 +668,7 @@ Les choix de l'utilisateur, gardés avant un redémarrage pour les reprendre apr
 | Fonction | Usage |
 |---|---|
 | `flow::End::new` | après une application, ou sans rien à appliquer : retient les choix à la place des précédents, si un redémarrage est proposé et qu'il reste quelque chose à faire ou à confirmer. Les oublie s'ils ont servi, sauf après la seule réparation du pilote NVIDIA. Sans demander l'accord. Voir [Après le bilan](#après-le-bilan) |
-| `flow::Preliminaries` | avant le redémarrage pour une mise à jour déjà programmée : retient les choix, juste avant la question. Voir [Les préalables](#les-préalables) |
+| `flow::Preliminaries` | retient les choix juste avant la question, pour une mise à jour déjà programmée ; seulement après le oui, pour des paquets changés depuis le démarrage. Voir [Les préalables](#les-préalables) |
 | `flow::RestartRequest::new` | pour les autres redémarrages : retient les choix, avec ce que le plan a encore à faire (`Plan::ids_to_run`). Voir [Demander le redémarrage](#demander-le-redémarrage) |
 | `flow::plan` | le plan, à partir de choix donnés ; pour des choix retenus, `SavedChoices::resume`. Ne pas appeler `compute_plan`, du moteur, qui oublierait le choix du noyau. Y ajoute le noyau Fedora par défaut, s'il a été choisi avant. La rappeler à chaque choix changé, avec la même analyse. Donner ensuite au parcours les `choices` qu'elle rend |
 | `flow::SavedChoices::left_unused` | si l'utilisateur donne d'autres choix à appliquer : les choix retenus, s'il y en a. L'appeler avant de montrer le plan, et dire qu'ils existent, que cette application ne s'en sert pas et comment les reprendre. Ne les oublie pas |
