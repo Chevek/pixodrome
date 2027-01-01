@@ -119,32 +119,29 @@ fn writing(bench: Bench, sizes: [u64; 2]) -> Bench {
     ))
 }
 
+/// What the first reading found also serves for a smaller image.
 #[test]
-fn the_first_reading_serves_again_for_a_file_just_over_the_limit() {
-    let bench = writing(bench("close", montage(180)), [20_500_000, 19_000_000]);
-    let run = convert(&bench, &TWICE);
-    assert_eq!((run.exit, run.new_files.len()), (0, 1), "{}", run.errors);
-    assert_eq!(readings(&bench), ["1", "2", "2"]);
-    let requests = bench.conversions();
-    assert_eq!(value(&requests[1], "-vf"), value(&requests[2], "-vf"));
-    let bits = |request| value(request, "-b:v").unwrap().parse::<u64>().unwrap();
-    assert!(bits(&requests[2]) < bits(&requests[1]));
-}
-
-/// What it found is for an image of the same size.
-#[test]
-fn a_file_far_over_the_limit_is_read_twice_again() {
-    let bench = writing(bench("far", montage(180)), [30_000_000, 21_000_000]);
-    let run = convert(&bench, &TWICE);
-    assert_eq!((run.exit, run.new_files.len()), (1, 0), "{}", run.output);
-    assert_eq!(readings(&bench), ["1", "2", "1", "2"]);
-    let requests = bench.conversions();
-    assert_ne!(value(&requests[1], "-vf"), value(&requests[3], "-vf"));
-    assert_eq!(value(&requests[2], "-vf"), value(&requests[3], "-vf"));
-    says(
-        &run.errors,
-        &["still over the limit of 20 MB\nNothing is left"],
-    );
+fn a_file_over_the_limit_is_made_again_from_the_same_first_reading() {
+    for (name, sizes, exit) in [
+        ("again", [30_000_000, 19_000_000], 0),
+        ("still", [30_000_000, 21_000_000], 1),
+    ] {
+        let bench = writing(bench(name, montage(180)), sizes);
+        let run = convert(&bench, &TWICE);
+        assert_eq!(run.exit, exit, "{}", run.errors);
+        assert_eq!(run.new_files.len(), 1 - exit as usize);
+        assert_eq!(readings(&bench), ["1", "2", "2"]);
+        let [_, second, again] = &bench.conversions()[..] else {
+            panic!("three conversions");
+        };
+        assert_ne!(value(second, "-vf"), value(again, "-vf"));
+        let bits = |request| value(request, "-b:v").unwrap().parse::<u64>().unwrap();
+        assert!(bits(again) < bits(second));
+        if exit == 1 {
+            let over = "still over the limit of 20 MB\nNothing is left";
+            says(&run.errors, &[over]);
+        }
+    }
 }
 
 /// Each run checks that nothing else is there.

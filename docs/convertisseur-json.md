@@ -46,7 +46,7 @@ pixodrome-converter list --json
 | `question` | | la réponse est attendue sur l'entrée standard. Absent avec `--yes`, ou s'il n'y a rien à convertir |
 | `file-started` | `position`, `video`, `file`, `uses` | la conversion vers ce fichier commence. Son nom peut encore changer, s'il est pris entre-temps |
 | `progress` | `position`, `share`, `seconds_left`, `all_share`, `all_seconds_left` | environ deux fois par seconde : le fichier en cours, puis l'ensemble. Un temps inconnu vaut `null`. Si la vidéo est lue deux fois, `share` et `seconds_left` comptent les deux lectures, et deux champs s'ajoutent : `reading`, 1 ou 2, et `reading_share`, la part de cette lecture |
-| `file-again` | `position`, `uses`, `size`, `limit` | le fichier fini dépasse la limite d'un service : il est refait, plus petit, une seule fois. `share` repart de 0, `all_share` ne recule pas. Lu deux fois, il reprend à la seconde lecture si la première peut resservir. Il compte toujours pour un seul fichier, et `file-finished` ne vient qu'à la fin |
+| `file-again` | `position`, `uses`, `size`, `limit` | le fichier fini dépasse la limite d'un service : il est refait, plus petit, une seule fois. `share` repart de 0, `all_share` ne recule pas. Lu deux fois, il reprend à la seconde lecture : la première ressert. Il compte toujours pour un seul fichier, et `file-finished` ne vient qu'à la fin |
 | `file-finished` | `position`, `result` | le [résultat](#résultat-dun-fichier) de ce fichier |
 
 L'ensemble est une estimation : une vidéo y compte pour sa durée et la taille de ses images, et une vidéo en échec y compte comme faite.

@@ -155,13 +155,14 @@ Ressemblance VMAF moyenne, puis celle des 5 % d'images les plus abîmées, sur 6
 | 40 s calmes, puis 20 s agitées | 450 kb/s, 540p | 80, 67 | 82, **73** |
 | mire presque fixe | 450 kb/s, 540p | 85, 85 | 86, 86 |
 
-- **La moyenne ne change guère ; les pires moments gagnent de 6 à 33 points.** Le seuil « mauvais », qui parle de la moyenne, ne change donc pas.
-- **Durée** : la première lecture prend de 0,6 à 1 fois le temps de la seconde, car elle décode les mêmes images ; l'avancement la compte pour 0,8. Pour une minute de DNxHR en 1080p : 4,3 s au lieu de 2,7.
-- **Ce que la première lecture écrit** prend 2,5 à 8 Mo par minute, soit 0,005 octet par pixel de chaque image au plus : trop pour `/tmp`, qui est en mémoire. C'est donc dans un dossier provisoire à côté du nouveau fichier, compté dans la place demandée et toujours supprimé.
+- **La moyenne ne change guère ; les pires moments gagnent de 6 à 33 points**, sauf dans une vidéo sans moment difficile, comme la mire. Le seuil « mauvais », qui parle de la moyenne, ne change donc pas.
+- **Durée** : la première lecture prend de 0,6 à 1 fois le temps de la seconde, car elle décode les mêmes images ; l'avancement la compte pour 0,8. Pour une minute de DNxHR en 1920 × 800, réduite en 480p : 4,3 s au lieu de 2,7.
+- **Ce que la première lecture écrit** prend 2,5 à 8 Mo par minute, soit jusqu'à 0,0051 octet par pixel de chaque image (0,006 compté) : trop pour `/tmp`, qui est en mémoire. C'est donc dans un dossier provisoire à côté du nouveau fichier, compté dans la place demandée et toujours supprimé.
 - **Le nombre de fils ne change pas le résultat** : avec 1, 4, 8 ou 16, la moyenne varie de 0,5 point au plus, et la taille de 0,5 %. La plus grande différence est celle des pires moments du dessin animé, de 45 à 49.
 - **`-qmin 16`** : sans lui, une vidéo calme remplirait la limite pour rien (487 kb/s au lieu de 155, même image).
-- **La taille obtenue** dépasse le débit demandé de 2 % au plus sur une minute ; la marge de `size_limit.rs` suffit. Dix minutes pour Discord : 19,5 Mo (conteneur Fedora 44).
-- **Refaire un fichier trop gros** : jusqu'à 10 % de trop, la première lecture ressert, avec moins de débit pour la même image. Au-delà, l'image doit être plus petite, et `x264` refuse alors ce qu'elle a écrit [D]. Essayé seulement avec un faux `ffmpeg`.
+- **La taille obtenue** dépasse le débit demandé de 2,2 % au plus sur une minute. `size_limit.rs` garde 1 % et deux secondes de débit, soit 4 % à cette durée. Dix minutes pour Discord : 19,5 Mo (conteneur Fedora 44).
+- **Refaire un fichier trop gros** : la première lecture ressert, même pour une image plus petite. `x264` l'accepte ; sur une minute de dessin animé, réduite de 540p à 416p puis à 300p, la moyenne gagne 0,6 à 1 point et les pires moments perdent 0,6 à 2,6 points par rapport à une première lecture refaite. Le convertisseur lui-même n'a refait un fichier qu'avec un faux `ffmpeg`.
+- **Un autre nombre de fils à la seconde lecture** ne gêne pas : 16 puis 3 donnent la même taille et la même moyenne que 16 puis 16.
 
 ## Tailles et durées
 

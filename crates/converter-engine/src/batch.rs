@@ -241,15 +241,10 @@ impl Batch {
                             let all = pace.overall(work, file);
                             watch(Event::Progress { number, file, all });
                         }
-                        Step::Again {
-                            size,
-                            limit,
-                            only_second,
-                        } => {
+                        Step::Again { size, limit } => {
                             pace.finished += work;
-                            if only_second {
-                                work /= output.readings();
-                            }
+                            // Without the first reading, if there was one.
+                            work /= output.readings();
                             pace.all += work;
                             watch(Event::Again {
                                 number,

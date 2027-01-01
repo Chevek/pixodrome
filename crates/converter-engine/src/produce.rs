@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use crate::files::{Unfinished, UnfinishedFolder};
 use crate::follow::{self, End, Reports};
-use crate::readings::{self, Pass, Reading, Readings};
+use crate::readings::{Pass, Reading, Readings};
 use crate::tools::{Program, Tools, file_argument};
 use crate::{Failure, Outcome, Output, Stop, Video, size_limit};
 
@@ -35,12 +35,8 @@ pub(crate) enum Step {
     /// About twice per second.
     Progress(Progress),
     /// This many bytes are over the limit of a service: the file is made again, smaller.
-    Again {
-        size: u64,
-        limit: u64,
-        /// Whether the first reading of the video serves again.
-        only_second: bool,
-    },
+    /// If the video is read twice, the first reading serves again.
+    Again { size: u64, limit: u64 },
 }
 
 /// Waits for the end. The original is only read.
@@ -73,13 +69,13 @@ fn make(
     let notes = output.is_read_twice();
     let notes = notes.then(|| UnfinishedFolder::create(&output.name));
     let notes = notes.transpose().map_err(file_error)?;
-    let run = |output: &Output, only_second: bool, watch: &mut dyn FnMut(Step)| {
+    let run = |output: &Output, again: bool, watch: &mut dyn FnMut(Step)| {
         let passes = match &notes {
             None => &[Pass::Only][..],
-            Some(notes) if only_second => &[Pass::Second(notes)],
+            Some(notes) if again => &[Pass::Second(notes)],
             Some(notes) => &[Pass::First(notes), Pass::Second(notes)],
         };
-        let mut readings = Readings::new(only_second);
+        let mut readings = Readings::new(again);
         let mut done = None;
         for pass in passes {
             let mut watch = |reading| watch(Step::Progress(readings.whole(*pass, reading)));
@@ -91,16 +87,11 @@ fn make(
     let (mut done, mut size) = run(output, false, watch)?;
     if let Some(limit) = output.smallest_limit().filter(|limit| size > *limit) {
         // Only once: what cannot obey would not obey better.
-        let only_second = notes.is_some() && readings::serves_again(size, limit);
-        if let Some(smaller) = size_limit::smaller(output, size, limit, only_second)
+        if let Some(smaller) = size_limit::smaller(output, size, limit)
             && !stop.is_requested()
         {
-            watch(Step::Again {
-                size,
-                limit,
-                only_second,
-            });
-            (done, size) = run(&smaller, only_second, watch)?;
+            watch(Step::Again { size, limit });
+            (done, size) = run(&smaller, true, watch)?;
         }
         if size > limit {
             return Err(Failure::OverLimit { size, limit });

@@ -16,11 +16,7 @@ use crate::{Output, Progress, Video, arguments};
 const FIRST: f64 = 0.8;
 
 /// What the first reading writes for the second one, in bytes for each pixel of each image.
-const NOTES: f64 = 0.005;
-
-/// How much over its limit a file can be for what the first reading found to serve again, with
-/// fewer bits for the same image. Beyond, the image itself has to be smaller.
-const CLOSE: f64 = 1.1;
+const NOTES: f64 = 0.006;
 
 /// Which reading an `ffmpeg` does, and where the first one writes what it finds.
 #[derive(Debug, Clone, Copy)]
@@ -77,11 +73,6 @@ impl Output {
         let images = image.map_or(0.0, |new| new.pixels_per_second());
         (images * video.duration.as_secs_f64() * NOTES).ceil() as u64
     }
-}
-
-/// Whether the first reading serves again for a file of this size.
-pub(crate) fn serves_again(size: u64, limit: u64) -> bool {
-    size as f64 <= limit as f64 * CLOSE
 }
 
 impl Pass<'_> {
