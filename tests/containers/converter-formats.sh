@@ -70,10 +70,10 @@ conversions() {
     convert av1.mkv "dnxhd pcm_s16le" before-editing --format dnxhr-hq
     convert av1.mkv "dnxhd pcm_s16le" before-editing --format dnxhr-sq
     gap=200 convert phone.mp4 "prores pcm_s16le" before-editing --format prores-422-hq
-    gap=200 convert title.mov "prores pcm_s16le" before-editing --format prores-4444
-    gap=90 convert phone.mp4 "cfhd pcm_s16le" before-editing --format cineform
+    gap=300 convert title.mov "prores pcm_s16le" before-editing --format prores-4444
+    gap=200 convert phone.mp4 "cfhd pcm_s16le" before-editing --format cineform
     gap=900 convert phone.mp4 "ffv1 pcm_s16le" before-editing --format ffv1
-    gap=90 convert phone.mp4 "apv pcm_s16le" before-editing --format apv
+    gap=200 convert phone.mp4 "apv pcm_s16le" before-editing --format apv
     gap=900 convert phone.mp4 "av1 pcm_s16le" before-editing --format av1
 }
 

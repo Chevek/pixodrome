@@ -11,12 +11,13 @@ Les codes sont écrits dans `crates/converter/src/json.rs`, d'après `crates/con
 
 ```sh
 pixodrome-converter before-editing --json --yes VIDÉO…
-pixodrome-converter after-editing --json --yes --for youtube,tv VIDÉO…
+pixodrome-converter after-editing --json --yes --for youtube,tv --format av1 VIDÉO…
+pixodrome-converter list --json
 ```
 
 **Sortie standard** : un objet JSON par ligne, au fil de l'eau. Une commande mal écrite donne le code 2 et un texte sur la sortie d'erreur, sans JSON.
 
-- `--folder DOSSIER` demande un autre dossier ; `--lighter`, avant le montage, des fichiers plus légers ; `--for`, après le montage, les [usages](#usages), séparés par des virgules. Sans `--for` : `share-anywhere`. `--limit discord=50MB` change la limite d'un service : `MB`, `GB`, `MiB` ou `GiB`.
+- `--folder DOSSIER` demande un autre dossier ; `--lighter`, avant le montage, des fichiers plus légers ; `--for`, après le montage, les [usages](#usages), séparés par des virgules. Sans `--for` ni `--format` : `share-anywhere`. `--format` demande un des [formats](#formats-et-usages-proposés) de `list` : un seul avant le montage, sans `--lighter` ; un ou plusieurs après. `--limit discord=50MB` change la limite d'un service : `MB`, `GB`, `MiB` ou `GiB`.
 - **`--yes` évite la question.** Il n'écrase toujours rien : un nom pris reçoit un numéro. Sans lui, la commande écrit `question` et attend une ligne : `y` ou `yes` accepte, toute autre réponse ou la fin de l'entrée refuse. Rien n'est écrit avant.
 - **Arrêter** : envoyer `SIGTERM`, `SIGINT` ou `SIGHUP` à la commande, pas à `ffmpeg`. Le fichier commencé est supprimé, les fichiers finis restent, et `report` vient. Avant le début des conversions, le signal termine la commande sans `report`, et rien n'est écrit. Un signal que la commande était chargée d'ignorer au lancement, comme `SIGHUP` avec `nohup`, le reste.
 - Fermer la sortie n'arrête pas une conversion commencée.
@@ -90,31 +91,45 @@ Dans `files` de `decided`. Les codecs et les encodeurs ont le nom que `ffprobe` 
 | Champ | Sens |
 |---|---|
 | `codec` | celui de l'image de la vidéo |
-| `format` | ce qu'elle devient : avant le montage, `dnxhr-hq`, `dnxhr-hqx`, `dnxhr-sq`, ou `copied`, copiée telle quelle ; après, `h264`, `h265-10-bit` ou `vp9`, ou `copied` pour une vidéo déjà sous la limite d'un service |
-| `image_reason` | absent si elle est copiée, et après le montage. `codec` : Resolve ne lit pas ce codec. `irregular` : ses images sont irrégulières. `turned` : le fichier dit seulement qu'il faut la tourner. `old-file` : un ancien fichier, comme un `.avi`, dont la copie serait dans le désordre |
+| `format` | ce qu'elle devient : avant le montage, `dnxhr-hq`, `dnxhr-hqx`, `dnxhr-sq`, le format demandé, ou `copied`, copiée telle quelle ; après, `h264`, `h265-10-bit`, `vp9` ou le format demandé, ou `copied` pour une vidéo déjà sous la limite d'un service |
+| `image_reason` | absent si elle est copiée, et après le montage. `codec` : Resolve ne lit pas ce codec. `irregular` : ses images sont irrégulières. `turned` : le fichier dit seulement qu'il faut la tourner. `old-file` : un ancien fichier, comme un `.avi`, dont la copie serait dans le désordre. `chosen` : l'utilisateur a demandé ce format, même si Resolve lit déjà la vidéo |
 | `made_regular` | absent si elle est copiée. `true` : ses images étaient irrégulières et deviennent régulières, même si ce n'est pas la raison principale |
+| `transparency_lost` | absent si elle est copiée. `true` : ce qui était transparent devient opaque. À dire avant de commencer |
 | `sounds` | pour chaque son gardé, `number`, `codec`, et `encoder`, ou `copied`. Un son est converti quand Resolve ne le lirait pas : il serait muet, sans erreur |
 | `file` | son nom, entier |
 | `size` | sa taille, estimée |
+| `size_varies` | `true` : `size` n'est qu'un ordre de grandeur, car la taille dépend de ce que montre la vidéo |
 | `other_size` | la taille avec l'autre choix : `--lighter`, ou sans lui si `lighter` vaut `true`. `null` s'il ne changerait rien, et après le montage |
 
 Après le montage, aussi :
 
 | Champ | Sens |
 |---|---|
-| `uses` | les [usages](#usages) de ce fichier, plusieurs s'ils ont besoin du même. **C'est lui, et non `format`, qui distingue deux fichiers d'une vidéo** |
+| `uses` | les [usages](#usages) de ce fichier, et les formats demandés par `--format`, plusieurs s'ils ont besoin du même. **C'est lui, et non `format`, qui distingue deux fichiers d'une vidéo** |
 | `width`, `height` | la nouvelle image, une fois droite. Jamais plus grande que l'ancienne. Absents, comme `images_per_second` et `hdr_lost`, si elle est copiée |
 | `images_per_second` | nombre décimal |
+| `very_slow` | `true` : un ordinateur ordinaire met bien plus de temps à le produire que la vidéo ne dure. À dire avant de commencer |
 | `hdr_lost` | `true` : la vidéo est en HDR, et ce fichier ne l'est plus. À dire avant de commencer |
 | `channels`, dans chaque élément de `sounds` | nombre de canaux du son dans ce fichier : 2 en stéréo |
 | `sounds_not_taken` | numéros des sons qui pourraient être lus, mais que ce fichier ne prend pas |
-| `size_varies` | `true` : `size` n'est qu'un ordre de grandeur, car la taille dépend de ce que montre la vidéo |
 | `size_limits` | pour chaque usage qui en a une, `use`, `size`, et `checked`, le jour où la page du service a été lue, ou `null` si la limite vient de `--limit`. Le fichier ne la dépasse jamais : ce serait un échec, `over-limit` |
 | `good_up_to_seconds` | `null` si l'image sera bonne. Sinon, la limite la rendra mauvaise : à dire avant de commencer, avec cette durée, jusqu'à laquelle la vidéo resterait bonne |
 
 ### Usages
 
 `share-anywhere` (au départ), `youtube`, `tiktok-instagram`, `whatsapp`, `discord`, `tv`, `website`, `copy`. Ce que chacun produit : [`recherche-convertisseur.md`](../documentations/recherche-convertisseur.md#après-le-montage-par-usage).
+
+### Formats et usages proposés
+
+`list --json` donne un seul objet, `event` : `choices`, avec `format` et trois listes dans l'ordre où les montrer : `before_editing`, `uses` et `other_formats`, les formats d'après le montage. Sans `ffmpeg`, c'est `refused`, et le code de sortie est 1. Chaque élément :
+
+| Champ | Sens |
+|---|---|
+| `code` | ce que `--format` ou `--for` attend. `av1` existe avant et après le montage |
+| `name`, `purpose` | son nom, et à quoi il sert ou quels appareils il vise, en anglais |
+| `extension` | celle du fichier, sans le point |
+| `very_slow` | comme dans un fichier à produire |
+| `available` | `false` : ce `ffmpeg` ne sait pas l'écrire. Ne pas le proposer ; `reason` dit pourquoi, et n'existe que dans ce cas |
 
 ### Résultat d'un fichier
 
@@ -151,6 +166,7 @@ Dans `skipped`, pour une vidéo, et dans `reason` de `refused` :
 | `cannot-read` | `codec`, nommé par `ffprobe` | ce `ffmpeg` ne lit pas ce codec : installer celui de RPM Fusion |
 | `cannot-write` | `encoder`, nommé par `ffmpeg` | ce `ffmpeg` n'a pas cet encodeur : de même |
 | `image-too-small` | `format`, `width`, `height`, `least_width`, `least_height` | l'image, une fois droite, est plus petite que ce que ce format accepte |
+| `width-not-accepted` | `format`, `width`, `multiple_of` | ce format demande une largeur multiple de ce nombre |
 | `folder-missing`, `folder-not-writable` | `folder` | le dossier d'arrivée n'existe pas, ou est protégé : en proposer un autre |
 | `too-long-for-limit` | `limit`, `good_up_to_seconds` | trop longue pour la limite du service, même à la plus basse qualité ; et la durée jusqu'à laquelle elle serait bonne |
 | `too-large-for-disk` | `folder`, `size`, `largest` | ce disque est en FAT32, qui n'accepte aucun fichier de plus de 4 Gio |

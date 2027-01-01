@@ -153,11 +153,15 @@ Un usage, après le montage : une ligne dans `uses`, avec la vidéo, les usages 
 share vertical.mov tiktok-instagram,tv "TikTok and Instagram, TV.mp4: h264 aac 720 1280"
 ```
 
+Un format choisi à la main : à la place des usages, les options entières, comme `"--format h266"` ou `"--for copy --format av1"`. Avant le montage : `convert … before-editing --format ffv1`.
+
+- `least=0.85` devant la ligne accepte une image moins ressemblante que 0,95 : pour un vieux format, plus petit que l'original.
+- Le nombre d'images est compté dans chaque fichier d'après le montage : un encodeur peut perdre les dernières sans erreur.
 - `like=AUTRE_VIDÉO` devant la ligne compare l'image à une autre vidéo : pour du HDR perdu, celle qui montre la même image en SDR.
 - Chaque ligne de `conversions` doit produire un seul fichier. Il est refusé si un codec n'est pas celui attendu, si sa durée s'écarte de plus de 0,1 s, si son image ressemble à moins de 0,95 à l'original, ou si une piste son est muette.
 - **Écart accepté entre la taille annoncée et la taille réelle : 3 %**, arrondi de l'affichage compris. Pour un format dont la taille ne se calcule pas exactement : `gap=30 convert …`.
 - Quatre conversions tournent ensemble, dans 3 Go de mémoire (sans limite sur GitHub) : rester sous la 4K, qui en demande 3,5 pour une seule. Des vidéos de 2 secondes suffisent, et gardent l'essai à une minute.
-- Ce qu'une ligne ne dit pas a sa fonction, lancée après les conversions : `phone` (10 bits, HDR, image droite et régulière), `again` (une vidéo déjà lue n'est pas convertie), `full_disk` (un disque de 8 Mo se remplit en route), `long_video` (dix minutes sous la limite de Discord et de WhatsApp, et une vidéo déjà dessous, copiée).
+- Ce qu'une ligne ne dit pas a sa fonction, lancée après les conversions : `phone` (10 bits, HDR, image droite et régulière), `again` (une vidéo déjà lue n'est pas convertie), `title` (la transparence d'un ProRes 4444), `full_disk` (un disque de 8 Mo se remplit en route), `long_video` (dix minutes sous la limite de Discord et de WhatsApp, et une vidéo déjà dessous, copiée).
 - À la fin, l'essai abîme lui-même un fichier pour prouver qu'il voit un son muet, une autre image et une vidéo coupée.
 - `converter.sh --keep DOSSIER` garde les nouveaux fichiers, pour les donner au vrai DaVinci Resolve : [`tools/resolve/README.md`](../../tools/resolve/README.md#contrôler-les-vidéos-converties).
 

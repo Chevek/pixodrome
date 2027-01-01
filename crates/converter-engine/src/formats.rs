@@ -180,7 +180,7 @@ pub static CINEFORM: Format = Format {
         smallest: (32, 32),
         width_step: 16,
         size: ImageSize::Around {
-            hundredths_per_pixel: 450,
+            hundredths_per_pixel: 600,
         },
         ..USUAL
     },
@@ -216,7 +216,7 @@ pub static APV: Format = Format {
         options: &["-qp", "22", "-pix_fmt", "yuv422p10le"],
         deep: true,
         size: ImageSize::Around {
-            hundredths_per_pixel: 250,
+            hundredths_per_pixel: 350,
         },
         ..USUAL
     },

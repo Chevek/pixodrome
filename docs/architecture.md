@@ -47,6 +47,8 @@ des vidéos ─> crates/converter-engine : décrire, décider, produire, rendre 
 | Avant le montage : ce qui est copié, converti ou laissé de côté, pourquoi, et la taille ; codec absent, image trop petite | `crates/converter-engine/src/before_editing.rs` |
 | Après le montage : les usages, et tout ce qui dépend de chacun | `crates/converter-engine/src/uses.rs`, une table |
 | Après le montage : ce qu'une vidéo devient pour chaque usage, sa taille sans l'agrandir, un seul fichier pour deux usages identiques | `crates/converter-engine/src/after_editing.rs` |
+| Après le montage : les formats que l'utilisateur choisit lui-même | `crates/converter-engine/src/other_formats.rs`, une table de même forme que celle des usages |
+| Ce qui peut être choisi, et ce que ce `ffmpeg` ne sait pas écrire ; à quoi sert chaque choix, et quels appareils il vise | `crates/converter-engine/src/choices.rs` ; `purpose`, dans `crates/converter/src/choices.rs` |
 | La qualité demandée à une image, et la taille estimée qui en vient | `crates/converter-engine/src/quality.rs` |
 | Tenir sous la limite d'un service : définition, débit, son, résultat mauvais, vidéo trop longue, fichier à refaire plus petit | `crates/converter-engine/src/size_limit.rs` ; les limites et leur date, `crates/converter-engine/src/uses.rs` |
 | L'encodeur employé, ce que chacun appelle « bonne qualité », combien de fils il lance | `crates/converter-engine/src/encoder.rs` |
@@ -236,9 +238,10 @@ Un nouveau code : sa variante, avant `Other`, puis sa phrase dans `crates/cli/sr
 
 ### Un format du convertisseur
 
-- Une entrée dans la table de `crates/converter-engine/src/formats.rs` : ses codecs, son conteneur, la plus petite image qu'il accepte, et comment calculer sa taille. Un calcul nouveau s'ajoute à `ImageSize`, au même endroit ; si la taille dépend de ce que montre la vidéo, c'est `Varies`, et les bits par pixel de son encodeur vont dans `crates/converter-engine/src/encoder.rs`.
+- Une entrée dans la table de `crates/converter-engine/src/formats.rs` : son nom, ses codecs, son conteneur, ce qu'il accepte (taille, images par seconde), ce qu'il perd (HDR, transparence), et comment calculer sa taille. Un calcul nouveau s'ajoute à `ImageSize`, au même endroit ; si la taille dépend de ce que montre la vidéo, c'est `Varies`, et les bits par pixel de son encodeur vont dans `crates/converter-engine/src/encoder.rs`.
 - La mémoire et la durée de son encodeur, mesurées en 4K, et une limite si elle dépasse 4 Go : `threads`, dans `encoder.rs` ([mesures](../documentations/recherche-convertisseur.md#mémoire)).
-- Son nom et celui de ses codecs, tels que l'utilisateur les connaît : `format_name` et `codec` dans `crates/converter/src/text.rs`. Son code, dans [convertisseur-json.md](convertisseur-json.md).
+- **Pour que l'utilisateur puisse le choisir** : avant le montage, dans `BEFORE_EDITING`, au même endroit ; après, une ligne dans `crates/converter-engine/src/other_formats.rs`. À quoi il sert, ou les appareils qu'il vise, et seulement ce qu'une source confirme : `purpose`, dans `crates/converter/src/choices.rs`.
+- Le nom de ses encodeurs, tel que l'utilisateur le connaît : `codec`, dans `crates/converter/src/text.rs`. Son code, dans [convertisseur-json.md](convertisseur-json.md).
 - Une nouvelle version de DaVinci Resolve lit autre chose : `crates/converter-engine/src/resolve.rs`, après la mesure notée dans [`recherche-logiciels.md`](../documentations/recherche-logiciels.md#davinci-resolve).
 - Les encodeurs qu'il demande, dans la liste `CODECS` de `crates/converter/tests/harness/mod.rs`, et un test dans `crates/converter/tests/`.
 - Une ligne dans `tests/containers/converter-formats.sh`, pour le vrai `ffmpeg`.

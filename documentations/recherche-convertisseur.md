@@ -16,7 +16,7 @@ Listes validées par le mainteneur le 31/12/2026. `ffmpeg` a produit chacun de c
 | DNxHR SQ + PCM, `.mov` | plus léger |
 | ProRes 422 HQ + PCM, `.mov` | échanger avec un Mac |
 | ProRes 4444 + PCM, `.mov` | garder la transparence |
-| CineForm + PCM, `.mov` | autre format de montage |
+| CineForm + PCM, `.mov` | autre format de montage ; **largeur multiple de 16** : une vidéo de téléphone en 1080 × 1920 est refusée |
 | FFV1 + PCM, `.mkv` | aucune perte, fichiers énormes |
 | APV + PCM, `.mov` | format de montage le plus récent |
 | AV1 + PCM, `.mkv` | peu de place, montage moins fluide [D] |
@@ -27,17 +27,28 @@ Laissés de côté : MPEG-2, MPEG-4 et VP9, lus mais sans avantage.
 
 **Après le montage, par appareils**, dans « Autres formats »
 
-| Format | Appareils visés [M] |
-|---|---|
-| MPEG-2 + MP2, `.mpg` | époque du DVD |
-| Xvid + MP3, `.avi` | lecteurs « DivX », années 2000 |
-| H.264 *baseline* 720p + AAC, `.mp4` | premiers smartphones, vers 2010 |
-| **H.264 + AAC, `.mp4`**, au départ | presque tout |
-| H.265 + AAC, `.mp4` | TV 4K et téléphones, depuis 2016 environ |
-| H.265 10 bits + AAC, `.mp4` | appareils récents, couleurs plus fines |
-| VP9 + Opus, `.webm` | web et Android |
-| AV1 10 bits + AAC, `.mp4` | matériel depuis 2020 environ |
-| H.266 + AAC, `.mp4` | le plus récent, encore très peu lu |
+Pages consultées le 01/01/2027. « Lit » veut dire : le fabricant l'écrit. Samsung, LG et Sony préviennent tous qu'un fichier conforme peut échouer. La commande ne montre que ce qui est confirmé ici (`pixodrome-converter list`). La table du programme est `crates/converter-engine/src/other_formats.rs`.
+
+| Format | Appareils visés | Ce que disent les sources |
+|---|---|---|
+| **H.264 + AAC, `.mp4`**, au départ, 1080p au plus | presque tout | toutes les pages lues [P] ; en 4K, LG ne garantit que 30 images par seconde |
+| H.264 *baseline* 720p + AAC, `.mp4` | téléphones et petits appareils à partir de 2010 environ [D] | l'[iPhone 4](https://support.apple.com/en-us/112562) lit le 720p à 30 images par seconde, *Main* 3.1, AAC à 160 kb/s ; l'[iPhone 3GS](https://support.apple.com/en-us/112307), seulement 640 × 480 ; [Android](https://developer.android.com/media/platform/supported-formats), *baseline* dans toutes ses versions [P]. Un décodeur *Main* lit le *baseline* de `libx264` [D] |
+| H.265 + AAC, `.mp4` | télés 4K depuis 2015 environ, iPhone depuis iOS 11, Android depuis 5.0 ; Windows demande une extension | [LG, janvier 2014](https://www.lg.com/global/newsroom/news/media-entertainment-solution/lg-to-unveil-spectacular-ultra-hd-tv-lineup-at-ces/), [Samsung 2015](https://developer.samsung.com/smarttv/develop/specifications/media-specifications/2015-tv-video-specifications.html), [Apple](https://support.apple.com/en-us/116944), Android, [Microsoft](https://support.microsoft.com/en-us/windows/codecs-in-media-player-d5c2cdcd-83a2-4805-abb0-c6888138e456) [P]. Absent des listes de la PS4 et de la PS5 [P] |
+| H.265 10 bits + AAC, `.mp4` | télés 4K et iPhone récents ; pas garanti sur Android | Samsung, LG, Sony [P] ; iPhone depuis le 8, qui lit le HDR10 [D] ; Android ne l'oblige que pour les télés ([règles](https://source.android.com/docs/compatibility/17/android-17-cdd)) [P] |
+| VP9 + Opus, `.webm` | navigateurs, Android, iPhone depuis iOS 17.4 ; **pas une télé** | WebKit, MDN, Android [P]. En `.webm`, Samsung et Sony n'indiquent que le son Vorbis, et LG n'indique pas ce conteneur [P] : l'image peut venir sans le son [D] |
+| AV1 10 bits + AAC, `.mp4` | télés 4K Samsung et LG, et cartes graphiques, depuis 2020 environ ; iPhone depuis le 15 Pro | [Samsung 2020](https://developer.samsung.com/smarttv/develop/specifications/media-specifications/2020-tv-video-specifications.html), [LG webOS 5.0](https://webostv.developer.lge.com/develop/specifications/video-audio-50), [NVIDIA](https://www.nvidia.com/en-us/geforce/news/rtx-30-series-av1-decoding/), [Intel](https://www.intel.com/content/www/us/en/docs/onevpl/developer-reference-media-intel-hardware/1-1/details.html), [iPhone 15 Pro](https://support.apple.com/en-us/111829) [P] ; AMD RX 6000 [T]. Absent d'une gamme Sony de 2025 [P]. **Le 10 bits n'est écrit nulle part pour les télés ni les téléphones** |
+| H.266 + AAC, `.mp4` | presque aucun appareil : pour essayer | quelques puces : [Intel Core Ultra 200V](https://cdrdv2-public.intel.com/829568/829568-004.pdf), [MediaTek](https://www.mediatek.com/products/smartphones/mediatek-dimensity-9600-pro) ; Android 17, [si le fabricant fournit le décodeur](https://source.android.com/docs/core/media/vvc) [P]. Absent de Samsung 2026, LG webOS 26, Sony et iPhone 18 Pro [P] |
+| MPEG-2 + MP2, `.mpg`, 720 × 576 au plus | lecteurs DVD avec prise USB, la plupart des télés ; **ne fait pas un DVD** [D] | Samsung, LG, [Sony 2025](https://helpguide.sony.net/tv/musltn1/v1/en-003/contents/TP1001675652.html), [Philips DVP3260](https://www.documents.philips.com/assets/20231128/d3086f06d25c4e15b47cb0c800dad84e.pdf) [P] ; [notice d'un lecteur LG](https://www.manualslib.com/manual/687990/Lg-Dp691d.html?page=7) [T], qui ne cite pas le son MP2 : il n'est pas promis |
+| Xvid + MP3, `.avi`, 720 × 576 au plus | lecteurs « DivX » des années 2000, télés Samsung et LG | [DivX](https://www.divx.com/25years/), premiers appareils vers 2004, et son [profil](http://download.divx.com/guides/DivX10UserGuide.pdf) ; Samsung et LG, sans GMC ni *quarter-pixel* [P]. Une gamme Sony de 2025 n'accepte pas ces `.avi` [P] |
+
+Non étudiés, donc jamais nommés : Hisense, TCL, Panasonic, Xbox et Blu-ray.
+
+Choisi par déduction [D] :
+
+- **MPEG-2 et Xvid** : 30 images par seconde au plus, en MPEG-2 seulement les rythmes du cinéma et de la télévision, qu'exige ce format. Couleurs codées comme avant la HD (BT.601), car un vieil appareil ne lit pas ce que le fichier en dit. Débit visé, 6 et 3 Mb/s en 720 × 576 : un lecteur DVD en accepte 9,8.
+- **Un écran de DVD ne tourne pas** : une vidéo de téléphone y est réduite en 324 × 576.
+- **Le FFV1 garde les pixels de l'original**, sauf ceux que Resolve ne lit pas ([mesures](recherche-logiciels.md#davinci-resolve)).
+- **Plusieurs fichiers de même contenu n'en font qu'un**, usages et formats mêlés : H.264 et « partager partout », par exemple.
 
 ## Après le montage, par usage
 
@@ -147,6 +158,19 @@ Chaque fichier faisait de 79 à 96 % de la limite, sauf la mire presque fixe, pl
   Avec le convertisseur, le fichier fait de 0,3 à 2,4 fois la taille annoncée pour une vidéo filmée, environ 1 % pour une image fixe, et jusqu'à 10 fois pour du bruit pur.
 - **Un débit maximal** (`-maxrate`) borne ces fichiers, sauf celui de « garder une copie ». x264 et x265 le respectent ; VP9 le dépasse du double sur du bruit, mais pas sur une vidéo filmée.
 - **Un disque qui se remplit en route** : `ffmpeg` dit « No space left on device » et rend 228. Le convertisseur dit que le disque est plein, et supprime le fichier commencé (essayé chaque nuit).
+- **Avant le montage, la taille d'un format choisi n'est qu'un ordre de grandeur**, sauf DNxHR, et la commande le dit. Bits par pixel en 1080p, avec les réglages du convertisseur : cinq séquences filmées de [Xiph](https://media.xiph.org/video/derf/) (`crowd_run`, `park_joy`, `rush_hour`, `sunflower`, `tractor`, 24 images chacune, 9.0.3, Fedora 45, 01/01/2027).
+
+  | Format | Mesuré, du plus calme au plus agité | Estimation |
+  |---|---|---|
+  | ProRes 422 HQ | 3,7 à 3,8 | 3,7 |
+  | ProRes 4444 | 5,6, sans transparence | 6,5 |
+  | CineForm | 5,0 à 10,5 | 6 |
+  | FFV1, original en 8 bits | 3,6 à 6,7 | 5,4, soit 45 % des pixels sans compression |
+  | APV `-qp 22` | 2,6 à 6,6 | 3,5 |
+  | AV1 `-preset 8 -crf 18` | 0,1 à 1,2 | 0,24 |
+
+- **Après le montage, les encodeurs ajoutés** ont été réglés pour ressembler autant à l'original que `libx264 -crf 20` (VMAF 97,1 sur huit extraits de « Tears of Steel », 9.0.3, Fedora 45, 01/01/2027) : AV1 `-preset 8 -crf 26`, 0,15 bit par pixel ; H.266 `-preset faster -qp 25`, 0,13. MPEG-2 et Xvid visent un débit, donc leur taille est mieux connue.
+- **H.266 est le seul « très lent »** : avec 4 cœurs d'un processeur puissant de 2024, 3 s de vidéo 1080p demandent 10,4 s, contre 1,7 s en H.264. Un processeur modeste demande plusieurs fois plus [D].
 - Sur un processeur puissant, 10 s de vidéo 1080p : H.264 4,5 s, H.265 10,7 s, AV1 3,6 s. H.266 : 12,3 s pour 3 s de vidéo.
 
 ## Piloter `ffmpeg`
@@ -165,6 +189,8 @@ Chaque fichier faisait de 79 à 96 % de la limite, sauf la mire presque fixe, pl
 - **DNxHR refuse moins de 256 × 120 pixels**, une fois l'image tournée. Le convertisseur le dit avant la question (essayé autour de cette limite avec le vrai `ffmpeg` 9.0.3, Fedora 45, 01/01/2027).
 - **Copier une image est environ 25 fois plus rapide que la convertir en DNxHR** : 0,1 s au lieu de 2,5 s pour une minute en 1080p, sur un processeur puissant. L'avancement de plusieurs vidéos en tient compte (9.0.3, Fedora 45, 01/01/2027).
 - **Ce que la carte AMD sait écrire dépend de Mesa** : celui de Fedora n'écrit que l'AV1 ; celui de Terra, que le catalogue installe (`amd-codecs`), écrit aussi H.264 et H.265.
+- **Avec H.266, `ffmpeg` perd des images sans rien dire** : `libvvenc` rend parfois ses dernières images trop tard, et `ffmpeg` finit avec le code 0 et un fichier sans fin, ou sans aucune image (9.0.3, Fedora 45, 01/01/2027, deux extraits de 48 images sur huit). `-vvenc-params maxparallelframes=0` l'évite, pour environ 25 % de temps en plus. L'essai de nuit compte les images de chaque fichier.
+- **La transparence d'un `.webm`** n'est pas dans ses pixels, mais dans l'étiquette `alpha_mode`, et le décodeur habituel de `ffmpeg` l'ignore : il faut `-c:v libvpx-vp9` avant `-i` (9.0.3, Fedora 45, 01/01/2027).
 - Réglages prévus : NVENC pour NVIDIA, VA-API pour AMD et Intel. Seul AMD a été essayé. La carte n'est proposée qu'après avoir vraiment écrit une seconde de vidéo.
 
 ### Mémoire
@@ -178,8 +204,16 @@ Chaque fichier faisait de 79 à 96 % de la limite, sauf la mire presque fixe, pl
 | vers H.264 | 4,6 Go, 2,2 s | lire 4, écrire 16 au plus : 2,7 Go, 4,8 s |
 | vers H.265 10 bits | 4,4 Go, 5,7 s | lire 4, `frame-threads=3` : 3,3 Go, 7,7 s |
 | vers VP9, réduit en 1080p | 1,6 Go, 1,9 s | lire 4 : 1,0 Go |
+| vers VP9, en 4K | | lire 4 : 1,6 Go, 11,5 s |
+| vers ProRes 422 HQ | 1,6 Go, 4,1 s | écrire 8 : 0,9 Go, 5,3 s |
+| vers ProRes 4444 | plus de 6 Go, arrêtée | écrire 8 : 2,4 Go, 8,0 s |
+| vers CineForm | non mesuré | écrire 4 : 1,4 Go, 2,5 s |
+| vers FFV1 ; vers APV | 0,9 Go, 3,5 s ; 0,5 Go, 2,8 s | |
+| vers AV1 10 bits | 6 Go ou plus, arrêtée | `lp=3` : 3,5 Go, 3,5 s. `lp=2` : 2,6 Go, 4,6 s |
+| vers H.265 en 8 bits | | `frame-threads=3` : 2,3 Go, 5,9 s |
+| vers H.266 | 3,2 Go, 21 s | |
 
-Avec ces limites, 180 images en 4K HDR demandent 3,5 Go au plus, en H.264 comme en H.265 : un ordinateur de 8 Go y arrive. En 1080p, DNxHR passe de 2,3 à 0,5 Go. **Un encodeur ajouté se mesure aussi** (`/usr/bin/time -f '%M %e'`), dans une limite de mémoire (`systemd-run --user --scope -p MemoryMax=6G`) : sans elle, deux essais en 4K ont rempli 32 Go et fermé la session.
+Avec ces limites, 180 images en 4K HDR demandent 3,5 Go au plus, en H.264 comme en H.265 : un ordinateur de 8 Go y arrive. En AV1, 3,7 Go ; en H.266, 3,8 Go. En 1080p, DNxHR passe de 2,3 à 0,5 Go. **Un encodeur ajouté se mesure aussi** (`/usr/bin/time -f '%M %e'`), dans une limite de mémoire (`systemd-run --user --scope -p MemoryMax=6G`) : sans elle, deux essais en 4K ont rempli 32 Go et fermé la session.
 
 ### Garder l'image et le son intacts
 
@@ -220,11 +254,11 @@ Mesuré le 01/01/2027, `ffmpeg` 9.0.3, Fedora 45, sur de courtes vidéos fabriqu
 
 ## À vérifier avant ou pendant la spec
 
-- [ ] Les époques et appareils marqués [M].
+- [ ] Un vrai appareil pour chaque « autre format », surtout le son MP2 d'un `.mpg` sur un lecteur DVD, et l'AV1 10 bits sur une télé.
 - [ ] Les limites de WhatsApp et de Discord, qui changent souvent : lues le 01/01/2027, date que la commande affiche (`size_limit`, `crates/converter-engine/src/uses.rs`).
 - [ ] Le seuil d'un résultat « mauvais » : [provisoire](#tenir-sous-une-limite).
 - [ ] Un fichier pour WhatsApp, envoyé depuis un téléphone Android ; un H.265 sur un iPhone ; une clé USB sur une vraie télé, en HDR aussi.
 - [ ] Écrire avec une carte NVIDIA (NVENC) et une carte Intel (VA-API).
 - [ ] Une vraie vidéo de téléphone, irrégulière et tournée, dans Resolve : image droite, et son synchronisé jusqu'à la fin. Fait seulement avec `ffmpeg`, sur une vidéo fabriquée.
-- [ ] Une vidéo HDR : ce que Resolve garde d'un DNxHR HQX.
-- [ ] Dans Resolve, ce que le convertisseur suppose sans mesure : le PCM en 24 bits en `.mkv`, et un DNxHR copié d'un `.mkv`, dont la durée des images varie d'une milliseconde. Le VP9 en 10 bits n'a pas été essayé : il est converti.
+- [ ] Une vidéo HDR : Resolve montre la même image qu'un DNxHR HQX en HLG, mais personne n'a regardé ses couleurs dans un projet en HDR.
+- [ ] Dans Resolve, le VP9 en 10 bits n'a pas été essayé : il est converti.

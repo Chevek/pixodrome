@@ -377,6 +377,7 @@ fn an_ffv1_video_that_davinci_resolve_cannot_show_is_converted() {
             .len()
     };
     assert_eq!(run("ffv1-read", "yuv422p10le"), 0);
+    assert_eq!(run("ffv1-screen", "bgra"), 0);
     assert_eq!(run("ffv1-transparent", "yuva444p10le"), 1);
 }
 

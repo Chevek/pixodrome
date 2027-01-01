@@ -11,27 +11,39 @@ pub(crate) fn containers(image: &Image) -> &'static [Container] {
         "dnxhd" => &[Container::Mov, Container::Mxf],
         "apv" | "cfhd" | "mjpeg" | "mpeg2video" | "mpeg4" | "png" | "prores" => &[Container::Mov],
         "av1" => &[Container::Matroska, Container::Mov],
-        "ffv1" if ffv1_pixels(&image.pixels).is_none() => &[Container::Matroska],
+        "ffv1" if reads_ffv1(&image.pixels) => &[Container::Matroska],
         "vp8" => &[Container::Matroska],
         "vp9" if image.bits == 8 => &[Container::Matroska],
         _ => &[],
     }
 }
 
-/// It shows nothing of an FFV1 image whose pixels are stored in some ways: those to write
-/// instead, with no other loss than transparency. None if it reads these ones.
+/// Of an FFV1 image, it shows nothing if the pixels are stored in some ways: with transparency,
+/// except a few, or in 16 bits.
+fn reads_ffv1(pixels: &str) -> bool {
+    let sixteen_bits = pixels.starts_with("yuv") && pixels.contains("p16");
+    let transparent = pixels.starts_with("yuva") || pixels.starts_with("gbrap");
+    !sixteen_bits && (!transparent || pixels.starts_with("gbrap16"))
+}
+
+/// How to store the pixels of an FFV1 image so that it reads them, with no other loss than
+/// transparency. None to keep them as they are.
 pub(crate) fn ffv1_pixels(pixels: &str) -> Option<String> {
-    let others = match pixels {
-        "gbrap10le" | "gbrap12le" | "gbrap14le" => pixels.replacen("gbrap", "gbrp", 1),
-        "ya8" => "gray".into(),
-        // Almost the same: no other one has as many bits.
-        "yuv420p16le" | "yuv422p16le" | "yuv444p16le" => "gbrp16le".into(),
-        _ if pixels.starts_with("yuva") && pixels.ends_with("p16le") => "gbrp16le".into(),
-        _ => pixels
-            .strip_prefix("yuva")
-            .map(|rest| format!("yuv{rest}"))?,
+    let starts = |names: &[&str]| names.iter().any(|name| pixels.starts_with(name));
+    if pixels.starts_with("yuv") && pixels.contains("p16")
+        || starts(&["rgba64", "bgra64", "gbrap16"])
+    {
+        // For the first ones, almost the same: no other one has as many bits.
+        return Some("gbrp16le".into());
+    }
+    if starts(&["rgba", "bgra", "argb", "abgr"]) {
+        return Some("bgr0".into());
+    }
+    let opaque = |name: &str, other: &str| {
+        let rest = pixels.strip_prefix(name)?;
+        Some(format!("{other}{rest}"))
     };
-    Some(others)
+    opaque("yuva", "yuv").or_else(|| opaque("gbrap", "gbrp"))
 }
 
 pub(crate) fn reads_sound(codec: &str, container: Container) -> bool {
