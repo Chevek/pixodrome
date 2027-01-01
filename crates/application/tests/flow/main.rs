@@ -14,5 +14,6 @@ mod preliminaries;
 mod remote;
 mod restart;
 mod resume;
+mod search;
 mod support;
 mod unfinished;

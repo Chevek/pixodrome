@@ -4,18 +4,21 @@
 use std::io::{self, Write};
 
 use pixodrome_application::flow::{
-    BuildBeforeRestart, Preliminaries, PreliminaryInputs, PreliminaryStep, ScheduledUpdate,
+    Answers, BuildBeforeRestart, Preliminaries, PreliminaryInputs, PreliminaryStep, ScheduledUpdate,
 };
 
 use crate::apply::Situation;
 use crate::driver_module::write_nothing_allowed;
 use crate::{Exit, Session};
-use crate::{background_build, code_before_updates, scheduled, unfinished_before_updates};
+use crate::{
+    background_build, code_before_updates, firmware_updates, scheduled, search,
+    unfinished_before_updates,
+};
 
 /// Where the steps lead.
 pub enum Reached {
-    /// The system must be up to date first.
-    SystemUpdates,
+    /// System updates come first: to install, with the questions that come before.
+    UpdatesToInstall,
     /// Nothing else comes before the application. `cancels`: the update that it cancels, as the
     /// user knows.
     Ready { cancels: Option<ScheduledUpdate> },
@@ -51,6 +54,9 @@ pub fn follow(
             PreliminaryStep::NothingAllowed => {
                 write_nothing_allowed(situation, output)?;
                 return Ok(Reached::Ends(Exit::NothingApplied));
+            }
+            PreliminaryStep::FirmwareUpdates(updates) => {
+                firmware_updates::announce(situation, &updates, output)?;
             }
             PreliminaryStep::RepairCancels(update) => {
                 scheduled::warn_of_loss(situation, update, confirmed, output)?;
@@ -93,7 +99,40 @@ pub fn follow(
             PreliminaryStep::Restart(request) => {
                 scheduled::propose_restart(situation, &request, session, output)?;
             }
-            PreliminaryStep::SystemUpdates => return Ok(Reached::SystemUpdates),
+            PreliminaryStep::AgreedRestart(request) => {
+                search::restart(situation, &request, session, output)?;
+            }
+            PreliminaryStep::Search(mut search) => {
+                search::write_start(output)?;
+                search.run(situation.machine);
+                preliminaries.searched(search);
+            }
+            PreliminaryStep::Searched { last, unreachable } => {
+                search::write_end(situation, last.as_ref(), &unreachable, output)?;
+            }
+            PreliminaryStep::HeldBack { held, all_answered } => {
+                search::write_only_held_back(situation, &held, all_answered, output)?;
+            }
+            PreliminaryStep::ChangedPackages {
+                names,
+                is_restart_advised,
+            } => {
+                search::write_changed(situation, &names, is_restart_advised, output)?;
+                if is_restart_advised && !confirmed {
+                    preliminaries.answer(Answers {
+                        restart: search::asks_restart(situation, session, output)?,
+                        ..Answers::default()
+                    });
+                }
+            }
+            PreliminaryStep::UpdatesCanWait => search::write_can_wait(situation, output)?,
+            PreliminaryStep::UnknownUpdates { cause, can_wait } => {
+                search::write_unknown(situation, &cause, can_wait, output)?;
+                if !can_wait && search::asks_again(situation, confirmed, session, output)? {
+                    preliminaries.search_again();
+                }
+            }
+            PreliminaryStep::UpdatesToInstall => return Ok(Reached::UpdatesToInstall),
             PreliminaryStep::Ready => return Ok(Reached::Ready { cancels }),
             PreliminaryStep::Stopped => {
                 return Ok(Reached::Ends(if confirmed {

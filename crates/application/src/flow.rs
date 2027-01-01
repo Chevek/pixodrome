@@ -19,6 +19,7 @@ mod remote;
 mod restart;
 mod resume;
 mod scheduled_update;
+mod search;
 mod unfinished;
 mod uninstall;
 
@@ -45,5 +46,6 @@ pub use restart::{
 };
 pub use resume::{Changes, LeftOut, Resumed};
 pub use scheduled_update::ScheduledUpdate;
+pub use search::SearchInProgress;
 pub use unfinished::UnfinishedBeforeUpdates;
 pub use uninstall::{Kept, Leaving, UninstallRequest, Uninstallation, uninstall};

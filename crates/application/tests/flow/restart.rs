@@ -19,9 +19,9 @@ use crate::fake_computer::restarts::DesktopAnswer;
 use crate::support::{DESKTOPS, choices, computer, ids, prevent_saving, saved};
 
 /// Each situation, what this restart does, and what the choices wait for. After an application,
-/// only the end gives a restart: end.rs. For an update that was already scheduled, only the
-/// preliminaries do: preliminaries.rs.
-const SITUATIONS: [(RestartReason, During, Awaited); 3] = [
+/// only the end gives a restart: end.rs. For an update that was already scheduled, and for packages
+/// that changed, only the preliminaries do: preliminaries.rs, search.rs.
+const SITUATIONS: [(RestartReason, During, Awaited); 2] = [
     (
         RestartReason::SecureBoot,
         During::OpensFirmware,
@@ -33,11 +33,6 @@ const SITUATIONS: [(RestartReason, During, Awaited); 3] = [
             can_be_cancelled: true,
         },
         Awaited::OfflineUpdate,
-    ),
-    (
-        RestartReason::ChangedPackages,
-        During::Nothing,
-        Awaited::Restart,
     ),
 ];
 

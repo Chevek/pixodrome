@@ -24,12 +24,11 @@ use crate::follow::write_why;
 use crate::held_back::write_held_back;
 use crate::preliminaries::{self, Reached, follow};
 use crate::remote;
-use crate::requirement::{self, Requirement};
 use crate::restart;
 use crate::style::{Style, Styles};
-use crate::text::not_known;
+use crate::text::{UPDATE_WITH_DNF, app_store, not_known};
 use crate::update_conditions::{show_needs, warn_if_metered, warn_if_on_battery};
-use crate::{Exit, Session, firmware_updates};
+use crate::{Exit, Session, unfinished_before_updates};
 
 /// How to do without the updates once they are scheduled.
 pub const UNDO: &str = "To cancel them instead: sudo dnf offline clean";
@@ -49,7 +48,7 @@ pub enum Before {
 }
 
 impl Before {
-    fn goes_on(flatpaks: Flatpaks) -> Self {
+    pub fn goes_on(flatpaks: Flatpaks) -> Self {
         Self::GoesOn {
             flatpaks,
             cancels: None,
@@ -68,25 +67,32 @@ pub fn come_first(
     errors: &mut dyn Write,
 ) -> io::Result<Before> {
     let mut preliminaries = preliminaries::start(situation, confirmed);
-    if preliminaries.needs_system_updates() {
-        firmware_updates::announce(situation, output)?;
-    }
     match follow(&mut preliminaries, situation, confirmed, session, output)? {
-        Reached::SystemUpdates => {}
+        Reached::UpdatesToInstall => {}
         Reached::Ready { cancels } => {
             let flatpaks = Flatpaks::default();
             return Ok(Before::GoesOn { flatpaks, cancels });
         }
         Reached::Ends(exit) => return Ok(Before::Ends(exit)),
     }
-    match requirement::check(&mut preliminaries, situation, confirmed, session, output)? {
-        Requirement::Met => return Ok(Before::goes_on(Flatpaks::default())),
-        Requirement::Ends(exit) => return Ok(Before::Ends(exit)),
-        Requirement::UpdatesFirst => {}
+    if let Some(instead) = unfinished_before_updates::come_before(situation, confirmed, output)? {
+        return Ok(instead);
     }
     let restart = UpdateRestart::ToInstall;
-    if background_build::check(situation, restart, confirmed, session, output)? == AfterBuild::Ends
-    {
+    if confirmed {
+        let tool = situation.desktop.map_or(UPDATE_WITH_DNF, app_store);
+        writeln!(
+            output,
+            "{}: system updates are waiting, and must be installed first. Nothing was changed. Run \
+             this command without --yes: Pixodrome can install them. Or install them with {tool}.",
+            situation.styles.paint(Style::Warning, "Warning")
+        )?;
+        background_build::check(situation, restart, true, session, output)?;
+        let code = code_before_updates(situation);
+        remote::warn_of_own_restart(code.as_ref(), output, situation.styles)?;
+        return Ok(Before::Ends(Exit::UpdatesFirst));
+    }
+    if background_build::check(situation, restart, false, session, output)? == AfterBuild::Ends {
         return Ok(Before::Ends(Exit::NothingApplied));
     }
     let code = code_before_updates(situation);

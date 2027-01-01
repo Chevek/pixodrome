@@ -399,7 +399,7 @@ fn choices_that_cannot_be_forgotten_are_told_too() {
     end(&computer, &choices(&["key"], &["fonts"]));
     RestartRequest::new(
         &computer.machine,
-        RestartReason::ChangedPackages,
+        RestartReason::PreparedUpdates,
         &choices(&["key"], &["fonts"]),
         ids(&["key"]),
     );

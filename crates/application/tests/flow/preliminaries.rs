@@ -32,7 +32,7 @@ const OTHERS: [(Other, Scheduled); 4] = [
 ];
 
 /// The preliminaries of the plan for these choices.
-fn lead<T>(
+pub fn lead<T>(
     computer: &FakeComputer,
     choices: &Choices,
     is_attended: bool,
@@ -65,7 +65,7 @@ fn lead_with<T>(
 }
 
 /// Every step until the last one, without any answer.
-fn without_answers(computer: &FakeComputer, choices: &Choices, is_attended: bool) -> Vec<Step> {
+pub fn without_answers(computer: &FakeComputer, choices: &Choices, is_attended: bool) -> Vec<Step> {
     lead(computer, choices, is_attended, |preliminaries| {
         let mut steps = vec![preliminaries.next_step()];
         while !matches!(steps.last(), Some(Step::Ready | Step::Stopped)) {
@@ -77,7 +77,7 @@ fn without_answers(computer: &FakeComputer, choices: &Choices, is_attended: bool
     })
 }
 
-fn assert_nothing_changed(computer: &FakeComputer) {
+pub fn assert_nothing_changed(computer: &FakeComputer) {
     assert_eq!(computer.executed(), [""; 0]);
     assert_eq!(computer.asked_to_restart(), [""; 0]);
     assert_eq!(saved(computer), None);
@@ -103,7 +103,7 @@ commands = "install performance"
 "#;
 
 /// The NVIDIA driver is there, but not its module. System updates wait too.
-fn without_its_module() -> FakeComputer {
+pub fn without_its_module() -> FakeComputer {
     let machine = FakeMachine::fedora("45", "GNOME")
         .with_roles(DRIVER, &[("performance", "performance-driver")])
         .pci(&[("0x10de", "0x2b85", "0x030000")])
@@ -207,7 +207,7 @@ uninstall_user_commands = "remove editor"
 
 /// Root has the fonts to install, and the session a launcher if it is asked for. Nobody has given
 /// the file of the editor, whose libraries are for root.
-fn ordinary() -> FakeComputer {
+pub fn ordinary() -> FakeComputer {
     let machine = FakeMachine::fedora("45", "GNOME")
         .file(INSTALLED_CATALOGUE, SYSTEM)
         .command("check fonts", 1, "")
@@ -220,10 +220,18 @@ fn ordinary() -> FakeComputer {
 #[test]
 fn the_system_has_to_be_up_to_date_before_anything_else() {
     for is_attended in [true, false] {
-        // Without the word of the interface, nothing says that it is.
+        // Without the search, nothing says that it is.
         let steps = without_answers(&ordinary(), &choices(&[], &[]), is_attended);
-        assert_eq!(steps, [Step::SystemUpdates, Step::Stopped]);
+        assert_only_searches(&steps);
     }
+}
+
+/// Nobody has run the search.
+pub fn assert_only_searches(steps: &[Step]) {
+    assert!(
+        matches!(steps, [Step::Search(_), Step::Stopped]),
+        "{steps:?}"
+    );
 }
 
 #[test]
@@ -243,8 +251,7 @@ fn a_plan_without_root_waits_for_no_update() {
 fn what_lacks_its_file_waits_for_updates_only_if_someone_can_give_it() {
     let computer = ordinary();
     let editor = choices(&["editor"], &["fonts"]);
-    let steps = without_answers(&computer, &editor, true);
-    assert_eq!(steps, [Step::SystemUpdates, Step::Stopped]);
+    assert_only_searches(&without_answers(&computer, &editor, true));
     let steps = without_answers(&computer, &editor, false);
     assert_eq!(steps, [Step::Ready]);
 }
@@ -273,7 +280,7 @@ fn restart_request(step: Step) -> RestartRequest {
 }
 
 /// An earlier command of Pixodrome prepared the updates, and only the restart is missing.
-fn with_ours() -> FakeComputer {
+pub fn with_ours() -> FakeComputer {
     let updates = Execution::succeeds().transaction(&["U app 2-1", "O app 1-1"]);
     let computer = ordinary().with_updates(updates);
     let code = computer.run(&[ARGUMENT.to_owned()], &mut |line| {
@@ -286,7 +293,7 @@ fn with_ours() -> FakeComputer {
 }
 
 /// Until the restart is given.
-fn assert_comes_first(
+pub fn assert_comes_first(
     computer: &FakeComputer,
     preliminaries: &mut Preliminaries,
     scheduled: ScheduledUpdate,
@@ -333,45 +340,6 @@ fn an_update_that_is_already_scheduled_comes_before_the_search() {
     let computer = with_ours();
     lead(&computer, &all, true, |preliminaries| {
         assert_comes_first(&computer, preliminaries, ScheduledUpdate::Ours)
-    });
-}
-
-#[test]
-fn an_update_of_gnome_software_only_comes_before_an_application_without_ours() {
-    let computer = ordinary().with_an_update_of(Other::Software);
-    let all = choices(&[], &[]);
-    let steps = without_answers(&computer, &all, true);
-    assert_eq!(steps, [Step::SystemUpdates, Step::Stopped]);
-
-    lead(&computer, &all, true, |preliminaries| {
-        assert_eq!(preliminaries.next_step(), Step::SystemUpdates);
-        preliminaries.updates_can_wait();
-        let scheduled = ScheduledUpdate::OfOther(Scheduled::Updates);
-        assert_comes_first(&computer, preliminaries, scheduled);
-    });
-}
-
-#[test]
-fn once_the_updates_can_wait_only_a_scheduled_one_comes_first() {
-    let computer = ordinary();
-    let all = choices(&[], &[]);
-    for is_attended in [true, false] {
-        lead(&computer, &all, is_attended, |preliminaries| {
-            // To say it too early counts for nothing.
-            preliminaries.updates_can_wait();
-            assert_eq!(preliminaries.next_step(), Step::SystemUpdates);
-            preliminaries.updates_can_wait();
-            assert_eq!(preliminaries.next_step(), Step::Ready);
-        });
-    }
-    // Scheduled during the search.
-    let computer = computer.with_an_update_before_the_answer_of(Other::Discover);
-    lead(&computer, &all, true, |preliminaries| {
-        assert_eq!(preliminaries.next_step(), Step::SystemUpdates);
-        computer.wait_for_an_answer();
-        preliminaries.updates_can_wait();
-        assert_eq!(preliminaries.next_step(), Step::ScheduledUpdate(DISCOVER));
-        assert_nothing_changed(&computer);
     });
 }
 

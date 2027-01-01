@@ -45,7 +45,8 @@ pub enum RestartReason {
     /// [`super::Preliminaries`] only.
     #[non_exhaustive]
     ScheduledUpdate { is_ours: bool },
-    /// Packages have changed since the computer started.
+    /// Packages have changed since the computer started. From [`super::Preliminaries`] only.
+    #[non_exhaustive]
     ChangedPackages,
 }
 
@@ -161,14 +162,13 @@ pub struct RestartRequest {
 
 impl RestartRequest {
     /// Saves the choices, instead of the earlier ones. To call before the question about the
-    /// restart, so that no answer loses them. For [`RestartReason::ChangedPackages`], only
-    /// after a yes: without this restart, the application goes on.
+    /// restart, so that no answer loses them.
     ///
     /// **Refuses nothing**, except the settings of the firmware from a remote session, with
     /// [`Self::is_out_of_reach`]. It does not check that the user has a code that waits for the MOK
     /// screen, that what the next start needs has succeeded, nor that no driver is being built:
     /// only [`super::End::restart_request`] does, and [`super::Preliminaries`] for an update that
-    /// was already scheduled. Until the other restarts have their own checks here
+    /// was already scheduled and for packages that changed. Until the other restarts have their own checks here
     /// (docs/feuille-de-route.md, second part of the flow), the interface has to make sure of it:
     /// before updates, with [`super::UnfinishedBeforeUpdates`], [`super::BuildBeforeRestart`] and
     /// [`super::CodeBeforeUpdates`], in this order.

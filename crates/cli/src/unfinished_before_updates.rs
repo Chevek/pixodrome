@@ -7,32 +7,33 @@ use pixodrome_application::flow::UnfinishedBeforeUpdates;
 
 use crate::Exit;
 use crate::apply::Situation;
-use crate::requirement::Requirement;
+use crate::flatpaks::Flatpaks;
 use crate::scheduled::how_to_cancel;
 use crate::style::Style;
+use crate::update::Before;
 
-/// What comes instead of the updates. `None` if they come first, as usual. `waiting` says which
-/// ones, as the beginning of a sentence. With `--yes`, nothing is applied: that does not accept
-/// another order.
+/// What comes instead of the updates to install. `None` if they come first, as usual. With
+/// `--yes`, nothing is applied: that does not accept another order.
 pub fn come_before(
     situation: &Situation,
-    waiting: &str,
     confirmed: bool,
     output: &mut dyn Write,
-) -> io::Result<Option<Requirement>> {
+) -> io::Result<Option<Before>> {
     use UnfinishedBeforeUpdates::{ApplyFirst, CancelScheduled, NotAppliedAgain};
     let Some(unfinished) = UnfinishedBeforeUpdates::new(situation.machine, situation.plan) else {
         return Ok(None);
     };
+    let waiting = "system updates are waiting";
     write(situation, &unfinished, waiting, confirmed, output)?;
     Ok(Some(match unfinished {
-        _ if confirmed => Requirement::Ends(Exit::UpdatesFirst),
-        ApplyFirst { .. } => Requirement::Met,
-        CancelScheduled { .. } | NotAppliedAgain { .. } => Requirement::Ends(Exit::NothingApplied),
+        _ if confirmed => Before::Ends(Exit::UpdatesFirst),
+        ApplyFirst { .. } => Before::goes_on(Flatpaks::default()),
+        CancelScheduled { .. } | NotAppliedAgain { .. } => Before::Ends(Exit::NothingApplied),
     }))
 }
 
-/// What is unfinished, and what the user can do about it.
+/// What is unfinished, and what the user can do about it. `waiting` says which updates would come
+/// first, as the beginning of a sentence.
 pub fn write(
     situation: &Situation,
     unfinished: &UnfinishedBeforeUpdates,
