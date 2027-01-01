@@ -21,6 +21,7 @@ use pixodrome_engine::{
     TakesEffect, Warning,
 };
 
+use crate::background_build;
 use crate::downloaded_file;
 use crate::driver_module::{is_missing, write_nothing_allowed, write_rest};
 use crate::end_of_life;
@@ -640,6 +641,9 @@ fn write_remaining(
         }
         Remaining::FirmwareOnSite => return remote::write_firmware(output, styles),
         Remaining::DriverBuild(build) => return write_driver_build(output, styles, build),
+        Remaining::DriverNotBuilt { kernels } => {
+            return background_build::write_not_built(styles, kernels, output);
+        }
         Remaining::Choices(outcome) => return resume::write_outcome(outcome, styles, output),
         Remaining::MokCode(advice) => {
             return write_code_advice(output, styles, plan, mok_code, advice);

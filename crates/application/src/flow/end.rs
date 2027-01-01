@@ -7,6 +7,7 @@ use pixodrome_engine::{
     Afterwards, Catalogue, Choices, Machine, Plan, State, Warning, is_remote_session, notices_here,
 };
 
+use super::background_build::may_start_without_driver;
 use super::resume::state;
 use super::{ChoicesOutcome, CodeAdvice, During, RestartRequest};
 use crate::next_steps::{NextPass, NextSteps, without_root};
@@ -48,7 +49,7 @@ pub enum Remaining {
     /// [`Warning::NotReadyForSecureBoot`] names.
     NotReadyForSecureBoot(Warning),
     /// In Setup Mode: Secure Boot must not be turned back on before what this list also names,
-    /// [`Self::DriverBuild`] or [`Self::Unfinished`], is finished.
+    /// [`Self::DriverBuild`], [`Self::DriverNotBuilt`] or [`Self::Unfinished`], is finished.
     FinishBeforeSecureBoot,
     /// In Setup Mode: to restart normally, then to run Pixodrome again. Only then can it say
     /// whether the factory keys can come back.
@@ -69,6 +70,10 @@ pub enum Remaining {
     /// The display may not work after a restart: not to restart yet, and how to follow the
     /// build.
     DriverBuild(DriverBuild),
+    /// The NVIDIA driver could not be built for these installed kernels, one of which may start
+    /// next, although systemd calls it a success: not to restart, unless the user can choose another
+    /// kernel in the startup menu. Only if a restart would be proposed otherwise.
+    DriverNotBuilt { kernels: Vec<String> },
     /// The next start needs these, and they did not succeed: not to restart, and to apply them
     /// again. Refusing them changes nothing to that.
     Unfinished { ids: Vec<String> },
@@ -159,7 +164,14 @@ impl End {
             }
         };
         let report = report.as_ref();
-        let steps = NextSteps::new(plan, report);
+        let mut steps = NextSteps::new(plan, report);
+        let not_built = match steps.restart {
+            Some(_) => may_start_without_driver(machine, plan, report),
+            None => Vec::new(),
+        };
+        if !not_built.is_empty() {
+            steps.restart = None;
+        }
         let to_resume = saved_choices::remaining(&steps, report);
         let kernel = kernel_choice::keep(machine, catalogue, choices);
         let forgotten = match to_resume {
@@ -187,7 +199,7 @@ impl End {
             let reason = error.to_string();
             remaining.push(Remaining::KernelChoiceNotSaved { reason });
         }
-        remaining.extend(what_remains(machine, &steps, report));
+        remaining.extend(what_remains(machine, &steps, report, not_built));
         remaining.extend(afterwards(plan, report));
         remaining.extend(applied_notices(machine, plan, report));
         let outcome = restart.as_ref().map(|restart| restart.choices.clone());
@@ -269,14 +281,20 @@ fn forget_if_served(machine: &dyn Machine, inputs: &EndInputs, report: &Report) 
 }
 
 /// In the order to show it.
-fn what_remains(machine: &dyn Machine, steps: &NextSteps, report: &Report) -> Vec<Remaining> {
+fn what_remains(
+    machine: &dyn Machine,
+    steps: &NextSteps,
+    report: &Report,
+    not_built: Vec<String>,
+) -> Vec<Remaining> {
     let owned = |ids: &[&str]| ids.iter().map(|id| id.to_string()).collect();
     let mut remaining = Vec::new();
     if steps.expected.is_some_and(|expected| expected.is_wanted()) {
         let ids = owned(&steps.after_restart);
         remaining.push(Remaining::RestartExpected { ids });
     }
-    let secure_boot = secure_boot(steps, report);
+    let is_driver_ready = report.driver_build.is_none() && not_built.is_empty();
+    let secure_boot = secure_boot(steps, is_driver_ready);
     let opens_firmware = matches!(secure_boot, Some(Remaining::TurnSecureBootBackOn(_)));
     remaining.extend(secure_boot);
     if opens_firmware && is_remote_session(machine) {
@@ -293,6 +311,9 @@ fn what_remains(machine: &dyn Machine, steps: &NextSteps, report: &Report) -> Ve
     let about_kernels = about_kernels.into_iter().flatten().cloned();
     remaining.extend(about_kernels.map(Remaining::Kernel));
     remaining.extend(report.driver_build.clone().map(Remaining::DriverBuild));
+    if !not_built.is_empty() {
+        remaining.push(Remaining::DriverNotBuilt { kernels: not_built });
+    }
     let awaits_restart = !steps.after_restart.is_empty() || steps.leads_to_secure_boot();
     if !steps.unfinished.is_empty() && awaits_restart {
         let ids = owned(&steps.unfinished);
@@ -360,8 +381,8 @@ fn applied_notices(machine: &dyn Machine, plan: &Plan, report: &Report) -> Vec<R
         .collect()
 }
 
-fn secure_boot(steps: &NextSteps, report: &Report) -> Option<Remaining> {
-    let is_unsafe = !steps.unfinished.is_empty() || report.driver_build.is_some();
+fn secure_boot(steps: &NextSteps, is_driver_ready: bool) -> Option<Remaining> {
+    let is_unsafe = !steps.unfinished.is_empty() || !is_driver_ready;
     if is_unsafe && steps.leads_to_secure_boot() {
         return Some(Remaining::FinishBeforeSecureBoot);
     }

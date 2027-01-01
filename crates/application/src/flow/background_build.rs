@@ -1,12 +1,14 @@
 //! Before the restarts that the updates of the system lead to: whether the NVIDIA driver is still
 //! being built, after an update made without Pixodrome, the wait for its end, and what comes then.
+//! Before the restart of the end of an application: whether a build failed without systemd knowing it.
 //! The end of an application and Secure Boot have their own rules: [`crate::background`].
 
 use std::io::ErrorKind;
 use std::time::Duration;
 
-use pixodrome_engine::{Machine, Plan, Warning};
+use pixodrome_engine::{Answer, Machine, Plan, Warning, default_kernel_followed};
 
+use crate::Report;
 use crate::background::{BUILDING_ENDS, is_building};
 
 /// The installed kernels without the module of the NVIDIA driver, the newest first. Nothing
@@ -42,6 +44,13 @@ tool=/usr/libexec/pixodrome/pixodrome-driver-module
             if grep -qxF -- "$kernel" <<< "$failures" || "$tool" cut-short "$kernel"; then echo "$kernel"; fi
         done
 } | sort -u
+"#;
+
+/// Succeeds if Pixodrome only lets a kernel that has the module start by default, and if there is
+/// one. Needs no root.
+pub const DEFAULT_HAS_MODULE: &str = r#"
+[[ -e /etc/kernel/install.d/98-pixodrome-driver-default.install ]] &&
+    [[ -n "$(/usr/libexec/pixodrome/pixodrome-driver-module kernels)" ]]
 "#;
 
 const QUESTION: Duration = Duration::from_secs(60);
@@ -129,15 +138,7 @@ impl BuildBeforeRestart {
                 turns_left: TURNS,
             }));
         }
-        let mut kernels = lines(machine, FAILED_BUILDS).unwrap_or_default();
-        kernels.retain(|kernel| Some(kernel) != explained.as_ref());
-        if kernels.is_empty() {
-            return None;
-        }
-        // Without an answer, nothing says that it was repaired.
-        if let Some(missing) = without_module(machine) {
-            kernels.retain(|kernel| missing.contains(kernel));
-        }
+        let kernels = not_built(machine, explained.as_slice());
         let next = match restart {
             UpdateRestart::ToInstall | UpdateRestart::Scheduled => AfterFailedBuild::Restart,
             UpdateRestart::ChangedPackages => AfterFailedBuild::WithoutRestart,
@@ -185,6 +186,45 @@ impl BuildInProgress {
             },
         }
     }
+}
+
+/// The kernels whose build failed and that still do not have the module, except those that
+/// [`Warning::KernelKept`] explains.
+fn not_built(machine: &dyn Machine, explained: &[String]) -> Vec<String> {
+    let mut kernels = lines(machine, FAILED_BUILDS).unwrap_or_default();
+    kernels.retain(|kernel| !explained.contains(kernel));
+    if kernels.is_empty() {
+        return kernels;
+    }
+    // Without an answer, nothing says that it was repaired.
+    if let Some(missing) = without_module(machine) {
+        kernels.retain(|kernel| missing.contains(kernel));
+    }
+    kernels
+}
+
+/// The same at the end of an application, if the next start may be on one of them.
+pub(super) fn may_start_without_driver(
+    machine: &dyn Machine,
+    plan: &Plan,
+    report: &Report,
+) -> Vec<String> {
+    let told = plan.warnings.iter().filter_map(|warning| match warning {
+        Warning::KernelKept { kept, .. } => Some(kept),
+        _ => None,
+    });
+    let kept = told.chain(&report.kept_kernel);
+    let explained: Vec<_> = kept.map(|kept| kept.newest.clone()).collect();
+    let kernels = not_built(machine, &explained);
+    let is_safe = || {
+        let output = machine.run(DEFAULT_HAS_MODULE, QUESTION).ok();
+        default_kernel_followed(machine) == Answer::Yes
+            && output.and_then(|output| output.code) == Some(0)
+    };
+    if kernels.is_empty() || is_safe() {
+        return Vec::new();
+    }
+    kernels
 }
 
 fn without_module(machine: &dyn Machine) -> Option<Vec<String>> {

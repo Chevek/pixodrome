@@ -314,3 +314,29 @@ fn yes_waits_for_nothing_and_keeps_its_exit_codes() {
         }
     }
 }
+
+/// For systemd, it is a success: the end of the application does not propose what its beginning
+/// advised against.
+#[test]
+fn the_end_proposes_no_restart_either_after_a_failed_build() {
+    let catalogue = CATALOGUE.replace("check = ", "takes_effect = \"restart\"\ncheck = ");
+    let with_restart = |mut computer: FakeComputer| {
+        let machine = std::mem::take(&mut computer.machine);
+        computer.machine = machine.file(INSTALLED_CATALOGUE, &catalogue);
+        computer
+    };
+    let failed = with_restart(with_a_new_kernel()).having_silently_failed_to_build_for(&[NEW]);
+    let (exit, output) = apply(&failed, &[], "y\ny\ny\n");
+    let (before, end) = output.split_once("Report:").unwrap();
+    assert!(before.contains(FAILED), "{before}");
+    let told = format!(
+        "Do not restart yet: the NVIDIA driver could not be built for this version of the Linux \
+         kernel, the core of the system: {NEW}."
+    );
+    assert!(end.contains(&told), "{end}");
+    assert!(!end.contains("Restart now?"), "{end}");
+    assert_eq!((exit, failed.restarts()), (Exit::Success, vec![]));
+
+    let (_, output) = apply(&with_restart(computer()), &[], "y\ny\n");
+    assert!(output.contains("Restart now?"), "{output}");
+}
