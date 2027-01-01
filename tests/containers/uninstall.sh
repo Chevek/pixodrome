@@ -2,7 +2,9 @@
 # Installs then uninstalls each software of the real catalogue, in rootless containers of Fedora
 # 44 and 45, and compares the packages and the data of the user before and after. Needs the network.
 #
-#   tests/containers/uninstall.sh [44|45]...     default: both
+#   tests/containers/uninstall.sh [--only-resolve] [44|45]...     default: both
+#
+# --only-resolve: DaVinci Resolve, then the converter that comes with it, and nothing else.
 #
 # The launcher of Epic Games is a false AppImage: tests/fake-appimage makes it. The file of DaVinci
 # Resolve is false too: tests/fake-resolve.
@@ -15,6 +17,8 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")/../.." && pwd)"
 # shellcheck source=tests/containers/common.sh
 . "$here/tests/containers/common.sh"
+only_resolve=
+if [[ ${1:-} == --only-resolve ]]; then only_resolve=1; shift; fi
 versions=("$@")
 [[ $# -gt 0 ]] || versions=(44 45)
 
@@ -238,10 +242,10 @@ END" || fail "the container cannot be prepared"
     inotify_is_taken
 }
 
-# alice runs a program of this name.
+# alice runs a program of this name, of which pgrep only knows the beginning if it is long.
 open_program() {
     inside 'install -D /usr/bin/sleep "/home/alice/programs/$1"
-        systemd-run --unit=program --uid=alice "/home/alice/programs/$1" 1000; sleep 0.5; pgrep -x "$1"' "$1" ||
+        systemd-run --unit=program --uid=alice "/home/alice/programs/$1" 1000; sleep 0.5; pgrep -x "$2"' "$1" "${2:-$1}" ||
         fail "$1 cannot be open"
 }
 close_program() { inside 'systemctl stop program' || fail "the program stays open"; }
@@ -255,10 +259,11 @@ home() {
 same_home() { diff <(echo "$1") <(echo "$2") >> "$work/log"; }
 as_alice() { inside 'runuser -u alice -- bash -euo pipefail -c "$1"' "$1"; }
 
-# The catalogue only has the entries of this software: the rest of the plan is not the subject.
+# The catalogue only has the entries whose identifier begins like this (a regular expression): the
+# rest of the plan is not the subject.
 only_have() {
     { echo 'format = 1'; echo; awk -v id="$1" '/^\[\[(modification|leftover)\]\]/ { entry = $0; kept = 0; next }
-        entry != "" { kept = index($0, "id = \"" id) == 1; if (kept) print entry; entry = "" } kept' "$here/modifications.toml"
+        entry != "" { kept = $0 ~ "^id = \"(" id ")"; if (kept) print entry; entry = "" } kept' "$here/modifications.toml"
     } > "$work/catalogue.toml"
     podman cp "$work/catalogue.toml" "$container:/usr/share/pixodrome/modifications.toml"
 }
@@ -337,7 +342,7 @@ try_epic_games() {
 # Its packages by root, then the rest by alice alone, from the false file that she gives.
 # This computer may have no graphics card: crates/engine/tests/davinci_resolve.rs tries each one.
 only_have_resolve() {
-    only_have davinci-resolve
+    only_have "davinci-resolve${1:-}"
     sed -i '/^requires_any = /d; /^notice_if_only = /d' "$work/catalogue.toml"
     podman cp "$work/catalogue.toml" "$container:/usr/share/pixodrome/modifications.toml"
 }
@@ -511,6 +516,105 @@ try_davinci_resolve() {
     ok "the one of its installer stays, alone, and the command that removes it is said"
 }
 
+# The package is in no public repository before step 8 of the roadmap: this container has its own. The
+# codecs come without Terra, which they do not need here: issue 261 would stop them.
+try_converter() {
+    local packages home folder=/home/alice/.local/share/pixodrome/davinci-resolve
+    local rule=/etc/polkit-1/rules.d/00-test.rules
+    only_have_resolve "|multimedia-codecs|pixodrome-converter"
+    sed -i 's/^requires = \["terra"\]$//' "$work/catalogue.toml"
+    podman cp "$work/catalogue.toml" "$container:/usr/share/pixodrome/modifications.toml"
+    install_resolve() {
+        local code=0
+        podman exec --interactive --user alice "$container" pixodrome-cli apply --add davinci-resolve \
+            > "$work/output" 2>&1 <<< $'y\ny\ny' || code=$?
+        cat "$work/output" >> "$work/log"
+        [[ $code == "$1" ]] || fail "apply ends with $code instead of $1"
+        shown "- DaVinci Resolve (davinci-resolve): applied"
+        inside '[[ -e $1/resolve/bin/resolve ]]' "$folder" || fail "DaVinci Resolve is not there"
+    }
+    # A repository of Pixodrome, with the packages of this directory.
+    serve() {
+        serve_packages "$1" || fail "no repository"
+        inside 'sed -i "s/^\[local-packages\]/[pixodrome]/" /etc/yum.repos.d/local-packages.repo'
+    }
+    leaves_without_root() {
+        local logs
+        logs="$(podman exec "$container" ls /var/log/pixodrome)"
+        uninstall 0 davinci-resolve --yes
+        [[ $(podman exec "$container" ls /var/log/pixodrome) == "$logs" ]] || fail "root did something"
+        ! grep -F Converter "$work/output" || fail "a converter that is not there is named"
+    }
+    gone() { inside '[[ ! -e $1 ]]' "$folder" || fail "DaVinci Resolve stays"; }
+
+    install_resolve 0
+    shown "Why not: not found on this computer: software source of Pixodrome"
+    inside 'rpm -q ffmpeg; refute rpm -q pixodrome-converter' || fail "wrong packages"
+    leaves_without_root; gone
+    ok "without a repository that has the converter, DaVinci Resolve comes and leaves without it, and nothing fails"
+
+    mkdir "$work/empty"
+    serve "$work/empty"
+    install_resolve 8
+    shown "- Pixodrome Converter (pixodrome-converter): failed"
+    leaves_without_root; gone
+    ok "a package that is not found does not stop DaVinci Resolve, and the report says it"
+
+    serve "$work/rpm"
+    packages="$(whole)"
+    install_resolve 0
+    shown "comes with davinci-resolve, unless you refuse it"
+    shown "- Pixodrome Converter (pixodrome-converter): applied"
+    [[ $(comm -13 <(echo "$packages") <(whole) | sed 's/-[0-9].*//') == pixodrome-converter ]] || fail "more than its package"
+    as_alice 'cd ~/Films
+        ffmpeg -v error -f lavfi -i testsrc2=s=320x180:r=30:d=1 -f lavfi -i sine=d=1 -c:v libx264 -c:a aac phone.mp4
+        echo y | pixodrome-converter before-editing phone.mp4
+        ls *.mov; sha256sum phone.mp4 *.mov > ~/originals' || fail "it converts nothing"
+    ok "the converter comes with DaVinci Resolve, and converts a video"
+    videos() { as_alice 'cd ~/Films; sha256sum -c ~/originals' || fail "a video changed"; }
+
+    home="$(home)"
+    uninstall 0 pixodrome-converter --yes
+    said_twice "No video is touched"
+    [[ $(whole) == "$packages" ]] || fail "more than the converter left"
+    same_home "$home" "$(home)" || fail "a file of alice left"
+    videos
+    ok "the converter leaves alone: DaVinci Resolve, ffmpeg and the videos stay"
+
+    podman exec --interactive --user alice "$container" pixodrome-cli apply --add pixodrome-converter --yes \
+        > "$work/output" 2>&1 || { cat "$work/output" >> "$work/log"; fail "it does not come back"; }
+    shown "- Pixodrome Converter (pixodrome-converter): applied"
+    open_program pixodrome-converter pixodrome-conve
+    is_kept pixodrome-converter "pixodrome-converter is open" software-open
+    uninstall 7 davinci-resolve --yes
+    shown "Not uninstalled: pixodrome-converter is open"
+    close_program
+    home="$(home)"
+    inside 'sed -i "s/return \"yes\"/return \"no\"/" "$1"; sleep 1' "$rule" || fail "no other rule"
+    uninstall 7 davinci-resolve --yes
+    shown "Nothing was changed."
+    inside 'rpm -q pixodrome-converter; sed -i "s/return \"no\"/return \"yes\"/" "$1"; sleep 1' "$rule" ||
+        fail "the converter left without the password"
+    same_home "$home" "$(home)" || fail "DaVinci Resolve left without the password"
+    ok "without the password, neither leaves"
+
+    uninstall 0 davinci-resolve --yes
+    shown "Pixodrome Converter (pixodrome-converter), which leaves with it"
+    said_twice "No video is touched"
+    [[ $(whole) == "$packages" ]] || fail "more than the converter left"
+    gone; videos
+    ok "both leave together, and ffmpeg and the videos stay"
+
+    # By the user, with the ffmpeg that it recommends: DNF would take both away.
+    inside 'dnf remove -y ffmpeg; refute rpm -q ffmpeg; dnf install -y pixodrome-converter; rpm -q ffmpeg' ||
+        fail "the converter does not bring ffmpeg"
+    uninstall 0 pixodrome-converter --yes
+    inside 'rpm -q ffmpeg; refute rpm -q pixodrome-converter' || fail "ffmpeg left with the converter"
+    ok "ffmpeg stays even if it came with the converter"
+    have_all
+    inside 'rm /etc/yum.repos.d/local-packages.repo'
+}
+
 try_version() {
     local id base installed libraries
     version="$1"
@@ -521,8 +625,13 @@ try_version() {
     podman cp "$here/system" "$container:/tmp/repository/"
     podman cp "$here/modifications.toml" "$container:/tmp/repository/"
     # First: it needs neither Terra nor the network.
-    try_epic_games
+    [[ -n $only_resolve ]] || try_epic_games
     try_davinci_resolve
+    try_converter
+    if [[ -n $only_resolve ]]; then
+        podman rm --force --time 0 "$container" > /dev/null
+        return
+    fi
     is_kept steam "steam is not installed" not-installed
     base="$(names)"
 

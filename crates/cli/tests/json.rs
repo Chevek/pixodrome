@@ -186,6 +186,7 @@ fn gives_the_whole_plan() {
                 "default-kernel-followed": "yes",
                 "cachyos-with-local-key": "no",
                 "removable-mok": "undetermined",
+                "pixodrome-repository": "no",
             },
             "secure_boot": {
                 "state": "undetermined",
@@ -217,6 +218,7 @@ fn gives_the_whole_plan() {
                     "requires": [],
                     "requires_any": [],
                     "selected_with": null,
+                    "accompanies": null,
                     "requires_if_secure_boot": [],
                     "requires_if_nvidia": [],
                     "conflicts": [],
@@ -248,6 +250,7 @@ fn gives_the_whole_plan() {
                     "requires": ["key"],
                     "requires_any": [],
                     "selected_with": null,
+                    "accompanies": null,
                     "requires_if_secure_boot": [],
                     "requires_if_nvidia": [],
                     "conflicts": ["snapshots"],
@@ -281,6 +284,7 @@ fn gives_the_whole_plan() {
                     "requires": [],
                     "requires_any": [],
                     "selected_with": null,
+                    "accompanies": null,
                     "requires_if_secure_boot": [],
                     "requires_if_nvidia": [],
                     "conflicts": ["phone"],
@@ -344,9 +348,13 @@ fn gives_software_its_own_category() {
     assert_eq!(software(&[], "excluded"), all);
     assert_eq!(software(&[], "retained"), json!([]));
     assert_eq!(software(added.as_flattened(), "retained"), all);
-    // It would come with OBS Studio, but nothing tells whether Secure Boot is on.
-    let camera = json!([["obs-virtual-camera", "to-do"]]);
-    assert_eq!(software(added.as_flattened(), "excluded"), camera);
+    // One would come with DaVinci Resolve, but no repository has it. The other with OBS Studio, but
+    // nothing tells whether Secure Boot is on.
+    let others = json!([
+        ["pixodrome-converter", "to-do"],
+        ["obs-virtual-camera", "to-do"]
+    ]);
+    assert_eq!(software(added.as_flattened(), "excluded"), others);
 }
 
 #[test]
@@ -491,6 +499,7 @@ modification = [
     { id = "disc", mode = "auto", title = "", windows = "", summary = "", commands = "", guided = "downloaded-file", file_page = "https://a.example/", file_names = ["a"], check_file = "" },
     { id = "book", mode = "auto", title = "", windows = "", summary = "", commands = "", check_file = "" },
     { id = "wall", mode = "auto", title = "", windows = "", summary = "", commands = "", selected_with = "game" },
+    { id = "sound", mode = "auto", title = "", windows = "", summary = "", commands = "", accompanies = "game" },
 ]
 leftover = [
     { id = "low", title = "", explanation = "", check = "", windows = "" },
@@ -539,6 +548,7 @@ leftover = [
                 { "modification": "disc", "code": "downloaded-file-for-root" },
                 { "modification": "book", "code": "file-field-outside-guided-step", "field": "check_file" },
                 { "modification": "wall", "code": "selected-without-need", "id": "game" },
+                { "modification": "sound", "code": "accompanies-wrongly", "id": "game" },
                 { "modification": "low", "code": "prerequisite-below", "field": "requires", "id": "high" },
                 { "modification": "low", "code": "one-sided-conflict", "id": "high" },
                 { "modification": "high", "code": "unknown-reference", "field": "requires", "id": "none" },

@@ -99,6 +99,49 @@ fn finds_btrfs_only_on_the_root() {
     assert_eq!(btrfs(covered), Answer::Yes);
 }
 
+/// The package of the converter is only there once this repository exists: step 8 of the roadmap.
+#[test]
+fn finds_the_repository_of_pixodrome_only_if_dnf_uses_it() {
+    const DIRECTORY: &str = "/etc/yum.repos.d";
+    const COPR: &str = "_copr:copr.fedorainfracloud.org:chevek:pixodrome.repo";
+    let found = |repository: &str| {
+        let machine = fedora()
+            .dir(DIRECTORY, &["fedora.repo", COPR, "README"])
+            .file(
+                &format!("{DIRECTORY}/fedora.repo"),
+                "[fedora]\nname=Fedora, not pixodrome\nenabled=1\n",
+            )
+            .file(&format!("{DIRECTORY}/{COPR}"), repository);
+        answer(&machine, Detection::PixodromeRepository)
+    };
+    let section = "[copr:copr.fedorainfracloud.org:chevek:pixodrome]\nname=Copr repo\n";
+    assert_eq!(found(&format!("{section}enabled=1\n")), Answer::Yes);
+    // DNF uses it if nothing says the contrary.
+    assert_eq!(found(section), Answer::Yes);
+    for disabled in ["enabled=0\n", "enabled = false\n"] {
+        assert_eq!(found(&format!("{section}{disabled}")), Answer::No);
+    }
+    let another = format!("{section}enabled=0\n\n[another]\nenabled=1\n");
+    assert_eq!(found(&another), Answer::No);
+    let second = format!("[another]\nenabled=0\n\n{section}");
+    assert_eq!(found(&second), Answer::Yes);
+    assert_eq!(found("# [pixodrome]\n"), Answer::No);
+
+    let none = fedora().dir(DIRECTORY, &[]);
+    assert_eq!(answer(&none, Detection::PixodromeRepository), Answer::No);
+    let missing = fedora().unreadable_dir(DIRECTORY, ErrorKind::NotFound);
+    assert_eq!(answer(&missing, Detection::PixodromeRepository), Answer::No);
+    let denied = ErrorKind::PermissionDenied;
+    let closed = fedora().unreadable_dir(DIRECTORY, denied);
+    let unknown = fedora()
+        .dir(DIRECTORY, &["mine.repo"])
+        .unreadable(&format!("{DIRECTORY}/mine.repo"), denied);
+    for machine in [closed, unknown] {
+        let answer = answer(&machine, Detection::PixodromeRepository);
+        assert_eq!(answer, Answer::Undetermined);
+    }
+}
+
 #[test]
 fn an_unreadable_root_file_system_is_undetermined() {
     assert_eq!(answer(&fedora(), Detection::Btrfs), Answer::Undetermined);

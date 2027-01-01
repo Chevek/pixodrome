@@ -10,7 +10,7 @@ use std::io::{self, ErrorKind, Write};
 use crate::Failure;
 
 use pixodrome_application::RefusalReason;
-use pixodrome_application::flow::{Kept, Uninstallation};
+use pixodrome_application::flow::{Kept, Leaving, Uninstallation};
 use pixodrome_application::session::Ending;
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, CatalogueError, ChoiceError, ContraryOption, DataFound,
@@ -209,10 +209,20 @@ pub fn write_uninstallation(
     uninstallation: Option<&Uninstallation>,
     result: &UninstallResult,
 ) -> io::Result<()> {
+    let leaving = |one: &Leaving| {
+        let (software, uninstall) = (one.software, one.uninstall);
+        json!({
+            "id": software.id,
+            "title": software.title,
+            "summary": uninstall.summary,
+            "commands": uninstall.commands,
+            "removes": uninstall.removes,
+            "user_commands": uninstall.user_commands,
+        })
+    };
     let software = uninstallation.map(|uninstallation| {
         let Uninstallation {
             software,
-            uninstall,
             kept,
             data,
             notices,
@@ -228,17 +238,13 @@ pub fn write_uninstallation(
                 Kept::Libraries => "libraries",
             })
             .collect();
-        json!({
-            "id": software.id,
-            "title": software.title,
-            "summary": uninstall.summary,
-            "commands": uninstall.commands,
-            "removes": uninstall.removes,
-            "user_commands": uninstall.user_commands,
-            "kept": kept,
-            "data": data.collect::<Vec<_>>(),
-            "notices": notices,
-        })
+        let mut all = software.iter().map(leaving);
+        let mut document = all.next().unwrap_or_default();
+        document["with"] = all.collect();
+        document["kept"] = json!(kept);
+        document["data"] = data.collect();
+        document["notices"] = json!(notices);
+        document
     });
     let refused = |reasons| ("refused", Some(("reasons", json!(reasons))));
     let (result, detail) = match result {
@@ -385,6 +391,7 @@ fn violation(violation: &Violation) -> Value {
         Rule::SelectedWithoutNeed { id } => {
             json!({ "code": "selected-without-need", "id": id })
         }
+        Rule::AccompaniesWrongly { id } => json!({ "code": "accompanies-wrongly", "id": id }),
         Rule::ModuleOutsideSoftware => json!({ "code": "module-outside-software" }),
         Rule::SoftwareWithoutUninstallation => {
             json!({ "code": "software-without-uninstallation" })
@@ -513,6 +520,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         requires,
         requires_any,
         selected_with,
+        accompanies,
         signed_by,
         requires_if_nvidia,
         conflicts,
@@ -572,6 +580,7 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         "requires": requires,
         "requires_any": requires_any,
         "selected_with": selected_with,
+        "accompanies": accompanies,
         "requires_if_secure_boot": signed_by.as_slice(),
         "requires_if_nvidia": requires_if_nvidia,
         "conflicts": conflicts,
