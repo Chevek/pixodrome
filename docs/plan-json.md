@@ -181,7 +181,7 @@ Mêmes codes dans `reason`, dans `other_reasons`, et dans la raison `replacement
 
 | Code | Sens |
 |---|---|
-| `awaiting-local-key` (`key`) | c'est un noyau CachyOS, ou elle remplacerait un pilote en place, avant que la clé `key`, demandée par ce plan, soit confirmée : la clé locale (`secure-boot-mok`) ou celle d'Universal Blue (`universal-blue-key`). Ou c'est un logiciel dont cette clé signera le module, comme la caméra virtuelle d'OBS Studio. Ou elle dépend d'une telle modification. Voir l'avertissement `local-key-first`. La montrer à part. Toujours seule raison |
+| `awaiting-local-key` (`key`) | c'est un noyau CachyOS, ou elle remplacerait un pilote en place, avant que la clé `key`, demandée par ce plan, soit confirmée : la clé locale (`secure-boot-mok`) ou celle d'Universal Blue (`universal-blue-key`). Ou c'est un logiciel dont cette clé signera le module, comme la caméra virtuelle d'OBS Studio. Ou elle dépend d'une telle modification, ou ne vient que pour elle, comme le convertisseur avec DaVinci Resolve. Voir l'avertissement `local-key-first`. La montrer à part. Toujours seule raison |
 | `awaiting-key-removal` (`removal`) | l'entrée EAC, qui vient d'elle-même après `removal` et un redémarrage. Dire de relancer Pixodrome alors |
 | `key-on-request` (`key`) | elle a besoin de cette clé, la clé locale, qui n'est pas enrôlée, et Secure Boot est actif ou à réactiver. L'utilisateur la confirme à l'écran MOK, en deux passages. Rien ne la retient d'office ([ADR 0008](adr/0008-cachyos-sur-demande-avec-secure-boot.md)) : la proposer comme un choix, sans la conseiller |
 | `driver-module-missing` | elle serait retenue, ou l'utilisateur la demande, mais le pilote NVIDIA doit d'abord être réparé. Toujours seule raison |

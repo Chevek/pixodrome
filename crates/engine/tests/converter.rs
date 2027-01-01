@@ -112,6 +112,33 @@ fn without_resolve_nothing_is_said_of_it_unless_it_is_there() {
     }
 }
 
+/// The driver of this card only changes once its key is confirmed, and DaVinci Resolve waits for it:
+/// the converter would be of no use before.
+#[test]
+fn it_waits_with_resolve_unless_the_user_asks_for_it() {
+    let catalogue = catalogue();
+    let mut modifications = catalogue.modifications.iter();
+    let driver = modifications.find(|m| m.id == "nvidia-signed").unwrap();
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .pci(&[("0x10de", "0x2b85", "0x030000")])
+        .secure_boot(true, None)
+        .other_commands(1)
+        .command(driver.check.as_ref().unwrap(), 0, "")
+        .pixodrome_repository();
+    let waits = [ExcludedReason::AwaitingLocalKey {
+        key: "secure-boot-mok".into(),
+    }];
+
+    let first = plan(&catalogue, &machine, &[RESOLVE, "nvidia-driver"], &[]);
+    let resolve = first.excluded.iter().find(|e| e.modification.id == RESOLVE);
+    assert_eq!(resolve.unwrap().reason, waits[0]);
+    assert_eq!(why_not(&first), waits);
+
+    let added = [RESOLVE, "nvidia-driver", CONVERTER];
+    let asked = plan(&catalogue, &machine, &added, &[]);
+    assert_eq!(comes(&asked), Some(RetainedReason::Chosen));
+}
+
 /// The user may have removed it: an update would bring it back each time.
 #[test]
 fn an_update_of_resolve_does_not_bring_it() {

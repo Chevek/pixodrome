@@ -4585,7 +4585,12 @@ fn violations(
             && one.text("role").is_none()
             && dependents.peek().is_some()
             && dependents.all(|other| !is_retained(&other.id));
-        after_driver || is_only_for_later || lists.iter().any(needs)
+        // It was not asked for: that software brings it.
+        let accompanies = one.text("accompanies").is_some_and(|software| {
+            let waits = waiting.iter().any(|w| w == software);
+            waits && !added(&one.id) && !simulated.applied.contains(software)
+        });
+        after_driver || is_only_for_later || accompanies || lists.iter().any(needs)
     };
     for one in &after_key {
         let is_first = first.iter().any(|first| first.id == one.id);
@@ -4761,9 +4766,11 @@ fn violations(
                 || id == FEDORA && !refused_kernels.is_empty()
                 || simulated.lost_its_module(one)
                 || one.text("selected_with").is_some_and(is_retained)
-                // With the installation of this software, not with its update.
+                // With the installation of this software, not with its update. Already there, it is only
+                // told, even if this software waits.
                 || one.text("accompanies").is_some_and(|software| {
-                    is_retained(software) && !simulated.applied.contains(software)
+                    let is_told = is_planned(software) && !plan.retained[index].to_run();
+                    (is_retained(software) || is_told) && !simulated.applied.contains(software)
                 });
             let asked =
                 kept || added(id) || !choices.added.is_empty() && planned.iter().any(|o| needs(o));

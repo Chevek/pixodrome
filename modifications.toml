@@ -20,9 +20,10 @@
 # selected_with  seulement un logiciel, et un logiciel que son requires cite : retenu avec lui, sauf
 #              refus. Sans lui, le plan n'en dit rien, sauf s'il est déjà là
 # accompanies  à la place du précédent, pour un logiciel qui s'installe sans celui qu'il accompagne :
-#              retenu avec lui, sauf refus, mais pas avec sa mise à jour, et sauté avec lui si
-#              l'utilisateur ne donne pas son fichier ou refuse sa licence. Ni requires ni
-#              requires_any ne le citent : si l'un a des commands et pas l'autre, c'est impossible.
+#              retenu avec lui, sauf refus, mais pas avec sa mise à jour ; il attend avec lui si une
+#              clé doit d'abord être confirmée, et il est sauté avec lui si l'utilisateur ne donne
+#              pas son fichier ou refuse sa licence. Ni requires ni requires_any ne le citent : si
+#              l'un a des commands et pas l'autre, c'est impossible.
 #              Un échec de l'un n'arrête pas l'autre. Désinstaller celui qu'il accompagne le
 #              désinstalle aussi, par ses propres commandes
 # needs_module  seulement un logiciel : il ne sert à rien sans un module du noyau, compilé ici pour

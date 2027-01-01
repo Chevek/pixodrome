@@ -543,7 +543,8 @@ pub enum ExcludedReason {
     NotRequired,
     /// It would be retained, but this key, the local one or that of Universal Blue, which this plan asks to enrol, is not confirmed
     /// yet, and it is a CachyOS kernel, or would replace something that works: see
-    /// [`Warning::LocalKeyFirst`]. Or it depends on what waits so. This is its only reason.
+    /// [`Warning::LocalKeyFirst`]. Or it depends on what waits so, or only comes for it. This is its
+    /// only reason.
     AwaitingLocalKey {
         key: String,
     },
