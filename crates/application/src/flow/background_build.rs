@@ -1,12 +1,14 @@
 //! Before the restarts that the updates of the system lead to: whether the NVIDIA driver is still
 //! being built, after an update made without Pixodrome, the wait for its end, and what comes then.
+//! Before the restart of the end of an application: whether a build failed without systemd knowing it.
 //! The end of an application and Secure Boot have their own rules: [`crate::background`].
 
 use std::io::ErrorKind;
 use std::time::Duration;
 
-use pixodrome_engine::{Machine, Plan, Warning};
+use pixodrome_engine::{Answer, Machine, Plan, Warning, default_kernel_followed};
 
+use crate::Report;
 use crate::background::{BUILDING_ENDS, is_building};
 
 /// The installed kernels without the module of the NVIDIA driver, the newest first. Nothing
@@ -26,12 +28,29 @@ for file in /boot/vmlinuz-*; do
 done | "$tool" order
 "#;
 
-/// The kernels whose build failed, as systemd remembers it until the next start, even if something
-/// built their module since. `akmods` often succeeds without having built anything: never a proof
-/// that all is well.
+/// The kernels whose build failed since this computer started, even if something built their module
+/// since. systemd often calls a build that failed a success, as `akmods` does: then only its logs
+/// tell, which survive a restart. It also believes that a module cut short is finished.
 pub const FAILED_BUILDS: &str = r#"
-systemctl list-units --plain --no-legend --state=failed 'akmods@*' 2> /dev/null |
-    sed -n 's/^akmods@\(.*\)\.service .*/\1/p'
+tool=/usr/libexec/pixodrome/pixodrome-driver-module
+{
+    systemctl list-units --plain --no-legend --state=failed 'akmods@*' 2> /dev/null |
+        sed -n 's/^akmods@\(.*\)\.service .*/\1/p'
+    started="$(systemctl show --property=UnitsLoadStartTimestamp --timestamp=unix --value)"
+    [[ $started == @* ]] || started=@0
+    failures="$("$tool" failures)"
+    find /var/cache/akmods -path '*/nvidia*/*-for-*.log' -newermt "$started" 2> /dev/null |
+        sed 's/.*-for-//; s/\.log$//; s/\.failed$//' | while read -r kernel; do
+            if grep -qxF -- "$kernel" <<< "$failures" || "$tool" cut-short "$kernel"; then echo "$kernel"; fi
+        done
+} | sort -u
+"#;
+
+/// Succeeds if Pixodrome only lets a kernel that has the module start by default, and if there is
+/// one. Needs no root.
+pub const DEFAULT_HAS_MODULE: &str = r#"
+[[ -e /etc/kernel/install.d/98-pixodrome-driver-default.install ]] &&
+    [[ -n "$(/usr/libexec/pixodrome/pixodrome-driver-module kernels)" ]]
 "#;
 
 const QUESTION: Duration = Duration::from_secs(60);
@@ -121,15 +140,7 @@ impl BuildBeforeRestart {
                 ended: None,
             }));
         }
-        let mut kernels = lines(machine, FAILED_BUILDS).unwrap_or_default();
-        kernels.retain(|kernel| Some(kernel) != explained.as_ref());
-        if kernels.is_empty() {
-            return None;
-        }
-        // Without an answer, nothing says that it was repaired.
-        if let Some(missing) = without_module(machine) {
-            kernels.retain(|kernel| missing.contains(kernel));
-        }
+        let kernels = not_built(machine, explained.as_slice());
         let next = match restart {
             UpdateRestart::ToInstall | UpdateRestart::Scheduled => AfterFailedBuild::Restart,
             UpdateRestart::ChangedPackages => AfterFailedBuild::WithoutRestart,
@@ -183,6 +194,47 @@ impl BuildInProgress {
             },
         }
     }
+}
+
+/// The kernels whose build failed and that still do not have the module, except those that
+/// [`Warning::KernelKept`] explains.
+fn not_built(machine: &dyn Machine, explained: &[String]) -> Vec<String> {
+    let mut kernels = lines(machine, FAILED_BUILDS).unwrap_or_default();
+    kernels.retain(|kernel| !explained.contains(kernel));
+    if kernels.is_empty() {
+        return kernels;
+    }
+    // Without an answer, nothing says that it was repaired.
+    if let Some(missing) = without_module(machine) {
+        kernels.retain(|kernel| missing.contains(kernel));
+    }
+    kernels
+}
+
+/// The same, if the next start may be on one of them: no restart is then to be proposed, at the end
+/// of an application or to change Secure Boot. Without an application, its report is empty. Needs no
+/// root.
+pub fn may_start_without_driver(
+    machine: &dyn Machine,
+    plan: &Plan,
+    report: &Report,
+) -> Vec<String> {
+    let told = plan.warnings.iter().filter_map(|warning| match warning {
+        Warning::KernelKept { kept, .. } => Some(kept),
+        _ => None,
+    });
+    let kept = told.chain(&report.kept_kernel);
+    let explained: Vec<_> = kept.map(|kept| kept.newest.clone()).collect();
+    let kernels = not_built(machine, &explained);
+    let is_safe = || {
+        let output = machine.run(DEFAULT_HAS_MODULE, QUESTION).ok();
+        default_kernel_followed(machine) == Answer::Yes
+            && output.and_then(|output| output.code) == Some(0)
+    };
+    if kernels.is_empty() || is_safe() {
+        return Vec::new();
+    }
+    kernels
 }
 
 fn without_module(machine: &dyn Machine) -> Option<Vec<String>> {

@@ -10,13 +10,18 @@ use crate::Machine;
 const SETTINGS: &str = "/etc/default/grub";
 
 pub(super) fn detect(machine: &dyn Machine, detections: &mut Detections) {
-    let answer = match machine.read_file(SETTINGS) {
+    let answer = default_kernel_followed(machine);
+    detections.record(Detection::DefaultKernelFollowed, answer);
+}
+
+/// [`Detection::DefaultKernelFollowed`] alone.
+pub fn default_kernel_followed(machine: &dyn Machine) -> Answer {
+    match machine.read_file(SETTINGS) {
         Ok(settings) => Answer::from(default_entry(&settings) == Some("saved")),
         // GRUB then always starts its first entry.
         Err(error) if error.kind() == ErrorKind::NotFound => Answer::No,
         Err(_) => Answer::Undetermined,
-    };
-    detections.record(Detection::DefaultKernelFollowed, answer);
+    }
 }
 
 /// This file is a shell script: the last value counts, with or without quotes.

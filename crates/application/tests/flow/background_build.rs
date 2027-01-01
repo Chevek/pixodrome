@@ -1,20 +1,23 @@
 //! Before the restarts that the updates lead to, while the NVIDIA driver may not be ready.
 
+use std::fs::{self, Permissions};
 use std::io::{self, ErrorKind};
+use std::os::unix::fs::PermissionsExt;
+use std::process::Command;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 
 use pixodrome_application::background::{BUILDING, BUILDING_ENDS};
 use pixodrome_application::flow::{
-    AfterFailedBuild, BuildBeforeRestart, BuildEnd, BuildInProgress, FailedBuild, UpdateRestart,
-    WITHOUT_MODULE, plan,
+    AfterFailedBuild, BuildBeforeRestart, BuildEnd, BuildInProgress, FAILED_BUILDS, FailedBuild,
+    UpdateRestart, WITHOUT_MODULE, plan,
 };
 use pixodrome_engine::{
     CommandOutput, INSTALLED_CATALOGUE, KEPT_KERNEL_CHECK, Machine, analyse, load_catalogue,
 };
 
 use crate::fake_computer::fake_machine::FakeMachine;
-use crate::fake_computer::{Build, FakeComputer, Other};
+use crate::fake_computer::{Build, FakeComputer, Other, TestDirectory};
 use crate::support::{choices, ids, saved};
 
 const CATALOGUE: &str = r#"
@@ -270,4 +273,57 @@ fn a_kernel_that_the_plan_already_explains_is_not_a_new_failure() {
         let end = in_progress(&building, restart).wait(&building.machine);
         assert_eq!(end, Some(BuildEnd::Ready));
     }
+}
+
+/// `akmods` calls a build that failed a success: systemd then remembers nothing. The real script,
+/// with fake tools.
+#[test]
+fn a_failure_that_systemd_does_not_remember_is_found_in_the_logs_of_akmods() {
+    const FORGOTTEN: &str = "7.4.1-300.fc45.x86_64";
+    const CUT_SHORT: &str = "7.4.2-300.fc45.x86_64";
+    let directory = TestDirectory::new();
+    let path = |name: &str| directory.path().join(name);
+    let tool = path("driver-module");
+    let answers = format!(
+        "#!/usr/bin/bash\ncase $1 in\n\
+         failures) printf '%s\\n' {FORGOTTEN} {OLD} ;;\n\
+         cut-short) [[ $2 == {CUT_SHORT} ]] ;;\nesac\n"
+    );
+    fs::write(&tool, answers).unwrap();
+    fs::set_permissions(&tool, Permissions::from_mode(0o755)).unwrap();
+    let failed = |started: &str| {
+        let systemctl = format!(
+            "systemctl() {{ case $1 in show) {started} ;; *) echo 'akmods@{NEW}.service loaded failed' ;; esac; }}\n"
+        );
+        let script = FAILED_BUILDS
+            .replace(
+                "/usr/libexec/pixodrome/pixodrome-driver-module",
+                tool.to_str().unwrap(),
+            )
+            .replace("/var/cache/akmods", directory.path().to_str().unwrap());
+        let mut bash = Command::new("/usr/bin/bash");
+        let output = bash.arg("-c").arg(systemctl + &script).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let started = "echo @1800000000";
+    assert_eq!(failed(started), format!("{NEW}\n"));
+
+    fs::create_dir(path("nvidia")).unwrap();
+    let log = |kernel: &str, end: &str, seconds: u64| {
+        let name = format!("nvidia/620.1-1-for-{kernel}.{end}");
+        let time = SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
+        let file = fs::File::create(path(&name)).unwrap();
+        file.set_modified(time).unwrap();
+    };
+    // Before this start: systemd would have forgotten it too.
+    log(OLD, "failed.log", 1_799_999_999);
+    // Since then. The last one succeeded.
+    log(FORGOTTEN, "failed.log", 1_800_000_001);
+    log(CUT_SHORT, "log", 1_800_000_001);
+    log("7.4.3-300.fc45.x86_64", "log", 1_800_000_001);
+    let since = format!("{NEW}\n{FORGOTTEN}\n{CUT_SHORT}\n");
+    assert_eq!(failed(started), since);
+    // Without an answer, all of them: only those without their module count afterwards.
+    assert_eq!(failed("false"), format!("{OLD}\n{since}"));
 }

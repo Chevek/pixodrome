@@ -85,7 +85,8 @@ pub use default_kernel::{
     FOLLOW_DEFAULT_KERNEL, SHOW_DEFAULT_ENTRY, asks_for_fedora, with_fedora_kept,
 };
 pub use detections::{
-    Answer, Brand, Detection, FORMER_LOCAL_KEY, LOCAL_KEY, LocalKey, NO_LOCAL_KEY, known_local_key,
+    Answer, Brand, Detection, FORMER_LOCAL_KEY, LOCAL_KEY, LocalKey, NO_LOCAL_KEY,
+    default_kernel_followed, known_local_key,
 };
 pub use downloaded_file::{
     DownloadedFile, FileRefusal, FoundFile, GuidedStep, LICENSE_TEXT, License, Space,

@@ -5,8 +5,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
 use pixodrome_application::flow::{
-    Answers, Awaited, ChoicesOutcome, During, End, EndInputs, NextPass, NextPassStart, Question,
-    Remaining, RestartRefusal, plan,
+    Answers, Awaited, ChoicesOutcome, DEFAULT_HAS_MODULE, During, End, EndInputs, NextPass,
+    NextPassStart, Question, Remaining, RestartRefusal, plan,
 };
 use pixodrome_application::session::{self, Ending, NotRestarted, Restart};
 use pixodrome_application::{DriverBuild, Outcome, Report, StepReport};
@@ -243,6 +243,102 @@ fn proposes_no_restart_while_a_driver_may_be_missing() {
         assert_eq!(expected, &Remaining::RestartExpected { ids });
         assert_proposes_no_restart(&later);
     }
+}
+
+/// Two kernels: the driver could not be built for the new one, and systemd does not know it.
+const NEW: &str = "7.4.0-300.fc45.x86_64";
+
+#[test]
+fn proposes_no_restart_if_systemd_calls_a_failed_build_a_success() {
+    let computer = computer("GNOME").having_silently_failed_to_build_for(&[NEW]);
+    let not_built = Remaining::DriverNotBuilt {
+        kernels: ids(&[NEW]),
+    };
+    let after = end(&computer, &choices(&["key"], &["fonts"]));
+    assert_eq!(after.remaining, std::slice::from_ref(&not_built));
+    assert_proposes_no_restart(&after);
+    assert_eq!(saved(&computer), None);
+
+    // Nor later, without anything to apply.
+    let later = end(&computer, &choices(&["key"], &["fonts"]));
+    let expected = Remaining::RestartExpected {
+        ids: ids(&["key", "kernel"]),
+    };
+    assert_eq!(later.remaining, [expected, not_built]);
+    assert_proposes_no_restart(&later);
+
+    // Something repaired it since.
+    let computer = computer.without_module_for(&[]);
+    let repaired = end(&computer, &choices(&["key"], &["fonts"]));
+    repaired.restart_request(YES).unwrap();
+}
+
+/// Nothing to say of it if no restart is proposed: nothing waits for one.
+#[test]
+fn a_failed_build_is_only_told_about_a_restart() {
+    let computer = computer("GNOME").having_silently_failed_to_build_for(&[NEW]);
+    let after = end(&computer, &choices(&[], &["kernel"]));
+    let ids = ids(&["fonts"]);
+    assert_eq!(after.remaining, [Remaining::NewSession { ids }]);
+}
+
+/// A kernel that has the driver starts by default: the other one does not prevent the restart.
+#[test]
+fn a_failed_build_for_a_kernel_that_does_not_start_prevents_nothing() {
+    let with_menu = |default: &str, rule: i32| {
+        let machine = FakeMachine::fedora("45", "GNOME")
+            .file("/etc/default/grub", &format!("GRUB_DEFAULT={default}\n"));
+        let computer = with_machine(machine).having_silently_failed_to_build_for(&[NEW]);
+        computer
+            .machine
+            .change_command(DEFAULT_HAS_MODULE, rule, "");
+        end(&computer, &choices(&["key"], &["fonts"]))
+    };
+    with_menu("saved", 0).restart_request(YES).unwrap();
+    // No rule of Pixodrome, or a menu that ignores it.
+    assert_proposes_no_restart(&with_menu("saved", 1));
+    assert_proposes_no_restart(&with_menu("0", 0));
+}
+
+/// Pixodrome already says that an older one is kept for the driver.
+#[test]
+fn a_failed_build_for_which_an_older_kernel_is_kept_prevents_nothing() {
+    let computer = computer("GNOME").having_silently_failed_to_build_for(&[NEW]);
+    let end = |kept_for: &str| {
+        let kept_kernel = KeptKernel {
+            kernel: "7.3.1-300.fc45.x86_64".into(),
+            newest: kept_for.into(),
+            driver_version: "620.1".into(),
+        };
+        let report = Report {
+            kept_kernel: Some(kept_kernel),
+            ..Report::default()
+        };
+        let waiting = Warning::RestartExpected(ExpectedRestart {
+            modifications: ids(&["kernel"]),
+            unfinished: Vec::new(),
+            mok_screen: None,
+        });
+        let plan = Plan {
+            secure_boot: None,
+            warnings: vec![waiting],
+            retained: Vec::new(),
+            excluded: Vec::new(),
+            leftovers: Vec::new(),
+        };
+        let catalogue = computer.machine.read_file(INSTALLED_CATALOGUE).unwrap();
+        let inputs = EndInputs {
+            plan: &plan,
+            report: Some(&report),
+            choices: &Choices::default(),
+            catalogue: &load_catalogue(&catalogue).unwrap(),
+            is_resumed: false,
+            before_secure_boot: false,
+        };
+        End::new(&computer.machine, &inputs)
+    };
+    end(NEW).restart_request(YES).unwrap();
+    assert_proposes_no_restart(&end("7.3.9-300.fc45.x86_64"));
 }
 
 #[test]
