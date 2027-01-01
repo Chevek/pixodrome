@@ -17,6 +17,7 @@ use pixodrome_engine::{
     load_catalogue,
 };
 
+use crate::authorisation::final_agreement;
 use crate::fake_computer::fake_machine::FakeMachine;
 use crate::fake_computer::{Build, Execution, FakeComputer, Other};
 use crate::remote::by_ssh;
@@ -49,19 +50,77 @@ pub fn lead_with<T>(
     later: Option<&[String]>,
     then: impl FnOnce(&mut Preliminaries) -> T,
 ) -> T {
-    let machine = &computer.machine;
-    let catalogue = load_catalogue(&machine.read_file(INSTALLED_CATALOGUE).unwrap()).unwrap();
-    let mut analysis = analyse(machine).unwrap();
-    analysis.check_states(machine, &catalogue);
-    let planned = plan(machine, &catalogue, &analysis, choices.clone()).unwrap();
-    let inputs = PreliminaryInputs {
-        plan: &planned.plan,
-        choices: &planned.choices,
-        later: later.unwrap_or_default(),
-        before_secure_boot: later.is_some(),
+    let apply = Apply {
         is_attended,
+        later,
+        ..Apply::default()
     };
-    then(&mut Preliminaries::new(machine, inputs))
+    apply.lead(computer, choices, then)
+}
+
+/// How the user chose "Apply".
+pub struct Apply<'a> {
+    pub is_attended: bool,
+    pub later: Option<&'a [String]>,
+    pub click: Click<'a>,
+    /// Whether the plan comes with the updates of installed software.
+    pub offers_updates: bool,
+}
+
+/// What the user has already accepted by choosing it.
+pub enum Click<'a> {
+    /// The list of the plan, that the window shows.
+    OnThePlan,
+    /// That of an earlier plan.
+    On(&'a [&'a str]),
+    /// Nothing: a command line has no such button.
+    None,
+}
+
+impl Default for Apply<'_> {
+    fn default() -> Self {
+        Self {
+            is_attended: true,
+            later: None,
+            click: Click::OnThePlan,
+            offers_updates: false,
+        }
+    }
+}
+
+impl Apply<'_> {
+    pub fn lead<T>(
+        &self,
+        computer: &FakeComputer,
+        choices: &Choices,
+        then: impl FnOnce(&mut Preliminaries) -> T,
+    ) -> T {
+        let machine = &computer.machine;
+        let catalogue = load_catalogue(&machine.read_file(INSTALLED_CATALOGUE).unwrap()).unwrap();
+        let mut analysis = analyse(machine).unwrap();
+        analysis.check_states(machine, &catalogue);
+        let mut planned = plan(machine, &catalogue, &analysis, choices.clone()).unwrap();
+        if self.offers_updates {
+            planned = planned.offering_updates(&catalogue, &analysis);
+        }
+        let shown = planned.plan.ids_to_run();
+        let inputs = PreliminaryInputs {
+            plan: &planned.plan,
+            choices: &planned.choices,
+            offered: &planned.offered,
+            catalogue: &catalogue,
+            analysis: &analysis,
+            agreed_on: match self.click {
+                Click::OnThePlan => Some(&shown),
+                Click::On(list) => Some(list),
+                Click::None => None,
+            },
+            later: self.later.unwrap_or_default(),
+            before_secure_boot: self.later.is_some(),
+            is_attended: self.is_attended,
+        };
+        then(&mut Preliminaries::new(machine, inputs))
+    }
 }
 
 /// Every step until the last one, without any answer.
@@ -131,7 +190,9 @@ fn the_repair_says_which_update_it_cancels() {
         let cancels = Step::RepairCancels(ScheduledUpdate::OfOther(scheduled));
         let all = choices(&[], &[]);
         let steps = without_answers(&computer, &all, true);
-        assert_eq!(steps, [cancels.clone(), Step::Ready]);
+        // The choice to apply did not say it.
+        let asked = final_agreement(&["performance"]);
+        assert_eq!(steps, [cancels.clone(), asked, Step::Stopped]);
         // Nobody can accept to lose it.
         let steps = without_answers(&computer, &all, false);
         assert_eq!(steps, [cancels, Step::Stopped]);
@@ -253,13 +314,13 @@ fn what_lacks_its_file_waits_for_updates_only_if_someone_can_give_it() {
     let editor = choices(&["editor"], &["fonts"]);
     assert_only_searches(&without_answers(&computer, &editor, true));
     let steps = without_answers(&computer, &editor, false);
-    assert_eq!(steps, [Step::Ready]);
+    assert_eq!(steps, [Step::Files, Step::Ready]);
 }
 
 const DISCOVER: ScheduledUpdate = ScheduledUpdate::OfOther(Scheduled::PackageKit);
 
 /// An update of Discover comes first.
-fn with_discover() -> FakeComputer {
+pub fn with_discover() -> FakeComputer {
     ordinary().with_an_update_of(Other::Discover)
 }
 

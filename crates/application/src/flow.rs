@@ -3,10 +3,11 @@
 //!
 //! The interface leads: it asks for what comes next, shows it in its own way, then gives
 //! the answer. Nothing here waits for the user nor calls the interface back, except
-//! [`UpdatePreparation::run`], that the interface runs when it wants to. It gets facts and codes,
-//! never sentences. What must be written for the user is written here, so that no interface
+//! [`UpdatePreparation::run`] and [`ApplyAuthorisation::send`], that the interface runs when it
+//! wants to. It gets facts and codes, never sentences. What must be written for the user is written here, so that no interface
 //! forgets it.
 
+mod authorisation;
 mod background_build;
 mod before_updates;
 mod code;
@@ -29,6 +30,7 @@ mod updates_first;
 pub use crate::next_steps::{NextPass, NextPassStart};
 pub use crate::prepared::remove_left;
 pub use crate::saved_choices::{Awaited, SavedChoices};
+pub use authorisation::{ApplyAuthorisation, AuthorisationRefusal};
 pub use background_build::{
     AfterFailedBuild, BuildBeforeRestart, BuildEnd, BuildInProgress, DEFAULT_HAS_MODULE,
     FAILED_BUILDS, FailedBuild, UpdateRestart, WITHOUT_MODULE, may_start_without_driver,

@@ -3,7 +3,7 @@
 
 use std::mem;
 
-use pixodrome_engine::{Choices, Machine, Plan, Warning};
+use pixodrome_engine::{Analysis, Catalogue, Choices, Machine, Plan, Warning};
 
 use super::background_build::{
     AfterFailedBuild, BuildBeforeRestart, BuildEnd, BuildInProgress, FailedBuild, UpdateRestart,
@@ -13,8 +13,9 @@ use super::updates_first::{
     AfterPreparation, NeedsInProgress, Prepared, UpdateAgreement, UpdatePreparation,
 };
 use super::{
-    Answers, CodeBeforeUpdates, RestartReason, RestartRequest, ScheduledUpdate,
-    UnfinishedBeforeUpdates, UpdatesNext, still_needs_root,
+    Answers, ApplyAuthorisation, AuthorisationRefusal, CodeBeforeUpdates, OnSite, RestartReason,
+    RestartRequest, ScheduledUpdate, UnfinishedBeforeUpdates, UpdatesNext, file_questions,
+    still_needs_root, still_to_run, without_declined,
 };
 use crate::update::conditions::{UpdateNeeds, is_metered};
 use crate::update::flatpaks::are_installed;
@@ -32,13 +33,24 @@ pub struct PreliminaryInputs<'a> {
     pub plan: &'a Plan<'a>,
     /// Those that the plan follows.
     pub choices: &'a Choices,
+    /// [`super::Planned::offered`].
+    pub offered: &'a [String],
+    /// What the plan was computed from.
+    pub catalogue: &'a Catalogue,
+    pub analysis: &'a Analysis,
+    /// The list that the window showed when the user chose "Apply", by identifier:
+    /// [`Plan::ids_to_run`]. That is enough to accept it, if nothing else is asked until the
+    /// application and if this is still what it does. `None` for an interface without such a button:
+    /// the user is always asked.
+    pub agreed_on: Option<&'a [&'a str]>,
     /// What the user expects after this plan, by identifier, to resume too: what only comes once
     /// Secure Boot is on. Often empty.
     pub later: &'a [String],
     /// Whether this plan only prepares the computer for Secure Boot, off for now.
     pub before_secure_boot: bool,
     /// Whether someone can answer. Without anyone, the steps are only told: nothing is waited for,
-    /// saved nor restarted.
+    /// saved nor restarted. Except the last question, which the user may have answered in advance:
+    /// [`Preliminaries::accept`].
     pub is_attended: bool,
 }
 
@@ -163,12 +175,71 @@ pub enum PreliminaryStep {
         /// recall with the last question, as the preparation takes a while.
         needs_presence: bool,
     },
-    /// Nothing else of this list comes before the application. Flatpaks may already have changed:
+    /// Files that only the user can download, with their licenses. To ask about with
+    /// [`super::file_questions`] for [`Preliminaries::plan`], then [`Preliminaries::given`]. What lacks
+    /// its file is left out, with what only comes for it: [`super::left_out`]. Without anyone to
+    /// answer, to say what is left out.
+    Files,
+    /// The session is remote, and this plan may ask for a key: the next start would then wait for
+    /// someone in front of the computer, on the MOK screen. Only to say, as it can be applied from
+    /// there: [`OnSite::mok_screen`].
+    MokScreenOnSite,
+    /// The last question: whether to apply this. To ask about, then [`Preliminaries::accept`]. Not
+    /// given if the choice to apply was enough: [`PreliminaryInputs::agreed_on`].
+    FinalAgreement {
+        /// What would run, by identifier, in the order of the application: not what is left out.
+        changes: Vec<String>,
+    },
+    /// The plan has nothing to run, perhaps because the user declined the updates that were proposed.
+    /// Nothing is asked and nothing comes next, except the end: [`super::End`], for
+    /// [`Preliminaries::plan`].
+    NothingToApply,
+    /// Nothing comes before the application any more, and the user has accepted it:
+    /// [`Preliminaries::authorise`] starts it. Flatpaks may already have changed:
     /// [`Preliminaries::may_have_changed_flatpaks`].
     Ready,
     /// The application does not start, and nothing was applied. The steps before said why, or the
     /// user did not say yes. The same for the Flatpaks.
     Stopped,
+}
+
+impl PreliminaryStep {
+    /// Whether the choice to apply is no longer enough after this step: the user had to answer, or
+    /// learns something that only the last question accepts.
+    #[deny(clippy::wildcard_enum_match_arm)]
+    fn calls_for_agreement(&self) -> bool {
+        match self {
+            Self::RepairCancels(_)
+            | Self::Unfinished { .. }
+            | Self::ScheduledRestart { .. }
+            | Self::CodeBeforeUpdates(_)
+            | Self::ProposedUpdates { .. }
+            | Self::PrepareUpdates { .. }
+            | Self::Files
+            | Self::FinalAgreement { .. } => true,
+            Self::Build { build, .. } => matches!(build, BuildBeforeRestart::InProgress(_)),
+            Self::ChangedPackages {
+                is_restart_advised, ..
+            } => *is_restart_advised,
+            Self::UnknownUpdates { can_wait, .. } => !can_wait,
+            Self::NothingAllowed
+            | Self::FirmwareUpdates(_)
+            | Self::ScheduledUpdate(_)
+            | Self::Restart(_)
+            | Self::AgreedRestart(_)
+            | Self::Search(_)
+            | Self::Searched { .. }
+            | Self::HeldBack { .. }
+            | Self::UpdatesCanWait
+            | Self::UpdatesFirst
+            | Self::CalculateNeeds { .. }
+            | Self::NotEnoughSpace(_)
+            | Self::MokScreenOnSite
+            | Self::NothingToApply
+            | Self::Ready
+            | Self::Stopped => false,
+        }
+    }
 }
 
 /// The preliminaries of one attempt. The interface leads: [`Self::next_step`], to show, the answer
@@ -184,6 +255,17 @@ pub struct Preliminaries<'a> {
     /// Whether the last updates are less than 24 hours old.
     is_recent: bool,
     may_have_changed_flatpaks: bool,
+    /// Whether the updates let the application go on.
+    updates_are_settled: bool,
+    /// The update that the application cancels, as the user knows.
+    cancels: Option<ScheduledUpdate>,
+    /// The plan without the updates that the user has declined, if there are some.
+    reduced: Option<Plan<'a>>,
+    files: GivenFiles,
+    /// Whether the choice to apply, if there is one, is no longer enough.
+    needs_agreement: bool,
+    /// The list that the user has accepted, once nothing else comes before it.
+    agreed: Option<Vec<String>>,
 }
 
 /// What [`Preliminaries::next_step`] starts from. An answer changes it.
@@ -245,6 +327,15 @@ enum Stage {
     UpToDate,
     /// The application goes on, unless [`Preliminaries::answer`] says to restart.
     RestartAdvised(Answers),
+    /// The updates do not prevent the application, which does not mean that the system is up to date.
+    UpdatesSettled,
+    /// Without a file, unless [`Preliminaries::given`] brings some.
+    Files,
+    /// The user knows all that comes before the last question.
+    BeforeAgreement,
+    /// Until [`Preliminaries::accept`].
+    FinalAgreement,
+    NothingToApply,
     Ready,
     Stopped,
 }
@@ -297,6 +388,12 @@ impl<'a> Preliminaries<'a> {
             last: None,
             is_recent: false,
             may_have_changed_flatpaks: false,
+            updates_are_settled: false,
+            cancels: None,
+            reduced: None,
+            files: GivenFiles::for_plan(inputs.plan),
+            needs_agreement: false,
+            agreed: None,
         }
     }
 
@@ -368,7 +465,7 @@ impl<'a> Preliminaries<'a> {
                 let request = self.restart_request(RestartReason::PreparedUpdates);
                 (PreliminaryStep::AgreedRestart(request), Stage::Stopped)
             }
-            Stage::Prepared(AfterPreparation::GoOn) => (PreliminaryStep::Ready, Stage::Ready),
+            Stage::Prepared(AfterPreparation::GoOn) => self.updates_settled(),
             Stage::Found(found) => self.found(found),
             Stage::Searched {
                 updates,
@@ -381,7 +478,14 @@ impl<'a> Preliminaries<'a> {
                 let request = self.restart_request(RestartReason::ChangedPackages);
                 (PreliminaryStep::AgreedRestart(request), Stage::Stopped)
             }
-            Stage::RestartAdvised(_) => (PreliminaryStep::Ready, Stage::Ready),
+            Stage::RestartAdvised(_) => self.updates_settled(),
+            Stage::UpdatesSettled => self.updates_settled(),
+            Stage::Files => self.after_files(),
+            Stage::BeforeAgreement => self.final_agreement(),
+            Stage::FinalAgreement if self.agreed.as_ref() == Some(&self.changes()) => {
+                (PreliminaryStep::Ready, Stage::Ready)
+            }
+            Stage::NothingToApply => (PreliminaryStep::NothingToApply, Stage::NothingToApply),
             Stage::Ready => (PreliminaryStep::Ready, Stage::Ready),
             Stage::Building(_)
             | Stage::Code { .. }
@@ -392,9 +496,11 @@ impl<'a> Preliminaries<'a> {
             | Stage::Prepared(AfterPreparation::Stop)
             | Stage::Searching(_)
             | Stage::Unknown
+            | Stage::FinalAgreement
             | Stage::Stopped => (PreliminaryStep::Stopped, Stage::Stopped),
         };
         self.stage = stage;
+        self.needs_agreement |= step.calls_for_agreement();
         step
     }
 
@@ -483,17 +589,82 @@ impl<'a> Preliminaries<'a> {
         }
     }
 
+    /// The plan that the application follows: the one of [`PreliminaryInputs`], without the updates
+    /// of [`PreliminaryInputs::offered`] that the user has declined since, nor what only came for
+    /// them.
+    pub fn plan(&self) -> &Plan<'a> {
+        self.reduced.as_ref().unwrap_or(self.inputs.plan)
+    }
+
+    /// The files of [`PreliminaryStep::Files`], once every question has its answer.
+    pub fn given(&mut self, files: GivenFiles) {
+        if let Stage::Files = self.stage
+            && self.inputs.is_attended
+        {
+            self.files = files;
+        }
+    }
+
+    /// The user agrees to apply these changes: those of [`PreliminaryStep::FinalAgreement`], as they
+    /// were shown. An agreement on another list authorises nothing.
+    pub fn accept(&mut self, changes: Vec<String>) {
+        if let Stage::FinalAgreement = self.stage {
+            self.agreed = Some(changes);
+        }
+    }
+
+    /// What starts the application, once the last step is [`PreliminaryStep::Ready`]. Otherwise, or if
+    /// something has changed since, why nothing may be applied. An agreement only serves once.
+    pub fn authorise(&mut self) -> Result<ApplyAuthorisation<'_>, AuthorisationRefusal> {
+        if self.plan().ids_to_run().is_empty() {
+            return Err(AuthorisationRefusal::NothingToApply);
+        }
+        if !self.updates_are_settled {
+            return Err(AuthorisationRefusal::UpdatesNotSettled);
+        }
+        let agreed = self.agreed.take().ok_or(AuthorisationRefusal::NotAgreed)?;
+        let changes = self.changes();
+        if agreed != changes {
+            return Err(AuthorisationRefusal::OtherList);
+        }
+        // Without root, the application cancels nothing.
+        if still_needs_root(self.plan(), &self.files)
+            && let Some(scheduled) = ScheduledUpdate::now(self.machine)
+            && self.cancels != Some(scheduled)
+        {
+            self.stage = Stage::Stopped;
+            return Err(AuthorisationRefusal::UpdateScheduled(scheduled));
+        }
+        self.stage = Stage::Stopped;
+        let files = mem::take(&mut self.files);
+        Ok(ApplyAuthorisation {
+            machine: self.machine,
+            plan: self.plan(),
+            modifications: &self.inputs.catalogue.modifications,
+            files,
+            changes,
+            may_have_changed_flatpaks: self.may_have_changed_flatpaks,
+        })
+    }
+
+    /// What the application would run, by identifier.
+    fn changes(&self) -> Vec<String> {
+        let steps = still_to_run(self.plan(), &self.files);
+        steps.iter().map(|step| step.id().to_owned()).collect()
+    }
+
     fn start(&mut self) -> (PreliminaryStep, Stage) {
         if only_repairs_driver(self.inputs.plan) {
             if self.inputs.plan.ids_to_run().is_empty() {
                 return (PreliminaryStep::NothingAllowed, Stage::Stopped);
             }
             return match ScheduledUpdate::now(self.machine) {
-                None => (PreliminaryStep::Ready, Stage::Ready),
+                None => self.updates_settled(),
                 Some(scheduled) => {
+                    self.cancels = Some(scheduled);
                     // Nobody accepts to lose it.
                     let stage = if self.inputs.is_attended {
-                        Stage::Ready
+                        Stage::UpdatesSettled
                     } else {
                         Stage::Stopped
                     };
@@ -502,7 +673,7 @@ impl<'a> Preliminaries<'a> {
             };
         }
         if !self.needs_system_updates() {
-            return (PreliminaryStep::Ready, Stage::Ready);
+            return self.updates_settled();
         }
         let firmware = firmware_updates(self.machine);
         if firmware.is_empty() {
@@ -510,6 +681,47 @@ impl<'a> Preliminaries<'a> {
         } else {
             let step = PreliminaryStep::FirmwareUpdates(firmware);
             (step, Stage::BeforeUpdates)
+        }
+    }
+
+    /// Nothing of the updates prevents the application any more.
+    fn updates_settled(&mut self) -> (PreliminaryStep, Stage) {
+        self.updates_are_settled = true;
+        if file_questions(self.plan()).is_empty() {
+            self.after_files()
+        } else {
+            (PreliminaryStep::Files, Stage::Files)
+        }
+    }
+
+    fn after_files(&mut self) -> (PreliminaryStep, Stage) {
+        let PreliminaryInputs {
+            catalogue,
+            analysis,
+            choices,
+            offered,
+            ..
+        } = self.inputs;
+        self.reduced = without_declined(catalogue, analysis, choices, offered, &self.files);
+        if self.plan().ids_to_run().is_empty() {
+            (PreliminaryStep::NothingToApply, Stage::NothingToApply)
+        } else if OnSite::new(self.machine, self.plan()).mok_screen {
+            (PreliminaryStep::MokScreenOnSite, Stage::BeforeAgreement)
+        } else {
+            self.final_agreement()
+        }
+    }
+
+    fn final_agreement(&mut self) -> (PreliminaryStep, Stage) {
+        let changes = self.changes();
+        let is_same = self.inputs.agreed_on.is_some_and(|list| list == changes);
+        // Without anything to run, only the report remains.
+        if changes.is_empty() || (is_same && !self.needs_agreement) {
+            self.agreed = Some(changes);
+            (PreliminaryStep::Ready, Stage::Ready)
+        } else {
+            let step = PreliminaryStep::FinalAgreement { changes };
+            (step, Stage::FinalAgreement)
         }
     }
 
@@ -540,7 +752,11 @@ impl<'a> Preliminaries<'a> {
         (PreliminaryStep::Searched { last, unreachable }, stage)
     }
 
-    fn after_search(&self, updates: SystemUpdates, all_answered: bool) -> (PreliminaryStep, Stage) {
+    fn after_search(
+        &mut self,
+        updates: SystemUpdates,
+        all_answered: bool,
+    ) -> (PreliminaryStep, Stage) {
         let can_start = match updates {
             SystemUpdates::None | SystemUpdates::HeldBack(_) => true,
             SystemUpdates::Available | SystemUpdates::Unknown(_) => self.is_recent,
@@ -556,14 +772,14 @@ impl<'a> Preliminaries<'a> {
                 (step, Stage::UpToDate)
             }
             SystemUpdates::Available if can_start => {
-                (PreliminaryStep::UpdatesCanWait, Stage::Ready)
+                (PreliminaryStep::UpdatesCanWait, Stage::UpdatesSettled)
             }
             SystemUpdates::Available => self.updates_first(),
             SystemUpdates::Unknown(cause) => {
                 let can_wait = can_start;
                 let step = PreliminaryStep::UnknownUpdates { cause, can_wait };
                 let stage = if can_wait {
-                    Stage::Ready
+                    Stage::UpdatesSettled
                 } else {
                     Stage::Unknown
                 };
@@ -599,7 +815,7 @@ impl<'a> Preliminaries<'a> {
         let comes_first = matches!(unfinished, UnfinishedBeforeUpdates::ApplyFirst { .. })
             && self.inputs.is_attended;
         let stage = if comes_first {
-            Stage::Ready
+            Stage::UpdatesSettled
         } else {
             Stage::Stopped
         };
@@ -624,7 +840,7 @@ impl<'a> Preliminaries<'a> {
     }
 
     fn after_code(
-        &self,
+        &mut self,
         code: &CodeBeforeUpdates,
         answers: Option<Answers>,
     ) -> (PreliminaryStep, Stage) {
@@ -634,7 +850,7 @@ impl<'a> Preliminaries<'a> {
         }
         match code.next(answers.unwrap_or_default()) {
             UpdatesNext::Updates => self.calculate(code.needs_presence),
-            UpdatesNext::ApplyFirst => (PreliminaryStep::Ready, Stage::Ready),
+            UpdatesNext::ApplyFirst => self.updates_settled(),
             UpdatesNext::CancelScheduled | UpdatesNext::OnceInFront | UpdatesNext::FollowAdvice => {
                 (PreliminaryStep::Stopped, Stage::Stopped)
             }
@@ -691,7 +907,7 @@ impl<'a> Preliminaries<'a> {
     }
 
     /// The system is up to date, but perhaps not what runs now.
-    fn up_to_date(&self) -> (PreliminaryStep, Stage) {
+    fn up_to_date(&mut self) -> (PreliminaryStep, Stage) {
         // The plan already recalls the restart that an application waits for.
         let mut warnings = self.inputs.plan.warnings.iter();
         if !warnings.any(|warning| matches!(warning, Warning::RestartExpected(_))) {
@@ -700,10 +916,10 @@ impl<'a> Preliminaries<'a> {
                 return self.before_restart(RestartFor::ChangedPackages(names));
             }
         }
-        (PreliminaryStep::Ready, Stage::Ready)
+        self.updates_settled()
     }
 
-    fn before_restart(&self, purpose: RestartFor) -> (PreliminaryStep, Stage) {
+    fn before_restart(&mut self, purpose: RestartFor) -> (PreliminaryStep, Stage) {
         let restart = purpose.restart();
         match BuildBeforeRestart::new(self.machine, self.inputs.plan, restart) {
             None => self.restart_step(purpose, true),
@@ -718,7 +934,11 @@ impl<'a> Preliminaries<'a> {
     }
 
     /// What to say of this restart. `is_driver_ready`: the driver does not prevent it.
-    fn restart_step(&self, purpose: RestartFor, is_driver_ready: bool) -> (PreliminaryStep, Stage) {
+    fn restart_step(
+        &mut self,
+        purpose: RestartFor,
+        is_driver_ready: bool,
+    ) -> (PreliminaryStep, Stage) {
         match purpose {
             // Without anyone to wait for the build, the same.
             RestartFor::UpdatesToInstall => self.code_before_updates(),
@@ -731,7 +951,7 @@ impl<'a> Preliminaries<'a> {
                 let stage = if is_driver_ready {
                     Stage::RestartAdvised(Answers::default())
                 } else {
-                    Stage::Ready
+                    Stage::UpdatesSettled
                 };
                 (step, stage)
             }

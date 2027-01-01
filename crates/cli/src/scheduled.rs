@@ -87,13 +87,29 @@ pub fn is_unchanged(
     let Some(scheduled) = now.filter(|_| now != before) else {
         return Ok(true);
     };
+    write_scheduled_meanwhile(situation, scheduled, false, unchanged, output)?;
+    Ok(false)
+}
+
+/// The application would cancel it, and the user did not know of it. With `--yes`, nothing was asked.
+pub fn write_scheduled_meanwhile(
+    situation: &Situation,
+    scheduled: ScheduledUpdate,
+    confirmed: bool,
+    unchanged: &str,
+    output: &mut dyn Write,
+) -> io::Result<()> {
     let what = told(scheduled);
+    let since = if confirmed {
+        ""
+    } else {
+        ", since the question was asked"
+    };
     writeln!(
         output,
-        "\n{}: {what}, since the question was asked. {unchanged} Run this command again.",
+        "\n{}: {what}{since}. {unchanged} Run this command again.",
         situation.styles.paint(Style::Warning, "Warning")
-    )?;
-    Ok(false)
+    )
 }
 
 pub fn write_comes_first(

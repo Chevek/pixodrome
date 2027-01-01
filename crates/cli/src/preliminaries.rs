@@ -4,31 +4,39 @@
 use std::io::{self, Write};
 
 use pixodrome_application::flow::{
-    Answers, BuildBeforeRestart, Preliminaries, PreliminaryInputs, PreliminaryStep, ScheduledUpdate,
+    Answers, BuildBeforeRestart, Preliminaries, PreliminaryInputs, PreliminaryStep,
 };
 
-use crate::apply::Situation;
+use crate::apply::{Situation, counted};
 use crate::driver_module::write_nothing_allowed;
+use crate::flatpaks::Flatpaks;
+use crate::style::Styles;
 use crate::{Exit, Session};
 use crate::{
-    background_build, code_before_updates, firmware_updates, remote, scheduled, search,
-    unfinished_before_updates, update, update_conditions,
+    background_build, code_before_updates, downloaded_file, firmware_updates, remote, scheduled,
+    search, unfinished_before_updates, update, update_conditions,
 };
 
 /// Where the steps lead.
 pub enum Reached {
-    /// Nothing else comes before the application. `cancels`: the update that it cancels, as the
-    /// user knows.
-    Ready { cancels: Option<ScheduledUpdate> },
+    /// Nothing else comes before the application.
+    Ready,
+    /// There is nothing to apply, and nothing was asked about it.
+    NothingToApply,
     /// The command ends there, and the user knows why.
     Ends(Exit),
 }
 
-/// With `--yes`, nobody answers: that only accepts the application.
+/// With `--yes`, nobody answers: that only accepts the application, whatever is left of it.
 pub fn start<'a>(situation: &Situation<'a>, confirmed: bool) -> Preliminaries<'a> {
     let inputs = PreliminaryInputs {
         plan: situation.plan,
         choices: situation.choices,
+        offered: situation.offered,
+        catalogue: situation.catalogue,
+        analysis: situation.analysis,
+        // A command line has no button: the list is always asked about.
+        agreed_on: None,
         later: situation.later,
         before_secure_boot: situation.before_secure_boot,
         is_attended: !confirmed,
@@ -48,9 +56,13 @@ pub fn follow(
     errors: &mut dyn Write,
 ) -> io::Result<Reached> {
     let styles = situation.styles;
-    let mut cancels = None;
     loop {
-        match preliminaries.next_step() {
+        let step = preliminaries.next_step();
+        // `change.rs` still asks for the rest itself.
+        if situation.before_secure_boot && comes_after_updates(&step) {
+            return Ok(Reached::Ready);
+        }
+        match step {
             PreliminaryStep::NothingAllowed => {
                 write_nothing_allowed(situation, output)?;
                 return Ok(Reached::Ends(Exit::NothingApplied));
@@ -60,7 +72,6 @@ pub fn follow(
             }
             PreliminaryStep::RepairCancels(update) => {
                 scheduled::warn_of_loss(situation, update, confirmed, output)?;
-                cancels = Some(update);
             }
             PreliminaryStep::Unfinished {
                 unfinished,
@@ -186,7 +197,26 @@ pub fn follow(
                 )?;
                 preliminaries.prepared(preparation);
             }
-            PreliminaryStep::Ready => return Ok(Reached::Ready { cancels }),
+            PreliminaryStep::Files => {
+                let files = if confirmed {
+                    downloaded_file::leave_out(situation, output)?
+                } else {
+                    let unchanged = Flatpaks::of(preliminaries).nothing_was("changed");
+                    downloaded_file::ask(situation, &unchanged, session, output)?
+                };
+                preliminaries.given(files);
+            }
+            PreliminaryStep::MokScreenOnSite => remote::write_mok_screen(styles, output)?,
+            PreliminaryStep::FinalAgreement { changes } => {
+                if confirmed || agrees(styles, changes.len(), session, output)? {
+                    preliminaries.accept(changes);
+                } else {
+                    let unchanged = Flatpaks::of(preliminaries).nothing_was("changed");
+                    writeln!(output, "\n{unchanged}")?;
+                }
+            }
+            PreliminaryStep::NothingToApply => return Ok(Reached::NothingToApply),
+            PreliminaryStep::Ready => return Ok(Reached::Ready),
             PreliminaryStep::Stopped => {
                 return Ok(Reached::Ends(if confirmed {
                     Exit::UpdatesFirst
@@ -196,4 +226,24 @@ pub fn follow(
             }
         }
     }
+}
+
+fn comes_after_updates(step: &PreliminaryStep) -> bool {
+    matches!(
+        step,
+        PreliminaryStep::Files
+            | PreliminaryStep::MokScreenOnSite
+            | PreliminaryStep::FinalAgreement { .. }
+    )
+}
+
+/// The last question before the application.
+fn agrees(
+    styles: Styles,
+    count: usize,
+    session: &mut Session,
+    output: &mut dyn Write,
+) -> io::Result<bool> {
+    let question = format!("Apply {} to this computer? [y/N]", counted(count));
+    update::asks(output, styles, &question, session.input)
 }

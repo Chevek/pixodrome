@@ -2,7 +2,7 @@
 
 Ce que l'assistant root reçoit et écrit quand il applique des modifications, prépare la mise à jour préalable ou désinstalle un logiciel, et ce qu'une interface fait ensuite : bilan, écran MOK, redémarrage, reprise, journal. À lire pour écrire l'écran d'application d'une interface, ou un programme qui lit l'assistant.
 
-- **Une interface écrite en Rust ne lit pas ces lignes elle-même** : `session::apply` et, pour la mise à jour préalable, `flow::UpdatePreparation::run`, dans `crates/application`, lancent l'assistant, donnent chaque événement et disent comment il s'est terminé. Elles ne rendent la main qu'à la fin : les appeler hors du fil de l'interface. Les types Rust portent les noms de ce document.
+- **Une interface écrite en Rust ne lit pas ces lignes elle-même** : `flow::ApplyAuthorisation::send`, pour une application, et `flow::UpdatePreparation::run`, pour la mise à jour préalable, dans `crates/application`, lancent l'assistant, donnent chaque événement et disent comment il s'est terminé. Elles ne rendent la main qu'à la fin : les appeler hors du fil de l'interface. Les types Rust portent les noms de ce document.
 - Dans quel ordre montrer tout cela, et quelles questions poser : [parcours commun aux interfaces](../documentations/interface-parcours.md).
 - Le plan, ses codes et ses avertissements : [plan-json.md](plan-json.md). Comment la mise à jour et le redémarrage marchent à l'intérieur, et leurs pannes : [mises-a-jour.md](../documentations/mises-a-jour.md). Où est quoi dans le code : [carte du code](architecture.md). Pourquoi l'assistant ne reçoit que des identifiants : [ADR 0002](adr/0002-assistant-root-par-identifiants.md).
 
@@ -223,7 +223,7 @@ Certains réglages appartiennent à l'utilisateur, comme les extensions GNOME ac
 
 ### Étapes sans root
 
-Une étape peut n'avoir que des commandes de session (`commands` vaut `null`). `session::apply` l'exécute alors en entier, sans que root la voie. L'interface lui donne tous les identifiants du plan : il fait le tri.
+Une étape peut n'avoir que des commandes de session (`commands` vaut `null`). `session::apply`, que l'[autorisation](#laccord-et-lautorisation) appelle avec tous les identifiants du plan, l'exécute alors en entier, sans que root la voie : il fait le tri.
 
 | Le plan | Ce qui se passe |
 |---|---|
@@ -351,12 +351,36 @@ Exception : avec [`driver-module-missing`](plan-json.md#module-nvidia-manquant),
 | `NotEnoughSpace` | pas assez de place : dire où (`mount`), combien il faut (`needed`) et ce qui est libre (`free`). Rien ne peut être téléchargé, et rien ne suit |
 | `ProposedUpdates` | montrer ce que prennent les mises à jour, demander l'accord, puis le donner à `agree` |
 | `PrepareUpdates` | l'accord est donné : lancer `preparation`, puis la rendre à `prepared`. Si `needs_presence`, rappeler avec la dernière question d'être devant l'ordinateur au redémarrage, à cause de l'écran MOK |
-| `Ready` | plus rien de cette liste ne passe avant l'application |
+| `Files` | des fichiers que seul l'utilisateur peut télécharger manquent : poser les questions de `flow::file_questions`, pour `Preliminaries::plan`, et celles de leur licence ([comment](#fichier-à-télécharger)), dire ce que `flow::left_out` laisse de côté, puis rendre les réponses à `given`. Sans personne pour répondre, dire seulement ce qui est laissé de côté |
+| `MokScreenOnSite` | la session est à distance, et ce plan peut demander une clé : dire que le prochain démarrage attendra alors quelqu'un devant l'ordinateur, sur l'écran MOK. Appliquer reste possible |
+| `FinalAgreement` | demander s'il faut appliquer `changes`, puis rendre cette même liste à `accept` après un oui. Voir [l'accord](#laccord-et-lautorisation) |
+| `NothingToApply` | le plan n'a rien à exécuter, peut-être parce que l'utilisateur a laissé les mises à jour qui lui étaient proposées. Le dire, puis passer à [la fin](#après-le-bilan), avec `Preliminaries::plan` |
+| `Ready` | plus rien ne passe avant l'application, et l'utilisateur l'a acceptée : la lancer avec l'[autorisation](#laccord-et-lautorisation) de `authorise` |
 | `Stopped` | s'arrêter : les étapes précédentes ont dit pourquoi, ou l'utilisateur n'a pas dit oui |
 
 `may_have_changed_flatpaks`, à tout moment et donc aussi après `Ready` ou `Stopped` : des Flatpak ont pu être mis à jour, même si rien d'autre n'a changé. Ne jamais dire alors que rien n'a changé, ni pendant les préalables, ni si l'application ne commence pas. Tant que la préparation donnée n'est pas rendue, la réponse est `true`.
 
-`is_attended` : `false` si personne ne peut répondre (`--yes`). Les étapes sont alors seulement à dire : rien n'est attendu, retenu ni redémarré.
+`is_attended` : `false` si personne ne peut répondre (`--yes`). Les étapes sont alors seulement à dire : rien n'est attendu, retenu ni redémarré. Seule exception, l'accord final, que l'utilisateur a pu donner d'avance : `--yes` accepte ce qui reste de la liste.
+
+### L'accord et l'autorisation
+
+`Ready` ne lance rien. `Preliminaries::authorise` donne alors un `flow::ApplyAuthorisation`, que rien d'autre ne fabrique, et dont `send` lance l'application. À utiliser aussitôt : elle ne sert qu'une fois, et seulement pour la liste acceptée.
+
+**Le clic sur « Appliquer » est déjà un accord** si l'interface donne dans `agreed_on` la liste qu'elle montrait (`Plan::ids_to_run`). Il suffit si rien n'a été demandé depuis et si c'est toujours la liste à exécuter. Ce qui est seulement annoncé, comme un firmware ou des paquets en attente, n'y change rien. Une question sans rapport avec la liste, une étape inachevée qui passe avant les mises à jour, un code MOK à redonner, une mise à jour que la réparation du pilote annule ou un logiciel laissé de côté demandent un nouvel accord : `FinalAgreement`. Sans bouton, comme `pixodrome-cli`, `agreed_on` vaut `None` et l'accord est toujours demandé.
+
+- `changes` : ce qui serait exécuté, dans l'ordre, sans ce qui est laissé de côté. Un accord sur une autre liste n'autorise rien.
+- Liste vide, mais quelque chose est laissé de côté : aucun accord n'est demandé, et l'application ne donne que le bilan.
+- Dans l'autorisation : `plan`, à donner à la fin ; `changes` ; `needs_root`, s'il faudra un mot de passe ; `may_have_changed_flatpaks`, comme ci-dessus.
+
+`authorise` refuse avec sa raison, `AuthorisationRefusal` :
+
+| Raison | Quand |
+|---|---|
+| `NothingToApply` | le plan n'a rien à exécuter |
+| `UpdatesNotSettled` | les préalables n'ont pas laissé passer l'application. L'inverse ne veut pas dire que le système est à jour : des mises à jour peuvent encore attendre, avec moins de 24 heures pour les nôtres, ou parce que ce plan passe exceptionnellement avant elles |
+| `NotAgreed` | personne n'a accepté, ou cet accord a déjà servi |
+| `OtherList` | l'accord porte sur une autre liste |
+| `UpdateScheduled` | une mise à jour a été programmée depuis, et root l'annulerait. Dire laquelle, et de relancer. Jamais si root n'a rien à faire, ni pour celle dont `RepairCancels` a parlé |
 
 ### La recherche
 
@@ -371,7 +395,7 @@ Les préalables la donnent, et disent seuls ce que sa réponse permet. L'interfa
 
 ### Mise à jour déjà programmée
 
-Une seule peut l'être à la fois. Les préalables le regardent avant toute recherche, et après elle si l'application peut commencer sans notre mise à jour préalable. L'interface le regarde de nouveau après la question sur l'application, avec `flow::ScheduledUpdate::now`. Ce que disent les fonctions :
+Une seule peut l'être à la fois. Les préalables le regardent avant toute recherche, et après elle si l'application peut commencer sans notre mise à jour préalable. L'[autorisation](#laccord-et-lautorisation) le regarde de nouveau, après l'accord sur l'application. Ce que disent les fonctions :
 
 | Fonction | Réponse | Conduite |
 |---|---|---|

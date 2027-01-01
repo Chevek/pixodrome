@@ -3,7 +3,7 @@
 
 use std::io::{self, BufRead, Write};
 
-use pixodrome_application::flow::{ScheduledUpdate, UpdateAgreement, UpdatePreparation};
+use pixodrome_application::flow::{UpdateAgreement, UpdatePreparation};
 use pixodrome_application::session::{Ending, LogCopy};
 use pixodrome_application::transaction::{RemovalCause, Removed, Transaction};
 use pixodrome_application::update::flatpaks::UserFlatpaks;
@@ -30,21 +30,19 @@ pub const UNDO: &str = "To cancel them instead: sudo dnf offline clean";
 /// What the user can run to see which package asks for a removal.
 pub const SHOW_UPDATES: &str = "sudo dnf upgrade --assumeno";
 
-/// What the updates that come first lead to.
+/// What the updates that come before what Secure Boot needs lead to.
 pub enum Before {
     /// The application can follow.
     GoesOn {
         /// They may have changed already.
         flatpaks: Flatpaks,
-        /// The scheduled update that the application cancels, as the user knows.
-        cancels: Option<ScheduledUpdate>,
     },
     Ends(Exit),
 }
 
-/// Leads the preliminaries, which install the system updates that must come first. Says whether the
-/// application may follow. With `--yes`, only says why not: that accepts nothing more than the
-/// application.
+/// Leads the preliminaries of what Secure Boot needs until the system updates, which must come
+/// first. Says whether the application may follow. With `--yes`, only says why not: that accepts
+/// nothing more than the application.
 pub fn come_first(
     situation: &Situation,
     confirmed: bool,
@@ -62,11 +60,9 @@ pub fn come_first(
         errors,
     )?;
     Ok(match reached {
-        Reached::Ready { cancels } => Before::GoesOn {
-            flatpaks: Flatpaks {
-                may_have_changed: preliminaries.may_have_changed_flatpaks(),
-            },
-            cancels,
+        // Its plan has something to apply, as `change.rs` has checked.
+        Reached::Ready | Reached::NothingToApply => Before::GoesOn {
+            flatpaks: Flatpaks::of(&preliminaries),
         },
         Reached::Ends(exit) => Before::Ends(exit),
     })

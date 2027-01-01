@@ -18,6 +18,7 @@ use pixodrome_application::{
 };
 use pixodrome_engine::Choices;
 
+use crate::authorisation::final_agreement;
 use crate::fake_computer::fake_machine::FakeMachine;
 use crate::fake_computer::{Build, FakeComputer, Other, Start};
 use crate::preliminaries::{
@@ -94,7 +95,9 @@ fn firmware_updates_are_announced_first_and_only_if_the_system_has_to_be_up_to_d
             is_attended,
             |preliminaries| {
                 assert_eq!(preliminaries.next_step(), told);
-                assert_ne!(preliminaries.next_step(), told);
+                // Nothing was asked: the choice to apply is still enough.
+                search(&computer, preliminaries);
+                assert_eq!(preliminaries.next_step(), Step::Ready);
             },
         );
         let only_session = choices(&["launcher"], &["fonts"]);
@@ -281,6 +284,15 @@ fn an_unknown_state_can_be_tried_again_by_someone() {
         preliminaries.search_again();
         let step = preliminaries.next_step();
         assert!(matches!(step, Step::CalculateNeeds { .. }), "{step:?}");
+    });
+    computer.machine.change_command(CHECK_UPDATES, 1, "");
+    lead(&computer, &all, true, |preliminaries| {
+        search(&computer, preliminaries);
+        preliminaries.next_step();
+        preliminaries.search_again();
+        computer.machine.change_command(CHECK_UPDATES, 0, "");
+        search(&computer, preliminaries);
+        assert_eq!(preliminaries.next_step(), final_agreement(&["fonts"]));
     });
     computer.machine.change_command(CHECK_UPDATES, 1, "");
     lead(&computer, &all, false, |preliminaries| {
@@ -488,7 +500,7 @@ fn without_a_yes_the_application_goes_on() {
                     if let Some(answers) = answers {
                         preliminaries.answer(answers);
                     }
-                    assert_eq!(preliminaries.next_step(), Step::Ready);
+                    assert_eq!(preliminaries.next_step(), final_agreement(&["fonts"]));
                 },
             );
             assert_nothing_changed(&computer);
@@ -576,7 +588,7 @@ fn no_restart_is_advised_before_the_end_of_a_build() {
             let build = build_in_progress(&computer, preliminaries);
             preliminaries.waited(build);
             assert_eq!(preliminaries.next_step(), changed(false));
-            assert_eq!(preliminaries.next_step(), Step::Ready);
+            assert_eq!(preliminaries.next_step(), final_agreement(&["fonts"]));
         });
     }
 }

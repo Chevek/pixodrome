@@ -3,6 +3,7 @@
 use std::io::{self, Write};
 
 use pixodrome_application::Event;
+use pixodrome_application::flow::Preliminaries;
 
 use crate::apply::printable;
 use crate::style::{Style, Styles};
@@ -26,6 +27,12 @@ pub struct Flatpaks {
 }
 
 impl Flatpaks {
+    pub fn of(preliminaries: &Preliminaries) -> Self {
+        Self {
+            may_have_changed: preliminaries.may_have_changed_flatpaks(),
+        }
+    }
+
     /// The end of a message that nothing was changed, or installed: this word.
     pub fn nothing_was(self, changed: &str) -> String {
         if self.may_have_changed {

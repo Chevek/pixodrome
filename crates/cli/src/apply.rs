@@ -5,8 +5,8 @@ use std::io::{self, BufRead, Write};
 use std::path::Path;
 
 use pixodrome_application::flow::{
-    self, Answers, CodeAdvice, During, End, EndInputs, LostCode, NextPass, NextPassStart, Question,
-    Remaining, RestartRefusal, RestartRequest, only_repairs_driver,
+    self, Answers, ApplyAuthorisation, AuthorisationRefusal, CodeAdvice, During, End, EndInputs,
+    LostCode, NextPass, NextPassStart, Question, Remaining, RestartRefusal, RestartRequest,
 };
 use pixodrome_application::session::{self, Ending, LogCopy};
 use pixodrome_application::transaction::{
@@ -22,21 +22,21 @@ use pixodrome_engine::{
 };
 
 use crate::background_build;
-use crate::downloaded_file;
 use crate::driver_module::write_rest;
 use crate::end_of_life;
+use crate::flatpaks::Flatpaks;
 use crate::follow::{Followed, write_why};
 use crate::license;
+use crate::preliminaries::{self, Reached, follow};
 use crate::remote;
 use crate::restart;
 use crate::resume;
-use crate::scheduled::is_unchanged;
+use crate::scheduled::write_scheduled_meanwhile;
 use crate::style::{Style, Styles};
 use crate::text::{
     additions, are, desktop, detection_names, key_of, not_known, not_yet, parts_missing,
     starts_with, undetermined_reason, version_too_recent, warning,
 };
-use crate::update::{Before, come_first};
 use crate::wrap::TO_COPY;
 use crate::{Exit, Session};
 
@@ -86,58 +86,41 @@ pub fn confirm_and_apply(
     output: &mut dyn Write,
     errors: &mut dyn Write,
 ) -> io::Result<Exit> {
-    let (plan, styles) = (situation.plan, situation.styles);
-    if plan.ids_to_run().is_empty() && !only_repairs_driver(plan) {
-        return nothing_to_apply(situation, session, output);
-    }
-    let (flatpaks, scheduled) =
-        match come_first(situation, confirmed, &mut session, output, errors)? {
-            Before::GoesOn { flatpaks, cancels } => (flatpaks, cancels),
-            Before::Ends(exit) => return Ok(exit),
-        };
-    let unchanged = flatpaks.nothing_was("changed");
-    let files = if confirmed {
-        downloaded_file::leave_out(situation, output)?
-    } else {
-        downloaded_file::ask(situation, &unchanged, &mut session, output)?
-    };
-    let accepted = flow::without_declined(
-        situation.catalogue,
-        situation.analysis,
-        situation.choices,
-        situation.offered,
-        &files,
-    );
-    let without = accepted.as_ref().map(|plan| Situation {
-        plan,
-        offered: &[],
-        ..*situation
-    });
-    let situation = without.as_ref().unwrap_or(situation);
-    if situation.plan.ids_to_run().is_empty() {
-        return nothing_to_apply(situation, session, output);
-    }
-    let to_run = flow::still_to_run(situation.plan, &files);
-    remote::warn_of_mok_screen(situation, output)?;
-    // Without anything to run, only the report remains.
-    if !confirmed && !to_run.is_empty() {
-        let count = counted(to_run.len());
-        let question = format!("Apply {count} to this computer? [y/N]");
-        write!(output, "\n{} ", styles.paint(Style::Question, &question))?;
-        output.flush()?;
-        if !is_yes(&read_answer(session.input)?) {
-            writeln!(output, "\n{unchanged}")?;
-            return Ok(Exit::NothingApplied);
-        }
-        if flow::still_needs_root(situation.plan, &files)
-            && !is_unchanged(situation, scheduled, &unchanged, output)?
-        {
-            return Ok(Exit::NothingApplied);
-        }
-    }
-    run_application(
+    let mut preliminaries = preliminaries::start(situation, confirmed);
+    let reached = follow(
+        &mut preliminaries,
         situation,
-        files,
+        confirmed,
+        &mut session,
+        output,
+        errors,
+    )?;
+    match reached {
+        Reached::Ready => {}
+        Reached::NothingToApply => {
+            let situation = &Situation {
+                plan: preliminaries.plan(),
+                ..*situation
+            };
+            return nothing_to_apply(situation, session, output);
+        }
+        Reached::Ends(exit) => return Ok(exit),
+    }
+    let unchanged = Flatpaks::of(&preliminaries).nothing_was("changed");
+    let authorisation = match preliminaries.authorise() {
+        Ok(authorisation) => authorisation,
+        Err(refusal) => {
+            write_not_authorised(situation, refusal, confirmed, &unchanged, output)?;
+            return Ok(Exit::NothingApplied);
+        }
+    };
+    let situation = &Situation {
+        plan: authorisation.plan(),
+        ..*situation
+    };
+    show_application(
+        situation,
+        Launch::Authorised(authorisation),
         &unchanged,
         session,
         output,
@@ -147,6 +130,25 @@ pub fn confirm_and_apply(
             finish(situation, Some(report), code, session, output)
         },
     )
+}
+
+fn write_not_authorised(
+    situation: &Situation,
+    refusal: AuthorisationRefusal,
+    confirmed: bool,
+    unchanged: &str,
+    output: &mut dyn Write,
+) -> io::Result<()> {
+    match refusal {
+        AuthorisationRefusal::UpdateScheduled(scheduled) => {
+            write_scheduled_meanwhile(situation, scheduled, confirmed, unchanged, output)
+        }
+        // Never once the last step is reached.
+        AuthorisationRefusal::NothingToApply
+        | AuthorisationRefusal::UpdatesNotSettled
+        | AuthorisationRefusal::NotAgreed
+        | AuthorisationRefusal::OtherList => writeln!(output, "\n{unchanged}"),
+    }
 }
 
 fn nothing_to_apply(
@@ -161,9 +163,50 @@ fn nothing_to_apply(
     Ok(Exit::Success)
 }
 
-/// Applies the plan, which the user has confirmed, then shows the report and the logs.
-/// `files`: those that the user gave for it. `then` comes last, if there is a report: nothing can be read after a restart. `unchanged`
-/// says what is true if the application does not start.
+/// What starts the application.
+enum Launch<'a> {
+    Authorised(ApplyAuthorisation<'a>),
+    /// Only for what Secure Boot needs, which has no authorisation yet: the files that the user gave.
+    WithoutAuthorisation(GivenFiles),
+}
+
+impl Launch<'_> {
+    fn needs_root(&self, plan: &Plan) -> bool {
+        match self {
+            Self::Authorised(authorisation) => authorisation.needs_root(),
+            Self::WithoutAuthorisation(files) => flow::still_needs_root(plan, files),
+        }
+    }
+
+    /// What was prepared from a file is gone once it has ended, before a restart can be proposed.
+    fn start(
+        self,
+        situation: &Situation,
+        session: &Session,
+        copy: Option<LogCopy>,
+        on_event: &mut dyn FnMut(&Event),
+    ) -> Ending {
+        let (helper, executor) = (session.helper, session.executor);
+        let files = match self {
+            Self::Authorised(authorisation) => {
+                return authorisation.send(helper, executor, copy, on_event);
+            }
+            Self::WithoutAuthorisation(files) => files,
+        };
+        let plan = situation.plan;
+        let in_session = InSession {
+            steps: plan.steps_to_run(),
+            modifications: &situation.catalogue.modifications,
+            machine: situation.machine,
+            executor,
+            left_out: flow::left_out(plan, &files),
+            files,
+        };
+        session::apply(helper, &plan.ids_to_run(), copy, &in_session, on_event)
+    }
+}
+
+/// Applies what Secure Boot needs, which the user has confirmed: see [`show_application`].
 pub fn run_application(
     situation: &Situation,
     files: GivenFiles,
@@ -173,9 +216,24 @@ pub fn run_application(
     errors: &mut dyn Write,
     then: impl FnOnce(&Report, Option<&Secret>, Session, &mut dyn Write) -> io::Result<()>,
 ) -> io::Result<Exit> {
+    let launch = Launch::WithoutAuthorisation(files);
+    show_application(situation, launch, unchanged, session, output, errors, then)
+}
+
+/// Applies the plan, then shows the report and the logs. `then` comes last, if there is a report:
+/// nothing can be read after a restart. `unchanged` says what is true if the application does not
+/// start.
+fn show_application(
+    situation: &Situation,
+    launch: Launch,
+    unchanged: &str,
+    session: Session,
+    output: &mut dyn Write,
+    errors: &mut dyn Write,
+    then: impl FnOnce(&Report, Option<&Secret>, Session, &mut dyn Write) -> io::Result<()>,
+) -> io::Result<Exit> {
     let (plan, styles) = (situation.plan, situation.styles);
-    let ids = plan.ids_to_run();
-    let needs_root = flow::still_needs_root(plan, &files);
+    let needs_root = launch.needs_root(plan);
     let copy = create_copy(
         situation.machine,
         situation.error_styles,
@@ -186,16 +244,8 @@ pub fn run_application(
     writeln!(output)?;
     output.flush()?;
 
-    let in_session = InSession {
-        steps: plan.steps_to_run(),
-        modifications: &situation.catalogue.modifications,
-        machine: situation.machine,
-        executor: session.executor,
-        left_out: flow::left_out(plan, &files),
-        files,
-    };
     let (mut followed, mut mok_code) = (Followed::new(output), None);
-    let ending = session::apply(session.helper, &ids, copy, &in_session, &mut |event| {
+    let ending = launch.start(situation, &session, copy, &mut |event| {
         if let Event::MokCode { code } = event {
             mok_code = Some(code.clone());
         }
@@ -203,8 +253,6 @@ pub fn run_application(
             write_progress(output, styles, situation.catalogue, event, in_progress)
         });
     });
-    // What was prepared from a file goes before a restart can be proposed.
-    drop(in_session);
     let written = followed.written();
     let exit = exit_after(&ending);
     // The exit code matters more than an output that cannot be written.

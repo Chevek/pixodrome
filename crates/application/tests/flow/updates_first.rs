@@ -18,6 +18,7 @@ use pixodrome_application::update::session::{Interface, UpdateEnding};
 use pixodrome_application::{Event, UpdateOutcome};
 use pixodrome_engine::Choices;
 
+use crate::authorisation::final_agreement;
 use crate::before_updates::{make_uncertain, noted};
 use crate::fake_computer::fake_machine::FakeMachine;
 use crate::fake_computer::{Build, Execution, FakeComputer, Other};
@@ -330,7 +331,8 @@ fn with_nothing_to_install_after_all_the_preliminaries_go_on() {
         let mut preparation = to_prepare(&computer, preliminaries);
         run(&computer, &mut preparation, true);
         preliminaries.prepared(preparation);
-        assert_eq!(preliminaries.next_step(), Step::Ready);
+        // The user has answered since the choice to apply.
+        assert_eq!(preliminaries.next_step(), final_agreement(&["fonts"]));
         assert!(!preliminaries.may_have_changed_flatpaks());
     });
     assert_eq!(saved(&computer), None);
@@ -398,7 +400,7 @@ fn says_that_flatpaks_may_have_changed_even_if_nothing_else_did() {
         ),
         (
             nothing().with_flatpaks(Installation::System, Execution::succeeds()),
-            Step::Ready,
+            final_agreement(&["fonts"]),
         ),
     ] {
         lead(&computer, &choices(&[], &[]), true, |preliminaries| {
@@ -409,6 +411,11 @@ fn says_that_flatpaks_may_have_changed_even_if_nothing_else_did() {
             preliminaries.prepared(preparation);
             assert_eq!(preliminaries.next_step(), next);
             assert!(preliminaries.may_have_changed_flatpaks());
+            if next != Step::Stopped {
+                preliminaries.accept(ids(&["fonts"]));
+                let authorisation = preliminaries.authorise().ok().unwrap();
+                assert!(authorisation.may_have_changed_flatpaks());
+            }
         });
     }
 }
@@ -493,8 +500,14 @@ fn the_code_then_the_presence_are_asked_for_before_any_download() {
                     let step = preliminaries.next_step();
                     if !code_is_noted {
                         // This plan comes first if it gives another.
+                        let step = if gives_another && is_remote {
+                            assert_eq!(step, Step::MokScreenOnSite);
+                            preliminaries.next_step()
+                        } else {
+                            step
+                        };
                         let next = if gives_another {
-                            Step::Ready
+                            final_agreement(&["key", "settings"])
                         } else {
                             Step::Stopped
                         };
@@ -536,7 +549,7 @@ fn a_code_that_nobody_can_have_is_not_waited_for() {
     let computer = with_a_code(code::computer("GNOME"));
     make_uncertain(&computer);
     for (given, next) in [
-        (choices(&[], &[]), Step::Ready),
+        (choices(&[], &[]), final_agreement(&["key", "settings"])),
         (choices(&[], &["key"]), Step::Stopped),
     ] {
         lead(&computer, &given, true, |preliminaries| {
@@ -575,7 +588,12 @@ fn what_an_earlier_application_left_unfinished_comes_before_the_updates() {
         ids: ids(&["driver"]),
     };
     for (refused, is_attended, unfinished, next) in [
-        (&[][..], true, &first, Step::Ready),
+        (
+            &[][..],
+            true,
+            &first,
+            final_agreement(&["kernel", "driver", "key"]),
+        ),
         // Nobody accepts that order.
         (&[], false, &first, Step::Stopped),
         (&["driver"], true, &not_again, Step::Stopped),
@@ -590,6 +608,12 @@ fn what_an_earlier_application_left_unfinished_comes_before_the_updates() {
             };
             assert_eq!(preliminaries.next_step(), told);
             assert_eq!(preliminaries.next_step(), next);
+            // The updates still wait, but the user has accepted that order.
+            if let Step::FinalAgreement { changes } = next {
+                preliminaries.accept(changes);
+                let authorisation = preliminaries.authorise().ok().unwrap();
+                assert!(!authorisation.may_have_changed_flatpaks());
+            }
         });
     }
     let computer = computer.with_an_update_of(Other::Software);

@@ -13,18 +13,23 @@ use crate::style::{Style, Styles};
 pub const FORGET_FIRMWARE: &str = "sudo busctl call org.freedesktop.login1 /org/freedesktop/login1 \
      org.freedesktop.login1.Manager SetRebootToFirmwareSetup b false";
 
-/// Right before the application, or the question about it.
+/// Before the question about what Secure Boot needs.
 pub fn warn_of_mok_screen(situation: &Situation, output: &mut dyn Write) -> io::Result<()> {
-    if !OnSite::new(situation.machine, situation.plan).mok_screen {
-        return Ok(());
+    if OnSite::new(situation.machine, situation.plan).mok_screen {
+        write_mok_screen(situation.styles, output)?;
     }
+    Ok(())
+}
+
+/// Right before the application, or the question about it.
+pub fn write_mok_screen(styles: Styles, output: &mut dyn Write) -> io::Result<()> {
     writeln!(
         output,
         "\n{}: this session is remote, and this plan may ask to confirm a key. If it does, the next \
          start of this computer stops on a blue screen, and waits there for someone in front of it: \
          until then, you cannot reach it. You can apply this plan from here, but only restart once \
          you can be in front of this computer.",
-        situation.styles.paint(Style::Warning, "Warning")
+        styles.paint(Style::Warning, "Warning")
     )
 }
 
