@@ -1,5 +1,5 @@
-//! The repository of Pixodrome, among those of DNF. Its name is enough: no repository is asked, so the
-//! plan needs no network.
+//! The repository of Pixodrome, among those of DNF. Its name is enough: no repository is asked, so
+//! the plan needs no network.
 
 use super::{Answer, Detection, Detections, names_in};
 use crate::Machine;

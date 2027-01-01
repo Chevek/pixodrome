@@ -431,8 +431,8 @@ impl<'a, 'i> Resolution<'a, 'i> {
             || cachyos::is_installed(modification, self.analysis)
     }
 
-    /// The software of this selection that brings this one with it. What only accompanies software comes
-    /// with its installation, not with its update: the user may have removed it since.
+    /// The software of this selection that brings this one with it. What only accompanies software
+    /// comes with its installation, not with its update: the user may have removed it since.
     pub(crate) fn software_behind<'m>(
         &self,
         modification: &'m Modification,

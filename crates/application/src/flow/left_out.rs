@@ -1,7 +1,6 @@
 //! What an application leaves out because the user did not give what it needs, a file or an
-//! agreement to its license: the software itself,
-//! what needs it, and what the plan only had for it, such as what accompanies it. The computer gets nothing for software that it
-//! does not get.
+//! agreement to its license: the software itself, what needs it, and what the plan only had for it,
+//! such as what accompanies it. The computer gets nothing for software that it does not get.
 
 use pixodrome_engine::{Modification, Plan, RetainedReason, State, Step};
 
