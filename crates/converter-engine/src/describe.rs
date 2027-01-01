@@ -1,4 +1,4 @@
-//! First time: what a video contains, as `ffprobe` describes it.
+//! What a video contains, as `ffprobe` describes it.
 
 use std::fs::File;
 use std::io::{self, ErrorKind};
@@ -50,6 +50,8 @@ pub struct Image {
     pub irregular: bool,
     /// Whether the file only says that the image has to be turned, as a phone does.
     pub turned: bool,
+    /// Whether turning it exchanges its width and its height.
+    pub(crate) sideways: bool,
     /// As `ffprobe` names the way its colours are coded, such as `bt709`.
     pub(crate) colours: Option<String>,
 }
@@ -62,6 +64,24 @@ pub struct Sound {
     pub samples_per_second: u64,
     /// For each sample: 16 in most videos.
     pub bits: u32,
+}
+
+impl Image {
+    /// The width and the height once it is upright.
+    pub(crate) fn upright(&self) -> (u64, u64) {
+        match self.sideways {
+            true => (self.height, self.width),
+            false => (self.width, self.height),
+        }
+    }
+}
+
+impl Video {
+    /// The place of this sound among all of them, from 1.
+    pub fn number_of(&self, sound: &Sound) -> usize {
+        let before = self.sounds.iter().take_while(|other| *other != sound);
+        before.count() + 1
+    }
 }
 
 impl Container {
@@ -305,6 +325,10 @@ impl Stream {
 
     fn image(&self, regular: Regular) -> Option<Image> {
         let turned = |data: &SideData| data.rotation.is_some_and(|degrees| degrees != 0.0);
+        let sideways = |data: &SideData| {
+            let quarter = |degrees: f64| (degrees.rem_euclid(180.0) - 90.0).abs() < 1.0;
+            data.rotation.is_some_and(quarter)
+        };
         Some(Image {
             index: self.index,
             codec: self.codec(),
@@ -314,6 +338,7 @@ impl Stream {
             per_second: regular.rate,
             irregular: regular.irregular,
             turned: self.side_data_list.iter().any(turned),
+            sideways: self.side_data_list.iter().any(sideways),
             colours: self.color_space.clone(),
         })
     }

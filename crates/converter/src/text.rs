@@ -4,7 +4,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use pixodrome_converter_engine::{
-    Decision, Failure, Format, ImageReason, Output, Quality, Refusal, Sound, Video,
+    Batch, Disk, Failure, Format, ImageReason, Output, Overall, Plan, Quality, Refusal, Sound,
+    Video, Wanted,
 };
 
 const INSTALL_FFMPEG: &str = "\
@@ -107,24 +108,71 @@ fn format_name(format: &Format) -> &'static str {
     }
 }
 
-/// Instead of the question.
-pub fn already_read(video: &Video, decision: &Decision) -> String {
-    let name = name(&video.path);
-    let text = format!("DaVinci Resolve already reads {name}: there is nothing to convert.\n");
-    text + &left_out(video, decision)
+pub fn already_read(video: &Path) -> String {
+    let name = name(video);
+    format!("DaVinci Resolve already reads {name}: there is nothing to convert.\n")
 }
 
 /// What will be made, before the question.
-pub fn decision(video: &Video, quality: Quality, decision: &Decision) -> String {
+pub fn decision(plan: &Plan, wanted: Wanted) -> String {
+    let Plan { video, decision } = plan;
+    let Wanted::BeforeEditing(quality) = wanted;
+    if decision.outputs.is_empty() {
+        return already_read(&video.path) + &left_out(plan);
+    }
     let mut text = format!("Video: {}\n", name(&video.path));
     for output in &decision.outputs {
         text += &format!("New file: {}\n", place(&output.file));
         text += &contents(video, output);
-        text += &left_out(video, decision);
+        text += &left_out(plan);
         text += &sizes(video, quality, output);
     }
-    text += &format!("Free space: {}\n", size(decision.free));
-    text + "The original video will not change.\n"
+    text
+}
+
+/// After the decision of each video: what they need together. Empty if nothing is made.
+pub fn whole_decision(batch: &Batch) -> String {
+    let count = batch.to_convert();
+    let mut text = String::new();
+    if let [disk] = &batch.disks[..] {
+        if count > 1 {
+            text += &format!("All the new files: {}\n", size(disk.needed));
+        }
+        text += &format!("Free space: {}\n", size(disk.free));
+    } else {
+        for disk in &batch.disks {
+            let (needed, free) = (size(disk.needed), size(disk.free));
+            let folder = place(&disk.folder);
+            text += &format!("New files on the disk of {folder}: {needed}, free space: {free}\n");
+        }
+    }
+    text += match count {
+        0 => "",
+        1 => "The original video will not change.\n",
+        _ => "The original videos will not change.\n",
+    };
+    for file in &batch.left_over {
+        text += &format!(
+            "An unfinished file is already there: {}\n\
+             It seems to come from a conversion that was cut short, as by a power cut.\n\
+             It is never deleted for you: delete it yourself if you do not need it.\n",
+            place(file)
+        );
+    }
+    text
+}
+
+pub fn question(batch: &Batch) -> String {
+    match (batch.to_convert(), batch.videos.len()) {
+        (_, 1) => "Convert this video?".into(),
+        (count, all) if count == all => format!("Convert these {all} videos?"),
+        (count, all) => format!("Convert {count} of these {all} videos?"),
+    }
+}
+
+/// Before the progress of a video among others.
+pub fn title(position: usize, count: usize, video: &Path) -> String {
+    format!("Video {position} of {count}: {}\n", name(video))
 }
 
 /// What becomes of the image and of each sound, and why.
@@ -173,19 +221,19 @@ fn contents(video: &Video, output: &Output) -> String {
 
 /// With its number if there are several.
 fn sound_label(video: &Video, sound: &Sound) -> String {
-    match video.sounds.iter().position(|other| other == sound) {
-        Some(place) if video.sounds.len() > 1 => format!("Sound {}", place + 1),
-        _ => "Sound".into(),
+    match video.sounds.len() {
+        1 => "Sound".into(),
+        _ => format!("Sound {}", video.number_of(sound)),
     }
 }
 
-fn left_out(video: &Video, decision: &Decision) -> String {
-    let sounds = decision.left_out.iter().map(|sound| {
-        let (label, codec) = (sound_label(video, sound), codec(&sound.codec));
+fn left_out(plan: &Plan) -> String {
+    let sounds = plan.decision.left_out.iter().map(|sound| {
+        let (label, codec) = (sound_label(&plan.video, sound), codec(&sound.codec));
         format!("{label}: left out, as this ffmpeg cannot read {codec}\n")
     });
     let mut text: String = sounds.collect();
-    if video.subtitles && !decision.outputs.is_empty() {
+    if plan.leaves_subtitles_out() {
         text += "Subtitles: left out\n";
     }
     text
@@ -224,16 +272,22 @@ pub fn progress(share: f64, left: Option<Duration>) -> String {
     }
 }
 
-/// Why nothing starts, and what the user can do.
+/// After the progress of a video among others.
+pub fn overall(all: &Overall) -> String {
+    let text = progress(all.share, all.left);
+    format!(". All videos: {}", text.replacen(" done", "", 1))
+}
+
+/// Why a video is not converted. What the user can do is in [`advice`].
 pub fn refusal(video: &Path, refusal: &Refusal) -> String {
     let video = name(video);
     match refusal {
         Refusal::ToolMissing(program) => {
-            format!("{} is not installed.\n{INSTALL_FFMPEG}", program.name())
+            format!("{} is not installed.\n", program.name())
         }
         Refusal::ToolFailed { program, detail } => {
             let (program, detail) = (program.name(), plain(detail));
-            format!("{program} does not work: {detail}\n{INSTALL_FFMPEG}")
+            format!("{program} does not work: {detail}\n")
         }
         Refusal::FileMissing => format!("There is no file {video}\n"),
         Refusal::NotAFile => format!("{video} is not a file.\n"),
@@ -248,30 +302,88 @@ pub fn refusal(video: &Path, refusal: &Refusal) -> String {
             plain(detail)
         ),
         Refusal::CannotRead { codec: read } => format!(
-            "{video} cannot be converted: this ffmpeg cannot read {}.\n{INSTALL_FFMPEG}",
+            "{video} cannot be converted: this ffmpeg cannot read {}.\n",
             codec(read)
         ),
         Refusal::CannotWrite { encoder } => format!(
-            "{video} cannot be converted: this ffmpeg cannot write {}.\n{INSTALL_FFMPEG}",
+            "{video} cannot be converted: this ffmpeg cannot write {}.\n",
             codec(encoder)
+        ),
+        Refusal::ImageTooSmall {
+            format,
+            size: (width, height),
+            smallest: (least_width, least_height),
+        } => format!(
+            "{video} cannot be converted: its image is {width} × {height} pixels, and {} needs at \
+             least {least_width} × {least_height}.\n",
+            format_name(format)
         ),
         Refusal::FolderMissing(folder) => format!("There is no folder {}\n", place(folder)),
         Refusal::FolderNotWritable(folder) => format!(
-            "You cannot write in {}\nChoose another folder with --folder DIR.\n",
+            "{video} cannot be converted: you cannot write in {}\n",
             place(folder)
         ),
-        Refusal::NotEnoughSpace {
+        Refusal::TooLargeForDisk {
             folder,
-            needed,
-            free,
+            size: needed,
+            largest,
         } => format!(
-            "Not enough free space: about {} are needed, and {} are left in {}\n\
-             Free some space, or choose a folder on another disk with --folder DIR.\n",
+            "{video} cannot be converted: the new file would be about {}, and the disk of {} \
+             cannot contain a file over {}.\n",
             size(*needed),
-            size(*free),
-            place(folder)
+            place(folder),
+            size(*largest)
         ),
     }
+}
+
+/// What the user can do. The same text can suit several videos. May be empty.
+pub fn advice(refusal: &Refusal) -> &'static str {
+    match refusal {
+        Refusal::ToolMissing(_)
+        | Refusal::ToolFailed { .. }
+        | Refusal::CannotRead { .. }
+        | Refusal::CannotWrite { .. } => INSTALL_FFMPEG,
+        Refusal::FolderNotWritable(_) => "Choose another folder with --folder DIR.\n",
+        Refusal::TooLargeForDisk { .. } => {
+            "This disk has a file system, FAT32, that is limited to small files. Choose a\n\
+             folder on another disk with --folder DIR.\n"
+        }
+        _ => "",
+    }
+}
+
+/// Why nothing starts.
+pub fn disk_full(disk: &Disk, videos: usize) -> String {
+    let fewer = match videos {
+        1 => "",
+        _ => ", or convert fewer videos at a time",
+    };
+    format!(
+        "Not enough free space: about {} are needed, and {} are left in {}\n\
+         Free some space, or choose a folder on another disk with --folder DIR{fewer}.\n\
+         Nothing was converted.\n",
+        size(disk.needed),
+        size(disk.free),
+        place(&disk.folder)
+    )
+}
+
+pub fn done(file: &Path, bytes: u64) -> String {
+    format!("Done: {} ({})\n", place(file), size(bytes))
+}
+
+pub fn stopped(video: &Path) -> String {
+    format!("{} was not converted: you stopped.\n", name(video))
+}
+
+/// The end of the report of several videos.
+pub fn count(converted: usize, already_read: usize, all: usize) -> String {
+    let already_read = match already_read {
+        0 => String::new(),
+        count => format!(", {count} already read by DaVinci Resolve"),
+    };
+    format!("{converted} of {all} videos converted{already_read}.\n")
 }
 
 /// The new file does not contain the whole video.
@@ -285,13 +397,20 @@ pub fn only(converted: Duration, whole: Duration) -> String {
 }
 
 pub fn failure(video: &Path, failure: &Failure) -> String {
-    let (what, detail) = match failure {
-        Failure::Converter { detail } => ("ffmpeg stopped", detail),
-        Failure::File { detail } => ("the new file could not be written", detail),
+    let why = match failure {
+        Failure::Converter { detail } => format!("ffmpeg stopped: {}", plain(detail)),
+        Failure::ConverterBlocked { after } => {
+            format!(
+                "ffmpeg did nothing for {}, and was stopped",
+                duration(*after)
+            )
+        }
+        Failure::File { detail } => {
+            format!("the new file could not be written: {}", plain(detail))
+        }
     };
     format!(
-        "{} was not converted: {what}: {}\nNothing is left of the new file.\n",
-        name(video),
-        plain(detail)
+        "{} was not converted: {why}\nNothing is left of the new file.\n",
+        name(video)
     )
 }

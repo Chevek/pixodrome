@@ -16,6 +16,8 @@ pub(crate) struct ImageFormat {
     pub encoder: &'static str,
     /// The other arguments of `ffmpeg`.
     pub options: &'static [&'static str],
+    /// The width and the height of the smallest image that it accepts.
+    pub smallest: (u64, u64),
     pub size: ImageSize,
 }
 
@@ -75,6 +77,8 @@ const fn dnxhr(code: &'static str, options: &'static [&'static str], size: u64) 
         image: ImageFormat {
             encoder: "dnxhd",
             options,
+            // As `dnxhdenc.c` of FFmpeg checks.
+            smallest: (256, 120),
             size: ImageSize::Dnxhr {
                 bytes_for_255_blocks: size,
             },

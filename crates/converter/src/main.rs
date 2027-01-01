@@ -3,20 +3,27 @@
 
 mod arguments;
 mod convert;
+mod json;
 mod progress;
+mod sentences;
+mod signals;
 mod text;
 
-use std::io::{self, ErrorKind, IsTerminal, Write};
+use std::io::{ErrorKind, IsTerminal, Write};
 use std::process::ExitCode;
+use std::time::Duration;
+use std::{env, io};
 
 use arguments::{Command, USAGE};
+use convert::View;
+use pixodrome_converter_engine::{Request, Wanted};
 
 /// What the exit code says.
 #[derive(Debug, Clone, Copy)]
 pub enum Exit {
-    /// There is a new file, or DaVinci Resolve already reads the video.
+    /// All that had to be converted was: nothing at all if DaVinci Resolve reads every video.
     Success = 0,
-    /// Refused, declined or failed: there is no new file.
+    /// Refused, declined, stopped or failed: there is no new file.
     NothingConverted = 1,
     WrongUsage = 2,
     /// There is a new file, but not all that was asked.
@@ -24,7 +31,7 @@ pub enum Exit {
 }
 
 fn main() -> ExitCode {
-    let command = match arguments::read(std::env::args_os().skip(1)) {
+    let command = match arguments::read(env::args_os().skip(1)) {
         Ok(command) => command,
         Err(error) => {
             eprint!("{error}\n\n{USAGE}");
@@ -52,20 +59,37 @@ fn run(command: &Command) -> io::Result<Exit> {
             Ok(Exit::Success)
         }
         Command::BeforeEditing {
-            video,
+            videos,
             quality,
             folder,
+            agreed,
+            json,
         } => {
+            let request = Request {
+                wanted: Wanted::BeforeEditing(*quality),
+                folder: folder.as_deref(),
+            };
             let in_terminal = output.is_terminal();
-            let folder = folder.as_deref();
-            convert::before_editing(
-                video,
-                *quality,
-                folder,
-                &mut input,
-                &mut output,
-                in_terminal,
-            )
+            let mut errors = io::stderr();
+            let view: &mut dyn View = if *json {
+                &mut json::Json {
+                    output: &mut output,
+                }
+            } else {
+                &mut sentences::Sentences {
+                    output: &mut output,
+                    errors: &mut errors,
+                    display: progress::Display::new(in_terminal),
+                }
+            };
+            convert::convert(videos, request, *agreed, &mut input, view)
         }
     }
+}
+
+/// How long to wait for an `ffmpeg` that does nothing, in seconds. Only for the tests, which
+/// cannot wait as long as the engine does.
+fn patience() -> Option<Duration> {
+    let seconds = env::var("PIXODROME_CONVERTER_PATIENCE").ok()?;
+    Duration::try_from_secs_f64(seconds.parse().ok()?).ok()
 }

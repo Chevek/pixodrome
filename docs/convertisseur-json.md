@@ -1,0 +1,130 @@
+# Le convertisseur en JSON
+
+Chaque événement et chaque code de `pixodrome-converter … --json`, et comment lancer, suivre et arrêter des conversions depuis un script ou un autre programme.
+
+- **Une interface écrite en Rust ne lit pas ce JSON** : elle appelle `prepare`, puis `Batch::convert` et `Stop`, de `crates/converter-engine`. Les faits sont les mêmes. Où est quoi : [carte du code](architecture.md#le-convertisseur-un-programme-à-part).
+- Les formats produits, et pourquoi : [`recherche-convertisseur.md`](../documentations/recherche-convertisseur.md).
+
+Les codes sont écrits dans `crates/converter/src/json.rs`, d'après `crates/converter-engine/src/report.rs`. `crates/converter/tests/json.rs` fixe le format.
+
+## Lancer, répondre, arrêter
+
+```sh
+pixodrome-converter before-editing --json --yes VIDÉO…
+```
+
+**Sortie standard** : un objet JSON par ligne, au fil de l'eau. Une commande mal écrite donne le code 2 et un texte sur la sortie d'erreur, sans JSON.
+
+- `--lighter` demande des fichiers plus légers, `--folder DOSSIER` un autre dossier.
+- **`--yes` évite la question.** Il n'écrase toujours rien : un nom pris reçoit un numéro. Sans lui, la commande écrit `question` et attend une ligne : `y` ou `yes` accepte, toute autre réponse ou la fin de l'entrée refuse. Rien n'est écrit avant.
+- **Arrêter** : envoyer `SIGTERM`, `SIGINT` ou `SIGHUP` à la commande, pas à `ffmpeg`. Le fichier commencé est supprimé, les fichiers finis restent, et `report` vient. Avant le début des conversions, le signal termine la commande sans `report`, et rien n'est écrit. Un signal que la commande était chargée d'ignorer au lancement, comme `SIGHUP` avec `nohup`, le reste.
+- Fermer la sortie n'arrête pas une conversion commencée.
+- `SIGKILL` ou une coupure de courant laissent un fichier en `.unfinished` : voir `unfinished` [ci-dessous](#ce-qui-est-décidé).
+
+| Code de sortie | `completion` | Sens |
+|---|---|---|
+| 0 | `whole` | tout ce qui était demandé est là. Aussi quand il n'y avait rien à convertir, car Resolve lit déjà chaque vidéo |
+| 3 | `partial` | il y a au moins un nouveau fichier, mais pas tout |
+| 1 | `nothing`, ou pas de `report` | aucun nouveau fichier : refusé, décliné, arrêté ou échoué |
+| 2 | | commande mal écrite |
+
+## Format
+
+`format`, dans le premier événement, vaut 1. Il augmente quand un programme existant ne comprendrait plus. Un événement, un champ ou un code ajouté ne l'augmente pas : **ignorer un événement inconnu, et ne jamais prendre un `outcome` inconnu pour une réussite**.
+
+- Tailles en octets, durées en secondes entières, parts de 0 à 1.
+- `video` est le nom tel qu'il a été donné ; les autres chemins sont entiers. JSON ne sait pas écrire un nom qui n'est pas en UTF-8 : il y est abîmé. Se fier alors à `position`, qui commence à 1 et suit `videos`. Une vidéo donnée deux fois n'y est qu'une fois.
+- `detail` est un texte brut, non traduit, de `ffmpeg`, de `ffprobe` ou du système : retirer les caractères de contrôle avant de l'afficher.
+
+## Événements
+
+| `event` | Champs | Sens |
+|---|---|---|
+| `decided` | `format`, `lighter`, `videos`, `disks`, `unfinished` | ce qui sera fait : [ci-dessous](#ce-qui-est-décidé) |
+| `question` | | la réponse est attendue sur l'entrée standard. Absent avec `--yes`, ou s'il n'y a rien à convertir |
+| `file-started` | `position`, `video`, `file` | la conversion vers ce fichier commence. Son nom peut encore changer, s'il est pris entre-temps |
+| `progress` | `position`, `share`, `seconds_left`, `all_share`, `all_seconds_left` | environ deux fois par seconde : le fichier en cours, puis l'ensemble. Un temps inconnu vaut `null` |
+| `file-finished` | `position`, `result` | le [résultat](#résultat-dun-fichier) de ce fichier |
+
+L'ensemble est une estimation : une vidéo y compte pour sa durée et la taille de ses images, et une vidéo en échec y compte comme faite.
+
+Le dernier événement est toujours l'un de ces trois :
+
+| `event` | Champs | Sens |
+|---|---|---|
+| `report` | `completion`, `videos` | le bilan, même s'il n'y avait rien à convertir. Chaque vidéo a `files`, `already_read` ou `skipped`, comme dans `decided`, mais `files` y est la liste des [résultats](#résultat-dun-fichier) |
+| `declined` | | la réponse était non |
+| `refused` | `format`, `reason` | rien ne peut commencer, quelle que soit la vidéo : `tool-missing`, `tool-failed` ou `not-enough-space`. Ce dernier vient après `decided` ; les autres sont seuls |
+
+### Ce qui est décidé
+
+| Champ de `decided` | Contenu |
+|---|---|
+| `lighter` | `true` avec `--lighter` |
+| `videos` | pour chacune, `video`, puis un seul des trois champs du tableau suivant. Une vidéo sautée n'empêche pas les autres |
+| `disks` | les disques qui reçoivent les fichiers : `folder`, le premier dossier employé, `needed`, le total de ce qui y va, et `free` |
+| `unfinished` | des fichiers provisoires qu'une conversion précédente de ces vidéos semble avoir laissés. Jamais supprimés, car rien ne prouve à qui ils sont : le dire à l'utilisateur. Celui d'une conversion en cours n'y est pas, sauf sur un disque en réseau qui ne sait pas le dire |
+
+| Champ d'une vidéo | Sens |
+|---|---|
+| `files` | les [fichiers à produire](#fichier-à-produire) |
+| `already_read` | `true` : Resolve la lit déjà, il n'y a rien à faire. C'est une réussite, sans nouveau fichier |
+| `skipped` | la [raison](#raisons-dun-refus) pour laquelle elle est sautée |
+
+Avec les deux premiers, `decided` donne aussi `left_out`, ce que l'utilisateur n'aura pas dans Resolve. Vide si tout y est :
+
+| `code` | Autres champs | Sens |
+|---|---|---|
+| `sound` | `number`, `codec` | ce son n'est lu ni par Resolve ni par ce `ffmpeg`, comme la seconde piste des iPhone récents |
+| `subtitles` | | les sous-titres |
+
+### Fichier à produire
+
+Dans `files` de `decided`. Les codecs et les encodeurs ont le nom que `ffprobe` et `ffmpeg` leur donnent ; `number` est la place du son dans la vidéo, à partir de 1.
+
+| Champ | Sens |
+|---|---|
+| `codec` | celui de l'image de la vidéo |
+| `format` | ce qu'elle devient : `dnxhr-hq`, `dnxhr-hqx`, `dnxhr-sq`, ou `copied`, copiée telle quelle |
+| `image_reason` | absent si elle est copiée. `codec` : Resolve ne lit pas ce codec. `irregular` : ses images sont irrégulières. `turned` : le fichier dit seulement qu'il faut la tourner. `old-file` : un ancien fichier, comme un `.avi`, dont la copie serait dans le désordre |
+| `made_regular` | absent si elle est copiée. `true` : ses images étaient irrégulières et deviennent régulières, même si ce n'est pas la raison principale |
+| `sounds` | pour chaque son gardé, `number`, `codec`, et `encoder`, ou `copied`. Un son est converti quand Resolve ne le lirait pas : il serait muet, sans erreur |
+| `file` | son nom, entier |
+| `size` | sa taille, estimée |
+| `other_size` | la taille avec l'autre choix : `--lighter`, ou sans lui si `lighter` vaut `true`. `null` s'il ne changerait rien |
+
+### Résultat d'un fichier
+
+`format`, comme dans `decided`, puis `outcome`. Les fichiers d'une vidéo y sont dans le même ordre.
+
+
+| `outcome` | Autres champs | Sens |
+|---|---|---|
+| `done` | `file`, `size` | réussi. `file` est son vrai nom, et `size` sa taille mesurée |
+| `in-part` | `file`, `size`, `only_seconds` | le fichier est gardé, mais ne contient que le début de la vidéo. L'original est sans doute abîmé, ou mal téléchargé |
+| `failed` | `reason` | échoué. Rien ne reste du fichier |
+| `stopped` | | arrêté avant ou pendant ce fichier. Rien n'en reste |
+
+| `code` de `reason`, dans `failed` | Autres champs | Sens |
+|---|---|---|
+| `converter-failed` | `detail` | `ffmpeg` a échoué, ou a été tué |
+| `converter-blocked` | `seconds` | `ffmpeg` n'a rien fait pendant ce temps, cinq minutes, et a été arrêté |
+| `file-not-written` | `detail` | le fichier n'a pas pu être créé ou terminé |
+
+## Raisons d'un refus
+
+Dans `skipped`, pour une vidéo, et dans `reason` de `refused` :
+
+| `code` | Autres champs | Sens |
+|---|---|---|
+| `tool-missing` | `program` | `ffmpeg` ou `ffprobe` n'est pas installé |
+| `tool-failed` | `program`, `detail` | il ne répond pas comme prévu |
+| `not-enough-space` | `folder`, `needed`, `free` | la place manque pour l'ensemble des fichiers de ce disque |
+| `file-missing`, `not-a-file` | | il n'existe pas ; c'est un dossier, ou autre chose qu'un fichier |
+| `file-unreadable` | `detail` | il ne peut pas être lu |
+| `not-a-video` | `detail`, absent s'il n'y en a pas | ce n'est pas une vidéo, ou elle est abîmée |
+| `cannot-read` | `codec`, nommé par `ffprobe` | ce `ffmpeg` ne lit pas ce codec : installer celui de RPM Fusion |
+| `cannot-write` | `encoder`, nommé par `ffmpeg` | ce `ffmpeg` n'a pas cet encodeur : de même |
+| `image-too-small` | `format`, `width`, `height`, `least_width`, `least_height` | l'image, une fois droite, est plus petite que ce que ce format accepte |
+| `folder-missing`, `folder-not-writable` | `folder` | le dossier d'arrivée n'existe pas, ou est protégé : en proposer un autre |
+| `too-large-for-disk` | `folder`, `size`, `largest` | ce disque est en FAT32, qui n'accepte aucun fichier de plus de 4 Gio |

@@ -1,8 +1,9 @@
-//! Second time: which files to make from a video, and what prevents it. Nothing is written.
+//! Which files to make from a video, and what prevents it. Nothing is written.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use rustix::fs::{Access, access, statvfs};
+use rustix::fs::{Access, access};
 
 use crate::before_editing::{self, ImageReason, KeptSound, Plan, Quality};
 use crate::describe::{Container, Sound};
@@ -30,8 +31,6 @@ pub struct Decision {
     pub outputs: Vec<Output>,
     /// The sounds that nothing here can read: no new file has them.
     pub left_out: Vec<Sound>,
-    /// The bytes left where they go.
-    pub free: u64,
 }
 
 /// A file to make.
@@ -50,28 +49,25 @@ pub struct Output {
     pub(crate) name: Name,
 }
 
-pub fn decide(video: &Video, request: Request, codecs: &Codecs) -> Result<Decision, Refusal> {
+/// For one video. [`crate::prepare`] decides what depends on the others: whether there is
+/// enough space, and another name if one of them already has this one.
+pub(crate) fn decide(
+    video: &Video,
+    request: Request,
+    codecs: &Codecs,
+) -> Result<Decision, Refusal> {
     let Wanted::BeforeEditing(quality) = request.wanted;
     let plan = before_editing::plan(video, quality, codecs)?;
-    let folder = request.folder.unwrap_or_else(|| folder_of(&video.path));
     if plan.already_read {
         return Ok(Decision {
             outputs: Vec::new(),
             left_out: plan.left_out,
-            free: free_space(folder)?,
         });
     }
+    let folder = request.folder.unwrap_or_else(|| folder_of(&video.path));
     check_folder(folder)?;
     let size = before_editing::size(video, &plan);
     let other_size = before_editing::other_size(video, &plan, quality);
-    let free = free_space(folder)?;
-    if size > free {
-        return Err(Refusal::NotEnoughSpace {
-            folder: folder.to_owned(),
-            needed: size,
-            free,
-        });
-    }
     let Plan {
         image,
         sounds,
@@ -85,14 +81,13 @@ pub fn decide(video: &Video, request: Request, codecs: &Codecs) -> Result<Decisi
         outputs: vec![Output {
             image,
             sounds,
-            file: name.available(),
+            file: name.available(&BTreeSet::new()),
             size,
             other_size,
             container,
             name,
         }],
         left_out,
-        free,
     })
 }
 
@@ -103,10 +98,4 @@ fn check_folder(folder: &Path) -> Result<(), Refusal> {
     // Also refused on a card that is locked against writing.
     access(folder, Access::WRITE_OK | Access::EXEC_OK)
         .map_err(|_| Refusal::FolderNotWritable(folder.to_owned()))
-}
-
-/// What the user can still write in this folder, in bytes.
-fn free_space(folder: &Path) -> Result<u64, Refusal> {
-    let volume = statvfs(folder).map_err(|_| Refusal::FolderMissing(folder.to_owned()))?;
-    Ok(volume.f_bavail.saturating_mul(volume.f_frsize))
 }

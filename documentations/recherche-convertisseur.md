@@ -67,8 +67,11 @@ Laissés de côté : MPEG-2, MPEG-4 et VP9, lus mais sans avantage.
 - **Un nom de fichier** se donne avec `file:` devant : sinon `-a.mp4` est pris pour une option et `a:b.mp4` pour une adresse.
 - **Un enregistrement interrompu en `.mkv`**, comme ceux d'OBS Studio, n'a pas de durée, et celui d'un navigateur peut annoncer 1 000 images par seconde : `ffprobe -show_entries packet=pts_time` donne le moment de chaque image, sans les décoder (9.0.3, Fedora 45, 01/01/2027).
 - **Une vidéo téléchargée à moitié ne fait pas échouer `ffmpeg`** : il convertit ce qu'il peut et rend 0. Seul l'avancement, plus court que la durée annoncée, le montre. Le convertisseur garde alors le fichier, mais prévient (9.0.3, Fedora 45, 01/01/2027).
+- **`ffmpeg` bloqué continue d'écrire son avancement** : `out_time_us` ne change plus, mais `speed` baisse à chaque fois. Le convertisseur regarde donc si `out_time_us`, ou la taille ou la date du fichier produit, change encore ; rien pendant cinq minutes compte comme un échec (9.0.3, Fedora 45, 01/01/2027, avec une entrée qui s'arrête).
+- **Ctrl+C, la fermeture du terminal et un `ffmpeg` suspendu** laissent les fichiers finis, et rien du fichier en cours (essayés avec le vrai `ffmpeg` 9.0.3 dans un pseudo-terminal, Fedora 45, 01/01/2027).
 - **La cause d'un échec** est la première ligne qui ne parle pas de l'original ; les suivantes n'en sont que les conséquences.
-- **DNxHR refuse moins de 256 × 120 pixels.**
+- **DNxHR refuse moins de 256 × 120 pixels**, une fois l'image tournée. Le convertisseur le dit avant la question (essayé autour de cette limite avec le vrai `ffmpeg` 9.0.3, Fedora 45, 01/01/2027).
+- **Copier une image est environ 25 fois plus rapide que la convertir en DNxHR** : 0,1 s au lieu de 2,5 s pour une minute en 1080p, sur un processeur puissant. L'avancement de plusieurs vidéos en tient compte (9.0.3, Fedora 45, 01/01/2027).
 - **Ce que la carte AMD sait écrire dépend de Mesa** : celui de Fedora n'écrit que l'AV1 ; celui de Terra, que le catalogue installe (`amd-codecs`), écrit aussi H.264 et H.265.
 - Réglages prévus : NVENC pour NVIDIA, VA-API pour AMD et Intel. Seul AMD a été essayé. La carte n'est proposée qu'après avoir vraiment écrit une seconde de vidéo.
 

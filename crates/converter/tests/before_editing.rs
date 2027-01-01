@@ -77,7 +77,7 @@ fn says_before_starting_that_the_space_is_missing() {
 
 #[test]
 fn shows_the_progress_and_the_time_left() {
-    let bench = Bench::new("progress").video("clip.mp4", Video::h264_aac(600));
+    let bench = Bench::new("progress").video("clip.mp4", Video::small(600));
     let run = bench.run(&["before-editing", "clip.mp4"], "y\n");
     // Half of 10 minutes is left, twice as fast as the video plays.
     assert!(
@@ -161,7 +161,7 @@ fn a_failure_leaves_nothing_and_says_why() {
 #[test]
 fn a_video_converted_in_part_is_not_a_success() {
     let bench = Bench::new("in-part")
-        .video("clip.mp4", Video::h264_aac(600))
+        .video("clip.mp4", Video::small(600))
         .during_conversion("seconds=300");
     let run = bench.run(&["before-editing", "clip.mp4"], "y\n");
     assert_eq!((run.exit, run.new_files.len()), (3, 1));
@@ -347,7 +347,6 @@ fn a_wrong_command_shows_how_to_use_it() {
         &["before-editing"],
         &["before-editing", "--folder"],
         &["before-editing", "--fast", "clip.mp4"],
-        &["before-editing", "clip.mp4", "clip.mp4"],
     ] {
         let run = bench.run(arguments, "y\n");
         assert_eq!(run.exit, 2, "{arguments:?}");

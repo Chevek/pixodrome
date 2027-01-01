@@ -339,3 +339,38 @@ fn subtitles_and_data_of_a_camera_are_left_out() {
     let (run, _) = convert("camera-data", clip().other("data"), &[]);
     assert!(!run.output.contains("Subtitles"), "{}", run.output);
 }
+
+/// `ffmpeg` would refuse it after the question. It accepts 256 × 120 at least.
+#[test]
+fn an_image_too_small_for_the_format_is_refused_before_the_question() {
+    let sized = |video: Video, width, height| {
+        video
+            .with("/streams/0/width", width)
+            .with("/streams/0/height", height)
+    };
+    let turned = |video: Video| {
+        let turned = serde_json::json!([{ "rotation": -90 }]);
+        video.with("/streams/0/side_data_list", turned)
+    };
+    for (video, said) in [
+        (sized(clip(), 240, 426), "240 × 426"),
+        (sized(clip(), 254, 120), "254 × 120"),
+        (sized(clip(), 256, 118), "256 × 118"),
+        // As it is once upright.
+        (turned(sized(clip(), 426, 240)), "240 × 426"),
+    ] {
+        let bench = Bench::new("too-small").video("clip.mp4", video);
+        let run = bench.run(&["before-editing", "clip.mp4"], "y\n");
+        assert_eq!((run.exit, run.new_files.len()), (1, 0), "{}", run.output);
+        assert!(!run.output.contains("[y/N]"), "{}", run.output);
+        assert_eq!(bench.conversions().len(), 0);
+        for expected in [said, "DNxHR HQ needs at least 256 × 120"] {
+            assert!(run.errors.contains(expected), "{}", run.errors);
+        }
+    }
+    convert("small-enough", sized(clip(), 256, 120), &[]);
+    convert("small-upright", turned(sized(clip(), 240, 426)), &[]);
+    // A copy has no such limit.
+    let copied = sized(clip().image("prores", MOV), 160, 90);
+    convert("small-copied", copied, &[]);
+}

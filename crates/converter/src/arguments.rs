@@ -8,24 +8,34 @@ use pixodrome_converter_engine::Quality;
 use crate::text;
 
 pub const USAGE: &str = "\
-Usage: pixodrome-converter before-editing [--lighter] [--folder DIR] VIDEO
+Usage: pixodrome-converter before-editing [OPTION]... VIDEO...
 
-before-editing makes, from a video, a file that the free version of DaVinci
-Resolve reads. It converts only what has to be. It shows the new file and its
-size, then asks. The original video is never changed.
+before-editing makes, from each video, a file that the free version of DaVinci
+Resolve reads. It converts only what has to be. It shows the new files and
+their size, then asks. It converts the videos one after the other. An original
+video is never changed, and no file is ever overwritten. Ctrl+C stops: the finished files stay.
 
-  --lighter      make a smaller file, with a little less quality
-  --folder DIR   put the new file there, instead of beside the original
+  --lighter      make smaller files, with a little less quality
+  --folder DIR   put the new files there, instead of beside each original
+  --yes          do not ask
+  --json         write for a program, one JSON object per line
   --help         show this text
+
+The exit code is 0 if all that had to be was converted, 3 if only a part was, 1 if nothing
+was, and 2 if the command is not written correctly.
 ";
 
 #[derive(Debug)]
 pub enum Command {
     Help,
     BeforeEditing {
-        video: PathBuf,
+        /// At least one.
+        videos: Vec<PathBuf>,
         quality: Quality,
         folder: Option<PathBuf>,
+        /// Without the question.
+        agreed: bool,
+        json: bool,
     },
 }
 
@@ -39,14 +49,17 @@ pub fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Command, St
         return Err(format!("Unknown action: {}", text::name(action.as_ref())));
     }
     let (mut videos, mut folder, mut quality) = (Vec::new(), None, Quality::High);
+    let (mut agreed, mut json) = (false, false);
     while let Some(argument) = arguments.next() {
         match argument.to_str() {
             Some("--help") => return Ok(Command::Help),
-            Some("--lighter") => quality = Quality::Lighter,
             Some("--folder") => {
                 let given = arguments.next().ok_or("Say which folder after --folder.")?;
                 folder = Some(given.into());
             }
+            Some("--lighter") => quality = Quality::Lighter,
+            Some("--yes") => agreed = true,
+            Some("--json") => json = true,
             // All that follows is a name.
             Some("--") => videos.extend(arguments.by_ref().map(PathBuf::from)),
             // A video can have such a name, as when the shell lists them for "*.mp4".
@@ -56,14 +69,14 @@ pub fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Command, St
             _ => videos.push(argument.into()),
         }
     }
-    let mut videos = videos.into_iter();
-    match (videos.next(), videos.next()) {
-        (Some(video), None) => Ok(Command::BeforeEditing {
-            video,
-            quality,
-            folder,
-        }),
-        (None, _) => Err("Say which video to convert.".into()),
-        (Some(_), Some(_)) => Err("Only one video at a time for now.".into()),
+    if videos.is_empty() {
+        return Err("Say which video to convert.".into());
     }
+    Ok(Command::BeforeEditing {
+        videos,
+        quality,
+        folder,
+        agreed,
+        json,
+    })
 }

@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::Format;
 use crate::tools::Program;
 
 /// Why nothing starts. Nothing was written.
@@ -35,13 +36,19 @@ pub enum Refusal {
     CannotWrite {
         encoder: &'static str,
     },
+    /// The format to write does not accept so small an image. Each is a width, then a height.
+    ImageTooSmall {
+        format: &'static Format,
+        size: (u64, u64),
+        smallest: (u64, u64),
+    },
     FolderMissing(PathBuf),
     FolderNotWritable(PathBuf),
-    /// In bytes.
-    NotEnoughSpace {
+    /// Its disk cannot contain a file of this size, in bytes, even empty: it is in FAT32.
+    TooLargeForDisk {
         folder: PathBuf,
-        needed: u64,
-        free: u64,
+        size: u64,
+        largest: u64,
     },
 }
 
@@ -57,6 +64,8 @@ pub enum Outcome {
         only: Option<Duration>,
     },
     Failed(Failure),
+    /// The user stopped the work, before this file or during it. Nothing is left of it.
+    Stopped,
 }
 
 /// Nothing is left of what was written.
@@ -64,6 +73,8 @@ pub enum Outcome {
 pub enum Failure {
     /// In the words of `ffmpeg`.
     Converter { detail: String },
+    /// `ffmpeg` did nothing for this long, and was killed.
+    ConverterBlocked { after: Duration },
     /// The new file could not be created, or finished. In the words of the system.
     File { detail: String },
 }

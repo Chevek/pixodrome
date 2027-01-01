@@ -49,7 +49,7 @@ Application qui prépare Fedora pour le jeu, le multimédia et la création de c
 - D'abord, les étapes et les règles communes aux trois : `documentations/interface-parcours.md`
 - Règles de chaque bureau : `documentations/interface-gnome.md`, `documentations/interface-kde.md`
 - Règles de la TUI, à modifier dans la même PR que le code et ses tests : `documentations/interface-tui.md`
-- Formats JSON : le plan, `docs/plan-json.md` ; les événements, les choix retenus et le journal, `docs/evenements-json.md` ; le contrôle EAC, `docs/eac-json.md`
+- Formats JSON : le plan, `docs/plan-json.md` ; les événements, les choix retenus et le journal, `docs/evenements-json.md` ; le contrôle EAC, `docs/eac-json.md` ; le convertisseur, `docs/convertisseur-json.md`
 
 **Essayer**
 

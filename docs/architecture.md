@@ -29,14 +29,14 @@ l'ordinateur ───────┘            │
 `pixodrome-converter` convertit des vidéos pour DaVinci Resolve, sans root et sans Pixodrome. Il ne partage aucun code avec le reste du dépôt.
 
 ```
-une vidéo ──> crates/converter-engine : décrire, décider, produire, rendre compte     aucune phrase
+des vidéos ─> crates/converter-engine : décrire, décider, produire, rendre compte     aucune phrase
                          ▲                                │
                          │                                ▼
               crates/converter : montre, demande      ffprobe et ffmpeg, du PATH
 ```
 
-- **Le moteur** (`crates/converter-engine`) donne des faits et des codes ; les interfaces de l'étape 7 l'emploieront tel quel. Ses quatre temps sont en tête de `crates/converter-engine/src/lib.rs`. Décider n'écrit rien.
-- **La commande** (`crates/converter`) a les phrases, la question et l'avancement. Aucune règle n'y vit.
+- **Le moteur** (`crates/converter-engine`) donne des faits et des codes ; les interfaces de l'étape 7 l'emploieront tel quel. Ses deux appels sont en tête de `crates/converter-engine/src/lib.rs` : `prepare` n'écrit rien, et `Batch::convert` attend la fin, que `Stop` demande depuis un autre fil.
+- **La commande** (`crates/converter`) a les phrases ou le [JSON](convertisseur-json.md), la question et les signaux. Aucune règle n'y vit.
 - **Le paquet** `pixodrome-converter` est le second de `packaging/pixodrome.spec` : même construction et même version que `pixodrome`, mais aucun des deux ne demande l'autre. Le catalogue l'installe avec DaVinci Resolve : [où](#où-chercher), « Logiciel qui en accompagne un autre ». Il recommande `ffmpeg`, sans l'exiger : [pourquoi](../documentations/recherche-convertisseur.md#comment-le-paquet-demande-ffmpeg).
 
 | Question | Fichier |
@@ -44,14 +44,19 @@ une vidéo ──> crates/converter-engine : décrire, décider, produire, rendr
 | Ce que contient une vidéo ; un fichier refusé parce que ce n'en est pas une | `crates/converter-engine/src/describe.rs` |
 | Images par seconde : sont-elles irrégulières, et lesquelles leur donner | `crates/converter-engine/src/rate.rs` |
 | Ce que DaVinci Resolve lit : codecs et conteneurs | `crates/converter-engine/src/resolve.rs` |
-| Avant le montage : ce qui est copié, converti ou laissé de côté, pourquoi, et la taille | `crates/converter-engine/src/before_editing.rs` |
-| Ce qui sera produit, et ce qui l'empêche : place, dossier protégé | `crates/converter-engine/src/decide.rs` |
+| Avant le montage : ce qui est copié, converti ou laissé de côté, pourquoi, et la taille ; codec absent, image trop petite | `crates/converter-engine/src/before_editing.rs` |
+| Ce qui sera produit pour une vidéo, et un dossier protégé | `crates/converter-engine/src/decide.rs` |
+| Plusieurs vidéos : noms qui ne se répètent pas, ordre, avancement de l'ensemble, bilan, fichiers provisoires laissés par une coupure | `crates/converter-engine/src/batch.rs` |
+| Place libre, additionnée par disque ; fichier trop gros pour du FAT32 | `crates/converter-engine/src/disks.rs` |
 | Les formats écrits : codecs, conteneur, calcul de la taille | `crates/converter-engine/src/formats.rs` |
 | Nom du nouveau fichier, numéro, nom provisoire, jamais d'écrasement | `crates/converter-engine/src/files.rs` |
 | `ffmpeg` : où il est, ses codecs | `crates/converter-engine/src/tools.rs` |
 | `ffmpeg` : ses arguments | `crates/converter-engine/src/arguments.rs` |
-| `ffmpeg` : son avancement, la cause d'un échec, une vidéo convertie en partie | `crates/converter-engine/src/produce.rs` |
-| Codes des refus et des échecs | `crates/converter-engine/src/report.rs` ; leurs phrases, `crates/converter/src/text.rs` |
+| `ffmpeg` : la cause d'un échec, une vidéo convertie en partie | `crates/converter-engine/src/produce.rs` |
+| `ffmpeg` en cours : son avancement, sa fin, et s'il est bloqué | `crates/converter-engine/src/follow.rs` |
+| Arrêter : `ffmpeg` ; Ctrl+C et la fermeture du terminal | `crates/converter-engine/src/stop.rs` ; `crates/converter/src/signals.rs` |
+| Refus et échecs, des faits | `crates/converter-engine/src/report.rs` ; leurs phrases, `crates/converter/src/text.rs` ; leurs codes, `crates/converter/src/json.rs` et [convertisseur-json.md](convertisseur-json.md) |
+| Ce que la commande montre, dans l'ordre | `View` dans `crates/converter/src/convert.rs` ; pour une personne, `crates/converter/src/sentences.rs` ; pour un programme, `crates/converter/src/json.rs` |
 | Options de la commande ; codes de sortie | `crates/converter/src/arguments.rs` ; `Exit` dans `crates/converter/src/main.rs` |
 
 ## Où chercher
@@ -224,8 +229,8 @@ Un nouveau code : sa variante, avant `Other`, puis sa phrase dans `crates/cli/sr
 
 ### Un format du convertisseur
 
-- Une entrée dans la table de `crates/converter-engine/src/formats.rs` : ses codecs, son conteneur, et comment calculer sa taille. Un calcul nouveau s'ajoute à `ImageSize` ou `SoundSize`, au même endroit.
-- Son nom et celui de ses codecs, tels que l'utilisateur les connaît : `format_name` et `codec` dans `crates/converter/src/text.rs`.
+- Une entrée dans la table de `crates/converter-engine/src/formats.rs` : ses codecs, son conteneur, la plus petite image qu'il accepte, et comment calculer sa taille. Un calcul nouveau s'ajoute à `ImageSize` ou `SoundSize`, au même endroit.
+- Son nom et celui de ses codecs, tels que l'utilisateur les connaît : `format_name` et `codec` dans `crates/converter/src/text.rs`. Son code, dans [convertisseur-json.md](convertisseur-json.md).
 - Une nouvelle version de DaVinci Resolve lit autre chose : `crates/converter-engine/src/resolve.rs`, après la mesure notée dans [`recherche-logiciels.md`](../documentations/recherche-logiciels.md#davinci-resolve).
 - Les encodeurs qu'il demande, dans la liste `CODECS` de `crates/converter/tests/harness/mod.rs`, et un test dans `crates/converter/tests/`.
 - Une ligne dans `tests/containers/converter-formats.sh`, pour le vrai `ffmpeg`.
@@ -264,7 +269,7 @@ Une version est retirée à sa fin de vie officielle (décision du mainteneur, 2
     À la fin, la liste des cas en échec, comme `7:1934:3` (graine, machine, choix). `PIXODROME_SEEDS=7:1934:3` n'en refait qu'un, en moins d'une seconde une fois compilé ; `PIXODROME_SEEDS=7`, toute la graine. `usual:…` est un cas du tirage de `tools/check.sh`. Chercher qui a tort, le code ou le modèle du test, avant de changer l'un ou l'autre, puis ajouter un test fixe, qui ne dépend d'aucune graine.
   - Chaque nuit, GitHub essaie 40 graines neuves (`.github/workflows/random-machines.yml`). Après un échec, il reprend les mêmes jusqu'à ce qu'elles réussissent (`tools/next-seeds.sh`). Le journal nomme chaque cas : `gh run view NUMERO --log-failed | grep 'This was the case'`. Le rejouer ici, sur le commit de cette nuit-là si `main` a changé depuis : une modification du test ou du catalogue peut donner d'autres machines à la même graine.
 - Application et commande : `crates/application/tests/` et `crates/cli/tests/`, avec `fake_computer`, qui simule aussi les commandes. `crates/cli/tests/harness` lance `apply` de bout en bout avec le vrai assistant.
-- Convertisseur : `crates/converter/tests/`, la commande entière, avec `tests/fake-ffmpeg` à la place de `ffmpeg` et de `ffprobe`. Il décrit la vidéo voulue, note ce qui lui est demandé, et échoue sur commande. Après chaque lancement, `harness` vérifie que les fichiers déjà là sont intacts et qu'aucun fichier provisoire ne reste. Le vrai `ffmpeg` : `tests/containers/converter.sh`, chaque nuit ; le vrai DaVinci Resolve : `tools/resolve.sh import`, à la main.
+- Convertisseur : `crates/converter/tests/`, la commande entière, avec `tests/fake-ffmpeg` à la place de `ffmpeg` et de `ffprobe`. Il décrit la vidéo voulue, note ce qui lui est demandé, et échoue sur commande. Après chaque lancement, `harness` vérifie que les fichiers déjà là sont intacts et qu'aucun fichier provisoire ne reste. Un arrêt ou un blocage s'essaie dans `stopping.rs` : le test attend un fichier que le faux `ffmpeg` écrit, puis agit ; `PIXODROME_CONVERTER_PATIENCE`, en secondes, raccourcit l'attente d'un `ffmpeg` bloqué. Le vrai `ffmpeg` : `tests/containers/converter.sh`, chaque nuit ; le vrai DaVinci Resolve : `tools/resolve.sh import`, à la main.
 - Un script de `system/` : `tests/*.sh`.
 - Vraies commandes : `tests/containers/README.md`. Vraie session et vrai démarrage : `tests/vm/`.
 - Le vrai DaVinci Resolve, installé par Pixodrome puis ouvert et piloté dans un conteneur : `tools/resolve.sh`, [mode d'emploi](../tools/resolve/README.md). À la main seulement : il faut son fichier, que le dépôt ne peut pas contenir.

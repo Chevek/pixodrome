@@ -1,7 +1,7 @@
 //! What a video needs before it is edited: a file that DaVinci Resolve reads, made by
 //! converting as little as possible.
 
-use crate::describe::{Container, Sound};
+use crate::describe::{Container, Image, Sound};
 use crate::formats::{DNXHR_HQ, DNXHR_HQX, DNXHR_SQ, PCM};
 use crate::tools::Codecs;
 use crate::{Format, Refusal, Video, resolve};
@@ -59,6 +59,7 @@ pub(crate) fn plan(video: &Video, quality: Quality, codecs: &Codecs) -> Result<P
     };
     let image = reason.map(|reason| (format(video, quality), reason));
     if let Some((format, _)) = image {
+        check_size(&video.image, format)?;
         check(&video.image.codec, format.image.encoder, codecs)?;
     }
     let container = match image {
@@ -106,6 +107,20 @@ fn format(video: &Video, quality: Quality) -> &'static Format {
         Quality::High => &DNXHR_HQ,
         Quality::Lighter => &DNXHR_SQ,
     }
+}
+
+/// Whatever the `ffmpeg`.
+fn check_size(image: &Image, format: &'static Format) -> Result<(), Refusal> {
+    let (width, height) = image.upright();
+    let (least_width, least_height) = format.image.smallest;
+    if width < least_width || height < least_height {
+        return Err(Refusal::ImageTooSmall {
+            format,
+            size: (width, height),
+            smallest: format.image.smallest,
+        });
+    }
+    Ok(())
 }
 
 /// Whether this `ffmpeg` can convert one to the other.
