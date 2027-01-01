@@ -6,7 +6,7 @@ use std::io::ErrorKind;
 use pixodrome_application::MokRequest;
 use pixodrome_application::flow::{
     Answers, Awaited, ChoicesOutcome, CodeAdvice, During, OnSite, Question, Remaining,
-    RestartReason, RestartRefusal, RestartRequest, UpdatesNext, is_remote_session, plan,
+    RestartRefusal, UpdatesNext, is_remote_session, plan,
 };
 use pixodrome_application::session::{NotRestarted, Restart};
 use pixodrome_engine::{
@@ -19,7 +19,7 @@ use crate::end::{self, YES, assert_proposes_no_restart, end};
 use crate::fake_computer::FakeComputer;
 use crate::fake_computer::fake_machine::FakeMachine;
 use crate::search::ordinary_restart;
-use crate::support::{DESKTOPS, choices, ids, saved};
+use crate::support::{DESKTOPS, choices, saved};
 
 const SSH: Option<&str> = Some("192.0.2.1 50000 192.0.2.2 22");
 
@@ -80,35 +80,6 @@ fn the_end_shows_the_steps_in_the_firmware_but_never_restarts_into_it() {
     assert_eq!(computer.asked_to_restart(), [""; 0]);
 }
 
-/// As the question about Secure Boot asks for it.
-#[test]
-fn a_restart_into_the_firmware_is_refused_even_after_a_yes() {
-    for computer in [
-        by_ssh(end::computer("GNOME")),
-        // A desktop opened from another computer.
-        FakeComputer::new(
-            FakeMachine::fedora("45", "GNOME").printing_command(REMOTE_SESSION_CHECK, "yes\n"),
-        ),
-    ] {
-        let reason = RestartReason::SecureBoot;
-        let request = RestartRequest::new(
-            &computer.machine,
-            reason,
-            &Choices::default(),
-            ids(&["tool"]),
-        );
-        assert!(request.is_out_of_reach());
-        assert_eq!(saved(&computer).unwrap().awaited, Awaited::Firmware);
-        let result = request.send(&computer);
-        assert!(
-            matches!(result, Err(NotRestarted::OutOfReach)),
-            "{result:?}"
-        );
-        assert_eq!(computer.asked_to_restart(), [""; 0]);
-        assert!(!computer.next_restart_opens_firmware());
-    }
-}
-
 /// Someone in front of the computer asked for the firmware, then did not restart.
 #[test]
 fn a_normal_restart_never_opens_the_firmware_from_there() {
@@ -148,14 +119,6 @@ fn a_desktop_open_there_does_not_lead_to_the_firmware_either() {
         assert!(end.remaining.contains(&Remaining::FirmwareOnSite));
         assert_proposes_no_restart(&end);
 
-        let (reason, none) = (RestartReason::SecureBoot, Choices::default());
-        let request = RestartRequest::new(&computer.machine, reason, &none, Vec::new());
-        assert!(request.is_out_of_reach());
-        let result = request.send(&computer);
-        assert!(
-            matches!(result, Err(NotRestarted::OutOfReach)),
-            "{result:?}"
-        );
         assert_eq!(computer.asked_to_restart(), [""; 0]);
         assert!(!computer.next_restart_opens_firmware());
     }

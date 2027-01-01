@@ -10,6 +10,7 @@ use pixodrome_application::update::flatpaks::UserFlatpaks;
 use pixodrome_application::update::session::{Interface, UpdateEnding};
 use pixodrome_application::{Event, FailureReason, UpdateOutcome, UpdatePhase, UpdateReport};
 
+use crate::Session;
 use crate::apply::{
     Situation, create_copy, is_yes, printable, read_answer, refusal, write_logs, write_progress,
     write_removed, write_session_not_left, write_transaction,
@@ -17,56 +18,16 @@ use crate::apply::{
 use crate::flatpaks::{self, Flatpaks, NotUpdated};
 use crate::follow::write_why;
 use crate::held_back::write_held_back;
-use crate::preliminaries::{self, Reached, follow};
 use crate::remote;
 use crate::restart;
 use crate::style::{Style, Styles};
 use crate::text::{UPDATE_WITH_DNF, app_store, not_known};
 use crate::update_conditions::{warn_if_on_battery, warn_of_metered, write_download};
-use crate::{Exit, Session};
 
 /// How to do without the updates once they are scheduled.
 pub const UNDO: &str = "To cancel them instead: sudo dnf offline clean";
 /// What the user can run to see which package asks for a removal.
 pub const SHOW_UPDATES: &str = "sudo dnf upgrade --assumeno";
-
-/// What the updates that come before what Secure Boot needs lead to.
-pub enum Before {
-    /// The application can follow.
-    GoesOn {
-        /// They may have changed already.
-        flatpaks: Flatpaks,
-    },
-    Ends(Exit),
-}
-
-/// Leads the preliminaries of what Secure Boot needs until the system updates, which must come
-/// first. Says whether the application may follow. With `--yes`, only says why not: that accepts
-/// nothing more than the application.
-pub fn come_first(
-    situation: &Situation,
-    confirmed: bool,
-    session: &mut Session,
-    output: &mut dyn Write,
-    errors: &mut dyn Write,
-) -> io::Result<Before> {
-    let mut preliminaries = preliminaries::start(situation, confirmed);
-    let reached = follow(
-        &mut preliminaries,
-        situation,
-        confirmed,
-        session,
-        output,
-        errors,
-    )?;
-    Ok(match reached {
-        // Its plan has something to apply, as `change.rs` has checked.
-        Reached::Ready | Reached::NothingToApply => Before::GoesOn {
-            flatpaks: Flatpaks::of(&preliminaries),
-        },
-        Reached::Ends(exit) => Before::Ends(exit),
-    })
-}
 
 /// With `--yes`, the user installs them without this command, or runs it again.
 pub fn write_own_update(situation: &Situation, output: &mut dyn Write) -> io::Result<()> {

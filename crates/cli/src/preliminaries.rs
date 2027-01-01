@@ -8,9 +8,9 @@ use pixodrome_application::flow::{
 };
 
 use crate::apply::{Situation, counted};
+use crate::change::write_not_on;
 use crate::driver_module::write_nothing_allowed;
 use crate::flatpaks::Flatpaks;
-use crate::style::Styles;
 use crate::{Exit, Session};
 use crate::{
     background_build, code_before_updates, downloaded_file, firmware_updates, remote, scheduled,
@@ -37,8 +37,6 @@ pub fn start<'a>(situation: &Situation<'a>, confirmed: bool) -> Preliminaries<'a
         analysis: situation.analysis,
         // A command line has no button: the list is always asked about.
         agreed_on: None,
-        later: situation.later,
-        before_secure_boot: situation.before_secure_boot,
         is_attended: !confirmed,
     };
     Preliminaries::new(situation.machine, inputs)
@@ -57,12 +55,7 @@ pub fn follow(
 ) -> io::Result<Reached> {
     let styles = situation.styles;
     loop {
-        let step = preliminaries.next_step();
-        // `change.rs` still asks for the rest itself.
-        if situation.before_secure_boot && comes_after_updates(&step) {
-            return Ok(Reached::Ready);
-        }
-        match step {
+        match preliminaries.next_step() {
             PreliminaryStep::NothingAllowed => {
                 write_nothing_allowed(situation, output)?;
                 return Ok(Reached::Ends(Exit::NothingApplied));
@@ -208,11 +201,11 @@ pub fn follow(
             }
             PreliminaryStep::MokScreenOnSite => remote::write_mok_screen(styles, output)?,
             PreliminaryStep::FinalAgreement { changes } => {
-                if confirmed || agrees(styles, changes.len(), session, output)? {
+                if confirmed || agrees(situation, changes.len(), session, output)? {
                     preliminaries.accept(changes);
                 } else {
                     let unchanged = Flatpaks::of(preliminaries).nothing_was("changed");
-                    writeln!(output, "\n{unchanged}")?;
+                    write_not_agreed(situation, &unchanged, output)?;
                 }
             }
             PreliminaryStep::NothingToApply => return Ok(Reached::NothingToApply),
@@ -228,22 +221,30 @@ pub fn follow(
     }
 }
 
-fn comes_after_updates(step: &PreliminaryStep) -> bool {
-    matches!(
-        step,
-        PreliminaryStep::Files
-            | PreliminaryStep::MokScreenOnSite
-            | PreliminaryStep::FinalAgreement { .. }
-    )
-}
-
 /// The last question before the application.
 fn agrees(
-    styles: Styles,
+    situation: &Situation,
     count: usize,
     session: &mut Session,
     output: &mut dyn Write,
 ) -> io::Result<bool> {
-    let question = format!("Apply {} to this computer? [y/N]", counted(count));
-    update::asks(output, styles, &question, session.input)
+    let first = if situation.before_secure_boot {
+        " first"
+    } else {
+        ""
+    };
+    let question = format!("Apply {} to this computer{first}? [y/N]", counted(count));
+    update::asks(output, situation.styles, &question, session.input)
+}
+
+fn write_not_agreed(
+    situation: &Situation,
+    unchanged: &str,
+    output: &mut dyn Write,
+) -> io::Result<()> {
+    if situation.before_secure_boot {
+        let why = format!("you did not accept what must come before. {unchanged}");
+        return write_not_on(situation, output, &why);
+    }
+    writeln!(output, "\n{unchanged}")
 }

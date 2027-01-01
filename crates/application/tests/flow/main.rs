@@ -16,6 +16,7 @@ mod remote;
 mod restart;
 mod resume;
 mod search;
+mod secure_boot;
 mod support;
 mod unfinished;
 mod updates_first;

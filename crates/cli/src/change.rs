@@ -4,65 +4,37 @@
 
 use std::io::{self, BufRead, Write};
 
-use pixodrome_application::flow::{RestartReason, is_remote_session, may_start_without_driver};
-use pixodrome_application::{GivenFiles, Report, background};
-use pixodrome_engine::{
-    Analysis, Answer, Catalogue, Choices, Detection, KernelRefusal, Obstacle, Precautions,
-    SecureBootState, Warning, lost_with_secure_boot, precautions, refused_kernels,
+use pixodrome_application::flow::{
+    FirmwareRestart, FirmwareSettings, SecureBootChange, SecureBootInputs, SecureBootNext,
+    SecureBootPreparation, SecureBootPrepared, SecureBootRefusal, SecureBootTurn,
 };
+use pixodrome_engine::{KernelRefusal, Obstacle, RefusedKernels, StoppedSoftware};
 
 use crate::apply::{
-    Situation, counted, finish, is_yes, propose_restart, read_answer, run_application,
-    write_driver_build, write_numbered,
+    Applied, Situation, apply_after, finish, propose_restart, read_answer, write_driver_build,
+    write_numbered,
 };
 use crate::background_build::write_not_built;
 use crate::commands::Display;
-use crate::firmware::{ChangeSteps, Turn, write_change_steps};
+use crate::firmware::{ChangeSteps, write_change_steps};
 use crate::remote;
-use crate::restart;
-use crate::scheduled::is_unchanged;
+use crate::resume::write_outcome;
 use crate::style::Style;
 use crate::text::{warning, write_retained};
-use crate::update::{Before, come_first};
 use crate::{Exit, Session};
 
-/// What the plan was computed from.
-pub struct Inputs<'a> {
-    pub catalogue: &'a Catalogue,
-    pub analysis: &'a Analysis,
-    pub choices: &'a Choices,
-}
-
 /// Whether the user wants to change the state of Secure Boot rather than to apply the
-/// plan. Not asked if the answer could not be followed: the state is not known, the firmware is in
-/// Setup Mode or has no Secure Boot, or a restart is expected. Except to resume what failed before
-/// Secure Boot is turned on: only this answer tries it again.
+/// plan. Not asked if the plan already tells that the answer could not be followed.
 pub fn ask(
     situation: &Situation,
     input: &mut dyn BufRead,
     output: &mut dyn Write,
-) -> io::Result<Option<Turn>> {
-    let plan = situation.plan;
-    let state = plan.secure_boot.as_ref().map(|part| part.state);
-    let (now, other, turn) = match state {
-        Some(SecureBootState::On) => ("on", "off", Turn::Off),
-        Some(SecureBootState::Off) => ("off", "on", Turn::On),
-        Some(
-            SecureBootState::SetupMode
-            | SecureBootState::Undetermined
-            | SecureBootState::Unsupported,
-        )
-        | None => return Ok(None),
+) -> io::Result<bool> {
+    let (now, other) = match SecureBootTurn::new(situation.plan, situation.analysis) {
+        Ok(SecureBootTurn::Off) => ("on", "off"),
+        Ok(SecureBootTurn::On) => ("off", "on"),
+        Err(_) => return Ok(false),
     };
-    let mut warnings = plan.warnings.iter();
-    if warnings.any(|warning| match warning {
-        Warning::RestartExpected(expected) => {
-            expected.is_wanted() && (turn == Turn::Off || expected.unfinished.is_empty())
-        }
-        _ => false,
-    }) {
-        return Ok(None);
-    }
     let styles = situation.styles;
     let question = format!("Keep Secure Boot {now}, or turn it {other}?");
     let prompt = styles.paint(Style::Question, "Your answer [K/c]:");
@@ -75,166 +47,156 @@ pub fn ask(
     )?;
     output.flush()?;
     let answer = read_answer(input)?;
-    Ok(["c", "change"].contains(&answer.as_str()).then_some(turn))
+    Ok(["c", "change"].contains(&answer.as_str()))
 }
 
-/// Prepares the change, then shows how to do it and proposes to open the settings of
-/// the firmware, unless this computer could then no longer start or show anything.
+/// Shows what comes before the change, and applies it if the user accepts it, then shows how to do
+/// the change and proposes to open the settings of the firmware. The flow decides all of it.
 pub fn prepare(
     situation: &Situation,
-    inputs: &Inputs,
-    turn: Turn,
     display: &Display,
-    mut session: Session,
+    session: Session,
     output: &mut dyn Write,
     errors: &mut dyn Write,
 ) -> io::Result<Exit> {
-    if let Some(build) = background::now(situation.machine) {
-        write_driver_build(output, situation.styles, &build)?;
-        writeln!(output, "Nothing was changed.")?;
-        return Ok(Exit::NothingApplied);
-    }
-    let not_built = may_start_without_driver(situation.machine, situation.plan, &Report::default());
-    if !not_built.is_empty() {
-        write_not_built(situation.styles, &not_built, output)?;
-        writeln!(output, "Nothing was changed.")?;
-        return Ok(Exit::NothingApplied);
-    }
-    if turn == Turn::Off {
-        show_steps(situation, inputs, Turn::Off, None, session, output)?;
-        return Ok(Exit::NothingApplied);
-    }
-    write_refused_kernels(situation, inputs, output)?;
-    write_stopped_software(situation, inputs, output)?;
-    let before = precautions(
-        inputs.catalogue,
-        inputs.analysis,
-        inputs.choices,
-        situation.plan,
-    );
-    let before = match before {
-        Ok(before) => before,
-        Err(obstacle) => {
-            let why = format!("{}. Nothing was changed.", self::obstacle(&obstacle));
-            write_not_on(situation, output, &why)?;
+    let inputs = SecureBootInputs {
+        plan: situation.plan,
+        choices: situation.choices,
+        catalogue: situation.catalogue,
+        analysis: situation.analysis,
+    };
+    let change = match SecureBootChange::new(situation.machine, inputs) {
+        Ok(change) => change,
+        Err(refusal) => {
+            write_refusal(situation, &refusal, output)?;
             return Ok(Exit::NothingApplied);
         }
     };
-    let mut warnings = before.plan.warnings.iter();
-    if let Some(default_kernel) =
-        warnings.find(|w| matches!(w, Warning::DefaultKernelIgnored { .. }))
-    {
-        let warning = format!(
-            "Warning: {}.",
-            self::warning(default_kernel, situation.desktop)
-        );
+    if let Some(refused) = &change.refused_kernels {
+        write_refused_kernels(situation, refused, output)?;
+    }
+    write_stopped_software(situation, &change.stopped_software, output)?;
+    if let Some(default_kernel) = &change.default_kernel_ignored {
+        let warning = format!("Warning: {}.", warning(default_kernel, situation.desktop));
         let warning = situation.styles.paint_label(Style::Warning, &warning);
         writeln!(output, "\n{warning}")?;
     }
-    if before.plan.ids_to_run().is_empty() {
-        show_steps(situation, inputs, Turn::On, None, session, output)?;
-        return Ok(Exit::NothingApplied);
+    match change.next {
+        SecureBootNext::Prevented(obstacle) => {
+            let why = format!("{}. Nothing was changed.", self::obstacle(&obstacle));
+            write_not_on(situation, output, &why)?;
+            Ok(Exit::NothingApplied)
+        }
+        SecureBootNext::Firmware(settings) => {
+            show_steps(situation, change.turn, false, &settings, session, output)?;
+            Ok(Exit::NothingApplied)
+        }
+        SecureBootNext::Prepare(preparation) => {
+            apply_first(situation, &preparation, display, session, output, errors)
+        }
     }
+}
 
-    // What only comes once Secure Boot is on.
-    let mut later = situation.ids_to_run();
-    later.retain(|id| !before.plan.ids_to_run().contains(&id.as_str()));
+fn write_refusal(
+    situation: &Situation,
+    refusal: &SecureBootRefusal,
+    output: &mut dyn Write,
+) -> io::Result<()> {
+    match refusal {
+        SecureBootRefusal::DriverBuild(build) => {
+            write_driver_build(output, situation.styles, build)?;
+        }
+        SecureBootRefusal::DriverNotBuilt { kernels } => {
+            write_not_built(situation.styles, kernels, output)?;
+        }
+        // The question does not come then, and the plan says why.
+        SecureBootRefusal::UnknownState
+        | SecureBootRefusal::SetupMode
+        | SecureBootRefusal::Unsupported
+        | SecureBootRefusal::DriverModuleMissing
+        | SecureBootRefusal::RestartExpected => {}
+    }
+    writeln!(output, "Nothing was changed.")
+}
+
+/// Applies what must come before Secure Boot is turned on, as any other plan.
+fn apply_first(
+    situation: &Situation,
+    preparation: &SecureBootPreparation,
+    display: &Display,
+    session: Session,
+    output: &mut dyn Write,
+    errors: &mut dyn Write,
+) -> io::Result<Exit> {
+    let plan = &preparation.plan;
     let situation = &Situation {
-        plan: &before.plan,
+        plan,
         before_secure_boot: true,
-        later: &later,
         ..*situation
     };
     let styles = situation.styles;
-    let after_restart = after_restart(&before);
     let first = "Before you turn Secure Boot on, this must change on this computer:";
     writeln!(output, "\n{}", styles.paint(Style::Heading, first))?;
-    for (index, retained) in before.plan.retained.iter().enumerate() {
+    for (index, retained) in plan.retained.iter().enumerate() {
         write_retained(output, styles, index + 1, retained, display)?;
     }
-    if before.restart_first {
+    if preparation.restart_first {
         writeln!(output, "\nThen, in this order:")?;
-        write_numbered(output, styles, &after_restart)?;
+        write_numbered(output, styles, &after_restart(preparation))?;
     }
-    let flatpaks = match come_first(situation, false, &mut session, output, errors)? {
-        Before::GoesOn { flatpaks, .. } => flatpaks,
-        Before::Ends(exit) => return Ok(exit),
-    };
-    let unchanged = flatpaks.nothing_was("changed");
-    remote::warn_of_mok_screen(situation, output)?;
-    let count = counted(before.plan.ids_to_run().len());
-    let question = format!("Apply {count} to this computer first? [y/N]");
-    write!(output, "\n{} ", styles.paint(Style::Question, &question))?;
-    output.flush()?;
-    if !is_yes(&read_answer(session.input)?) {
-        let why = format!("you did not accept what must come before. {unchanged}");
-        write_not_on(situation, output, &why)?;
-        return Ok(Exit::NothingApplied);
-    }
-    if !is_unchanged(situation, None, &unchanged, output)? {
-        return Ok(Exit::NothingApplied);
-    }
-
+    const AGAIN: &str = "Once it is solved, run pixodrome-cli apply again and answer c again.";
+    const NOT_DONE: &str = "what must come before was not done.";
     let mut told = false;
-    let exit = run_application(
+    let applied = apply_after(
+        &mut preparation.preliminaries(None),
         situation,
-        // It only has what Secure Boot needs: a driver, a kernel and their key.
-        GivenFiles::default(),
-        &unchanged,
+        false,
         session,
         output,
         errors,
-        |report, code, session, output| {
+        |situation, report, code, session, output| {
             told = true;
-            if !report.is_complete() {
-                let why = "what must come before is not done, as the report says. Once it is \
-                           solved, run pixodrome-cli apply again and answer c again.";
-                write_not_on(situation, output, why)?;
-                return finish(situation, Some(report), code, session, output);
+            match preparation.after() {
+                SecureBootPrepared::Firmware(settings) => {
+                    let turn = SecureBootTurn::On;
+                    return show_steps(situation, turn, true, settings, session, output);
+                }
+                SecureBootPrepared::NotDone => write_not_on(situation, output, NOT_DONE)?,
+                SecureBootPrepared::Incomplete => {
+                    let why = "what must come before is not done, as the report says";
+                    write_not_on(situation, output, &format!("{why}. {AGAIN}"))?;
+                }
+                // The end then says which one, and proposes no restart.
+                SecureBootPrepared::DriverNotBuilt { .. } => {
+                    let why = "the next start may be on a kernel without the NVIDIA driver";
+                    write_not_on(situation, output, &format!("{why}. {AGAIN}"))?;
+                }
+                SecureBootPrepared::RestartFirst => {
+                    let not_yet = styles.paint(Style::Warning, "Do not turn Secure Boot on yet");
+                    writeln!(output, "\n{not_yet}. What remains, in this order:")?;
+                    write_numbered(output, styles, &after_restart(preparation))?;
+                }
             }
-            // The end then says which one, and proposes no restart.
-            if !may_start_without_driver(situation.machine, situation.plan, report).is_empty() {
-                let why = "the next start may be on a kernel without the NVIDIA driver. Once it is \
-                           solved, run pixodrome-cli apply again and answer c again.";
-                write_not_on(situation, output, why)?;
-                return finish(situation, Some(report), code, session, output);
-            }
-            if before.restart_first {
-                let not_yet = "Do not turn Secure Boot on yet";
-                let not_yet = styles.paint(Style::Warning, not_yet);
-                writeln!(output, "\n{not_yet}. What remains, in this order:")?;
-                write_numbered(output, styles, &after_restart)?;
-                return finish(situation, Some(report), code, session, output);
-            }
-            show_steps(
-                situation,
-                inputs,
-                Turn::On,
-                Some(later.clone()),
-                session,
-                output,
-            )
+            finish(situation, Some(report), code, session, output)
         },
     )?;
-    if !told {
-        write_not_on(situation, output, "what must come before was not done.")?;
+    match applied {
+        Applied::NotSent(exit) => Ok(exit),
+        Applied::Sent(exit) => {
+            if !told {
+                write_not_on(situation, output, NOT_DONE)?;
+            }
+            Ok(exit)
+        }
     }
-    Ok(exit)
 }
 
-/// What remains if a normal restart comes first. A driver often comes with a key, which
-/// only the MOK screen accepts.
-fn after_restart(before: &Precautions) -> Vec<String> {
-    let mut retained = before.plan.retained.iter();
-    let mut warnings = before.plan.warnings.iter();
-    let asks_for_a_key = retained.any(|r| r.modification.mok_request.is_some())
-        || warnings.any(
-            |w| matches!(w, Warning::RestartExpected(expected) if expected.mok_screen.is_some()),
-        );
+/// What remains if a normal restart comes first.
+fn after_restart(preparation: &SecureBootPreparation) -> Vec<String> {
     let key = "At this start, accept the key on the blue screen, called the MOK screen, with the \
                code that Pixodrome gives.";
     let mut steps = vec!["Restart normally, not into the firmware settings.".to_owned()];
-    steps.extend(asks_for_a_key.then(|| key.to_owned()));
+    steps.extend(preparation.asks_for_key.then(|| key.to_owned()));
     steps.push(
         "Back in Fedora, run pixodrome-cli apply again and answer c again: it checks that all is \
          ready, then shows how to turn Secure Boot on."
@@ -243,43 +205,42 @@ fn after_restart(before: &Precautions) -> Vec<String> {
     steps
 }
 
-/// `prepared` is what remains of the plan, once what comes first is applied. `None` if
-/// nothing was applied.
+/// `is_prepared`: what comes first has just been applied.
 fn show_steps(
     situation: &Situation,
-    inputs: &Inputs,
-    turn: Turn,
-    prepared: Option<Vec<String>>,
+    turn: SecureBootTurn,
+    is_prepared: bool,
+    settings: &FirmwareSettings,
     session: Session,
     output: &mut dyn Write,
 ) -> io::Result<()> {
     let styles = situation.styles;
-    let has_key = inputs.analysis.detection(Detection::PersonalKey) == Answer::Yes;
+    let restart = settings.restart();
     let change = ChangeSteps {
         turn,
-        is_prepared: prepared.is_some(),
-        has_personal_key: has_key,
-        is_remote: is_remote_session(situation.machine),
+        is_prepared,
+        has_personal_key: settings.has_personal_key,
+        is_remote: matches!(restart, FirmwareRestart::OnSite(_)),
     };
     write_change_steps(output, styles, situation.brand, &change)?;
-    let remaining = prepared.unwrap_or_else(|| situation.ids_to_run());
-    let reason = RestartReason::SecureBoot;
-    let request = restart::prepare(situation, reason, remaining, output)?;
-    if request.is_out_of_reach() {
-        return remote::write_firmware(output, styles);
+    match restart {
+        FirmwareRestart::Proposed(request) => {
+            write_outcome(&request.choices, styles, output)?;
+            propose_restart(situation, &request, session, output)
+        }
+        FirmwareRestart::OnSite(choices) => {
+            write_outcome(&choices, styles, output)?;
+            remote::write_firmware(output, styles)
+        }
     }
-    propose_restart(situation, &request, session, output)
 }
 
 /// As they are now: this plan, which could sign them, is not applied.
 fn write_refused_kernels(
     situation: &Situation,
-    inputs: &Inputs,
+    refused: &RefusedKernels,
     output: &mut dyn Write,
 ) -> io::Result<()> {
-    let Some(refused) = refused_kernels(inputs.catalogue, inputs.analysis) else {
-        return Ok(());
-    };
     let kernels = refused.kernels.join(", ");
     let warning = match refused.cause {
         KernelRefusal::NotSigned => format!(
@@ -306,10 +267,10 @@ fn write_refused_kernels(
 /// The plan before Secure Boot says nothing of what comes after.
 fn write_stopped_software(
     situation: &Situation,
-    inputs: &Inputs,
+    stopped: &[StoppedSoftware],
     output: &mut dyn Write,
 ) -> io::Result<()> {
-    for stopped in lost_with_secure_boot(inputs.catalogue, inputs.analysis) {
+    for stopped in stopped {
         let id = &stopped.software.id;
         let warning = if stopped.is_certain {
             format!("would stop this: {id}. It refuses its module, an addition to the Linux kernel")
@@ -326,7 +287,7 @@ fn write_stopped_software(
     Ok(())
 }
 
-fn write_not_on(situation: &Situation, output: &mut dyn Write, why: &str) -> io::Result<()> {
+pub fn write_not_on(situation: &Situation, output: &mut dyn Write, why: &str) -> io::Result<()> {
     let styles = situation.styles;
     let not_on = styles.paint(Style::Warning, "Do not turn Secure Boot on");
     writeln!(output, "\n{not_on}: {why}")

@@ -5,7 +5,7 @@ use std::fs;
 
 use pixodrome_application::flow::{
     AfterFailedBuild, Answers, Awaited, BuildBeforeRestart, BuildInProgress, ChoicesOutcome,
-    CodeAdvice, CodeBeforeUpdates, During, FailedBuild, LostCode, Preliminaries, PreliminaryInputs,
+    CodeAdvice, CodeBeforeUpdates, During, FailedBuild, Preliminaries, PreliminaryInputs,
     PreliminaryStep as Step, RestartReason, RestartRequest, ScheduledUpdate,
     UnfinishedBeforeUpdates, UpdateRestart, plan,
 };
@@ -39,20 +39,8 @@ pub fn lead<T>(
     is_attended: bool,
     then: impl FnOnce(&mut Preliminaries) -> T,
 ) -> T {
-    lead_with(computer, choices, is_attended, None, then)
-}
-
-/// The same, if the plan prepares the computer for Secure Boot, and this only comes with it.
-pub fn lead_with<T>(
-    computer: &FakeComputer,
-    choices: &Choices,
-    is_attended: bool,
-    later: Option<&[String]>,
-    then: impl FnOnce(&mut Preliminaries) -> T,
-) -> T {
     let apply = Apply {
         is_attended,
-        later,
         ..Apply::default()
     };
     apply.lead(computer, choices, then)
@@ -61,7 +49,6 @@ pub fn lead_with<T>(
 /// How the user chose "Apply".
 pub struct Apply<'a> {
     pub is_attended: bool,
-    pub later: Option<&'a [String]>,
     pub click: Click<'a>,
     /// Whether the plan comes with the updates of installed software.
     pub offers_updates: bool,
@@ -81,7 +68,6 @@ impl Default for Apply<'_> {
     fn default() -> Self {
         Self {
             is_attended: true,
-            later: None,
             click: Click::OnThePlan,
             offers_updates: false,
         }
@@ -115,8 +101,6 @@ impl Apply<'_> {
                 Click::On(list) => Some(list),
                 Click::None => None,
             },
-            later: self.later.unwrap_or_default(),
-            before_secure_boot: self.later.is_some(),
             is_attended: self.is_attended,
         };
         then(&mut Preliminaries::new(machine, inputs))
@@ -629,23 +613,6 @@ fn the_restart_waits_for_the_code_and_for_the_user() {
         assert_eq!(saved(computer), None);
         assert_eq!(computer.asked_to_restart(), [""; 0]);
     }
-}
-
-#[test]
-fn what_secure_boot_waits_for_is_saved_with_what_comes_with_it() {
-    let computer = with_a_code(code::with_secure_boot(false, "GNOME"), &["driver"]);
-    let (driver, later) = (choices(&["driver"], &[]), ids(&["key"]));
-    computer.machine.change_command("check driver", 1, "");
-    lead_with(&computer, &driver, true, Some(&later), |preliminaries| {
-        let code = code_to_have(preliminaries);
-        let CodeAdvice::Find { if_lost, .. } = code.advice else {
-            panic!("{code:?}");
-        };
-        assert_eq!(if_lost, LostCode::KeyBeforeSecureBoot);
-        preliminaries.answer(crate::end::YES);
-        restart_request(preliminaries.next_step());
-    });
-    assert_eq!(saved(&computer).unwrap().remaining, ["driver", "key"]);
 }
 
 /// The user goes back to the choices, or closes the window.

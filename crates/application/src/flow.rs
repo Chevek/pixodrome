@@ -22,6 +22,7 @@ mod restart;
 mod resume;
 mod scheduled_update;
 mod search;
+mod secure_boot;
 mod task;
 mod unfinished;
 mod uninstall;
@@ -52,6 +53,10 @@ pub use restart::{
 pub use resume::{Changes, LeftOut, Resumed};
 pub use scheduled_update::ScheduledUpdate;
 pub use search::SearchInProgress;
+pub use secure_boot::{
+    FirmwareRestart, FirmwareSettings, SecureBootChange, SecureBootInputs, SecureBootNext,
+    SecureBootPreparation, SecureBootPrepared, SecureBootRefusal, SecureBootTurn,
+};
 pub use unfinished::UnfinishedBeforeUpdates;
 pub use uninstall::{Kept, Leaving, UninstallRequest, Uninstallation, uninstall};
 pub use updates_first::{NeedsInProgress, UpdateAgreement, UpdatePreparation};

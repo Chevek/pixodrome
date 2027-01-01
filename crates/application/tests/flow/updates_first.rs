@@ -22,7 +22,7 @@ use crate::authorisation::final_agreement;
 use crate::before_updates::{make_uncertain, noted};
 use crate::fake_computer::fake_machine::FakeMachine;
 use crate::fake_computer::{Build, Execution, FakeComputer, Other};
-use crate::preliminaries::{KERNEL, assert_nothing_changed, lead, lead_with, ordinary};
+use crate::preliminaries::{KERNEL, assert_nothing_changed, lead, ordinary};
 use crate::remote::by_ssh;
 use crate::search::search;
 use crate::support::{choices, ids, saved};
@@ -276,8 +276,8 @@ fn what_an_earlier_attempt_gave_leads_nowhere() {
 #[test]
 fn the_restart_is_given_and_the_choices_saved_only_once_the_updates_are_scheduled() {
     let computer = waiting();
-    let (given, later) = (choices(&["launcher"], &[]), ids(&["key"]));
-    lead_with(&computer, &given, true, Some(&later), |preliminaries| {
+    let given = choices(&["launcher"], &[]);
+    lead(&computer, &given, true, |preliminaries| {
         let mut preparation = to_prepare(&computer, preliminaries);
         let ending = run(&computer, &mut preparation, true);
         assert!(
@@ -294,7 +294,7 @@ fn the_restart_is_given_and_the_choices_saved_only_once_the_updates_are_schedule
         ));
         let can_be_cancelled = true;
         assert_eq!(request.during, During::InstallsUpdates { can_be_cancelled });
-        let remaining = ids(&["fonts", "launcher", "key"]);
+        let remaining = ids(&["fonts", "launcher"]);
         assert_eq!(request.choices, ChoicesOutcome::Saved { remaining });
         let kept = saved(&computer).unwrap();
         assert_eq!(

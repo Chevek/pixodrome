@@ -28,7 +28,8 @@ pub struct EndInputs<'a> {
     pub catalogue: &'a Catalogue,
     /// Whether the choices are those that were saved before a restart.
     pub is_resumed: bool,
-    /// Whether the plan only prepared the computer for Secure Boot, off for now.
+    /// Whether the plan only prepared the computer for Secure Boot, off for now: that of
+    /// [`super::SecureBootPreparation`].
     pub before_secure_boot: bool,
 }
 

@@ -72,25 +72,6 @@ pub fn warn_of_loss(
     Ok(())
 }
 
-/// Whether nothing else was scheduled while the user was asked, which the application would
-/// cancel. `before` is what the user knows of. Without root, the application cancels nothing.
-pub fn is_unchanged(
-    situation: &Situation,
-    before: Option<ScheduledUpdate>,
-    unchanged: &str,
-    output: &mut dyn Write,
-) -> io::Result<bool> {
-    if !situation.plan.needs_root() {
-        return Ok(true);
-    }
-    let now = ScheduledUpdate::now(situation.machine);
-    let Some(scheduled) = now.filter(|_| now != before) else {
-        return Ok(true);
-    };
-    write_scheduled_meanwhile(situation, scheduled, false, unchanged, output)?;
-    Ok(false)
-}
-
 /// The application would cancel it, and the user did not know of it. With `--yes`, nothing was asked.
 pub fn write_scheduled_meanwhile(
     situation: &Situation,

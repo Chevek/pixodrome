@@ -5,16 +5,16 @@ use std::io::{self, BufRead, Write};
 use std::path::Path;
 
 use pixodrome_application::flow::{
-    self, Answers, ApplyAuthorisation, AuthorisationRefusal, CodeAdvice, During, End, EndInputs,
-    LostCode, NextPass, NextPassStart, Question, Remaining, RestartRefusal, RestartRequest,
+    Answers, ApplyAuthorisation, AuthorisationRefusal, CodeAdvice, During, End, EndInputs,
+    LostCode, NextPass, NextPassStart, Preliminaries, Question, Remaining, RestartRefusal,
+    RestartRequest,
 };
-use pixodrome_application::session::{self, Ending, LogCopy};
+use pixodrome_application::session::{Ending, LogCopy};
 use pixodrome_application::transaction::{
     Package, RemovalCause, Removed, Transaction, UpdateChange,
 };
 use pixodrome_application::{
-    DriverBuild, Event, FailureReason, GivenFiles, InSession, LOGS, MokRequest, Outcome,
-    RefusalReason, Report, Secret,
+    DriverBuild, Event, FailureReason, LOGS, MokRequest, Outcome, RefusalReason, Report, Secret,
 };
 use pixodrome_engine::{
     Afterwards, Analysis, Brand, Catalogue, Choices, Desktop, Machine, Objection, Plan,
@@ -61,8 +61,6 @@ pub struct Situation<'a> {
     pub error_styles: Styles,
     /// Whether the plan only prepares the computer for Secure Boot, off for now.
     pub before_secure_boot: bool,
-    /// What only comes with Secure Boot, once this plan is applied. Often empty.
-    pub later: &'a [String],
 }
 
 impl Situation<'_> {
@@ -70,25 +68,52 @@ impl Situation<'_> {
     pub fn title<'a>(&'a self, id: &'a str) -> &'a str {
         title(self.catalogue, id)
     }
-
-    /// All that the user expects of Pixodrome: this plan, then what comes later.
-    pub fn ids_to_run(&self) -> Vec<String> {
-        let ids = self.plan.ids_to_run();
-        let ids = ids.iter().map(|id| id.to_string());
-        ids.chain(self.later.iter().cloned()).collect()
-    }
 }
 
 pub fn confirm_and_apply(
     situation: &Situation,
     confirmed: bool,
-    mut session: Session,
+    session: Session,
     output: &mut dyn Write,
     errors: &mut dyn Write,
 ) -> io::Result<Exit> {
-    let mut preliminaries = preliminaries::start(situation, confirmed);
+    let applied = apply_after(
+        &mut preliminaries::start(situation, confirmed),
+        situation,
+        confirmed,
+        session,
+        output,
+        errors,
+        |situation, report, code, session, output| {
+            write_rest(situation, output)?;
+            finish(situation, Some(report), code, session, output)
+        },
+    )?;
+    match applied {
+        Applied::Sent(exit) | Applied::NotSent(exit) => Ok(exit),
+    }
+}
+
+/// Whether the application was asked for, and how the command ends.
+pub enum Applied {
+    Sent(Exit),
+    /// The user knows why.
+    NotSent(Exit),
+}
+
+/// Leads the preliminaries of the plan of `situation`, then applies what they authorise. `then` comes
+/// last, with what was applied, if there is a report: nothing can be read after a restart.
+pub fn apply_after(
+    preliminaries: &mut Preliminaries,
+    situation: &Situation,
+    confirmed: bool,
+    mut session: Session,
+    output: &mut dyn Write,
+    errors: &mut dyn Write,
+    then: impl FnOnce(&Situation, &Report, Option<&Secret>, Session, &mut dyn Write) -> io::Result<()>,
+) -> io::Result<Applied> {
     let reached = follow(
-        &mut preliminaries,
+        preliminaries,
         situation,
         confirmed,
         &mut session,
@@ -102,16 +127,16 @@ pub fn confirm_and_apply(
                 plan: preliminaries.plan(),
                 ..*situation
             };
-            return nothing_to_apply(situation, session, output);
+            return nothing_to_apply(situation, session, output).map(Applied::NotSent);
         }
-        Reached::Ends(exit) => return Ok(exit),
+        Reached::Ends(exit) => return Ok(Applied::NotSent(exit)),
     }
-    let unchanged = Flatpaks::of(&preliminaries).nothing_was("changed");
+    let unchanged = Flatpaks::of(preliminaries).nothing_was("changed");
     let authorisation = match preliminaries.authorise() {
         Ok(authorisation) => authorisation,
         Err(refusal) => {
             write_not_authorised(situation, refusal, confirmed, &unchanged, output)?;
-            return Ok(Exit::NothingApplied);
+            return Ok(Applied::NotSent(Exit::NothingApplied));
         }
     };
     let situation = &Situation {
@@ -120,16 +145,14 @@ pub fn confirm_and_apply(
     };
     show_application(
         situation,
-        Launch::Authorised(authorisation),
+        authorisation,
         &unchanged,
         session,
         output,
         errors,
-        |report, code, session, output| {
-            write_rest(situation, output)?;
-            finish(situation, Some(report), code, session, output)
-        },
+        then,
     )
+    .map(Applied::Sent)
 }
 
 fn write_not_authorised(
@@ -163,77 +186,19 @@ fn nothing_to_apply(
     Ok(Exit::Success)
 }
 
-/// What starts the application.
-enum Launch<'a> {
-    Authorised(ApplyAuthorisation<'a>),
-    /// Only for what Secure Boot needs, which has no authorisation yet: the files that the user gave.
-    WithoutAuthorisation(GivenFiles),
-}
-
-impl Launch<'_> {
-    fn needs_root(&self, plan: &Plan) -> bool {
-        match self {
-            Self::Authorised(authorisation) => authorisation.needs_root(),
-            Self::WithoutAuthorisation(files) => flow::still_needs_root(plan, files),
-        }
-    }
-
-    /// What was prepared from a file is gone once it has ended, before a restart can be proposed.
-    fn start(
-        self,
-        situation: &Situation,
-        session: &Session,
-        copy: Option<LogCopy>,
-        on_event: &mut dyn FnMut(&Event),
-    ) -> Ending {
-        let (helper, executor) = (session.helper, session.executor);
-        let files = match self {
-            Self::Authorised(authorisation) => {
-                return authorisation.send(helper, executor, copy, on_event);
-            }
-            Self::WithoutAuthorisation(files) => files,
-        };
-        let plan = situation.plan;
-        let in_session = InSession {
-            steps: plan.steps_to_run(),
-            modifications: &situation.catalogue.modifications,
-            machine: situation.machine,
-            executor,
-            left_out: flow::left_out(plan, &files),
-            files,
-        };
-        session::apply(helper, &plan.ids_to_run(), copy, &in_session, on_event)
-    }
-}
-
-/// Applies what Secure Boot needs, which the user has confirmed: see [`show_application`].
-pub fn run_application(
-    situation: &Situation,
-    files: GivenFiles,
-    unchanged: &str,
-    session: Session,
-    output: &mut dyn Write,
-    errors: &mut dyn Write,
-    then: impl FnOnce(&Report, Option<&Secret>, Session, &mut dyn Write) -> io::Result<()>,
-) -> io::Result<Exit> {
-    let launch = Launch::WithoutAuthorisation(files);
-    show_application(situation, launch, unchanged, session, output, errors, then)
-}
-
-/// Applies the plan, then shows the report and the logs. `then` comes last, if there is a report:
-/// nothing can be read after a restart. `unchanged` says what is true if the application does not
-/// start.
+/// Applies the plan, then shows the report and the logs. `unchanged` says what is true if the
+/// application does not start.
 fn show_application(
     situation: &Situation,
-    launch: Launch,
+    authorisation: ApplyAuthorisation,
     unchanged: &str,
     session: Session,
     output: &mut dyn Write,
     errors: &mut dyn Write,
-    then: impl FnOnce(&Report, Option<&Secret>, Session, &mut dyn Write) -> io::Result<()>,
+    then: impl FnOnce(&Situation, &Report, Option<&Secret>, Session, &mut dyn Write) -> io::Result<()>,
 ) -> io::Result<Exit> {
     let (plan, styles) = (situation.plan, situation.styles);
-    let needs_root = launch.needs_root(plan);
+    let needs_root = authorisation.needs_root();
     let copy = create_copy(
         situation.machine,
         situation.error_styles,
@@ -245,7 +210,9 @@ fn show_application(
     output.flush()?;
 
     let (mut followed, mut mok_code) = (Followed::new(output), None);
-    let ending = launch.start(situation, &session, copy, &mut |event| {
+    // What was prepared from a file is gone once it has ended, before a restart can be proposed.
+    let (helper, executor) = (session.helper, session.executor);
+    let ending = authorisation.send(helper, executor, copy, &mut |event| {
         if let Event::MokCode { code } = event {
             mok_code = Some(code.clone());
         }
@@ -271,7 +238,9 @@ fn show_application(
             "Log of this application",
         );
         let _ = told.and_then(|()| match (&ending, &mok_code) {
-            (Ending::Finished(report), code) => then(report, code.as_ref(), session, output),
+            (Ending::Finished(report), code) => {
+                then(situation, report, code.as_ref(), session, output)
+            }
             (_, code) => match CodeAdvice::without_report(code.is_some()) {
                 Some(advice) => write_code_advice(output, styles, plan, code.as_ref(), &advice),
                 None => Ok(()),

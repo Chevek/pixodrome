@@ -9,6 +9,7 @@ use super::background_build::{
     AfterFailedBuild, BuildBeforeRestart, BuildEnd, BuildInProgress, FailedBuild, UpdateRestart,
 };
 use super::search::{SearchInProgress, is_recent, is_worth_telling};
+use super::secure_boot::BeforeSecureBoot;
 use super::updates_first::{
     AfterPreparation, NeedsInProgress, Prepared, UpdateAgreement, UpdatePreparation,
 };
@@ -43,11 +44,6 @@ pub struct PreliminaryInputs<'a> {
     /// application and if this is still what it does. `None` for an interface without such a button:
     /// the user is always asked.
     pub agreed_on: Option<&'a [&'a str]>,
-    /// What the user expects after this plan, by identifier, to resume too: what only comes once
-    /// Secure Boot is on. Often empty.
-    pub later: &'a [String],
-    /// Whether this plan only prepares the computer for Secure Boot, off for now.
-    pub before_secure_boot: bool,
     /// Whether someone can answer. Without anyone, the steps are only told: nothing is waited for,
     /// saved nor restarted. Except the last question, which the user may have answered in advance:
     /// [`Preliminaries::accept`].
@@ -266,6 +262,8 @@ pub struct Preliminaries<'a> {
     needs_agreement: bool,
     /// The list that the user has accepted, once nothing else comes before it.
     agreed: Option<Vec<String>>,
+    /// If this plan only prepares the computer for Secure Boot, off for now.
+    before_secure_boot: Option<BeforeSecureBoot<'a>>,
 }
 
 /// What [`Preliminaries::next_step`] starts from. An answer changes it.
@@ -394,6 +392,19 @@ impl<'a> Preliminaries<'a> {
             files: GivenFiles::for_plan(inputs.plan),
             needs_agreement: false,
             agreed: None,
+            before_secure_boot: None,
+        }
+    }
+
+    /// For [`super::SecureBootPreparation`], which learns how the application ends.
+    pub(super) fn before_secure_boot(
+        machine: &'a dyn Machine,
+        inputs: PreliminaryInputs<'a>,
+        before: BeforeSecureBoot<'a>,
+    ) -> Self {
+        Self {
+            before_secure_boot: Some(before),
+            ..Self::new(machine, inputs)
         }
     }
 
@@ -644,6 +655,7 @@ impl<'a> Preliminaries<'a> {
             files,
             changes,
             may_have_changed_flatpaks: self.may_have_changed_flatpaks,
+            prepares: self.before_secure_boot.as_ref().map(|b| b.applied.clone()),
         })
     }
 
@@ -979,12 +991,8 @@ impl<'a> Preliminaries<'a> {
 
     /// The one that waits for the MOK screen, if there is one.
     fn code(&self) -> Option<CodeBeforeUpdates> {
-        let PreliminaryInputs {
-            plan,
-            before_secure_boot,
-            ..
-        } = self.inputs;
-        CodeBeforeUpdates::new(self.machine, plan, before_secure_boot)
+        let before_secure_boot = self.before_secure_boot.is_some();
+        CodeBeforeUpdates::new(self.machine, self.inputs.plan, before_secure_boot)
     }
 
     /// This update comes first, even if the user restarts later: the choices are saved now.
@@ -996,12 +1004,9 @@ impl<'a> Preliminaries<'a> {
 
     /// Saves the choices.
     fn restart_request(&self, reason: RestartReason) -> RestartRequest {
-        let PreliminaryInputs {
-            plan,
-            choices,
-            later,
-            ..
-        } = self.inputs;
+        let PreliminaryInputs { plan, choices, .. } = self.inputs;
+        let before = self.before_secure_boot.as_ref();
+        let later = before.map_or(&[][..], |before| before.later);
         let ids = plan.ids_to_run().into_iter().map(str::to_owned);
         let remaining = ids.chain(later.iter().cloned()).collect();
         RestartRequest::new(self.machine, reason, choices, remaining)

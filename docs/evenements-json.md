@@ -560,7 +560,7 @@ L'appeler une fois le bilan reçu, et aussi quand le plan n'a rien à exécuter.
 | `plan`, `choices`, `catalogue` | le plan calculé avant l'application, et les choix qu'il suit |
 | `report` | le bilan. `None` veut seulement dire qu'il n'y avait rien à appliquer : le redémarrage est alors proposé de nouveau s'il est attendu, sauf si un pilote se compile encore ou si sa compilation a échoué |
 | `is_resumed` | si les choix sont ceux d'une [reprise](#la-reprise) |
-| `before_secure_boot` | si le plan ne faisait que préparer l'activation de Secure Boot |
+| `before_secure_boot` | si le plan ne faisait que préparer l'activation de Secure Boot : celui de `SecureBootPreparation` |
 
 **La construire enregistre** : le choix du noyau Fedora par défaut, puis les [choix](#choix-retenus), retenus ou oubliés. L'interface n'a rien à écrire. L'abandonner, par exemple en fermant la fenêtre, ne fait rien de plus : les choix sont déjà retenus, et rien ne redémarre.
 
@@ -655,18 +655,58 @@ Installer des mises à jour redémarre l'ordinateur : si une demande de clé d'u
 
 Sans personne pour répondre (`--yes`), n'attendre jamais : avertir seulement.
 
+### Changer Secure Boot
+
+Action séparée, `flow::SecureBootChange` (`crates/application/src/flow/secure_boot.rs`) : l'interface l'offre quand elle veut, à côté d'un plan qui n'est alors pas appliqué. Seul l'utilisateur change Secure Boot, dans les réglages du firmware. **Le parcours ne donne ce redémarrage que si l'ordinateur est prêt.** Exemple : `crates/cli/src/change.rs`.
+
+1. `SecureBootTurn::new` dit, sans rien lancer, si le changement est à offrir et dans quel sens : `On` ou `Off`.
+2. Si l'utilisateur le demande, `SecureBootChange::new` vérifie de nouveau, regarde aussi les compilations, et donne ce qu'il faut montrer, puis `next`.
+3. Suivre `next`.
+
+Les deux premières étapes refusent avec leur raison, `SecureBootRefusal`. Rien n'est changé ni retenu :
+
+| Raison | Quand |
+|---|---|
+| `UnknownState` | rien ne dit si Secure Boot est actif |
+| `SetupMode` | le firmware est en Setup Mode : le plan dit quand réactiver Secure Boot |
+| `Unsupported` | ce firmware n'a pas Secure Boot, ou l'ordinateur a démarré en BIOS ancien |
+| `DriverModuleMissing` | le pilote NVIDIA est à réparer d'abord |
+| `RestartExpected` | un redémarrage est attendu. Sauf pour reprendre une préparation en échec : activer est alors la seule façon de la relancer |
+| `DriverBuild` | un pilote se compile encore, ou sa compilation a échoué. Seulement à l'étape 2 |
+| `DriverNotBuilt` | le pilote NVIDIA n'a pas pu être compilé pour ces noyaux (`kernels`), dont l'un peut démarrer. Seulement à l'étape 2 |
+
+À montrer avant toute autre question, pour activer seulement : `refused_kernels`, les noyaux que Secure Boot refuserait ; `stopped_software`, les logiciels qu'il arrêterait, à coup sûr ou non (`is_certain`) ; `default_kernel_ignored`, le menu de démarrage qui ignore le noyau par défaut.
+
+| `next` | Ce que l'interface en fait |
+|---|---|
+| `Prevented` | dire de ne pas activer Secure Boot, et pourquoi (`Obstacle`). Rien ne suit |
+| `Prepare` | montrer `plan`, à appliquer avant, et non le plan déjà vu. Si `restart_first`, dire qu'il faudra ensuite redémarrer normalement, avec une clé à confirmer à l'écran MOK si `asks_for_key`. Puis mener ses `preliminaries`, comme pour [toute application](#les-préalables), et lancer ce qu'ils [autorisent](#laccord-et-lautorisation) |
+| `Firmware` | rien n'est à préparer : montrer les étapes dans le firmware |
+
+`SecureBootPreparation::after` dit ce qui suit la préparation, d'après le bilan que le parcours a lui-même reçu. Une interface ne peut donc pas annoncer une réussite :
+
+| `after` | Conduite |
+|---|---|
+| `NotDone` | rien n'a été appliqué, ou aucun bilan ne le dit. Ne pas activer Secure Boot |
+| `Incomplete` | le bilan dit ce qui a échoué. Ne pas l'activer ; une fois le problème réglé, redemander le changement. Puis [la fin](#après-le-bilan) |
+| `DriverNotBuilt` | le prochain démarrage pourrait se faire sans le pilote NVIDIA. De même |
+| `RestartFirst` | redémarrer d'abord normalement, ce que la fin propose, puis redemander le changement. Ne pas encore activer Secure Boot |
+| `Firmware` | l'ordinateur est prêt : montrer les étapes dans le firmware |
+
+`FirmwareSettings`, dans les deux cas `Firmware` : `has_personal_key` dit de ne jamais restaurer les clés d'usine. `restart`, à appeler quand on montre les étapes, retient les choix, puis donne `Proposed`, la [demande](#demander-le-redémarrage) à proposer, ou, à distance, `OnSite` : rien à proposer, les étapes sont à suivre devant l'ordinateur. Ne plus s'en servir si autre chose a été appliqué entre-temps : refaire un `SecureBootChange`.
+
 ### Demander le redémarrage
 
 `flow::RestartRequest` (`crates/application/src/flow/restart.rs`) est la seule façon de redémarrer, vers le firmware comprise. Elle va en deux temps, car le bureau peut fermer l'interface aussitôt :
 
-1. `RestartRequest::new` retient les [choix](#choix-retenus) et rend ce qu'il faut montrer. L'appeler avant de poser la question. Exceptions, que les préalables donnent après le oui : `ChangedPackages`, car sans ce redémarrage l'application continue, et `PreparedUpdates`, car une mise à jour annulée ne laisse rien à reprendre. S'arrêter là ne redémarre rien, et les choix restent retenus.
+1. Le parcours retient les [choix](#choix-retenus) et donne la demande, avec ce qu'il faut montrer avant de poser la question. Exceptions, que les préalables donnent après le oui : `ChangedPackages`, car sans ce redémarrage l'application continue, et `PreparedUpdates`, car une mise à jour annulée ne laisse rien à reprendre. S'arrêter là ne redémarre rien, et les choix restent retenus.
 2. `send`, seulement après un oui, demande le redémarrage.
 
 Après une application, ou sans rien à appliquer, `End` prépare cette demande et seul `End::restart_request` la donne : elle la refuse tant que le code MOK n'est pas noté, qu'une étape nécessaire au démarrage n'a pas abouti ou qu'un pilote se compile. `reason` y vaut `None`.
 
-**À distance**, une demande vers les réglages du firmware retient les choix, mais ne peut pas être envoyée : `is_out_of_reach` le dit. Ne rien demander alors, et dire de le faire devant l'ordinateur. `send` la refuse de toute façon.
+**À distance**, aucune demande vers les réglages du firmware n'est donnée, mais les choix sont retenus : `Remaining::FirmwareOnSite` ou `FirmwareRestart::OnSite` le dit. Ne rien demander alors, et dire de le faire devant l'ordinateur. `send` la refuserait de toute façon.
 
-**Limite : pour le reste, `RestartRequest::new` ne refuse rien.** Cette fonction est publique et ne vérifie aucun de ces trois dangers, même s'ils viennent d'une application précédente. Seul le redémarrage pour `SecureBoot` peut encore lui être demandé : c'est donc à l'interface d'y veiller, pour un pilote qui se compile avec `background::now` et `flow::may_start_without_driver`. Les [préalables](#les-préalables) donnent seuls les trois autres, une fois ces dangers écartés, et une interface qui les demanderait à `new` ne compile pas. Une interface qui l'appellerait après une application, au lieu de passer par `End`, perdrait aussi cette protection. Ces vérifications viendront avec la [tranche 2](feuille-de-route.md#parcours-commun-aux-interfaces).
+**Aucune interface ne fabrique une demande** : seule l'étape qui a écarté ces dangers la donne, c'est-à-dire la [fin](#après-le-bilan), les [préalables](#les-préalables) ou le [changement de Secure Boot](#changer-secure-boot).
 
 **Qui redémarre ?** `flow::restarting_desktop` le dit, à appeler avant chaque question sur un redémarrage. `Some` : GNOME ou KDE, qui laisse enregistrer les documents. C'est celui de la session ou, depuis une console ou par SSH, celui que **le même utilisateur** a ouvert sur l'ordinateur. `screen` dit où il affiche sa demande : `OfThisSession`, `OtherConsole` (l'utilisateur est devant l'ordinateur, dans une console : lui dire de passer à son bureau) ou `Distant` (la session est à distance). Hors d'`OfThisSession`, dire avant la question que des documents y sont peut-être ouverts, et après le oui, où la demande s'affiche. `None`, dans un autre bureau ou si aucun des deux n'est ouvert : `systemctl reboot`. **Dire alors avant la question que toutes les applications seront fermées sans rien demander.** Ce n'est pas toujours le `desktop` du plan : un bureau installé peut être fermé, et le lui demander pourrait lancer son service. Le constat : [mises-a-jour.md](../documentations/mises-a-jour.md#bureau-ouvert-vu-dune-console-ou-de-ssh).
 
@@ -674,7 +714,7 @@ Les redémarrages qu'elle sert à demander :
 
 | `reason` | Situation |
 |---|---|
-| `SecureBoot` | vers les réglages du firmware, pour changer Secure Boot |
+| `SecureBoot` | vers les réglages du firmware, pour [changer Secure Boot](#changer-secure-boot). Seulement par `FirmwareSettings::restart` |
 | `PreparedUpdates` | nos mises à jour viennent d'être programmées. Seulement par les préalables |
 | `ScheduledUpdate` | une mise à jour l'était déjà, par Pixodrome (`is_ours`) ou par un autre programme. Seulement par les [préalables](#les-préalables) |
 | `ChangedPackages` | des paquets ont changé depuis le démarrage. Seulement par les préalables |
@@ -711,7 +751,7 @@ Les choix de l'utilisateur, gardés avant un redémarrage pour les reprendre apr
 |---|---|
 | `flow::End::new` | après une application, ou sans rien à appliquer : retient les choix à la place des précédents, si un redémarrage est proposé et qu'il reste quelque chose à faire ou à confirmer. Les oublie s'ils ont servi, sauf après la seule réparation du pilote NVIDIA. Sans demander l'accord. Voir [Après le bilan](#après-le-bilan) |
 | `flow::Preliminaries` | retient les choix juste avant la question, pour une mise à jour déjà programmée ; seulement après le oui, pour des paquets changés depuis le démarrage. Voir [Les préalables](#les-préalables) |
-| `flow::RestartRequest::new` | pour les autres redémarrages : retient les choix, avec ce que le plan a encore à faire (`Plan::ids_to_run`). Voir [Demander le redémarrage](#demander-le-redémarrage) |
+| `flow::FirmwareSettings::restart` | avant de changer Secure Boot : retient les choix, avec ce que le plan a encore à faire ensuite. Voir [Changer Secure Boot](#changer-secure-boot) |
 | `flow::plan` | le plan, à partir de choix donnés ; pour des choix retenus, `SavedChoices::resume`. Ne pas appeler `compute_plan`, du moteur, qui oublierait le choix du noyau. Y ajoute le noyau Fedora par défaut, s'il a été choisi avant. La rappeler à chaque choix changé, avec la même analyse. Donner ensuite au parcours les `choices` qu'elle rend |
 | `flow::SavedChoices::left_unused` | si l'utilisateur donne d'autres choix à appliquer : les choix retenus, s'il y en a. L'appeler avant de montrer le plan, et dire qu'ils existent, que cette application ne s'en sert pas et comment les reprendre. Ne les oublie pas |
 | `flow::SavedChoices::read` | les choix retenus, à proposer à la reprise. Rend aussi `date`, le jour en UTC, et `has_restarted`, `None` si c'est inconnu. Rend `None` si le fichier manque, a plus de 30 jours, ou n'est pas exactement ce que Pixodrome écrit |

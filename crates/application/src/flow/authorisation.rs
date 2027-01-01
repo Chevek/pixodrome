@@ -3,6 +3,7 @@
 
 use pixodrome_engine::{Machine, Modification, Plan};
 
+use super::secure_boot::LastReport;
 use super::{ScheduledUpdate, left_out, still_needs_root};
 use crate::session::{self, Ending, Helper, LogCopy};
 use crate::{Event, GivenFiles, InSession, SessionExecutor};
@@ -18,6 +19,8 @@ pub struct ApplyAuthorisation<'a> {
     /// Those that the user has accepted, by identifier.
     pub(super) changes: Vec<String>,
     pub(super) may_have_changed_flatpaks: bool,
+    /// Who learns how it ends, if this plan prepares the computer for Secure Boot.
+    pub(super) prepares: Option<LastReport>,
 }
 
 impl<'a> ApplyAuthorisation<'a> {
@@ -61,7 +64,15 @@ impl<'a> ApplyAuthorisation<'a> {
             left_out: left_out(self.plan, &self.files),
             files: self.files,
         };
-        session::apply(helper, &self.plan.ids_to_run(), copy, &in_session, on_event)
+        let ids = self.plan.ids_to_run();
+        if let Some(last) = &self.prepares {
+            last.set(None);
+        }
+        let ending = session::apply(helper, &ids, copy, &in_session, on_event);
+        if let (Some(last), Ending::Finished(report)) = (&self.prepares, &ending) {
+            last.set(Some(report));
+        }
+        ending
     }
 }
 

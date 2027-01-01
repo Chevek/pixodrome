@@ -12,7 +12,6 @@ use pixodrome_engine::{Desktop, Machine};
 use crate::Terminal;
 use crate::apply::Situation;
 use crate::remote::FORGET_FIRMWARE;
-use crate::resume::write_outcome;
 use crate::style::Style;
 use crate::text::desktop;
 use crate::update::UNDO;
@@ -67,20 +66,6 @@ pub fn closing(machine: &dyn Machine) -> String {
             ": all your applications will be closed at once, without asking you anything".into()
         }
     }
-}
-
-/// Saves the choices and says so, before a restart that the user agreed to or is about to be
-/// asked for. `remaining` is what is still to do: see [`RestartRequest::new`].
-pub fn prepare(
-    situation: &Situation,
-    reason: RestartReason,
-    remaining: Vec<String>,
-    output: &mut dyn Write,
-) -> io::Result<RestartRequest> {
-    let (machine, choices) = (situation.machine, situation.choices);
-    let request = RestartRequest::new(machine, reason, choices, remaining);
-    write_outcome(&request.choices, situation.styles, output)?;
-    Ok(request)
 }
 
 /// From a console, to the desktop that the user has open on another one. Its number is not known.

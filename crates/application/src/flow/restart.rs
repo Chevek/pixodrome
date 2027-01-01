@@ -33,11 +33,13 @@ pub fn restarting_desktop(machine: &dyn Machine) -> Option<RestartingDesktop> {
 }
 
 /// Why an interface makes the computer restart, apart from the end of an application: only
-/// [`super::End`] gives that restart, once the user has the code of the MOK screen. A reason that is
-/// `non_exhaustive` is only for the step that checks its restart: no interface can make it.
+/// [`super::End`] gives that restart, once the user has the code of the MOK screen. Each one is
+/// `non_exhaustive`: only the step that checks its restart gives it, and no interface can make it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RestartReason {
-    /// The user turns Secure Boot on or off, in the settings of the firmware.
+    /// The user turns Secure Boot on or off, in the settings of the firmware. From
+    /// [`super::FirmwareSettings`] only.
+    #[non_exhaustive]
     SecureBoot,
     /// The updates that Pixodrome has just scheduled. The user has already agreed. From
     /// [`super::Preliminaries`] only.
@@ -167,14 +169,11 @@ impl RestartRequest {
     /// restart, so that no answer loses them.
     ///
     /// **Refuses nothing**, except the settings of the firmware from a remote session, with
-    /// [`Self::is_out_of_reach`]. It does not check that the user has a code that waits for the MOK
-    /// screen, that what the next start needs has succeeded, nor that no driver is being built:
-    /// only [`super::End::restart_request`] and [`super::Preliminaries`] do. An interface can only
-    /// make the restart for Secure Boot, and has to make sure of it until this one has its own
-    /// checks here (docs/feuille-de-route.md, second part of the flow).
+    /// [`Self::is_out_of_reach`]: for the steps that check the rest first, [`super::Preliminaries`] and
+    /// [`super::FirmwareSettings`].
     ///
     /// `remaining` is what the plan still has to do: [`pixodrome_engine::Plan::ids_to_run`].
-    pub fn new(
+    pub(super) fn new(
         machine: &dyn Machine,
         reason: RestartReason,
         choices: &Choices,

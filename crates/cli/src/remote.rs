@@ -6,20 +6,12 @@ use std::io::{self, BufRead, Write};
 use pixodrome_application::flow::{CodeBeforeUpdates, OnSite};
 use pixodrome_engine::{EacCheck, Machine, Plan};
 
-use crate::apply::{Situation, is_yes, read_answer};
+use crate::apply::{is_yes, read_answer};
 use crate::style::{Style, Styles};
 
 /// Undoes the request for the settings of the firmware, whoever made it.
 pub const FORGET_FIRMWARE: &str = "sudo busctl call org.freedesktop.login1 /org/freedesktop/login1 \
      org.freedesktop.login1.Manager SetRebootToFirmwareSetup b false";
-
-/// Before the question about what Secure Boot needs.
-pub fn warn_of_mok_screen(situation: &Situation, output: &mut dyn Write) -> io::Result<()> {
-    if OnSite::new(situation.machine, situation.plan).mok_screen {
-        write_mok_screen(situation.styles, output)?;
-    }
-    Ok(())
-}
 
 /// Right before the application, or the question about it.
 pub fn write_mok_screen(styles: Styles, output: &mut dyn Write) -> io::Result<()> {
