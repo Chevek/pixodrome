@@ -11,10 +11,39 @@ pub(crate) fn containers(image: &Image) -> &'static [Container] {
         "dnxhd" => &[Container::Mov, Container::Mxf],
         "apv" | "cfhd" | "mjpeg" | "mpeg2video" | "mpeg4" | "png" | "prores" => &[Container::Mov],
         "av1" => &[Container::Matroska, Container::Mov],
-        "ffv1" | "vp8" => &[Container::Matroska],
+        "ffv1" if reads_ffv1(&image.pixels) => &[Container::Matroska],
+        "vp8" => &[Container::Matroska],
         "vp9" if image.bits == 8 => &[Container::Matroska],
         _ => &[],
     }
+}
+
+/// Of an FFV1 image, it shows nothing if the pixels are stored in some ways: with transparency,
+/// except a few, or in 16 bits.
+fn reads_ffv1(pixels: &str) -> bool {
+    let sixteen_bits = pixels.starts_with("yuv") && pixels.contains("p16");
+    let transparent = pixels.starts_with("yuva") || pixels.starts_with("gbrap");
+    !sixteen_bits && (!transparent || pixels.starts_with("gbrap16"))
+}
+
+/// How to store the pixels of an FFV1 image so that it reads them, with no other loss than
+/// transparency. None to keep them as they are.
+pub(crate) fn ffv1_pixels(pixels: &str) -> Option<String> {
+    let starts = |names: &[&str]| names.iter().any(|name| pixels.starts_with(name));
+    if pixels.starts_with("yuv") && pixels.contains("p16")
+        || starts(&["rgba64", "bgra64", "gbrap16"])
+    {
+        // For the first ones, almost the same: no other one has as many bits.
+        return Some("gbrp16le".into());
+    }
+    if starts(&["rgba", "bgra", "argb", "abgr"]) {
+        return Some("bgr0".into());
+    }
+    let opaque = |name: &str, other: &str| {
+        let rest = pixels.strip_prefix(name)?;
+        Some(format!("{other}{rest}"))
+    };
+    opaque("yuva", "yuv").or_else(|| opaque("gbrap", "gbrp"))
 }
 
 pub(crate) fn reads_sound(codec: &str, container: Container) -> bool {
@@ -25,6 +54,6 @@ pub(crate) fn reads_sound(codec: &str, container: Container) -> bool {
         ),
         Container::Matroska => matches!(codec, "flac" | "pcm_s16le" | "pcm_s24le"),
         Container::Mxf => codec == "pcm_s16le",
-        Container::Mp4 | Container::Webm => false,
+        Container::Mp4 | Container::Webm | Container::Mpeg | Container::Avi => false,
     }
 }

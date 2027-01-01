@@ -3,8 +3,11 @@
 use pixodrome_converter_engine::{Limit, Output, Plan, Use, Video};
 
 use crate::text::{
-    BECOMES_REGULAR, at_most, codec, format_name, left_out, name, names, place, size, sound_label,
+    BECOMES_REGULAR, SIZE_VARIES, at_most, codec, left_out, name, names, place, size, sound_label,
 };
+
+/// Measured: documentations/recherche-convertisseur.md, "Tailles et durées".
+const SLOW: &str = "on an ordinary computer, much longer than the video lasts.";
 
 /// What will be made, before the question.
 pub fn decision(plan: &Plan) -> String {
@@ -20,9 +23,7 @@ pub fn decision(plan: &Plan) -> String {
         text += &format!("Estimated size: {}\n", size(output.size));
         text += match (output.size_varies(), output.limits.is_empty()) {
             (false, _) => "",
-            (true, true) => {
-                "It can be much smaller or larger: it depends on what the video shows.\n"
-            }
+            (true, true) => SIZE_VARIES,
             (true, false) => "It depends on what the video shows, but stays under the limit.\n",
         };
         for (usage, limit) in &output.limits {
@@ -43,7 +44,7 @@ fn contents(video: &Video, output: &Output) -> String {
         text += &format!("Image: {image}, copied as it is\n");
     }
     if let Some(new) = &output.image {
-        let (before, after) = (codec(&video.image.codec), format_name(new.format));
+        let (before, after) = (codec(&video.image.codec), new.format.name);
         let pixels = |(width, height)| format!("{width} × {height}");
         text += &format!(
             "Image: {before} converted to {after}, {}",
@@ -110,11 +111,22 @@ fn warnings(output: &Output) -> String {
             text += "With --read-twice, its busiest moments look better, but it takes longer.\n";
         }
     }
-    if output.image.as_ref().is_some_and(|new| new.loses_hdr) {
-        text += &format!(
-            "Warning: HDR is lost for {}: bright lights and vivid colors become ordinary.\n",
-            names(&output.uses)
-        );
+    if let Some(new) = &output.image {
+        let uses = names(&output.uses);
+        if new.loses_hdr {
+            text += &format!(
+                "Warning: HDR is lost for {uses}: bright lights and vivid colors become ordinary.\n"
+            );
+        }
+        if new.loses_transparency {
+            text += &format!("Warning: what is transparent becomes opaque for {uses}.\n");
+        }
+        if new.is_very_slow() {
+            text += &format!(
+                "Warning: {} is very slow to make: {SLOW}\n",
+                new.format.name
+            );
+        }
     }
     text
 }

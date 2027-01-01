@@ -10,17 +10,21 @@ use crate::before_editing::{self, ImageReason, KeptSound, Quality};
 use crate::describe::{Container, Sound};
 use crate::files::{Name, folder_of};
 use crate::formats::{ImageSize, dnxhr_bytes};
-use crate::quality::Goal;
+use crate::quality::{Goal, Level};
 use crate::tools::Codecs;
 use crate::uses::{Limit, Use};
-use crate::{Format, Rate, Refusal, Video, after_editing, readings};
+use crate::{Format, Rate, Refusal, Video, after_editing, encoder, readings, resolve};
 
 /// What the user wants to do with a video.
 #[derive(Debug, Clone)]
 pub enum Wanted {
     /// A file that DaVinci Resolve reads.
     BeforeEditing(Quality),
-    /// A file for each use: at least one, such as [`crate::uses::DEFAULT`].
+    /// The same in this format, one of [`crate::formats::BEFORE_EDITING`], even if DaVinci
+    /// Resolve already reads the video.
+    BeforeEditingIn(&'static Format),
+    /// A file for each use: at least one, such as [`crate::uses::DEFAULT`]. Those of
+    /// [`crate::other_formats`] too.
     AfterEditing(Vec<&'static Use>),
 }
 
@@ -101,9 +105,13 @@ pub struct NewImage {
     pub per_second: Rate,
     /// Whether it was in HDR, and is not any more.
     pub loses_hdr: bool,
+    /// Whether what was behind it could be seen, and cannot any more.
+    pub loses_transparency: bool,
     pub(crate) encoder: &'static str,
-    /// None before editing, where the format says it.
+    /// None if the format says it.
     pub(crate) goal: Option<Goal>,
+    /// How its pixels are stored, if the format leaves the choice.
+    pub(crate) pixels: Option<String>,
     /// Other arguments of `ffmpeg`.
     pub(crate) options: &'static [&'static str],
 }
@@ -123,8 +131,14 @@ impl NewImage {
             height,
             per_second: video.image.per_second,
             loses_hdr: false,
+            loses_transparency: video.image.transparent && !format.image.transparent,
             encoder: format.image.encoder,
-            goal: None,
+            pixels: match format.image.size {
+                ImageSize::Lossless { .. } => resolve::ffv1_pixels(&video.image.pixels),
+                _ => None,
+            },
+            goal: (format.image.size == ImageSize::Varies)
+                .then(|| Goal::level(Level::High, None, width * height)),
             options: &[],
         }
     }
@@ -132,6 +146,9 @@ impl NewImage {
     /// Estimated, in bytes.
     pub(crate) fn bytes(&self, video: &Video) -> u64 {
         let seconds = video.duration.as_secs_f64();
+        let bytes = |bits_per_pixel: f64| {
+            (bits_per_pixel * self.pixels_per_second() * seconds / 8.0) as u64
+        };
         match (&self.format.image.size, self.goal) {
             (
                 ImageSize::Dnxhr {
@@ -139,11 +156,25 @@ impl NewImage {
                 },
                 _,
             ) => dnxhr_bytes(*bytes_for_255_blocks, &video.image, seconds),
+            (
+                ImageSize::Around {
+                    hundredths_per_pixel,
+                },
+                _,
+            ) => bytes(*hundredths_per_pixel as f64 / 100.0),
+            (ImageSize::Lossless { percent }, _) => {
+                bytes(video.image.bits_per_pixel * *percent as f64 / 100.0)
+            }
             (ImageSize::Varies, Some(goal)) => {
                 goal.bytes(self.encoder, self.pixels_per_second(), seconds)
             }
             (ImageSize::Varies, None) => 0,
         }
+    }
+
+    /// Whether a usual computer needs many times longer to make it than to play it.
+    pub fn is_very_slow(&self) -> bool {
+        encoder::is_very_slow(self.encoder)
     }
 
     pub(crate) fn pixels_per_second(&self) -> f64 {
@@ -155,7 +186,7 @@ impl Output {
     /// Whether the size is only a rough estimate, as it depends on what the video shows.
     pub fn size_varies(&self) -> bool {
         let image = self.image.as_ref();
-        image.is_some_and(|new| new.format.image.size == ImageSize::Varies)
+        image.is_some_and(|new| !matches!(new.format.image.size, ImageSize::Dnxhr { .. }))
     }
 
     /// In bytes: a file for several uses respects the limit of each. None without a limit.
@@ -212,7 +243,10 @@ pub(crate) fn decide(
 ) -> Result<Decision, Refusal> {
     let folder = request.folder.unwrap_or_else(|| folder_of(&video.path));
     match &request.wanted {
-        Wanted::BeforeEditing(quality) => before(video, *quality, folder, codecs),
+        Wanted::BeforeEditing(quality) => before(video, *quality, None, folder, codecs),
+        Wanted::BeforeEditingIn(format) => {
+            before(video, Quality::High, Some(*format), folder, codecs)
+        }
         Wanted::AfterEditing(uses) => after(video, uses, request, folder, codecs),
     }
 }
@@ -220,15 +254,19 @@ pub(crate) fn decide(
 fn before(
     video: &Video,
     quality: Quality,
+    chosen: Option<&'static Format>,
     folder: &Path,
     codecs: &Codecs,
 ) -> Result<Decision, Refusal> {
-    let plan = before_editing::plan(video, quality, codecs)?;
+    let plan = before_editing::plan(video, quality, chosen, codecs)?;
     let mut outputs = Vec::new();
     if !plan.already_read {
         check_folder(folder)?;
         let size = before_editing::size(video, &plan);
-        let other_size = before_editing::other_size(video, &plan, quality);
+        let other_size = match chosen {
+            Some(_) => None,
+            None => before_editing::other_size(video, &plan, quality),
+        };
         let recipe = Recipe {
             image: plan.image,
             sounds: plan.sounds,

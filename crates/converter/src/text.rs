@@ -6,8 +6,8 @@ use std::time::Duration;
 use crate::after_editing;
 
 use pixodrome_converter_engine::{
-    Batch, Disk, Failure, Format, ImageReason, Output, Overall, Plan, Quality, Reading, Refusal,
-    Sound, Use, Video, Wanted,
+    Batch, Disk, Failure, ImageReason, Output, Overall, Plan, Quality, Reading, Refusal, Sound,
+    Use, Video, Wanted,
 };
 
 const INSTALL_FFMPEG: &str = "\
@@ -85,8 +85,8 @@ pub fn codec(name: &str) -> String {
         "ac3" => "AC-3",
         "alac" => "ALAC",
         "apple_apac" => "APAC",
-        "apv" => "APV",
-        "av1" => "AV1",
+        "apv" | "liboapv" => "APV",
+        "av1" | "libsvtav1" => "AV1",
         "cfhd" => "CineForm",
         "dnxhd" => "DNxHR",
         "dts" => "DTS",
@@ -97,32 +97,21 @@ pub fn codec(name: &str) -> String {
         "hevc" | "libx265" => "H.265",
         "mjpeg" => "Motion JPEG",
         "mp2" => "MP2",
-        "mp3" => "MP3",
+        "mp3" | "libmp3lame" => "MP3",
         "mpeg2video" => "MPEG-2",
         "mpeg4" => "MPEG-4",
         "opus" | "libopus" => "Opus",
         "png" => "PNG",
-        "prores" => "ProRes",
+        "prores" | "prores_ks" => "ProRes",
+        "libxvid" => "Xvid",
         "vorbis" => "Vorbis",
         "vp8" => "VP8",
         "vp9" | "libvpx-vp9" => "VP9",
-        "vvc" => "H.266",
+        "vvc" | "libvvenc" => "H.266",
         other if other.starts_with("pcm_") => "PCM",
         other => return plain(other),
     }
     .into()
-}
-
-pub fn format_name(format: &Format) -> &'static str {
-    match format.code {
-        "dnxhr-hq" => "DNxHR HQ",
-        "dnxhr-hqx" => "DNxHR HQX",
-        "dnxhr-sq" => "DNxHR SQ",
-        "h264" => "H.264",
-        "h265-10-bit" => "H.265",
-        "vp9" => "VP9",
-        other => other,
-    }
 }
 
 /// Such as "YouTube, WhatsApp and Discord".
@@ -152,7 +141,8 @@ pub fn already_read(video: &Path) -> String {
 pub fn decision(plan: &Plan, wanted: &Wanted) -> String {
     let Plan { video, decision } = plan;
     let quality = match wanted {
-        Wanted::BeforeEditing(quality) => *quality,
+        Wanted::BeforeEditing(quality) => Some(*quality),
+        Wanted::BeforeEditingIn(_) => None,
         Wanted::AfterEditing(_) => return after_editing::decision(plan),
     };
     if decision.outputs.is_empty() {
@@ -240,9 +230,10 @@ fn contents(video: &Video, output: &Output) -> String {
             let why = match new.reason {
                 Some(ImageReason::Irregular) => "because its images are irregular",
                 Some(ImageReason::Turned) => "to be upright",
+                Some(ImageReason::Chosen) => "as you chose",
                 _ => "which DaVinci Resolve reads",
             };
-            let format = format_name(new.format);
+            let format = new.format.name;
             format!("Image: {codec_of_image} converted to {format}, {why}\n")
         }
     };
@@ -295,26 +286,40 @@ pub fn left_out(plan: &Plan) -> String {
     text
 }
 
-/// The size of each choice.
-fn sizes(video: &Video, quality: Quality, output: &Output) -> String {
+/// Before the question.
+pub const SIZE_VARIES: &str =
+    "It can be much smaller or larger: it depends on what the video shows.\n";
+
+/// The size of each choice of quality, if the format is not chosen.
+fn sizes(video: &Video, quality: Option<Quality>, output: &Output) -> String {
     let mut text = format!("Estimated size: {}", size(output.size));
     if let Some(other) = output.other_size {
         let option = match quality {
-            Quality::High => "with --lighter",
-            Quality::Lighter => "without --lighter",
+            Some(Quality::Lighter) => "without --lighter",
+            _ => "with --lighter",
         };
         text += &format!(" ({} {option})", size(other));
     }
     text += "\n";
-    if quality == Quality::Lighter && output.other_size.is_none() {
+    if quality == Some(Quality::Lighter) && output.other_size.is_none() {
         let why = match &output.image {
             None => "the image is copied".to_owned(),
             Some(new) => {
-                let (bits, format) = (video.image.bits, format_name(new.format));
+                let (bits, format) = (video.image.bits, new.format.name);
                 format!("the colors of a {bits}-bit video need {format}")
             }
         };
         text += &format!("--lighter changes nothing here: {why}.\n");
+    }
+    if output.size_varies() {
+        text += SIZE_VARIES;
+    }
+    if output
+        .image
+        .as_ref()
+        .is_some_and(|new| new.loses_transparency)
+    {
+        text += "Warning: what is transparent becomes opaque. To keep it: --format prores-4444.\n";
     }
     text
 }
@@ -381,7 +386,16 @@ pub fn refusal(video: &Path, uses: &[&Use], refusal: &Refusal) -> String {
         } => format!(
             "{video} cannot be converted{uses}: its image is {width} × {height} pixels, and {} needs at \
              least {least_width} × {least_height}.\n",
-            format_name(format)
+            format.name
+        ),
+        Refusal::WidthNotAccepted {
+            format,
+            width,
+            step,
+        } => format!(
+            "{video} cannot be converted{uses}: its image is {width} pixels wide, and {} needs a width \
+             that is a multiple of {step}.\n",
+            format.name
         ),
         Refusal::FolderMissing(folder) => format!("There is no folder {}\n", place(folder)),
         Refusal::FolderNotWritable(folder) => format!(
@@ -419,6 +433,7 @@ pub fn advice(refusal: &Refusal) -> &'static str {
         | Refusal::ToolFailed { .. }
         | Refusal::CannotRead { .. }
         | Refusal::CannotWrite { .. } => INSTALL_FFMPEG,
+        Refusal::WidthNotAccepted { .. } => "Choose another format with --format FORMAT.\n",
         Refusal::FolderNotWritable(_) => "Choose another folder with --folder DIR.\n",
         Refusal::TooLargeForDisk { .. } => {
             "This disk has a file system, FAT32, that is limited to small files. Choose a\n\

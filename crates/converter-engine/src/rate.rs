@@ -129,6 +129,23 @@ impl Rate {
         Self::new(self.above, self.below.saturating_mul(divisor))
     }
 
+    /// The nearest of those of films and of televisions, for a format that only knows them: no
+    /// image is lost. At most 30 per second, which `self` must not exceed.
+    pub(crate) fn usual(self) -> Self {
+        let wanted = self.per_second() * 0.9995;
+        let usual = || USUAL.into_iter().filter(|rate| rate.per_second() <= 30.0);
+        // Each image is then shown as often as the others.
+        let even = |rate: &Self| {
+            let times = rate.per_second() / self.per_second();
+            (times - times.round()).abs() < 5e-4 * times
+        };
+        let enough = || usual().filter(|rate| rate.per_second() >= wanted);
+        enough()
+            .find(even)
+            .or_else(|| enough().next())
+            .unwrap_or(USUAL[4])
+    }
+
     pub fn per_second(self) -> f64 {
         f64::from(self.above) / f64::from(self.below)
     }

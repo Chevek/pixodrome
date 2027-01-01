@@ -24,6 +24,8 @@ pub struct Use {
     /// Its longer side, then the other: a larger image is reduced. A smaller one stays as it
     /// is.
     pub(crate) largest: Option<(u64, u64)>,
+    /// The width and the height of a screen that does not turn, if it is smaller.
+    pub(crate) screen: Option<(u64, u64)>,
     /// A faster video loses one image out of two.
     pub(crate) most_images_per_second: Option<u32>,
     pub(crate) sound: SoundWish,
@@ -77,7 +79,7 @@ impl Use {
     }
 }
 
-const H264_FOR_ALL: Wish = Wish {
+pub(crate) const H264_FOR_ALL: Wish = Wish {
     format: &H264,
     level: Level::Good,
     // What the oldest 1080p televisions read.
@@ -85,13 +87,13 @@ const H264_FOR_ALL: Wish = Wish {
     options: &[],
 };
 
-const STEREO: SoundWish = SoundWish {
+pub(crate) const STEREO: SoundWish = SoundWish {
     kilobits: 192,
     most_channels: 2,
     only_first: true,
 };
 
-const ANYWHERE: Use = Use {
+pub(crate) const ANYWHERE: Use = Use {
     code: "share-anywhere",
     name: "Share Anywhere",
     size_limit: None,
@@ -99,6 +101,7 @@ const ANYWHERE: Use = Use {
     image: H264_FOR_ALL,
     above_1080p: None,
     largest: Some((1920, 1080)),
+    screen: None,
     most_images_per_second: Some(60),
     sound: STEREO,
 };
@@ -125,6 +128,7 @@ pub static USES: [&Use; 8] = [
         },
         above_1080p: None,
         largest: None,
+        screen: None,
         most_images_per_second: Some(60),
         sound: SoundWish {
             kilobits: 384,
@@ -193,6 +197,7 @@ pub static USES: [&Use; 8] = [
         },
         above_1080p: None,
         largest: None,
+        screen: None,
         most_images_per_second: None,
         sound: SoundWish {
             kilobits: 320,

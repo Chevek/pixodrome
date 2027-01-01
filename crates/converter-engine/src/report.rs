@@ -42,6 +42,12 @@ pub enum Refusal {
         size: (u64, u64),
         smallest: (u64, u64),
     },
+    /// The format to write only accepts a width, in pixels, that `step` divides.
+    WidthNotAccepted {
+        format: &'static Format,
+        width: u64,
+        step: u64,
+    },
     FolderMissing(PathBuf),
     FolderNotWritable(PathBuf),
     /// Its disk cannot contain a file of this size, in bytes, even empty: it is in FAT32.
