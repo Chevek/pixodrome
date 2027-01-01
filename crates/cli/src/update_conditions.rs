@@ -3,44 +3,44 @@
 
 use std::io::{self, Write};
 
-use pixodrome_application::update::conditions::{
-    UpdateNeeds, is_metered, is_on_battery, update_needs,
-};
+use pixodrome_application::update::conditions::{UpdateNeeds, is_on_battery};
 use pixodrome_engine::Machine;
 
 use crate::style::{Style, Styles};
 
-/// Shows what the updates take. Returns whether they can be proposed: nothing should be
-/// downloaded without the space for it.
-pub fn show_needs(
-    machine: &dyn Machine,
-    styles: Styles,
-    output: &mut dyn Write,
-) -> io::Result<bool> {
+/// Before the calculation, which may take a while.
+pub fn write_calculating(output: &mut dyn Write) -> io::Result<()> {
     writeln!(output, "\nCalculating the size of the updates...")?;
-    output.flush()?;
-    let Some(UpdateNeeds {
-        download,
-        shortages,
-    }) = update_needs(machine)
-    else {
-        let warning = styles.paint(Style::Warning, "Warning");
-        writeln!(
+    output.flush()
+}
+
+/// `None`: nobody knows, nor whether there is enough space.
+pub fn write_download(
+    styles: Styles,
+    download: Option<u64>,
+    output: &mut dyn Write,
+) -> io::Result<()> {
+    match download {
+        // DNF may find nothing that it can install.
+        Some(0) => Ok(()),
+        Some(download) => writeln!(output, "To download: {}.", size(download)),
+        None => writeln!(
             output,
-            "{warning}: Pixodrome could not calculate the size of the download, nor whether there \
-             is enough space for it."
-        )?;
-        return Ok(true);
-    };
-    // DNF may find nothing that it can install.
-    if download > 0 {
-        writeln!(output, "To download: {}.", size(download))?;
+            "{}: Pixodrome could not calculate the size of the download, nor whether there is \
+             enough space for it.",
+            styles.paint(Style::Warning, "Warning")
+        ),
     }
-    if shortages.is_empty() {
-        return Ok(true);
-    }
+}
+
+pub fn write_not_enough_space(
+    styles: Styles,
+    needs: &UpdateNeeds,
+    output: &mut dyn Write,
+) -> io::Result<()> {
+    write_download(styles, Some(needs.download), output)?;
     writeln!(output)?;
-    for place in &shortages {
+    for place in &needs.shortages {
         writeln!(
             output,
             "{} on {}: {} needed, {} free, {} missing.",
@@ -54,26 +54,17 @@ pub fn show_needs(
     writeln!(
         output,
         "Nothing was downloaded. Free some space there, then run this command again."
-    )?;
-    Ok(false)
+    )
 }
 
-/// Warns if the connection is metered. Returns whether the user must then agree.
-pub fn warn_if_metered(
-    machine: &dyn Machine,
-    styles: Styles,
-    output: &mut dyn Write,
-) -> io::Result<bool> {
-    if !is_metered(machine) {
-        return Ok(false);
-    }
+/// Before the second agreement.
+pub fn warn_of_metered(styles: Styles, output: &mut dyn Write) -> io::Result<()> {
     writeln!(
         output,
         "\n{}: this connection seems to be metered. The download may use up its allowance, or \
          cost money.",
         styles.paint(Style::Warning, "Warning")
-    )?;
-    Ok(true)
+    )
 }
 
 /// As DNF writes it, with one decimal.

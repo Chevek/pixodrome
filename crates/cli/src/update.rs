@@ -3,23 +3,18 @@
 
 use std::io::{self, BufRead, Write};
 
-use pixodrome_application::flow::{
-    CodeBeforeUpdates, RestartReason, ScheduledUpdate, UpdateRestart, UpdatesNext,
-};
+use pixodrome_application::flow::{ScheduledUpdate, UpdateAgreement, UpdatePreparation};
 use pixodrome_application::session::{Ending, LogCopy};
 use pixodrome_application::transaction::{RemovalCause, Removed, Transaction};
 use pixodrome_application::update::flatpaks::UserFlatpaks;
-use pixodrome_application::update::scheduled::downloaded_version;
-use pixodrome_application::update::session::{Interface, UpdateEnding, update};
+use pixodrome_application::update::session::{Interface, UpdateEnding};
 use pixodrome_application::{Event, FailureReason, UpdateOutcome, UpdatePhase, UpdateReport};
 
 use crate::apply::{
     Situation, create_copy, is_yes, printable, read_answer, refusal, write_logs, write_progress,
     write_removed, write_session_not_left, write_transaction,
 };
-use crate::background_build::{self, AfterBuild};
-use crate::code_before_updates::{ask, code_before_updates};
-use crate::flatpaks::{self, Flatpaks};
+use crate::flatpaks::{self, Flatpaks, NotUpdated};
 use crate::follow::write_why;
 use crate::held_back::write_held_back;
 use crate::preliminaries::{self, Reached, follow};
@@ -27,8 +22,8 @@ use crate::remote;
 use crate::restart;
 use crate::style::{Style, Styles};
 use crate::text::{UPDATE_WITH_DNF, app_store, not_known};
-use crate::update_conditions::{show_needs, warn_if_metered, warn_if_on_battery};
-use crate::{Exit, Session, unfinished_before_updates};
+use crate::update_conditions::{warn_if_on_battery, warn_of_metered, write_download};
+use crate::{Exit, Session};
 
 /// How to do without the updates once they are scheduled.
 pub const UNDO: &str = "To cancel them instead: sudo dnf offline clean";
@@ -47,18 +42,9 @@ pub enum Before {
     Ends(Exit),
 }
 
-impl Before {
-    pub fn goes_on(flatpaks: Flatpaks) -> Self {
-        Self::GoesOn {
-            flatpaks,
-            cancels: None,
-        }
-    }
-}
-
-/// Leads the preliminaries, and proposes to install the system updates that must come first. Says
-/// whether the application may follow. With `--yes`, only says why not: that accepts nothing more
-/// than the application.
+/// Leads the preliminaries, which install the system updates that must come first. Says whether the
+/// application may follow. With `--yes`, only says why not: that accepts nothing more than the
+/// application.
 pub fn come_first(
     situation: &Situation,
     confirmed: bool,
@@ -67,45 +53,42 @@ pub fn come_first(
     errors: &mut dyn Write,
 ) -> io::Result<Before> {
     let mut preliminaries = preliminaries::start(situation, confirmed);
-    match follow(&mut preliminaries, situation, confirmed, session, output)? {
-        Reached::UpdatesToInstall => {}
-        Reached::Ready { cancels } => {
-            let flatpaks = Flatpaks::default();
-            return Ok(Before::GoesOn { flatpaks, cancels });
-        }
-        Reached::Ends(exit) => return Ok(Before::Ends(exit)),
-    }
-    if let Some(instead) = unfinished_before_updates::come_before(situation, confirmed, output)? {
-        return Ok(instead);
-    }
-    let restart = UpdateRestart::ToInstall;
-    if confirmed {
-        let tool = situation.desktop.map_or(UPDATE_WITH_DNF, app_store);
-        writeln!(
-            output,
-            "{}: system updates are waiting, and must be installed first. Nothing was changed. Run \
-             this command without --yes: Pixodrome can install them. Or install them with {tool}.",
-            situation.styles.paint(Style::Warning, "Warning")
-        )?;
-        background_build::check(situation, restart, true, session, output)?;
-        let code = code_before_updates(situation);
-        remote::warn_of_own_restart(code.as_ref(), output, situation.styles)?;
-        return Ok(Before::Ends(Exit::UpdatesFirst));
-    }
-    if background_build::check(situation, restart, false, session, output)? == AfterBuild::Ends {
-        return Ok(Before::Ends(Exit::NothingApplied));
-    }
-    let code = code_before_updates(situation);
-    let answers = ask(situation, code.as_ref(), session, output)?;
-    let next = code.as_ref().map(|code| code.next(answers));
-    match next.unwrap_or(UpdatesNext::Updates) {
-        UpdatesNext::Updates => {}
-        UpdatesNext::ApplyFirst => return Ok(Before::goes_on(Flatpaks::default())),
-        UpdatesNext::CancelScheduled | UpdatesNext::FollowAdvice | UpdatesNext::OnceInFront => {
-            return Ok(Before::Ends(Exit::NothingApplied));
-        }
-    }
-    let styles = situation.styles;
+    let reached = follow(
+        &mut preliminaries,
+        situation,
+        confirmed,
+        session,
+        output,
+        errors,
+    )?;
+    Ok(match reached {
+        Reached::Ready { cancels } => Before::GoesOn {
+            flatpaks: Flatpaks {
+                may_have_changed: preliminaries.may_have_changed_flatpaks(),
+            },
+            cancels,
+        },
+        Reached::Ends(exit) => Before::Ends(exit),
+    })
+}
+
+/// With `--yes`, the user installs them without this command, or runs it again.
+pub fn write_own_update(situation: &Situation, output: &mut dyn Write) -> io::Result<()> {
+    let tool = situation.desktop.map_or(UPDATE_WITH_DNF, app_store);
+    writeln!(
+        output,
+        "{}: system updates are waiting, and must be installed first. Nothing was changed. Run \
+         this command without --yes: Pixodrome can install them. Or install them with {tool}.",
+        situation.styles.paint(Style::Warning, "Warning")
+    )
+}
+
+/// `replaced_fedora`: the version of Fedora that is downloaded, and whose place the updates take.
+pub fn write_updates_first(
+    styles: Styles,
+    replaced_fedora: Option<&str>,
+    output: &mut dyn Write,
+) -> io::Result<()> {
     writeln!(
         output,
         "{}: system updates are waiting, and must be installed first. Pixodrome can download them \
@@ -113,7 +96,7 @@ pub fn come_first(
          during this restart. Then run this command again.",
         styles.paint(Style::Warning, "Warning")
     )?;
-    if let Some(version) = downloaded_version(situation.machine) {
+    if let Some(version) = replaced_fedora {
         writeln!(
             output,
             "{}: the packages of Fedora {version} are downloaded, but not scheduled. The system \
@@ -122,23 +105,39 @@ pub fn come_first(
             styles.paint(Style::Warning, "Warning")
         )?;
     }
-    if !show_needs(situation.machine, styles, output)? {
-        return Ok(Before::Ends(Exit::NothingApplied));
+    Ok(())
+}
+
+/// What the updates take, then the question, and another one on a metered connection.
+pub fn ask_agreement(
+    styles: Styles,
+    download: Option<u64>,
+    updates_flatpaks: bool,
+    is_metered: bool,
+    session: &mut Session,
+    output: &mut dyn Write,
+) -> io::Result<UpdateAgreement> {
+    write_download(styles, download, output)?;
+    if updates_flatpaks {
+        flatpaks::announce(output)?;
     }
-    flatpaks::announce(situation.machine, output)?;
     let question = "Install the system updates first? [y/N]";
-    let on_metered = "Download on this connection anyway? [y/N]";
-    let agrees = asks(output, styles, question, session.input)?
-        && (!warn_if_metered(situation.machine, styles, output)?
-            || asks(output, styles, on_metered, session.input)?);
-    if !agrees {
+    let install = asks(output, styles, question, session.input)?;
+    let on_metered = install && is_metered && {
+        warn_of_metered(styles, output)?;
+        let question = "Download on this connection anyway? [y/N]";
+        asks(output, styles, question, session.input)?
+    };
+    if !install || (is_metered && !on_metered) {
         writeln!(
             output,
             "\nNothing was changed. Your changes can be applied once the system is up to date."
         )?;
-        return Ok(Before::Ends(Exit::NothingApplied));
     }
-    install(situation, code.as_ref(), session, output, errors)
+    Ok(UpdateAgreement {
+        install,
+        on_metered,
+    })
 }
 
 pub fn asks(
@@ -152,14 +151,16 @@ pub fn asks(
     Ok(is_yes(&read_answer(input)?))
 }
 
-/// `code`: what the user was asked about just before.
-fn install(
+/// Prepares the updates, and says how this ended. `needs_presence`: the user said to be in front of
+/// the computer at the restart.
+pub fn prepare(
     situation: &Situation,
-    code: Option<&CodeBeforeUpdates>,
+    preparation: &mut UpdatePreparation,
+    needs_presence: bool,
     session: &mut Session,
     output: &mut dyn Write,
     errors: &mut dyn Write,
-) -> io::Result<Before> {
+) -> io::Result<()> {
     let styles = situation.styles;
     let copy = create_copy(situation.machine, situation.error_styles, true, errors)?;
     let copy_path = copy.as_ref().map(|copy: &LogCopy| copy.path().to_owned());
@@ -167,74 +168,60 @@ fn install(
     output.flush()?;
     let mut progress = Progress {
         situation,
-        code,
+        needs_presence,
         input: &mut *session.input,
         output: &mut *output,
         written: Ok(()),
         declined: false,
         phase: None,
-        flatpaks: Flatpaks::default(),
+        not_updated: NotUpdated::default(),
     };
     let user = UserFlatpaks {
         machine: situation.machine,
         executor: session.executor,
     };
-    let ending = update(session.helper, copy, &user, &mut progress);
+    let ending = preparation.run(session.helper, copy, &user, &mut progress);
     let Progress {
         written,
         phase,
-        mut flatpaks,
+        mut not_updated,
         ..
     } = progress;
-    let written = written.and_then(|()| flatpaks.write_failures(output, styles));
+    let flatpaks = Flatpaks {
+        may_have_changed: preparation.may_have_changed_flatpaks(),
+    };
+    let written = written.and_then(|()| not_updated.write(output, styles));
     let report = match &ending {
         UpdateEnding::Finished(report) => report,
         UpdateEnding::WithoutReport(ending) => {
-            let why = no_report(ending, &flatpaks);
+            let why = no_report(ending, flatpaks);
             write_why(ending, &why, situation.error_styles, errors)?;
             if matches!(ending, Ending::Interrupted) {
                 write_logs(output, copy_path.as_deref(), true, OF_UPDATE)?;
             }
-            return Ok(Before::Ends(Exit::NothingApplied));
+            return Ok(());
         }
     };
     if report.outcome == UpdateOutcome::Armed {
         // The user has agreed, even if nobody reads the output any more.
         let _ = written.and_then(|()| write_logs(output, copy_path.as_deref(), true, OF_UPDATE));
-        restart(situation, session, output)?;
-        return Ok(Before::Ends(Exit::NothingApplied));
+        return writeln!(
+            output,
+            "\n{} The next restart installs them. {UNDO}",
+            styles.paint(Style::Done, "The updates are scheduled.")
+        );
     }
     written?;
-    write_report(output, styles, report, phase.as_ref(), &flatpaks)?;
-    write_logs(output, copy_path.as_deref(), true, OF_UPDATE)?;
-    // An update can be announced that DNF cannot install: it must not be in the way.
-    Ok(match report.outcome {
-        UpdateOutcome::NothingToDo => Before::goes_on(flatpaks),
-        _ => Before::Ends(Exit::NothingApplied),
-    })
+    write_report(output, styles, report, phase.as_ref(), flatpaks)?;
+    write_logs(output, copy_path.as_deref(), true, OF_UPDATE)
 }
 
 const OF_UPDATE: &str = "Log of this update";
 
-/// The user agreed to this restart, and the updates wait for it. The choices are only saved
-/// now: a cancelled update leaves nothing to resume.
-fn restart(situation: &Situation, session: &mut Session, output: &mut dyn Write) -> io::Result<()> {
-    writeln!(
-        output,
-        "\n{} The next restart installs them. {UNDO}",
-        situation
-            .styles
-            .paint(Style::Done, "The updates are scheduled.")
-    )?;
-    let reason = RestartReason::PreparedUpdates;
-    let request = restart::prepare(situation, reason, situation.ids_to_run(), output)?;
-    restart::restart(situation, session.restarter, &request, output)
-}
-
 /// Shows the update as it goes, and asks the last question.
 struct Progress<'a, 'b> {
     situation: &'a Situation<'a>,
-    code: Option<&'a CodeBeforeUpdates>,
+    needs_presence: bool,
     input: &'b mut dyn BufRead,
     output: &'b mut dyn Write,
     /// The update goes on even if nobody reads the output, but is not agreed to then.
@@ -242,12 +229,12 @@ struct Progress<'a, 'b> {
     declined: bool,
     /// The last one, apart from the cleaning that follows a failure.
     phase: Option<UpdatePhase>,
-    flatpaks: Flatpaks,
+    not_updated: NotUpdated,
 }
 
 impl Interface for Progress<'_, '_> {
     fn tell(&mut self, event: &Event) {
-        self.flatpaks.note(event);
+        self.not_updated.note(event);
         if self.written.is_ok() {
             self.written = self.write(event).and_then(|()| self.output.flush());
         }
@@ -349,7 +336,7 @@ impl Progress<'_, '_> {
 
     fn ask(&mut self, leaving: &[Removed]) -> io::Result<bool> {
         let styles = self.situation.styles;
-        self.flatpaks.write_failures(self.output, styles)?;
+        self.not_updated.write(self.output, styles)?;
         writeln!(
             self.output,
             "\n{} They are installed while the computer restarts, which can take several \
@@ -358,7 +345,9 @@ impl Progress<'_, '_> {
             styles.paint(Style::Done, "The updates are ready."),
             restart::closing(self.situation.machine)
         )?;
-        remote::recall_presence(self.code, self.output)?;
+        if self.needs_presence {
+            remote::recall_presence(self.output)?;
+        }
         warn_if_on_battery(self.situation.machine, styles, self.output)?;
         let mut question = "Restart now to install them? [y/N]";
         if !leaving.is_empty() {
@@ -412,7 +401,7 @@ fn write_report(
     styles: Styles,
     report: &UpdateReport,
     phase: Option<&UpdatePhase>,
-    flatpaks: &Flatpaks,
+    flatpaks: Flatpaks,
 ) -> io::Result<()> {
     writeln!(output)?;
     match &report.outcome {
@@ -530,7 +519,7 @@ fn failure(reason: &FailureReason, phase: Option<&UpdatePhase>) -> String {
     }
 }
 
-fn no_report(ending: &Ending, flatpaks: &Flatpaks) -> String {
+fn no_report(ending: &Ending, flatpaks: Flatpaks) -> String {
     let unchanged = flatpaks.nothing_was("changed");
     match ending {
         Ending::Finished(_) => String::new(),

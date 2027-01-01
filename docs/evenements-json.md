@@ -2,7 +2,7 @@
 
 Ce que l'assistant root reçoit et écrit quand il applique des modifications, prépare la mise à jour préalable ou désinstalle un logiciel, et ce qu'une interface fait ensuite : bilan, écran MOK, redémarrage, reprise, journal. À lire pour écrire l'écran d'application d'une interface, ou un programme qui lit l'assistant.
 
-- **Une interface écrite en Rust ne lit pas ces lignes elle-même** : `session::apply` et `update::session::update`, dans `crates/application`, lancent l'assistant, donnent chaque événement et disent comment il s'est terminé. Elles ne rendent la main qu'à la fin : les appeler hors du fil de l'interface. Les types Rust portent les noms de ce document.
+- **Une interface écrite en Rust ne lit pas ces lignes elle-même** : `session::apply` et, pour la mise à jour préalable, `flow::UpdatePreparation::run`, dans `crates/application`, lancent l'assistant, donnent chaque événement et disent comment il s'est terminé. Elles ne rendent la main qu'à la fin : les appeler hors du fil de l'interface. Les types Rust portent les noms de ce document.
 - Dans quel ordre montrer tout cela, et quelles questions poser : [parcours commun aux interfaces](../documentations/interface-parcours.md).
 - Le plan, ses codes et ses avertissements : [plan-json.md](plan-json.md). Comment la mise à jour et le redémarrage marchent à l'intérieur, et leurs pannes : [mises-a-jour.md](../documentations/mises-a-jour.md). Où est quoi dans le code : [carte du code](architecture.md). Pourquoi l'assistant ne reçoit que des identifiants : [ADR 0002](adr/0002-assistant-root-par-identifiants.md).
 
@@ -320,7 +320,7 @@ Un seul objet, écrit à la fin. Sans `--yes`, rien n'est demandé et rien n'est
 
 ## Avant la mise à jour préalable
 
-L'assistant ne vérifie pas que le système est à jour : **c'est à l'interface de ne rien appliquer avant**, sauf si le plan n'a [aucune étape de root](#étapes-sans-root). Elle se renseigne elle-même, sans root et sans télécharger de paquet. Rien de cela ne passe par les événements. Les [préalables](#les-préalables) le font pour elle jusqu'aux mises à jour à installer. Exemple complet : `crates/cli/src/preliminaries.rs`, puis `update.rs`.
+L'assistant ne vérifie pas que le système est à jour : **c'est à l'interface de ne rien appliquer avant**, sauf si le plan n'a [aucune étape de root](#étapes-sans-root). Elle se renseigne elle-même, sans root et sans télécharger de paquet. Rien de cela ne passe par les événements. Les [préalables](#les-préalables) le font pour elle. Exemple complet : `crates/cli/src/preliminaries.rs`.
 
 Exception : avec [`driver-module-missing`](plan-json.md#module-nvidia-manquant), la réparation du pilote passe avant toute mise à jour. Deux autres : [une étape inachevée dont le démarrage a besoin](#une-étape-inachevée-avant-les-mises-à-jour), et [un code MOK perdu ou incertain](#le-code-mok-avant-les-mises-à-jour).
 
@@ -333,7 +333,7 @@ Exception : avec [`driver-module-missing`](plan-json.md#module-nvidia-manquant),
 | `NothingAllowed` | le module du pilote NVIDIA manque et ce plan ne le répare pas : rien ne peut être appliqué. [`driver-module-missing`](plan-json.md#module-nvidia-manquant) dit quoi faire |
 | `RepairCancels` | la réparation annule cette mise à jour programmée : le dire avant l'accord |
 | `FirmwareUpdates` | annoncer ces mises à jour du firmware : `device`, `installed`, `available`. Pixodrome ne les installe pas. Sans cette étape, rien ne prouve qu'il n'y en a aucune |
-| `Unfinished` | dire [ce qui est inachevé](#une-étape-inachevée-avant-les-mises-à-jour). Rien ne suit |
+| `Unfinished` | dire [ce qui est inachevé](#une-étape-inachevée-avant-les-mises-à-jour). `scheduled` : la mise à jour déjà programmée qui passerait d'abord ; `None` pour celles à installer. Avec `ApplyFirst`, et quelqu'un pour répondre, ce plan passe avant elles. Sinon, rien ne suit |
 | `ScheduledUpdate` | dire qu'une mise à jour est déjà programmée, par qui, et qu'elle passe d'abord |
 | `Build` | [un pilote se compile](#un-pilote-se-compile-avant-les-mises-à-jour), ou n'a pas pu l'être. S'il se compile, proposer d'attendre, puis rendre `build` à `waited` |
 | `ScheduledRestart` | dire ce que fait le redémarrage. Avec un `code`, poser [ses questions](#le-code-mok-avant-les-mises-à-jour), puis donner les réponses à `answer`. Sans personne pour répondre, dire de redémarrer sans Pixodrome, après la compilation si `is_building` |
@@ -345,9 +345,16 @@ Exception : avec [`driver-module-missing`](plan-json.md#module-nvidia-manquant),
 | `ChangedPackages` | le système est à jour, mais ces paquets ont changé depuis le démarrage : les nommer. Si `is_restart_advised`, proposer de redémarrer, puis donner la réponse à `answer` (`restart`). Sans oui, l'application continue, et rien n'est retenu |
 | `UpdatesCanWait` | d'autres mises à jour sont sorties, mais les nôtres ont moins de 24 heures : avertir et continuer |
 | `UnknownUpdates` | personne ne sait si des mises à jour attendent, avec la cause. **Jamais à dire « à jour ».** `can_wait` : les nôtres ont moins de 24 heures, cela suffit. Sinon rien ne peut être appliqué : proposer de réessayer, puis appeler `search_again` |
-| `UpdatesToInstall` | des mises à jour passent d'abord : suivre [la suite de cette partie](#installer-les-mises-à-jour-dabord), que les préalables ne font pas encore |
+| `UpdatesFirst` | des mises à jour passent d'abord : voir [les installer](#installer-les-mises-à-jour-dabord). Sans personne pour répondre, dire de les installer autrement : les étapes suivantes disent seulement ce qu'il faut savoir pour cela |
+| `CodeBeforeUpdates` | une demande de clé attend l'écran MOK : poser [ses questions](#le-code-mok-avant-les-mises-à-jour), puis donner les réponses à `answer`. `next`, avec les mêmes réponses, dit ce qui suit. Sans personne pour répondre, le dire seulement |
+| `CalculateNeeds` | dire que le calcul peut durer, le lancer avec `run` hors du fil de l'interface, 3 minutes au plus, puis rendre `needs` à `calculated`. `replaced_fedora` : cette version de Fedora est téléchargée, mais pas programmée, et les mises à jour la remplacent. Le dire avant l'accord |
+| `NotEnoughSpace` | pas assez de place : dire où (`mount`), combien il faut (`needed`) et ce qui est libre (`free`). Rien ne peut être téléchargé, et rien ne suit |
+| `ProposedUpdates` | montrer ce que prennent les mises à jour, demander l'accord, puis le donner à `agree` |
+| `PrepareUpdates` | l'accord est donné : lancer `preparation`, puis la rendre à `prepared`. Si `needs_presence`, rappeler avec la dernière question d'être devant l'ordinateur au redémarrage, à cause de l'écran MOK |
 | `Ready` | plus rien de cette liste ne passe avant l'application |
 | `Stopped` | s'arrêter : les étapes précédentes ont dit pourquoi, ou l'utilisateur n'a pas dit oui |
+
+`may_have_changed_flatpaks`, à tout moment et donc aussi après `Ready` ou `Stopped` : des Flatpak ont pu être mis à jour, même si rien d'autre n'a changé. Ne jamais dire alors que rien n'a changé, ni pendant les préalables, ni si l'application ne commence pas. Tant que la préparation donnée n'est pas rendue, la réponse est `true`.
 
 `is_attended` : `false` si personne ne peut répondre (`--yes`). Les étapes sont alors seulement à dire : rien n'est attendu, retenu ni redémarré.
 
@@ -372,23 +379,35 @@ Une seule peut l'être à la fois. Les préalables le regardent avant toute rech
 | | `Updates` : des mises à jour que DNF garde, de GNOME Software, d'un autre outil ou de Pixodrome | regarder `waits_for_restart`. S'il répond `false`, chercher d'abord : notre mise à jour préalable les remplace, sans rien demander de plus. Mais si l'application commencerait sans elle (système à jour, paquets en attente d'un module, ou nôtre de moins de 24 heures), même conduite que pour `PackageKit` |
 | | `None` | rien n'est programmé, même si DNF a téléchargé quelque chose |
 | `update::last::waits_for_restart` | `true` | des mises à jour déjà acceptées n'attendent que leur redémarrage : proposer seulement celui-ci |
-| `update::scheduled::downloaded_version` | une version de Fedora | téléchargée, mais pas programmée : dire, avant l'accord, que la préparation la remplace |
 
 La réparation du pilote NVIDIA reste possible, mais annule ce qui est programmé : le dire avant l'accord.
 
 ### Installer les mises à jour d'abord
 
-À `UpdatesToInstall`. Avant le premier accord, regarder ce qui passe avant elles : [une étape inachevée](#une-étape-inachevée-avant-les-mises-à-jour), [un pilote qui se compile](#un-pilote-se-compile-avant-les-mises-à-jour), puis [le code MOK](#le-code-mok-avant-les-mises-à-jour). Ensuite, la mise à jour est-elle possible maintenant ?
+Les préalables les installent, et donnent seuls leur redémarrage. Dans cet ordre : [une étape inachevée](#une-étape-inachevée-avant-les-mises-à-jour), `UpdatesFirst`, [un pilote qui se compile](#un-pilote-se-compile-avant-les-mises-à-jour), [le code MOK](#le-code-mok-avant-les-mises-à-jour) et la présence devant l'ordinateur à distance, ce que prennent les mises à jour, l'accord, la préparation, puis le redémarrage. Rien n'est téléchargé avant l'accord.
 
-| Fonction | Conduite |
+`ProposedUpdates` donne :
+
+| Champ | Ce que l'interface en fait |
 |---|---|
-| `update::conditions::update_needs` | montrer `download`, en octets, avant l'accord. Si `shortages` n'est pas vide, dire où (`mount`), combien il faut (`needed`) et ce qui est libre (`free`), et ne pas lancer l'assistant. La compilation du module NVIDIA y est comptée, avec sa place dans `/tmp`, ou dans `/var/tmp` si `/tmp` est trop petit. `None` : taille inconnue, le dire et continuer |
-| `update::conditions::is_metered` | demander l'accord de télécharger sur cette connexion. Un état inconnu rend `false` : pas de question |
-| `update::conditions::is_on_battery` | à `update-ready` : conseiller de brancher l'ordinateur, sans bloquer |
+| `download` | montrer la taille, en octets. 0 : DNF ne trouve rien à installer. `None` : ni la taille ni la place ne sont connues, le dire ; cela n'empêche rien. La compilation du module NVIDIA est comptée dans la place, dans `/tmp`, ou dans `/var/tmp` si `/tmp` est trop petit |
+| `updates_flatpaks` | dire que les Flatpak sont mis à jour aussi, sans attendre le redémarrage, et que leur taille n'est pas connue |
+| `is_metered` | la connexion est limitée : demander un second accord, `on_metered`. Un état inconnu vaut `false` |
+
+`agree` reçoit un `UpdateAgreement` : `install`, et `on_metered` si la connexion est limitée. Sans les accords nécessaires, rien ne suit.
+
+`UpdatePreparation::run` lance la [mise à jour préalable](#mise-à-jour-préalable). Elle garde sa forme : elle appelle l'interface (`update::session::Interface`) pour montrer l'avancement et poser la dernière question. Une fenêtre la lance donc dans un fil à part. À cette question, conseiller aussi de brancher l'ordinateur si `update::conditions::is_on_battery`, sans bloquer. Ce qu'elle rend sert seulement à montrer le résultat ; la suite vient des préalables :
+
+| La préparation | Suite des préalables |
+|---|---|
+| `armed` | `AgreedRestart` : l'utilisateur vient d'accepter ce redémarrage. Les choix ne sont retenus qu'à ce moment |
+| `nothing-to-do` | l'application peut suivre |
+| `cancelled`, `failed`, résultat inconnu ou fin sans bilan | `Stopped` |
+| pas rendue, ou celle d'une tentative précédente | `Stopped` |
 
 ## Mise à jour préalable
 
-`--update-system` prépare les mises à jour DNF, attend l'accord de l'utilisateur, puis les arme : le prochain démarrage les installe. L'assistant ne redémarre pas. En Rust, `update::session::update` s'en charge, et pose la question par `Interface::agrees`.
+`--update-system` prépare les mises à jour DNF, attend l'accord de l'utilisateur, puis les arme : le prochain démarrage les installe. L'assistant ne redémarre pas. En Rust, `flow::UpdatePreparation::run` s'en charge, et pose la question par `Interface::agrees`. Les [préalables](#installer-les-mises-à-jour-dabord) la donnent, une fois les accords obtenus.
 
 Déroulement :
 
@@ -419,7 +438,7 @@ Déroulement :
 
 | `phase` | Ce qui commence |
 |---|---|
-| `user-flatpaks` | les Flatpak de l'utilisateur. **Donnée par `update::session::update`, jamais par l'assistant** |
+| `user-flatpaks` | les Flatpak de l'utilisateur. **Donnée par `UpdatePreparation::run`, jamais par l'assistant** |
 | `system-flatpaks` | ceux du système |
 | `preparing-module` | recherche de ce dont le module NVIDIA a besoin |
 | `building-module` | sa compilation |
@@ -431,7 +450,7 @@ Déroulement :
 
 | `outcome` | Sens et conduite |
 |---|---|
-| `armed` | le prochain démarrage installe les mises à jour : le lien `/system-update` a été relu. L'interface demande alors le redémarrage |
+| `armed` | le prochain démarrage installe les mises à jour : le lien `/system-update` a été relu. Les préalables donnent alors le redémarrage |
 | `nothing-to-do` | DNF n'a rien à préparer, même s'il annonçait quelque chose. L'application peut suivre |
 | `cancelled` | pas d'accord, ou arrêt demandé |
 | `failed` (`reason`, `messages`) | voir [Raisons d'un échec](#raisons-dun-échec) |
@@ -572,7 +591,7 @@ En Setup Mode, si quelque chose attend le redémarrage, seul le redémarrage nor
 
 ### Une étape inachevée avant les mises à jour
 
-Installer des mises à jour redémarre l'ordinateur. Si une application précédente attend un redémarrage et que ce dont le démarrage a besoin n'a pas abouti, la fin a dit de ne pas redémarrer (`Unfinished`) : les mises à jour ne doivent pas le faire non plus (décision du mainteneur, 01/01/2027). `flow::UnfinishedBeforeUpdates::new` (`crates/application/src/flow/unfinished.rs`) le dit. L'appeler chaque fois que des mises à jour passent avant le plan, à installer ou déjà programmées, avant tout téléchargement et **avant** [`CodeBeforeUpdates`](#le-code-mok-avant-les-mises-à-jour) : aucun redémarrage ne suit, donc la question sur le code ne se pose pas. `None` : les mises à jour passent d'abord, comme d'habitude. C'est le cas d'un échec isolé, sans rien qui attend un redémarrage.
+Installer des mises à jour redémarre l'ordinateur. Si une application précédente attend un redémarrage et que ce dont le démarrage a besoin n'a pas abouti, la fin a dit de ne pas redémarrer (`Unfinished`) : les mises à jour ne doivent pas le faire non plus (décision du mainteneur, 01/01/2027). `flow::UnfinishedBeforeUpdates::new` (`crates/application/src/flow/unfinished.rs`) le dit. Les [préalables](#les-préalables) l'appellent chaque fois que des mises à jour passent avant le plan, à installer ou déjà programmées, avant tout téléchargement et **avant** [`CodeBeforeUpdates`](#le-code-mok-avant-les-mises-à-jour) : aucun redémarrage ne suit, donc la question sur le code ne se pose pas. `None` : les mises à jour passent d'abord, comme d'habitude. C'est le cas d'un échec isolé, sans rien qui attend un redémarrage.
 
 | `UnfinishedBeforeUpdates` | Quand | Ce que fait l'interface |
 |---|---|---|
@@ -582,9 +601,9 @@ Installer des mises à jour redémarre l'ordinateur. Si une application précéd
 
 ### Le code MOK avant les mises à jour
 
-Installer des mises à jour redémarre l'ordinateur : si une demande de clé d'une application précédente attend encore, l'écran MOK vient à ce moment. `flow::CodeBeforeUpdates::new` (`crates/application/src/flow/before_updates.rs`) le dit. L'appeler chaque fois que des mises à jour passent avant le plan, à installer ou déjà programmées, et avant tout téléchargement. `None` : rien n'attend.
+Installer des mises à jour redémarre l'ordinateur : si une demande de clé d'une application précédente attend encore, l'écran MOK vient à ce moment. `flow::CodeBeforeUpdates::new` (`crates/application/src/flow/before_updates.rs`) le dit. Les [préalables](#les-préalables) l'appellent chaque fois que des mises à jour passent avant le plan, à installer ou déjà programmées, et avant tout téléchargement. `None` : rien n'attend.
 
-`advice` est `Find` : montrer les étapes, puis demander si l'utilisateur a encore le code. `AskAgain` : ne rien demander, car aucune réponse ne permet ce redémarrage. `LeaveScreen` : le montrer, puis continuer. `asks_presence`, à appeler avec la réponse sur le code, dit s'il faut demander aussi si l'utilisateur sera devant l'ordinateur. `needs_presence` : la session est à distance et le prochain démarrage peut s'arrêter sur cet écran, même avec `AskAgain` ; le dire à quelqu'un qui devra redémarrer sans Pixodrome. `next` reçoit les réponses, dans `Answers` comme à la fin (sans réponse, c'est non), et dit la suite :
+`advice` est `Find` : montrer les étapes, puis demander si l'utilisateur a encore le code. `AskAgain` : ne rien demander, car aucune réponse ne permet ce redémarrage. `LeaveScreen` : le montrer, puis continuer. `asks_presence`, à appeler avec la réponse sur le code, dit s'il faut demander aussi si l'utilisateur sera devant l'ordinateur. `needs_presence` : la session est à distance et le prochain démarrage peut s'arrêter sur cet écran, même avec `AskAgain` ; le dire à quelqu'un qui devra redémarrer sans Pixodrome. `next` reçoit les réponses, dans `Answers` comme à la fin, et dit la suite. Si le code est demandé et que l'interface ne donne aucune réponse aux préalables, rien ne suit, pas même ce plan :
 
 | `UpdatesNext` | Quand | Ce que fait l'interface |
 |---|---|---|
@@ -596,7 +615,7 @@ Installer des mises à jour redémarre l'ordinateur : si une demande de clé d'u
 
 ### Un pilote se compile avant les mises à jour
 
-`flow::BuildBeforeRestart::new` (`crates/application/src/flow/background_build.rs`) dit si le pilote NVIDIA empêche un redémarrage. L'appeler sans root, avant tout téléchargement et avant de proposer le redémarrage, avec le `UpdateRestart` concerné : `ToInstall`, `Scheduled` ou `ChangedPackages`. `None` : rien ne l'empêche. Pour les mises à jour, après [`UnfinishedBeforeUpdates`](#une-étape-inachevée-avant-les-mises-à-jour), car la réparation n'attend pas, et avant la question sur le code MOK.
+`flow::BuildBeforeRestart::new` (`crates/application/src/flow/background_build.rs`) dit si le pilote NVIDIA empêche un redémarrage. Les [préalables](#les-préalables) l'appellent sans root, avant tout téléchargement et avant de proposer le redémarrage, avec le `UpdateRestart` concerné : `ToInstall`, `Scheduled` ou `ChangedPackages`. `None` : rien ne l'empêche. Pour les mises à jour, après [`UnfinishedBeforeUpdates`](#une-étape-inachevée-avant-les-mises-à-jour), car la réparation n'attend pas, et avant la question sur le code MOK.
 
 - `InProgress` : il se compile, ou rien ne permet de le savoir. Proposer d'attendre. Après un oui, appeler `wait`, hors du fil de l'interface, jusqu'à ce qu'il ne rende plus `None` : chaque appel dure 10 secondes au plus, et le tout 30 minutes. Ne plus l'appeler suffit pour abandonner.
 - `Failed` : une compilation précédente a échoué, et le module manque toujours.
@@ -611,20 +630,18 @@ Installer des mises à jour redémarre l'ordinateur : si une demande de clé d'u
 
 Sans personne pour répondre (`--yes`), n'attendre jamais : avertir seulement.
 
-Pour une mise à jour déjà programmée et pour des paquets changés depuis le démarrage, les [préalables](#les-préalables) posent eux-mêmes cette question, dans le bon ordre, comme les deux précédentes pour la première. Seul `ToInstall` est encore à demander par l'interface.
-
 ### Demander le redémarrage
 
 `flow::RestartRequest` (`crates/application/src/flow/restart.rs`) est la seule façon de redémarrer, vers le firmware comprise. Elle va en deux temps, car le bureau peut fermer l'interface aussitôt :
 
-1. `RestartRequest::new` retient les [choix](#choix-retenus) et rend ce qu'il faut montrer. L'appeler avant de poser la question. Exception, `ChangedPackages`, que les préalables donnent après le oui, car sans ce redémarrage l'application continue. S'arrêter là ne redémarre rien, et les choix restent retenus.
+1. `RestartRequest::new` retient les [choix](#choix-retenus) et rend ce qu'il faut montrer. L'appeler avant de poser la question. Exceptions, que les préalables donnent après le oui : `ChangedPackages`, car sans ce redémarrage l'application continue, et `PreparedUpdates`, car une mise à jour annulée ne laisse rien à reprendre. S'arrêter là ne redémarre rien, et les choix restent retenus.
 2. `send`, seulement après un oui, demande le redémarrage.
 
 Après une application, ou sans rien à appliquer, `End` prépare cette demande et seul `End::restart_request` la donne : elle la refuse tant que le code MOK n'est pas noté, qu'une étape nécessaire au démarrage n'a pas abouti ou qu'un pilote se compile. `reason` y vaut `None`.
 
 **À distance**, une demande vers les réglages du firmware retient les choix, mais ne peut pas être envoyée : `is_out_of_reach` le dit. Ne rien demander alors, et dire de le faire devant l'ordinateur. `send` la refuse de toute façon.
 
-**Limite : pour le reste, `RestartRequest::new` ne refuse rien.** Cette fonction est publique et ne vérifie aucun de ces trois dangers, même s'ils viennent d'une application précédente. `ScheduledUpdate` et `ChangedPackages` font exception : seuls les [préalables](#les-préalables) donnent ces redémarrages, et une interface qui les demanderait à `new` ne compile pas. Pour les autres redémarrages ci-dessous, c'est donc encore à l'interface d'y veiller : pour une étape inachevée, avec [`UnfinishedBeforeUpdates`](#une-étape-inachevée-avant-les-mises-à-jour), pour un pilote qui se compile, avec [`BuildBeforeRestart`](#un-pilote-se-compile-avant-les-mises-à-jour), puis pour le code MOK, avec [`CodeBeforeUpdates`](#le-code-mok-avant-les-mises-à-jour). Une interface qui l'appellerait après une application, au lieu de passer par `End`, perdrait aussi cette protection. Ces vérifications viendront avec la [tranche 2](feuille-de-route.md#parcours-commun-aux-interfaces).
+**Limite : pour le reste, `RestartRequest::new` ne refuse rien.** Cette fonction est publique et ne vérifie aucun de ces trois dangers, même s'ils viennent d'une application précédente. Seul le redémarrage pour `SecureBoot` peut encore lui être demandé : c'est donc à l'interface d'y veiller. Les [préalables](#les-préalables) donnent seuls les trois autres, une fois ces dangers écartés, et une interface qui les demanderait à `new` ne compile pas. Une interface qui l'appellerait après une application, au lieu de passer par `End`, perdrait aussi cette protection. Ces vérifications viendront avec la [tranche 2](feuille-de-route.md#parcours-commun-aux-interfaces).
 
 **Qui redémarre ?** `flow::restarting_desktop` le dit, à appeler avant chaque question sur un redémarrage. `Some` : GNOME ou KDE, qui laisse enregistrer les documents. C'est celui de la session ou, depuis une console ou par SSH, celui que **le même utilisateur** a ouvert sur l'ordinateur. `screen` dit où il affiche sa demande : `OfThisSession`, `OtherConsole` (l'utilisateur est devant l'ordinateur, dans une console : lui dire de passer à son bureau) ou `Distant` (la session est à distance). Hors d'`OfThisSession`, dire avant la question que des documents y sont peut-être ouverts, et après le oui, où la demande s'affiche. `None`, dans un autre bureau ou si aucun des deux n'est ouvert : `systemctl reboot`. **Dire alors avant la question que toutes les applications seront fermées sans rien demander.** Ce n'est pas toujours le `desktop` du plan : un bureau installé peut être fermé, et le lui demander pourrait lancer son service. Le constat : [mises-a-jour.md](../documentations/mises-a-jour.md#bureau-ouvert-vu-dune-console-ou-de-ssh).
 
@@ -633,7 +650,7 @@ Les redémarrages qu'elle sert à demander :
 | `reason` | Situation |
 |---|---|
 | `SecureBoot` | vers les réglages du firmware, pour changer Secure Boot |
-| `PreparedUpdates` | nos mises à jour viennent d'être programmées |
+| `PreparedUpdates` | nos mises à jour viennent d'être programmées. Seulement par les préalables |
 | `ScheduledUpdate` | une mise à jour l'était déjà, par Pixodrome (`is_ours`) ou par un autre programme. Seulement par les [préalables](#les-préalables) |
 | `ChangedPackages` | des paquets ont changé depuis le démarrage. Seulement par les préalables |
 

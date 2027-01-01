@@ -97,11 +97,11 @@ pub fn write_nobody_in_front(output: &mut dyn Write) -> io::Result<()> {
 
 /// To a user who has to restart without Pixodrome.
 pub fn warn_of_own_restart(
-    code: Option<&CodeBeforeUpdates>,
+    code: &CodeBeforeUpdates,
     output: &mut dyn Write,
     styles: Styles,
 ) -> io::Result<()> {
-    if code.is_some_and(|code| code.needs_presence) {
+    if code.needs_presence {
         write_screen_waits(output, styles)?;
     }
     Ok(())
@@ -109,12 +109,9 @@ pub fn warn_of_own_restart(
 
 /// Before the question about the restart that installs the updates: the user said to be there
 /// before they were prepared, which takes a while.
-pub fn recall_presence(code: Option<&CodeBeforeUpdates>, output: &mut dyn Write) -> io::Result<()> {
-    if code.is_some_and(|code| code.needs_presence) {
-        writeln!(
-            output,
-            "Be in front of this computer then: the blue screen comes first."
-        )?;
-    }
-    Ok(())
+pub fn recall_presence(output: &mut dyn Write) -> io::Result<()> {
+    writeln!(
+        output,
+        "Be in front of this computer then: the blue screen comes first."
+    )
 }

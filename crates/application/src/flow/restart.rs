@@ -39,7 +39,9 @@ pub fn restarting_desktop(machine: &dyn Machine) -> Option<RestartingDesktop> {
 pub enum RestartReason {
     /// The user turns Secure Boot on or off, in the settings of the firmware.
     SecureBoot,
-    /// The updates that Pixodrome has just scheduled. The user has already agreed.
+    /// The updates that Pixodrome has just scheduled. The user has already agreed. From
+    /// [`super::Preliminaries`] only.
+    #[non_exhaustive]
     PreparedUpdates,
     /// An update that was already scheduled: by Pixodrome earlier, or by another tool. From
     /// [`super::Preliminaries`] only.
@@ -167,11 +169,9 @@ impl RestartRequest {
     /// **Refuses nothing**, except the settings of the firmware from a remote session, with
     /// [`Self::is_out_of_reach`]. It does not check that the user has a code that waits for the MOK
     /// screen, that what the next start needs has succeeded, nor that no driver is being built:
-    /// only [`super::End::restart_request`] does, and [`super::Preliminaries`] for an update that
-    /// was already scheduled and for packages that changed. Until the other restarts have their own checks here
-    /// (docs/feuille-de-route.md, second part of the flow), the interface has to make sure of it:
-    /// before updates, with [`super::UnfinishedBeforeUpdates`], [`super::BuildBeforeRestart`] and
-    /// [`super::CodeBeforeUpdates`], in this order.
+    /// only [`super::End::restart_request`] and [`super::Preliminaries`] do. An interface can only
+    /// make the restart for Secure Boot, and has to make sure of it until this one has its own
+    /// checks here (docs/feuille-de-route.md, second part of the flow).
     ///
     /// `remaining` is what the plan still has to do: [`pixodrome_engine::Plan::ids_to_run`].
     pub fn new(

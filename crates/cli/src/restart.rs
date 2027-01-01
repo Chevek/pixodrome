@@ -35,7 +35,7 @@ impl Notes {
             return Self::default();
         };
         let (during, waiting) = match request.reason {
-            Some(RestartReason::PreparedUpdates) => (
+            Some(RestartReason::PreparedUpdates { .. }) => (
                 "The updates are installed before the login screen: do not turn off this computer.",
                 "The updates stay ready: the next restart installs them.",
             ),

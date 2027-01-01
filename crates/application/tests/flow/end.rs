@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use pixodrome_application::flow::{
     Answers, Awaited, ChoicesOutcome, During, End, EndInputs, NextPass, NextPassStart, Question,
-    Remaining, RestartReason, RestartRefusal, RestartRequest, plan,
+    Remaining, RestartRefusal, plan,
 };
 use pixodrome_application::session::{self, Ending, NotRestarted, Restart};
 use pixodrome_application::{DriverBuild, Outcome, Report, StepReport};
@@ -20,6 +20,7 @@ use crate::fake_computer::fake_machine::FakeMachine;
 use crate::fake_computer::restarts::DesktopAnswer;
 use crate::fake_computer::{Build, Execution, FakeComputer};
 use crate::support::{DESKTOPS, choices, ids, prevent_saving, saved};
+use crate::updates_first::prepared_restart;
 
 const CATALOGUE: &str = r#"
 format = 1
@@ -397,12 +398,9 @@ fn choices_that_cannot_be_forgotten_are_told_too() {
     let computer = computer("GNOME");
     computer.machine.change_command("check key", 0, "");
     end(&computer, &choices(&["key"], &["fonts"]));
-    RestartRequest::new(
-        &computer.machine,
-        RestartReason::PreparedUpdates,
-        &choices(&["key"], &["fonts"]),
-        ids(&["key"]),
-    );
+    computer.machine.change_command("check key", 1, "");
+    prepared_restart(&computer, &choices(&["key"], &["fonts"]));
+    computer.machine.change_command("check key", 0, "");
     let directory = computer.saved_choices().parent().unwrap().to_owned();
     fs::set_permissions(&directory, fs::Permissions::from_mode(0o500)).unwrap();
     let end = end_of_resumption(&computer);

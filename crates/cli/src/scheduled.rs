@@ -126,7 +126,10 @@ pub fn write_own_restart(
         output,
         "Nothing was changed. {restart} this computer, then run this command again."
     )?;
-    remote::warn_of_own_restart(code, output, situation.styles)
+    match code {
+        Some(code) => remote::warn_of_own_restart(code, output, situation.styles),
+        None => Ok(()),
+    }
 }
 
 /// What the restart does, before any question about it.

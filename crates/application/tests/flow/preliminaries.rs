@@ -42,7 +42,7 @@ pub fn lead<T>(
 }
 
 /// The same, if the plan prepares the computer for Secure Boot, and this only comes with it.
-fn lead_with<T>(
+pub fn lead_with<T>(
     computer: &FakeComputer,
     choices: &Choices,
     is_attended: bool,
@@ -375,7 +375,7 @@ fn choices_that_cannot_be_saved_prevent_nothing() {
 }
 
 /// A kernel whose module is missing.
-const KERNEL: &str = "7.4.0-300.fc45.x86_64";
+pub const KERNEL: &str = "7.4.0-300.fc45.x86_64";
 
 fn building(end: Build) -> FakeComputer {
     let computer = with_discover().building_a_driver(end);
@@ -494,7 +494,7 @@ fn what_the_next_start_needs_comes_before_the_restart() {
                 ),
             ] {
                 let steps = without_answers(&computer, &choices(&[], refused), is_attended);
-                let scheduled = DISCOVER;
+                let scheduled = Some(DISCOVER);
                 let told = Step::Unfinished {
                     unfinished,
                     scheduled,

@@ -2,9 +2,10 @@
 //! user (docs/adr/0012). One module for each part.
 //!
 //! The interface leads: it asks for what comes next, shows it in its own way, then gives
-//! the answer. Nothing here waits for the user nor calls the interface back. It gets facts
-//! and codes, never sentences. What must be written for the user is written here, so that
-//! no interface forgets it.
+//! the answer. Nothing here waits for the user nor calls the interface back, except
+//! [`UpdatePreparation::run`], that the interface runs when it wants to. It gets facts and codes,
+//! never sentences. What must be written for the user is written here, so that no interface
+//! forgets it.
 
 mod background_build;
 mod before_updates;
@@ -20,8 +21,10 @@ mod restart;
 mod resume;
 mod scheduled_update;
 mod search;
+mod task;
 mod unfinished;
 mod uninstall;
+mod updates_first;
 
 pub use crate::next_steps::{NextPass, NextPassStart};
 pub use crate::prepared::remove_left;
@@ -49,3 +52,4 @@ pub use scheduled_update::ScheduledUpdate;
 pub use search::SearchInProgress;
 pub use unfinished::UnfinishedBeforeUpdates;
 pub use uninstall::{Kept, Leaving, UninstallRequest, Uninstallation, uninstall};
+pub use updates_first::{NeedsInProgress, UpdateAgreement, UpdatePreparation};

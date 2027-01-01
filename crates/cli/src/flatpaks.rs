@@ -2,9 +2,7 @@
 
 use std::io::{self, Write};
 
-use pixodrome_application::update::flatpaks::are_installed;
-use pixodrome_application::{Event, UpdatePhase};
-use pixodrome_engine::Machine;
+use pixodrome_application::Event;
 
 use crate::apply::printable;
 use crate::style::{Style, Styles};
@@ -13,10 +11,7 @@ use crate::style::{Style, Styles};
 const NAMED: usize = 10;
 
 /// To say before the user agrees, after the size of the packages.
-pub fn announce(machine: &dyn Machine, output: &mut dyn Write) -> io::Result<()> {
-    if !are_installed(machine) {
-        return Ok(());
-    }
+pub fn announce(output: &mut dyn Write) -> io::Result<()> {
     writeln!(
         output,
         "Your Flatpak applications are updated too, without waiting for the restart. The size of \
@@ -24,33 +19,16 @@ pub fn announce(machine: &dyn Machine, output: &mut dyn Write) -> io::Result<()>
     )
 }
 
-#[derive(Default)]
+/// Whether the preliminary update may have changed some, as the flow says it.
+#[derive(Clone, Copy)]
 pub struct Flatpaks {
-    /// Some may have changed.
-    touched: bool,
-    failed: bool,
-    names: Vec<String>,
+    pub may_have_changed: bool,
 }
 
 impl Flatpaks {
-    pub fn note(&mut self, event: &Event) {
-        match event {
-            Event::UpdatePhase {
-                phase: UpdatePhase::UserFlatpaks | UpdatePhase::SystemFlatpaks,
-            } => self.touched = true,
-            Event::FlatpaksNotUpdated { names, .. } => {
-                self.failed = true;
-                self.names.extend_from_slice(names);
-                self.names.sort();
-                self.names.dedup();
-            }
-            _ => {}
-        }
-    }
-
     /// The end of a message that nothing was changed, or installed: this word.
-    pub fn nothing_was(&self, changed: &str) -> String {
-        if self.touched {
+    pub fn nothing_was(self, changed: &str) -> String {
+        if self.may_have_changed {
             format!(
                 "No system package was {changed}, but Flatpak applications may already be updated."
             )
@@ -58,9 +36,27 @@ impl Flatpaks {
             format!("Nothing was {changed}.")
         }
     }
+}
+
+/// Those that could not be updated.
+#[derive(Default)]
+pub struct NotUpdated {
+    failed: bool,
+    names: Vec<String>,
+}
+
+impl NotUpdated {
+    pub fn note(&mut self, event: &Event) {
+        if let Event::FlatpaksNotUpdated { names, .. } = event {
+            self.failed = true;
+            self.names.extend_from_slice(names);
+            self.names.sort();
+            self.names.dedup();
+        }
+    }
 
     /// Names those that failed, only once: the output of DNF comes after the failure.
-    pub fn write_failures(&mut self, output: &mut dyn Write, styles: Styles) -> io::Result<()> {
+    pub fn write(&mut self, output: &mut dyn Write, styles: Styles) -> io::Result<()> {
         if !std::mem::take(&mut self.failed) {
             return Ok(());
         }

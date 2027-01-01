@@ -15,10 +15,10 @@ Preuves : **[conteneur]**, essayé dans des conteneurs Fedora 44 et 45 ; **[VM X
 ## Le trajet
 
 1. `apply` a quelque chose à faire. Il regarde si une mise à jour est déjà programmée, puis cherche celles qui attendent, sans root.
-2. S'il y en a, il montre la taille et demande l'accord. Les Flatpak de l'utilisateur sont mis à jour dans sa session.
+2. S'il y en a, et si une demande de clé attend encore, il demande d'abord si l'utilisateur a toujours le code MOK. Puis il montre la taille et demande l'accord. Les Flatpak de l'utilisateur sont mis à jour dans sa session.
 3. Un seul mot de passe : l'assistant met à jour les Flatpak du système, compile le module NVIDIA si besoin, puis fait préparer la transaction par DNF. **Rien n'est encore programmé.**
 4. L'utilisateur voit les retraits et accepte de redémarrer. L'assistant **arme** la mise à jour, puis se termine.
-5. L'interface retient les choix et le dit, puis demande le redémarrage au bureau, ou à systemd sans GNOME ni KDE ouvert.
+5. Le parcours retient les choix, l'interface le dit, puis demande le redémarrage au bureau, ou à systemd sans GNOME ni KDE ouvert.
 6. Au démarrage, systemd fait installer la transaction par DNF, avant l'écran de connexion, puis redémarre une seconde fois, même après un échec.
 7. Un nouveau terminal rappelle `pixodrome-cli apply --resume`, qui dit si la mise à jour a réussi, refait l'analyse, puis applique.
 
@@ -58,7 +58,8 @@ Les autres questions. Vue d'ensemble : `docs/architecture.md`.
 |---|---|---|
 | Quand les mises à jour sont-elles exigées ? | `crates/application/src/flow/preliminaries.rs`, `crates/application/src/updates.rs` ; phrases, `crates/cli/src/search.rs` | `crates/application/tests/flow/search.rs`, `crates/cli/tests/update.rs` |
 | Un pilote se compile encore, avant ces redémarrages | `crates/application/src/flow/background_build.rs`, `crates/cli/src/background_build.rs` | `crates/application/tests/flow/background_build.rs`, `crates/cli/tests/background_build.rs`, `tests/containers/nvidia-update.sh 44 current-background` |
-| Taille, place, connexion, batterie | `crates/application/src/update/conditions.rs`, `system/pixodrome-update-needs`, `system/pixodrome-dnf-plan` | `crates/cli/tests/update_conditions.rs` |
+| Ce qui est demandé avant de les installer, et ce qui suit la préparation | `crates/application/src/flow/preliminaries.rs`, `crates/application/src/flow/updates_first.rs` ; phrases, `crates/cli/src/update.rs` | `crates/application/tests/flow/updates_first.rs`, `crates/cli/tests/update.rs` |
+| Taille, place, connexion, batterie | `crates/application/src/update/conditions.rs`, `system/pixodrome-update-needs`, `system/pixodrome-dnf-plan` ; phrases, `crates/cli/src/update_conditions.rs` | `crates/cli/tests/update_conditions.rs` |
 | Déroulement en root, commandes DNF | `crates/application/src/update.rs`, `update/helper.rs`, `update/prepared.rs`, `update/answers.rs` | `crates/application/tests/update.rs`, `tests/containers/update.sh` |
 | Étape nécessaire au démarrage, à finir avant les mises à jour | `crates/application/src/flow/unfinished.rs`, `crates/cli/src/unfinished_before_updates.rs` | `crates/application/tests/flow/unfinished.rs`, `crates/cli/tests/unfinished_before_updates.rs`, `tests/containers/update.sh` |
 | Mise à jour programmée par un autre outil | `crates/application/src/update/scheduled.rs`, `crates/application/src/flow/preliminaries.rs`, `crates/cli/src/scheduled.rs` | `crates/cli/tests/update.rs` |

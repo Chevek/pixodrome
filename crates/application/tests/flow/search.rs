@@ -6,14 +6,17 @@ use std::thread;
 
 use pixodrome_application::flow::{
     AfterFailedBuild, Answers, Awaited, BuildBeforeRestart, BuildInProgress, ChoicesOutcome,
-    During, FailedBuild, Preliminaries, PreliminaryStep as Step, RestartReason, ScheduledUpdate,
-    SearchInProgress, UpdateRestart, WITHOUT_MODULE,
+    During, FailedBuild, Preliminaries, PreliminaryStep as Step, RestartReason, RestartRequest,
+    ScheduledUpdate, SearchInProgress, UpdateRestart, WITHOUT_MODULE,
 };
 use pixodrome_application::session::Restart;
 use pixodrome_application::update::held::HELD_BACK;
 use pixodrome_application::update::last::{LastResult, LastUpdate};
 use pixodrome_application::update::scheduled::Scheduled;
-use pixodrome_application::{CHECK_UPDATES, FIRMWARE_UPDATES, FirmwareUpdate, UnknownUpdates};
+use pixodrome_application::{
+    CHANGED_SINCE_START, CHECK_UPDATES, FIRMWARE_UPDATES, FirmwareUpdate, UnknownUpdates,
+};
+use pixodrome_engine::Choices;
 
 use crate::fake_computer::fake_machine::FakeMachine;
 use crate::fake_computer::{Build, FakeComputer, Other, Start};
@@ -32,7 +35,7 @@ fn search_to_run(preliminaries: &mut Preliminaries) -> SearchInProgress {
 }
 
 /// Runs the search. Gives what is told of it at once.
-fn search(
+pub fn search(
     computer: &FakeComputer,
     preliminaries: &mut Preliminaries,
 ) -> (Option<LastUpdate>, Vec<String>) {
@@ -121,7 +124,8 @@ fn updates_come_first_unless_the_last_ones_are_recent() {
         for computer in older() {
             let computer = computer.checking_updates(100);
             let steps = after_search(&computer, is_attended);
-            assert_eq!(steps, [Step::UpdatesToInstall, Step::Stopped]);
+            assert_eq!(steps[0], Step::UpdatesFirst);
+            assert_eq!(steps.last(), Some(&Step::Stopped));
         }
         let computer = recent().checking_updates(100);
         let steps = after_search(&computer, is_attended);
@@ -272,10 +276,11 @@ fn an_unknown_state_can_be_tried_again_by_someone() {
         }
         computer.machine.change_command(CHECK_UPDATES, 100, "");
         search(&computer, preliminaries);
-        assert_eq!(preliminaries.next_step(), Step::UpdatesToInstall);
+        assert_eq!(preliminaries.next_step(), Step::UpdatesFirst);
         // Only an unknown state can be tried again.
         preliminaries.search_again();
-        assert_eq!(preliminaries.next_step(), Step::Stopped);
+        let step = preliminaries.next_step();
+        assert!(matches!(step, Step::CalculateNeeds { .. }), "{step:?}");
     });
     computer.machine.change_command(CHECK_UPDATES, 1, "");
     lead(&computer, &all, false, |preliminaries| {
@@ -306,7 +311,7 @@ fn each_attempt_has_its_own_search() {
         search.run(&computer.machine);
         preliminaries.searched(search);
         preliminaries.next_step();
-        assert_eq!(preliminaries.next_step(), Step::UpdatesToInstall);
+        assert_eq!(preliminaries.next_step(), Step::UpdatesFirst);
     });
     lead(&computer, &all, true, |preliminaries| {
         search_to_run(preliminaries);
@@ -360,11 +365,9 @@ fn an_update_of_gnome_software_comes_before_an_application_without_ours() {
     for (code, next) in [(100, true), (1, false)] {
         let computer = ordinary().with_an_update_of(Other::Software);
         let steps = after_search(&computer.checking_updates(code), true);
-        let [step, Step::Stopped] = &steps[..] else {
-            panic!("{steps:?}");
-        };
-        assert_eq!(*step == Step::UpdatesToInstall, next);
-        assert_eq!(matches!(step, Step::UnknownUpdates { .. }), !next);
+        assert_eq!(steps.last(), Some(&Step::Stopped));
+        assert_eq!(steps[0] == Step::UpdatesFirst, next);
+        assert_eq!(matches!(steps[0], Step::UnknownUpdates { .. }), !next);
     }
 }
 
@@ -416,6 +419,22 @@ const RESTART: Answers = Answers {
     restart: true,
     uninstall: false,
 };
+
+/// The restart for packages that changed, to which the user agrees: an ordinary one, which installs
+/// nothing. The plan for these choices needs root, and its catalogue is installed.
+pub fn ordinary_restart(computer: &FakeComputer, choices: &Choices) -> RestartRequest {
+    let names = "kernel-core";
+    computer.machine.change_output(CHANGED_SINCE_START, names);
+    lead(computer, choices, true, |preliminaries| {
+        let step = up_to_date(computer, preliminaries);
+        assert!(matches!(step, Step::ChangedPackages { .. }), "{step:?}");
+        preliminaries.answer(RESTART);
+        match preliminaries.next_step() {
+            Step::AgreedRestart(request) => request,
+            other => panic!("{other:?}"),
+        }
+    })
+}
 
 #[test]
 fn a_restart_is_advised_once_packages_have_changed_and_choices_are_saved_after_the_yes() {

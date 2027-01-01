@@ -12,27 +12,15 @@ use crate::remote;
 use crate::scheduled::how_to_cancel;
 use crate::style::Style;
 
-/// `None` if nothing waits for that screen. The rest of this file and `remote.rs` take it.
-pub fn code_before_updates(situation: &Situation) -> Option<CodeBeforeUpdates> {
-    CodeBeforeUpdates::new(
-        situation.machine,
-        situation.plan,
-        situation.before_secure_boot,
-    )
-}
-
-/// Shows the steps of that screen and asks for the code, if a request waits for it. Says why if
+/// Shows the steps of that screen and asks for the code. Says why if
 /// these answers do not allow the updates to come next.
 pub fn ask(
     situation: &Situation,
-    code: Option<&CodeBeforeUpdates>,
+    code: &CodeBeforeUpdates,
     session: &mut Session,
     output: &mut dyn Write,
 ) -> io::Result<Answers> {
     let (machine, plan) = (situation.machine, situation.plan);
-    let Some(code) = code else {
-        return Ok(Answers::default());
-    };
     let styles = situation.styles;
     let code_is_noted = match &code.advice {
         CodeAdvice::AskAgain { .. } => {

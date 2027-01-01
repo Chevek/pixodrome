@@ -9,13 +9,18 @@ use super::background_build::{
     AfterFailedBuild, BuildBeforeRestart, BuildEnd, BuildInProgress, FailedBuild, UpdateRestart,
 };
 use super::search::{SearchInProgress, is_recent, is_worth_telling};
+use super::updates_first::{
+    AfterPreparation, NeedsInProgress, Prepared, UpdateAgreement, UpdatePreparation,
+};
 use super::{
     Answers, CodeBeforeUpdates, RestartReason, RestartRequest, ScheduledUpdate,
     UnfinishedBeforeUpdates, UpdatesNext, still_needs_root,
 };
+use crate::update::conditions::{UpdateNeeds, is_metered};
+use crate::update::flatpaks::are_installed;
 use crate::update::held::HeldBack;
 use crate::update::last::{LastUpdate, last_update};
-use crate::update::scheduled::Scheduled;
+use crate::update::scheduled::{Scheduled, downloaded_version};
 use crate::{
     FirmwareUpdate, GivenFiles, SystemUpdates, UnknownUpdates, UpdateSearch, changed_since_start,
     firmware_updates,
@@ -53,11 +58,13 @@ pub enum PreliminaryStep {
     /// The updates of the firmware that wait. Only to announce: Pixodrome never installs them. Not
     /// given without any, which does not prove that there is none.
     FirmwareUpdates(Vec<FirmwareUpdate>),
-    /// This update would restart the computer, but an earlier application left unfinished what the
-    /// next start needs. Nothing comes next.
+    /// Updates would restart the computer, but an earlier application left unfinished what the next
+    /// start needs. With [`UnfinishedBeforeUpdates::ApplyFirst`], this plan comes before them, if
+    /// someone can answer. Otherwise, nothing comes next.
     Unfinished {
         unfinished: UnfinishedBeforeUpdates,
-        scheduled: ScheduledUpdate,
+        /// The update that is already scheduled and would come first. `None` for those to install.
+        scheduled: Option<ScheduledUpdate>,
     },
     /// This update comes first, and stays as it is: nothing is applied before it.
     ScheduledUpdate(ScheduledUpdate),
@@ -118,13 +125,49 @@ pub enum PreliminaryStep {
         /// applied. To propose to try again, then [`Preliminaries::search_again`].
         can_wait: bool,
     },
-    /// System updates come before this plan. Until the preliminaries install them themselves
-    /// (docs/feuille-de-route.md), the interface does, with the questions that come before.
-    UpdatesToInstall,
-    /// Nothing else of this list comes before the application.
+    /// System updates come before this plan. To install with the steps that follow, if someone can
+    /// answer. Otherwise, these only say what to know to install them without Pixodrome.
+    UpdatesFirst,
+    /// A request of an earlier application waits for the MOK screen, which the restart for these
+    /// updates may bring. To show, to ask about before anything is downloaded, then
+    /// [`Preliminaries::answer`]. [`CodeBeforeUpdates::next`] says what comes, with the same answers:
+    /// perhaps this plan, without the updates, but never if something is asked and not answered.
+    CodeBeforeUpdates(CodeBeforeUpdates),
+    /// What the updates take. To run with [`NeedsInProgress::run`], which may take a few minutes,
+    /// then [`Preliminaries::calculated`].
+    CalculateNeeds {
+        needs: NeedsInProgress,
+        /// The packages of this version of Fedora are downloaded, but not scheduled: the updates
+        /// take their place. To say before the agreement.
+        replaced_fedora: Option<String>,
+    },
+    /// The updates do not fit there: nothing can be downloaded, and nothing comes next. Never
+    /// without a shortage.
+    NotEnoughSpace(UpdateNeeds),
+    /// To propose to install the updates, then [`Preliminaries::agree`].
+    ProposedUpdates {
+        /// What is to be downloaded, in bytes. 0 if DNF finds nothing that it can install. `None`:
+        /// nobody knows, nor whether there is enough space.
+        download: Option<u64>,
+        /// The Flatpaks are updated too, without waiting for the restart. The size of their updates
+        /// is not known.
+        updates_flatpaks: bool,
+        /// The download needs a second agreement: [`UpdateAgreement::on_metered`].
+        is_metered: bool,
+    },
+    /// The user has agreed: to run with [`UpdatePreparation::run`], then
+    /// [`Preliminaries::prepared`].
+    PrepareUpdates {
+        preparation: UpdatePreparation,
+        /// The user said to be in front of the computer at the restart, for the MOK screen: to
+        /// recall with the last question, as the preparation takes a while.
+        needs_presence: bool,
+    },
+    /// Nothing else of this list comes before the application. Flatpaks may already have changed:
+    /// [`Preliminaries::may_have_changed_flatpaks`].
     Ready,
     /// The application does not start, and nothing was applied. The steps before said why, or the
-    /// user did not say yes.
+    /// user did not say yes. The same for the Flatpaks.
     Stopped,
 }
 
@@ -140,6 +183,7 @@ pub struct Preliminaries<'a> {
     last: Option<LastUpdate>,
     /// Whether the last updates are less than 24 hours old.
     is_recent: bool,
+    may_have_changed_flatpaks: bool,
 }
 
 /// What [`Preliminaries::next_step`] starts from. An answer changes it.
@@ -162,6 +206,31 @@ enum Stage {
         code: Option<CodeBeforeUpdates>,
         answers: Answers,
     },
+    /// The user knows that the updates to install come first.
+    UpdatesFirst,
+    /// The same, until [`Preliminaries::answer`] if something is asked.
+    CodeBeforeUpdates {
+        code: CodeBeforeUpdates,
+        answers: Option<Answers>,
+    },
+    /// Until [`Preliminaries::calculated`].
+    Calculating {
+        needs: NeedsInProgress,
+        needs_presence: bool,
+    },
+    Calculated {
+        needs: Option<UpdateNeeds>,
+        needs_presence: bool,
+    },
+    /// Until [`Preliminaries::agree`].
+    Agreement {
+        is_metered: bool,
+        given: UpdateAgreement,
+        needs_presence: bool,
+    },
+    /// Until [`Preliminaries::prepared`].
+    Preparing(UpdatePreparation),
+    Prepared(AfterPreparation),
     /// Until [`Preliminaries::searched`].
     Searching(SearchInProgress),
     Found(UpdateSearch),
@@ -183,6 +252,7 @@ enum Stage {
 /// What a restart would put into use.
 #[derive(Debug)]
 enum RestartFor {
+    UpdatesToInstall,
     Scheduled(ScheduledUpdate),
     ChangedPackages(Vec<String>),
 }
@@ -190,6 +260,7 @@ enum RestartFor {
 impl RestartFor {
     fn restart(&self) -> UpdateRestart {
         match self {
+            Self::UpdatesToInstall => UpdateRestart::ToInstall,
             Self::Scheduled(_) => UpdateRestart::Scheduled,
             Self::ChangedPackages(_) => UpdateRestart::ChangedPackages,
         }
@@ -225,7 +296,14 @@ impl<'a> Preliminaries<'a> {
             stage: Stage::Start,
             last: None,
             is_recent: false,
+            may_have_changed_flatpaks: false,
         }
+    }
+
+    /// Whether the preliminary update may have changed Flatpaks, even if nothing else did: never to
+    /// say then that nothing was changed, now or if the application does not start.
+    pub fn may_have_changed_flatpaks(&self) -> bool {
+        self.may_have_changed_flatpaks
     }
 
     /// Whether the updates come before this plan: not before the repair of the driver, nor before
@@ -272,6 +350,25 @@ impl<'a> Preliminaries<'a> {
                     | UpdatesNext::FollowAdvice => (PreliminaryStep::Stopped, Stage::Stopped),
                 }
             }
+            Stage::UpdatesFirst => self.before_restart(RestartFor::UpdatesToInstall),
+            Stage::CodeBeforeUpdates { code, answers } if self.inputs.is_attended => {
+                self.after_code(&code, answers)
+            }
+            Stage::Calculated {
+                needs,
+                needs_presence,
+            } => self.propose_updates(needs, needs_presence),
+            Stage::Agreement {
+                is_metered,
+                given,
+                needs_presence,
+            } if given.is_enough(is_metered) => self.prepare_updates(needs_presence),
+            Stage::Prepared(AfterPreparation::Restart) => {
+                // Only now: a cancelled update leaves nothing to resume.
+                let request = self.restart_request(RestartReason::PreparedUpdates);
+                (PreliminaryStep::AgreedRestart(request), Stage::Stopped)
+            }
+            Stage::Prepared(AfterPreparation::GoOn) => (PreliminaryStep::Ready, Stage::Ready),
             Stage::Found(found) => self.found(found),
             Stage::Searched {
                 updates,
@@ -288,6 +385,11 @@ impl<'a> Preliminaries<'a> {
             Stage::Ready => (PreliminaryStep::Ready, Stage::Ready),
             Stage::Building(_)
             | Stage::Code { .. }
+            | Stage::CodeBeforeUpdates { .. }
+            | Stage::Calculating { .. }
+            | Stage::Agreement { .. }
+            | Stage::Preparing(_)
+            | Stage::Prepared(AfterPreparation::Stop)
             | Stage::Searching(_)
             | Stage::Unknown
             | Stage::Stopped => (PreliminaryStep::Stopped, Stage::Stopped),
@@ -310,12 +412,55 @@ impl<'a> Preliminaries<'a> {
         };
     }
 
-    /// The answers about the code of [`PreliminaryStep::ScheduledRestart`]. To say why no restart
-    /// follows: [`CodeBeforeUpdates::next`], with the same ones. Or the one about the restart of
+    /// The answers about the code of [`PreliminaryStep::ScheduledRestart`] or of
+    /// [`PreliminaryStep::CodeBeforeUpdates`]. To say why no update follows:
+    /// [`CodeBeforeUpdates::next`], with the same ones. Or the one about the restart of
     /// [`PreliminaryStep::ChangedPackages`].
     pub fn answer(&mut self, given: Answers) {
-        if let Stage::Code { answers, .. } | Stage::RestartAdvised(answers) = &mut self.stage {
-            *answers = given;
+        match &mut self.stage {
+            Stage::Code { answers, .. } | Stage::RestartAdvised(answers) => *answers = given,
+            Stage::CodeBeforeUpdates { answers, .. } => *answers = Some(given),
+            _ => {}
+        }
+    }
+
+    /// What the updates of [`PreliminaryStep::CalculateNeeds`] take, once [`NeedsInProgress::run`] has
+    /// returned. Without that, or with those of an earlier attempt, this changes nothing: no update
+    /// is proposed, and nothing is applied.
+    pub fn calculated(&mut self, given: NeedsInProgress) {
+        if let Stage::Calculating {
+            needs: asked,
+            needs_presence,
+        } = &self.stage
+            && let Some(needs) = asked.task.result_of(given.task)
+        {
+            self.stage = Stage::Calculated {
+                needs,
+                needs_presence: *needs_presence,
+            };
+        }
+    }
+
+    /// The agreement of the user for [`PreliminaryStep::ProposedUpdates`].
+    pub fn agree(&mut self, agreement: UpdateAgreement) {
+        if let Stage::Agreement { given, .. } = &mut self.stage {
+            *given = agreement;
+        }
+    }
+
+    /// The preparation of [`PreliminaryStep::PrepareUpdates`], once [`UpdatePreparation::run`] has
+    /// returned. Without that, or with the one of an earlier attempt, this changes nothing: neither
+    /// a restart nor the application comes next.
+    pub fn prepared(&mut self, preparation: UpdatePreparation) {
+        if let Stage::Preparing(asked) = &self.stage
+            && let Some(prepared) = asked.task.result_of(preparation.task)
+        {
+            let Prepared {
+                next,
+                may_have_changed_flatpaks,
+            } = prepared;
+            self.may_have_changed_flatpaks = may_have_changed_flatpaks;
+            self.stage = Stage::Prepared(next);
         }
     }
 
@@ -323,7 +468,7 @@ impl<'a> Preliminaries<'a> {
     /// that, or with the search of an earlier attempt, this changes nothing: nothing is applied.
     pub fn searched(&mut self, search: SearchInProgress) {
         if let Stage::Searching(asked) = &self.stage
-            && let Some(found) = asked.found(search)
+            && let Some(found) = asked.task.result_of(search.task)
         {
             self.stage = Stage::Found(found);
         }
@@ -413,7 +558,7 @@ impl<'a> Preliminaries<'a> {
             SystemUpdates::Available if can_start => {
                 (PreliminaryStep::UpdatesCanWait, Stage::Ready)
             }
-            SystemUpdates::Available => (PreliminaryStep::UpdatesToInstall, Stage::Stopped),
+            SystemUpdates::Available => self.updates_first(),
             SystemUpdates::Unknown(cause) => {
                 let can_wait = can_start;
                 let step = PreliminaryStep::UnknownUpdates { cause, can_wait };
@@ -434,7 +579,7 @@ impl<'a> Preliminaries<'a> {
             Some(unfinished) => (
                 PreliminaryStep::Unfinished {
                     unfinished,
-                    scheduled,
+                    scheduled: Some(scheduled),
                 },
                 Stage::Stopped,
             ),
@@ -443,6 +588,106 @@ impl<'a> Preliminaries<'a> {
                 Stage::Scheduled(scheduled),
             ),
         }
+    }
+
+    /// Before anything is downloaded.
+    fn updates_first(&self) -> (PreliminaryStep, Stage) {
+        let Some(unfinished) = UnfinishedBeforeUpdates::new(self.machine, self.inputs.plan) else {
+            return (PreliminaryStep::UpdatesFirst, Stage::UpdatesFirst);
+        };
+        // Without anyone, nobody accepts this other order.
+        let comes_first = matches!(unfinished, UnfinishedBeforeUpdates::ApplyFirst { .. })
+            && self.inputs.is_attended;
+        let stage = if comes_first {
+            Stage::Ready
+        } else {
+            Stage::Stopped
+        };
+        let scheduled = None;
+        let step = PreliminaryStep::Unfinished {
+            unfinished,
+            scheduled,
+        };
+        (step, stage)
+    }
+
+    fn code_before_updates(&self) -> (PreliminaryStep, Stage) {
+        match self.code() {
+            Some(code) => {
+                let step = PreliminaryStep::CodeBeforeUpdates(code.clone());
+                let answers = None;
+                (step, Stage::CodeBeforeUpdates { code, answers })
+            }
+            None if self.inputs.is_attended => self.calculate(false),
+            None => (PreliminaryStep::Stopped, Stage::Stopped),
+        }
+    }
+
+    fn after_code(
+        &self,
+        code: &CodeBeforeUpdates,
+        answers: Option<Answers>,
+    ) -> (PreliminaryStep, Stage) {
+        // "No" can lead to apply this plan first: only if the user said it.
+        if answers.is_none() && code.advice.holds_restart() {
+            return (PreliminaryStep::Stopped, Stage::Stopped);
+        }
+        match code.next(answers.unwrap_or_default()) {
+            UpdatesNext::Updates => self.calculate(code.needs_presence),
+            UpdatesNext::ApplyFirst => (PreliminaryStep::Ready, Stage::Ready),
+            UpdatesNext::CancelScheduled | UpdatesNext::OnceInFront | UpdatesNext::FollowAdvice => {
+                (PreliminaryStep::Stopped, Stage::Stopped)
+            }
+        }
+    }
+
+    fn calculate(&self, needs_presence: bool) -> (PreliminaryStep, Stage) {
+        let needs = NeedsInProgress::new();
+        let step = PreliminaryStep::CalculateNeeds {
+            needs: needs.clone(),
+            replaced_fedora: downloaded_version(self.machine),
+        };
+        let stage = Stage::Calculating {
+            needs,
+            needs_presence,
+        };
+        (step, stage)
+    }
+
+    fn propose_updates(
+        &self,
+        needs: Option<UpdateNeeds>,
+        needs_presence: bool,
+    ) -> (PreliminaryStep, Stage) {
+        let download = match needs {
+            Some(needs) if !needs.shortages.is_empty() => {
+                return (PreliminaryStep::NotEnoughSpace(needs), Stage::Stopped);
+            }
+            needs => needs.map(|needs| needs.download),
+        };
+        let is_metered = is_metered(self.machine);
+        let step = PreliminaryStep::ProposedUpdates {
+            download,
+            updates_flatpaks: are_installed(self.machine),
+            is_metered,
+        };
+        let stage = Stage::Agreement {
+            is_metered,
+            given: UpdateAgreement::default(),
+            needs_presence,
+        };
+        (step, stage)
+    }
+
+    fn prepare_updates(&mut self, needs_presence: bool) -> (PreliminaryStep, Stage) {
+        // Until its end is known.
+        self.may_have_changed_flatpaks = true;
+        let preparation = UpdatePreparation::new();
+        let step = PreliminaryStep::PrepareUpdates {
+            preparation: preparation.clone(),
+            needs_presence,
+        };
+        (step, Stage::Preparing(preparation))
     }
 
     /// The system is up to date, but perhaps not what runs now.
@@ -475,6 +720,8 @@ impl<'a> Preliminaries<'a> {
     /// What to say of this restart. `is_driver_ready`: the driver does not prevent it.
     fn restart_step(&self, purpose: RestartFor, is_driver_ready: bool) -> (PreliminaryStep, Stage) {
         match purpose {
+            // Without anyone to wait for the build, the same.
+            RestartFor::UpdatesToInstall => self.code_before_updates(),
             RestartFor::Scheduled(scheduled) => self.scheduled_restart(scheduled, !is_driver_ready),
             RestartFor::ChangedPackages(names) => {
                 let step = PreliminaryStep::ChangedPackages {
@@ -496,12 +743,7 @@ impl<'a> Preliminaries<'a> {
         scheduled: ScheduledUpdate,
         is_building: bool,
     ) -> (PreliminaryStep, Stage) {
-        let PreliminaryInputs {
-            plan,
-            before_secure_boot,
-            ..
-        } = self.inputs;
-        let code = CodeBeforeUpdates::new(self.machine, plan, before_secure_boot);
+        let code = self.code();
         let stage = Stage::Code {
             scheduled,
             code: code.clone(),
@@ -513,6 +755,16 @@ impl<'a> Preliminaries<'a> {
             is_building,
         };
         (step, stage)
+    }
+
+    /// The one that waits for the MOK screen, if there is one.
+    fn code(&self) -> Option<CodeBeforeUpdates> {
+        let PreliminaryInputs {
+            plan,
+            before_secure_boot,
+            ..
+        } = self.inputs;
+        CodeBeforeUpdates::new(self.machine, plan, before_secure_boot)
     }
 
     /// This update comes first, even if the user restarts later: the choices are saved now.

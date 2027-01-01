@@ -11,14 +11,12 @@ use crate::apply::Situation;
 use crate::driver_module::write_nothing_allowed;
 use crate::{Exit, Session};
 use crate::{
-    background_build, code_before_updates, firmware_updates, scheduled, search,
-    unfinished_before_updates,
+    background_build, code_before_updates, firmware_updates, remote, scheduled, search,
+    unfinished_before_updates, update, update_conditions,
 };
 
 /// Where the steps lead.
 pub enum Reached {
-    /// System updates come first: to install, with the questions that come before.
-    UpdatesToInstall,
     /// Nothing else comes before the application. `cancels`: the update that it cancels, as the
     /// user knows.
     Ready { cancels: Option<ScheduledUpdate> },
@@ -38,7 +36,7 @@ pub fn start<'a>(situation: &Situation<'a>, confirmed: bool) -> Preliminaries<'a
     Preliminaries::new(situation.machine, inputs)
 }
 
-/// Leads them until this command has something else to do. Without `_` here: a new step must not
+/// Leads them until their last step. Without `_` here: a new step must not
 /// compile before it is shown.
 #[deny(clippy::wildcard_enum_match_arm)]
 pub fn follow(
@@ -47,7 +45,9 @@ pub fn follow(
     confirmed: bool,
     session: &mut Session,
     output: &mut dyn Write,
+    errors: &mut dyn Write,
 ) -> io::Result<Reached> {
+    let styles = situation.styles;
     let mut cancels = None;
     loop {
         match preliminaries.next_step() {
@@ -66,11 +66,10 @@ pub fn follow(
                 unfinished,
                 scheduled,
             } => {
-                let waiting = scheduled::told(scheduled);
                 unfinished_before_updates::write(
                     situation,
                     &unfinished,
-                    waiting,
+                    scheduled,
                     confirmed,
                     output,
                 )?;
@@ -93,8 +92,10 @@ pub fn follow(
                 scheduled, code, ..
             } => {
                 scheduled::write_restart(situation, scheduled, output)?;
-                let answers = code_before_updates::ask(situation, code.as_ref(), session, output)?;
-                preliminaries.answer(answers);
+                if let Some(code) = code {
+                    let answers = code_before_updates::ask(situation, &code, session, output)?;
+                    preliminaries.answer(answers);
+                }
             }
             PreliminaryStep::Restart(request) => {
                 scheduled::propose_restart(situation, &request, session, output)?;
@@ -132,7 +133,59 @@ pub fn follow(
                     preliminaries.search_again();
                 }
             }
-            PreliminaryStep::UpdatesToInstall => return Ok(Reached::UpdatesToInstall),
+            PreliminaryStep::UpdatesFirst if confirmed => {
+                update::write_own_update(situation, output)?;
+            }
+            // Said with what they take, once the restart is known to be possible.
+            PreliminaryStep::UpdatesFirst => {}
+            PreliminaryStep::CodeBeforeUpdates(code) if confirmed => {
+                remote::warn_of_own_restart(&code, output, styles)?;
+            }
+            PreliminaryStep::CodeBeforeUpdates(code) => {
+                let answers = code_before_updates::ask(situation, &code, session, output)?;
+                preliminaries.answer(answers);
+            }
+            PreliminaryStep::CalculateNeeds {
+                mut needs,
+                replaced_fedora,
+            } => {
+                update::write_updates_first(styles, replaced_fedora.as_deref(), output)?;
+                update_conditions::write_calculating(output)?;
+                needs.run(situation.machine);
+                preliminaries.calculated(needs);
+            }
+            PreliminaryStep::NotEnoughSpace(needs) => {
+                update_conditions::write_not_enough_space(styles, &needs, output)?;
+            }
+            PreliminaryStep::ProposedUpdates {
+                download,
+                updates_flatpaks,
+                is_metered,
+            } => {
+                let agreement = update::ask_agreement(
+                    styles,
+                    download,
+                    updates_flatpaks,
+                    is_metered,
+                    session,
+                    output,
+                )?;
+                preliminaries.agree(agreement);
+            }
+            PreliminaryStep::PrepareUpdates {
+                mut preparation,
+                needs_presence,
+            } => {
+                update::prepare(
+                    situation,
+                    &mut preparation,
+                    needs_presence,
+                    session,
+                    output,
+                    errors,
+                )?;
+                preliminaries.prepared(preparation);
+            }
             PreliminaryStep::Ready => return Ok(Reached::Ready { cancels }),
             PreliminaryStep::Stopped => {
                 return Ok(Reached::Ends(if confirmed {

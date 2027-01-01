@@ -18,6 +18,7 @@ use crate::code;
 use crate::end::{self, YES, assert_proposes_no_restart, end};
 use crate::fake_computer::FakeComputer;
 use crate::fake_computer::fake_machine::FakeMachine;
+use crate::search::ordinary_restart;
 use crate::support::{DESKTOPS, choices, ids, saved};
 
 const SSH: Option<&str> = Some("192.0.2.1 50000 192.0.2.2 22");
@@ -112,9 +113,7 @@ fn a_restart_into_the_firmware_is_refused_even_after_a_yes() {
 #[test]
 fn a_normal_restart_never_opens_the_firmware_from_there() {
     let request = |computer: &FakeComputer| {
-        let reason = RestartReason::PreparedUpdates;
-        let request =
-            RestartRequest::new(&computer.machine, reason, &Choices::default(), Vec::new());
+        let request = ordinary_restart(computer, &Choices::default());
         assert!(!request.is_out_of_reach());
         request.send(computer)
     };

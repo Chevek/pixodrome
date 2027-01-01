@@ -1,40 +1,27 @@
 //! The search for system updates that an attempt to apply needs: the interface leads it, and only its
 //! own answer counts. What comes next: [`super::Preliminaries`].
 
-use std::sync::Arc;
-
 use pixodrome_engine::Machine;
 
+use super::task::Task;
 use crate::update::last::{LastResult, LastUpdate};
 use crate::{SystemUpdates, UpdateSearch, system_updates};
 
 /// A search that the interface leads. To abandon it changes nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchInProgress {
-    /// Shared by the copies of this search only: the answer of another one may be old.
-    origin: Arc<()>,
-    found: Option<UpdateSearch>,
+    pub(super) task: Task<UpdateSearch>,
 }
 
 impl SearchInProgress {
     pub(super) fn new() -> Self {
-        Self {
-            origin: Arc::default(),
-            found: None,
-        }
+        Self { task: Task::new() }
     }
 
     /// Asks the repositories, without root. It may take a few minutes, five at most: a window calls
     /// it from a thread of its own.
     pub fn run(&mut self, machine: &dyn Machine) {
-        self.found = Some(system_updates(machine));
-    }
-
-    /// What `given` found, if it is this search.
-    pub(super) fn found(&self, given: Self) -> Option<UpdateSearch> {
-        given
-            .found
-            .filter(|_| Arc::ptr_eq(&self.origin, &given.origin))
+        self.task.end(system_updates(machine));
     }
 }
 
