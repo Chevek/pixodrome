@@ -27,8 +27,13 @@ pub(crate) fn of(image: &Image, new: &NewImage) -> Option<String> {
     let told: Vec<_> = told
         .into_iter()
         .filter_map(|(name, value)| {
-            let usual = || hdr.iter().find(|(other, _)| image.is_hdr() && *other == name);
-            let value = value.as_deref().or_else(|| usual().map(|(_, value)| *value))?;
+            let usual = || {
+                hdr.iter()
+                    .find(|(other, _)| image.is_hdr() && *other == name)
+            };
+            let value = value
+                .as_deref()
+                .or_else(|| usual().map(|(_, value)| *value))?;
             Some(format!("{name}={value}"))
         })
         .collect();

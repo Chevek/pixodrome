@@ -336,7 +336,11 @@ fn says_what_each_file_is_for() {
     );
     let whatsapp = &video["files"][1];
     assert_eq!(
-        (&whatsapp["uses"], &whatsapp["format"], &whatsapp["size_limits"]),
+        (
+            &whatsapp["uses"],
+            &whatsapp["format"],
+            &whatsapp["size_limits"]
+        ),
         (
             &json!(["whatsapp"]),
             &json!("h264"),

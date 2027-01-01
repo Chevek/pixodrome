@@ -78,10 +78,7 @@ impl Image {
     /// Whether it is in HDR: lights that are brighter, and more colours, than an ordinary
     /// screen shows.
     pub fn is_hdr(&self) -> bool {
-        matches!(
-            self.transfer.as_deref(),
-            Some("smpte2084" | "arib-std-b67")
-        )
+        matches!(self.transfer.as_deref(), Some("smpte2084" | "arib-std-b67"))
     }
 
     /// The width and the height once it is upright.

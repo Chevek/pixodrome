@@ -1,9 +1,9 @@
 //! Several videos, one after the other: what is decided for all of them, then the work.
 
 use std::collections::BTreeSet;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use std::{fs, mem};
 
 use crate::decide::decide;
 use crate::describe::describe;
@@ -136,15 +136,26 @@ fn plan(
 ) -> Result<Plan, Refusal> {
     let video = describe(path, tools)?;
     let mut decision = decide(&video, request, codecs)?;
-    for output in std::mem::take(&mut decision.outputs) {
-        match disks::add(disks, folder_of(&output.file), output.size) {
-            Ok(()) => decision.outputs.push(output),
-            // Nothing else was asked of this video.
-            Err(refusal) if output.uses.is_empty() => return Err(refusal),
-            Err(refusal) => RefusedUses::add(&mut decision.refused, &output.uses, refusal),
-        }
-    }
+    decision.keep_what_fits(|output| disks::add(disks, folder_of(&output.file), output.size))?;
     Ok(Plan { video, decision })
+}
+
+impl Decision {
+    /// A file that its disk does not accept does not prevent the others.
+    fn keep_what_fits(
+        &mut self,
+        mut add: impl FnMut(&Output) -> Result<(), Refusal>,
+    ) -> Result<(), Refusal> {
+        for output in mem::take(&mut self.outputs) {
+            match add(&output) {
+                Ok(()) => self.outputs.push(output),
+                // Nothing else was asked of this video.
+                Err(refusal) if output.uses.is_empty() => return Err(refusal),
+                Err(refusal) => RefusedUses::add(&mut self.refused, &output.uses, refusal),
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Batch {
@@ -309,7 +320,65 @@ impl Reported<'_> {
     pub fn is_whole(&self) -> bool {
         let whole = |outcome: &Outcome| matches!(outcome, Outcome::Done { only: None, .. });
         let plan = self.planned.plan.as_ref();
-        plan.is_ok_and(|plan| plan.decision.refused.is_empty())
-            && self.outcomes.iter().all(whole)
+        plan.is_ok_and(|plan| plan.decision.refused.is_empty()) && self.outcomes.iter().all(whole)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::files::Name;
+    use crate::{Container, Use, uses::USES};
+
+    fn output(uses: &[&'static Use], size: u64) -> Output {
+        Output {
+            uses: uses.to_vec(),
+            image: None,
+            sounds: Vec::new(),
+            other_sounds: Vec::new(),
+            file: "a.mp4".into(),
+            size,
+            other_size: None,
+            container: Container::Mp4,
+            name: Name::new(Path::new("a.mov"), Path::new("."), "Copy", "mp4"),
+        }
+    }
+
+    /// Only root can mount a disk in FAT32, so the whole command cannot be tried on one.
+    #[test]
+    fn a_file_too_large_for_its_disk_does_not_refuse_the_other_uses() {
+        let refusal = || Refusal::TooLargeForDisk {
+            folder: "/run/media/user/USB".into(),
+            size: 5_000_000_000,
+            largest: 4_294_967_295,
+        };
+        let add = |output: &Output| match output.size {
+            ..5_000_000_000 => Ok(()),
+            _ => Err(refusal()),
+        };
+        let [share, youtube, .., copy] = USES;
+        let decision = |outputs| Decision {
+            outputs,
+            refused: Vec::new(),
+            left_out: Vec::new(),
+        };
+        let mut after = decision(vec![
+            output(&[copy], 5_000_000_000),
+            output(&[share], 1),
+            output(&[youtube], 5_000_000_000),
+        ]);
+        assert_eq!(after.keep_what_fits(add), Ok(()));
+        let [kept] = &after.outputs[..] else {
+            panic!("{after:?}");
+        };
+        assert_eq!(kept.uses, [share]);
+        let [refused] = &after.refused[..] else {
+            panic!("{after:?}");
+        };
+        assert_eq!(refused.uses, [copy, youtube]);
+
+        // Before editing, it is the whole video.
+        let mut before = decision(vec![output(&[], 5_000_000_000)]);
+        assert_eq!(before.keep_what_fits(add), Err(refusal()));
     }
 }

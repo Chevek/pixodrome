@@ -6,8 +6,8 @@ use std::time::Duration;
 use crate::after_editing;
 
 use pixodrome_converter_engine::{
-    Batch, Disk, Failure, Format, ImageReason, Output, Overall, Plan, Quality, Refusal, Sound,
-    Use, Video, Wanted,
+    Batch, Disk, Failure, Format, ImageReason, Output, Overall, Plan, Quality, Refusal, Sound, Use,
+    Video, Wanted,
 };
 
 const INSTALL_FFMPEG: &str = "\

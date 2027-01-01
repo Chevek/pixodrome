@@ -38,7 +38,11 @@ pub(crate) fn of(video: &Video, output: &Output) -> Vec<OsString> {
             }
             add(new.format.image.options);
             add(new.options);
-            for word in new.goal.iter().flat_map(|goal| encoder::arguments(new.encoder, *goal)) {
+            for word in new
+                .goal
+                .iter()
+                .flat_map(|goal| encoder::arguments(new.encoder, *goal))
+            {
                 add(&[&word]);
             }
             // ffmpeg repeats an image where one is missing, and turns the image by itself.

@@ -64,7 +64,10 @@ pub(crate) fn arguments(encoder: &str, goal: Goal) -> Vec<String> {
         most_bits_per_second: most,
     } = goal;
     let mut words = vec!["-crf", setting(encoder, level).0];
-    let (most, twice) = (most.unwrap_or(0).to_string(), (most.unwrap_or(0) * 2).to_string());
+    let (most, twice) = (
+        most.unwrap_or(0).to_string(),
+        (most.unwrap_or(0) * 2).to_string(),
+    );
     match (encoder, most.as_str()) {
         // Without it, this one aims at a size. 0 is no limit.
         ("libvpx-vp9", _) => words.extend(["-b:v", &most]),

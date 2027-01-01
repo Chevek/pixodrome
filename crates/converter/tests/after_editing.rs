@@ -65,7 +65,8 @@ fn without_any_use_the_video_can_be_shared_anywhere() {
             "a - Share Anywhere.mp4\n",
             "Image: DNxHR converted to H.264, 1920 × 1080\n",
             "Sound: PCM converted to AAC\n",
-            "Estimated size: ",
+            // 0.2 bit per pixel, and 192 kb/s of sound.
+            "Estimated size: 948 MB\n",
             "much smaller or larger",
         ],
     );
@@ -182,7 +183,12 @@ fn an_image_is_reduced_but_never_enlarged_and_stays_upright() {
         "whatsapp",
         "H.264, 720 × 1280 (reduced from 2160 × 3840)\n",
     );
-    size("after-small", image(640, 360), "youtube", "H.264, 640 × 360\n");
+    size(
+        "after-small",
+        image(640, 360),
+        "youtube",
+        "H.264, 640 × 360\n",
+    );
     size(
         "after-wide",
         image(3440, 1440),
@@ -190,7 +196,12 @@ fn an_image_is_reduced_but_never_enlarged_and_stays_upright() {
         "H.264, 1920 × 804 (reduced from 3440 × 1440)\n",
     );
     // H.264 wants even numbers.
-    size("after-odd", image(641, 361), "discord", "H.264, 640 × 360\n");
+    size(
+        "after-odd",
+        image(641, 361),
+        "discord",
+        "H.264, 640 × 360\n",
+    );
     // ffmpeg has turned it before its filters.
     let phone = image(3840, 2160).with(
         "/streams/0/side_data_list",
@@ -213,7 +224,16 @@ fn a_very_fast_video_keeps_an_even_motion() {
     let (run, requests) = convert(&bench, "share-anywhere,copy");
     assert!(asks(&requests[0], &["-r", "120000/2002"]), "{requests:?}");
     assert!(asks(&requests[1], &["-r", "120000/1001"]), "{requests:?}");
-    says(&run.output, &["60 images per second instead of 120\n"]);
+    // At 20 Mb/s, the most that an old television reads.
+    let size = "Estimated size: 1.5 GB\n";
+    says(
+        &run.output,
+        &["60 images per second instead of 120\n", size],
+    );
+    assert!(
+        asks(&requests[0], &["-maxrate", "20000000"]),
+        "{requests:?}"
+    );
 }
 
 #[test]
@@ -364,7 +384,10 @@ fn the_memory_is_bounded_whatever_the_processor() {
     let (_, requests) = convert(&bench, "youtube,tv");
     for request in &requests {
         let original = request.iter().position(|word| word == "-i").unwrap();
-        assert!(asks(&request[..original], &["-threads", "4"]), "{request:?}");
+        assert!(
+            asks(&request[..original], &["-threads", "4"]),
+            "{request:?}"
+        );
     }
     let [youtube, tv] = &requests[..] else {
         panic!("two conversions");

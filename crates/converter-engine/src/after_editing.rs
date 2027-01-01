@@ -18,11 +18,7 @@ pub(crate) struct Plan {
 }
 
 /// Refused as a whole only if no use could read the video.
-pub(crate) fn plan(
-    video: &Video,
-    uses: &[&'static Use],
-    codecs: &Codecs,
-) -> Result<Plan, Refusal> {
+pub(crate) fn plan(video: &Video, uses: &[&'static Use], codecs: &Codecs) -> Result<Plan, Refusal> {
     let cannot_read = |codec: &str| Refusal::CannotRead {
         codec: codec.to_owned(),
     };
@@ -72,7 +68,11 @@ fn recipe(
     format.check(size)?;
     let encoder = encoder::choose(format);
     codecs.check(&image.codec, encoder)?;
-    let taken = if usage.sound.only_first { 1 } else { sounds.len() };
+    let taken = if usage.sound.only_first {
+        1
+    } else {
+        sounds.len()
+    };
     let mut kept = Vec::new();
     for sound in sounds.iter().take(taken) {
         codecs.check(&sound.codec, format.sound.encoder)?;
@@ -95,11 +95,7 @@ fn recipe(
             },
             loses_hdr: image.is_hdr() && !format.image.deep,
             encoder,
-            goal: Some(Goal::level(
-                wish.level,
-                wish.most_megabits,
-                size.0 * size.1,
-            )),
+            goal: Some(Goal::level(wish.level, wish.most_megabits, size.0 * size.1)),
             options: wish.options,
         }),
         sounds: kept,

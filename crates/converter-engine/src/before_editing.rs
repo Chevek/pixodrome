@@ -77,7 +77,8 @@ pub(crate) fn plan(video: &Video, quality: Quality, codecs: &Codecs) -> Result<P
         image if image.codec == "mpeg4" && video.container.is_none() => Some(ImageReason::OldFile),
         _ => None,
     };
-    let image = reason.map(|reason| NewImage::before_editing(video, format(video, quality), reason));
+    let image =
+        reason.map(|reason| NewImage::before_editing(video, format(video, quality), reason));
     if let Some(NewImage { format, .. }) = &image {
         format.check(video.image.upright())?;
         codecs.check(&video.image.codec, format.image.encoder)?;

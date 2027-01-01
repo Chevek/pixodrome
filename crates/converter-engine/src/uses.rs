@@ -87,12 +87,7 @@ pub static USES: [&Use; 8] = [
             most_megabits: Some(30),
             // What it recommends: a whole image each half second, and two images between
             // those that the others depend on.
-            options: &[
-                "-bf",
-                "2",
-                "-force_key_frames",
-                "expr:gte(t,n_forced*0.5)",
-            ],
+            options: &["-bf", "2", "-force_key_frames", "expr:gte(t,n_forced*0.5)"],
         },
         above_1080p: None,
         largest: None,

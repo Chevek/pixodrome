@@ -22,7 +22,11 @@ impl View for Sentences<'_> {
     fn refused(&mut self, videos: &[PathBuf], refusal: &Refusal) -> io::Result<()> {
         let video = videos.first().map_or(Path::new(""), PathBuf::as_path);
         let advice = text::advice(refusal);
-        write!(self.errors, "{}{advice}", text::refusal(video, &[], refusal))
+        write!(
+            self.errors,
+            "{}{advice}",
+            text::refusal(video, &[], refusal)
+        )
     }
 
     fn decided(&mut self, batch: &Batch) -> io::Result<()> {
@@ -116,7 +120,11 @@ impl View for Sentences<'_> {
                         write!(self.errors, "{}", only.unwrap_or_default())
                     }
                     Outcome::Failed(failure) => {
-                        write!(self.errors, "{}", text::failure(path, &output.uses, failure))
+                        write!(
+                            self.errors,
+                            "{}",
+                            text::failure(path, &output.uses, failure)
+                        )
                     }
                     Outcome::Stopped => {
                         write!(self.errors, "{}", text::stopped(path, &output.uses))
@@ -139,7 +147,9 @@ fn refusals(planned: &Planned) -> Vec<(&[&'static Use], &Refusal)> {
     match &planned.plan {
         Ok(plan) => {
             let refused = plan.decision.refused.iter();
-            refused.map(|each| (&each.uses[..], &each.refusal)).collect()
+            refused
+                .map(|each| (&each.uses[..], &each.refusal))
+                .collect()
         }
         Err(refusal) => vec![(&[], refusal)],
     }
