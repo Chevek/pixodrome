@@ -91,9 +91,9 @@ impl View for Sentences<'_> {
                 self.display.end(self.output);
                 let _ = write!(self.output, "{}", text::again(*limit));
             }
-            Event::CardFailed { .. } => {
+            Event::CardFailed { failure, .. } => {
                 self.display.end(self.output);
-                let _ = write!(self.output, "{}", text::CARD_FAILED);
+                let _ = write!(self.output, "{}", text::card_replaced(failure));
             }
             Event::Finished { .. } => self.display.end(self.output),
         }

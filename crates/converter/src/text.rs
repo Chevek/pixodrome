@@ -515,11 +515,25 @@ pub fn only(converted: Duration, whole: Duration) -> String {
     )
 }
 
-pub const CARD_FAILED: &str = "The graphics card failed: the processor starts this file again.\n";
+/// On the way.
+pub fn card_replaced(failure: &Failure) -> &'static str {
+    match failure {
+        Failure::OverLimit { .. } => {
+            "The graphics card could not stay under the limit: the processor starts this file again.\n"
+        }
+        _ => "The graphics card failed: the processor starts this file again.\n",
+    }
+}
 
 /// After a file that is there all the same.
 pub fn card_failed(failure: &Failure) -> String {
     let why = match failure {
+        Failure::OverLimit { limit, .. } => {
+            return format!(
+                "The processor converted it: the graphics card could not stay under the limit of {}.\n",
+                size(*limit)
+            );
+        }
         Failure::Ffmpeg { detail } => plain(detail),
         other => why(other),
     };

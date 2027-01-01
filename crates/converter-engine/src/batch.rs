@@ -72,8 +72,8 @@ pub enum Event<'a> {
         size: u64,
         limit: u64,
     },
-    /// The graphics card failed: the processor makes this file again, from its start, and the
-    /// next ones too, unless the card only could not stay under a limit.
+    /// The graphics card failed: the processor makes this file again, from its start. If it
+    /// succeeds, it makes the next ones too, unless the card only could not stay under a limit.
     CardFailed {
         number: usize,
         output: &'a Output,
@@ -324,13 +324,14 @@ impl Job<'_> {
                 let Outcome::Failed(failure) = &outcome else {
                     return outcome;
                 };
-                match failure {
-                    Failure::Ffmpeg { .. } | Failure::FfmpegBlocked { .. } => {
-                        *broken = Some(failure.clone());
-                    }
-                    Failure::OverLimit { .. } => {}
+                if !matches!(
+                    failure,
+                    Failure::Ffmpeg { .. }
+                        | Failure::FfmpegBlocked { .. }
+                        | Failure::OverLimit { .. }
+                ) {
                     // The processor would fail as well.
-                    _ => return outcome,
+                    return outcome;
                 }
                 watch(Event::CardFailed {
                     number,
@@ -342,6 +343,11 @@ impl Job<'_> {
         };
         pace.all += self.video.work(&by_processor);
         let mut outcome = self.make(&by_processor, pace, watch);
+        // If the processor fails too, the video itself is damaged.
+        let whole = matches!(outcome, Outcome::Done { only: None, .. });
+        if whole && !matches!(failure, Failure::OverLimit { .. }) {
+            *broken = Some(failure.clone());
+        }
         if let Outcome::Done { card_failed, .. } = &mut outcome {
             *card_failed = Some(failure);
         }

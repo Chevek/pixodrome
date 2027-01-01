@@ -379,6 +379,22 @@ fn the_processor_starts_again_when_the_card_fails_on_the_way() {
     );
 }
 
+/// The card is only to blame for what the processor then does.
+#[test]
+fn a_damaged_video_does_not_take_the_card_from_the_next_ones() {
+    let bench = bench("damaged")
+        .video("b.mov", montage())
+        .card(&AMD, &ALL)
+        .ffmpeg_fails("file:a.mov", "No such luck");
+    let run = bench.run(&["after-editing", "--yes", "a.mov", "b.mov"], "");
+    assert_eq!((run.exit, run.new_files.len()), (3, 1), "{}", run.errors);
+    let conversions = bench.conversions();
+    let encoders: Vec<_> = conversions.iter().map(|request| encoder(request)).collect();
+    assert_eq!(encoders, ["h264_vaapi", "libx264", "h264_vaapi"]);
+    let (_, report) = run.output.split_once("Done: ").unwrap();
+    assert!(!report.contains("graphics card"), "{report}");
+}
+
 #[test]
 fn a_program_learns_that_the_card_failed() {
     let bench = broken_on_the_way("way-json");
@@ -428,6 +444,16 @@ fn a_card_that_does_not_obey_a_limit_is_replaced() {
     let found = encoders(&bench, &options);
     // Smaller, then by what has the last word.
     assert_eq!(found, ["h264_vaapi", "h264_vaapi", "libx264"]);
+    let run = convert(&bench, &options);
+    let said = "the graphics card could not stay under the limit of 20 MB";
+    let (during, report) = run.output.split_once("Done: ").unwrap();
+    says(
+        during,
+        &["The graphics card could not stay under the limit"],
+    );
+    // This file is under it, and the card did not fail.
+    says(report, &[&format!("The processor converted it: {said}.\n")]);
+    assert!(!run.output.contains("failed"), "{}", run.output);
 }
 
 /// Its own memory, which has nothing to do with that of the computer.
