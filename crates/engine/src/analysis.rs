@@ -1,6 +1,7 @@
 //! Whether the machine is supported, and what is known of it. The supported versions of
 //! Fedora are here.
 
+use std::collections::BTreeMap;
 use std::io::ErrorKind;
 
 use serde::{Deserialize, Serialize};
@@ -25,7 +26,7 @@ use crate::states::{
 use crate::unfinished_driver::{UnfinishedDriver, unfinished_driver};
 use crate::{
     Answer, Brand, Catalogue, ContraryOption, Date, Detection, ExpectedRestart, Leftover, LocalKey,
-    Machine, Modification, State, Warning,
+    Machine, Modification, State, Warning, notices_here,
 };
 
 const OS_RELEASE: &str = "/etc/os-release";
@@ -58,6 +59,8 @@ pub struct Analysis {
     /// The startup options that prevented the EAC entry. They may have changed since.
     pub(crate) eac_entry_blocked_by: Vec<ContraryOption>,
     states: States,
+    /// What [`Modification::notice_once_there`] says here, by identifier.
+    notices: BTreeMap<String, String>,
     /// Whether the personal key of an older Pixodrome signed all the CachyOS kernels that are there.
     /// Found out on the spot, never from what the interface says: root follows it too.
     pub(crate) former_key_signs_kernels: Answer,
@@ -129,6 +132,7 @@ impl Analysis {
     /// machine is refused before the catalogue is read.
     pub fn check_states(&mut self, machine: &dyn Machine, catalogue: &Catalogue) {
         self.states = check_states(machine, catalogue, self);
+        self.notices = self.find_notices(machine, catalogue);
         self.kept_kernel = kept_kernel(machine);
         self.unfinished_driver = unfinished_driver(machine);
         let run = |script: &str, limit| machine.run(script, limit);
@@ -142,6 +146,23 @@ impl Analysis {
     pub(crate) fn check_decision_states(&mut self, catalogue: &Catalogue, run_as_root: &RunCheck) {
         self.states = check_states_as_root(catalogue, self, run_as_root);
         self.check_kernels(catalogue, run_as_root);
+    }
+
+    /// Only for what is there, whoever installed it.
+    fn find_notices(
+        &self,
+        machine: &dyn Machine,
+        catalogue: &Catalogue,
+    ) -> BTreeMap<String, String> {
+        let there = catalogue.modifications.iter();
+        let there = there.filter(|modification| self.is_applied(modification));
+        there
+            .filter_map(|modification| {
+                let notice = modification.notice_once_there.as_slice();
+                let says = notices_here(notice, machine).pop()?;
+                Some((modification.id.clone(), says))
+            })
+            .collect()
     }
 
     /// What is asked besides the states, of the driver and of the kernels.
@@ -179,6 +200,10 @@ impl Analysis {
     /// Whether it is to do, but there all the same.
     pub(crate) fn is_incomplete(&self, modification: &Modification) -> bool {
         self.states.is_incomplete(&modification.id)
+    }
+
+    pub(crate) fn notice_once_there(&self, modification: &Modification) -> Option<String> {
+        self.notices.get(&modification.id).cloned()
     }
 
     /// Whether some of its parts are missing since something changed: see
@@ -295,6 +320,7 @@ fn analyse_with(
         end_of_life,
         eac_entry_blocked_by: blocking_options(machine),
         states: States::default(),
+        notices: BTreeMap::new(),
         missing_module: None,
         kept_kernel: None,
         unfinished_driver: None,

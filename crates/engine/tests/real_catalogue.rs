@@ -3900,6 +3900,9 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
                 outdated.insert(entry.id.clone());
             }
         }
+        if let Some(notice) = entry.fields.get("notice_once_there") {
+            machine = machine.command(notice["check"].as_str().unwrap(), 0, "");
+        }
         if let Some(script) = entry.text("check_lost") {
             let is_lost = with_software.one_in(2);
             machine = machine.command(script, i32::from(!is_lost), "");

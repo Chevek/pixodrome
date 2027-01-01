@@ -470,12 +470,14 @@ fn retained(retained: &Retained) -> Value {
         state,
         is_incomplete,
         notice_here,
+        notice_once_there,
     } = retained;
     let state = self::state(state, modification.check.as_deref());
     let reason = retained_reason(reason);
     let mut document = self::modification(modification, reason, state, retained.to_run());
     document["incomplete"] = json!(is_incomplete);
     document["notice_here"] = json!(notice_here);
+    document["notice_once_there"] = json!(notice_once_there);
     document
 }
 
@@ -487,6 +489,7 @@ fn excluded(excluded: &Excluded) -> Value {
         state,
         is_incomplete,
         notice_here,
+        notice_once_there,
     } = excluded;
     let state = state
         .as_ref()
@@ -495,6 +498,7 @@ fn excluded(excluded: &Excluded) -> Value {
     let mut document = self::modification(modification, reason, state.into(), false);
     document["incomplete"] = json!(is_incomplete);
     document["notice_here"] = json!(notice_here);
+    document["notice_once_there"] = json!(notice_once_there);
     document["other_reasons"] = other_reasons.iter().map(excluded_reason).collect();
     document
 }
@@ -525,6 +529,8 @@ fn modification(modification: &Modification, reason: Value, state: Value, to_run
         afterwards,
         // Said by `notice_here`, on the computers that it concerns.
         notice_if_only: _,
+        // The same, once it is there.
+        notice_once_there: _,
         // What the engine alone needs: the reason and the state tell the result.
         default: _,
         desktops: _,

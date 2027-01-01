@@ -276,6 +276,9 @@ pub struct Modification {
     pub takes_effect: Option<TakesEffect>,
     /// To say once it is there.
     pub afterwards: Option<Afterwards>,
+    /// A problem that prevents it from working on this computer, and that it does not explain itself.
+    /// The plan says it if it is there, and [`notices_here`](crate::notices_here) once it was applied.
+    pub notice_once_there: Option<Notice>,
     /// What else the user must know once it was applied. To say with
     /// [`notices_here`](crate::notices_here).
     pub applied_notices: Vec<Notice>,
@@ -901,6 +904,7 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         user_commands: fields.optional("user_commands"),
         takes_effect,
         afterwards: fields.optional("afterwards"),
+        notice_once_there: fields.optional("notice_once_there"),
         applied_notices: fields.list("applied_notices"),
         needed_to_start: fields.optional("needed_to_start").unwrap_or_default(),
         check_pending: fields.optional("check_pending"),

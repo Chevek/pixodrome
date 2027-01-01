@@ -443,6 +443,8 @@ pub struct Retained<'a> {
     pub is_incomplete: bool,
     /// What else to read before choosing it, on this computer: see [`crate::NoticeIfOnly`].
     pub notice_here: Option<&'a str>,
+    /// It is there, and this prevents it from working: see [`Modification::notice_once_there`].
+    pub notice_once_there: Option<String>,
 }
 
 impl Retained<'_> {
@@ -507,6 +509,8 @@ pub struct Excluded<'a> {
     pub is_incomplete: bool,
     /// The same as [`Retained::notice_here`].
     pub notice_here: Option<&'a str>,
+    /// The same as [`Retained::notice_once_there`].
+    pub notice_once_there: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -870,6 +874,7 @@ pub(crate) fn tell<'a>(
             state: analysis.state(modification),
             is_incomplete: analysis.is_incomplete(modification),
             notice_here: notice_here(modification),
+            notice_once_there: analysis.notice_once_there(modification),
         })
         .collect();
     let excluded: Vec<_> = catalogue
@@ -908,6 +913,7 @@ pub(crate) fn tell<'a>(
                     .then(|| analysis.state(modification)),
                 is_incomplete: analysis.is_incomplete(modification),
                 notice_here: notice_here(modification),
+                notice_once_there: analysis.notice_once_there(modification),
             })
         })
         .collect();

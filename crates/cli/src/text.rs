@@ -195,6 +195,8 @@ struct Entry<'a> {
     is_incomplete: bool,
     /// What else to read before choosing it, on this computer.
     notice_here: Option<&'a str>,
+    /// It is there, and this prevents it from working.
+    notice_once_there: Option<&'a str>,
     /// How to show the commands, if they are to show.
     commands: Option<&'a Display>,
 }
@@ -209,6 +211,7 @@ impl<'a> Entry<'a> {
             state: Some(&retained.state),
             is_incomplete: retained.is_incomplete,
             notice_here: retained.notice_here,
+            notice_once_there: retained.notice_once_there.as_deref(),
             commands: commands.filter(|_| retained.to_run()),
         }
     }
@@ -228,6 +231,7 @@ impl<'a> Entry<'a> {
             state,
             is_incomplete: excluded.is_incomplete,
             notice_here: excluded.notice_here,
+            notice_once_there: excluded.notice_once_there.as_deref(),
             commands: commands.filter(|_| state.is_none_or(State::to_run)),
         }
     }
@@ -268,7 +272,11 @@ impl<'a> Entry<'a> {
             let candidates = modification.requires_if_nvidia.join(", ");
             writeln!(output, "   With an NVIDIA card, after one of: {candidates}")?;
         }
-        let notices = [modification.notice.as_deref(), self.notice_here];
+        let notices = [
+            modification.notice.as_deref(),
+            self.notice_here,
+            self.notice_once_there,
+        ];
         for notice in notices.into_iter().flatten() {
             let warning = styles.paint(Style::Warning, "Warning");
             writeln!(output, "   {warning}: {notice}")?;

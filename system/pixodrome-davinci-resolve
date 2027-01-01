@@ -24,6 +24,8 @@
 #   pixodrome-davinci-resolve copied         succeeds if the last "install" copied projects
 #   pixodrome-davinci-resolve not-copied     succeeds if it left some out, and names their libraries
 #   pixodrome-davinci-resolve added-tables   succeeds if the user added color tables (LUT) to it
+#   pixodrome-davinci-resolve no-sound-input succeeds if this computer has no microphone or other sound
+#                                            input for sure: no export would then end. 126: unknown
 #   pixodrome-davinci-resolve libraries      where its projects are, one folder on each line
 #   pixodrome-davinci-resolve media          the folders that it makes among the videos
 #   pixodrome-davinci-resolve documents      the one that it makes among the documents
@@ -492,6 +494,22 @@ libraries() {
 }
 media() { printf '%s\n' "$(folder_of VIDEOS Videos)"/{"Resolve Project Backups",.gallery,CacheClip}; }
 
+# Without an input, Resolve waits for one at each export, for ever: a sound output is not enough
+# (documentations/recherche-logiciels.md). Starts and changes nothing.
+lacks_sound_input() {
+    local service nodes class='"media\.class": "Audio'
+    # The sound service of a user who is not in front of the computer may see no device.
+    [[ -z ${SSH_CONNECTION:-} && $(loginctl show-session auto --property=Remote --value 2> /dev/null) != yes ]] || exit 126
+    # The second one shows the devices. To ask a service that is stopped would start it.
+    for service in pipewire wireplumber; do
+        systemctl --user --quiet is-active "$service.service" 2> /dev/null || exit 126
+    done
+    nodes="$(timeout 5 pw-dump 2> /dev/null)" || exit 126
+    # There is always an output, a false one if need be, once the devices are known.
+    grep -q "$class/Sink" <<< "$nodes" || exit 126
+    ! grep -qE "$class/(Source|Duplex)" <<< "$nodes"
+}
+
 remove() {
     take_turns
     ! is_open || refuse "$is_in_use"
@@ -523,6 +541,7 @@ case "$1" in
     copied) [[ -e $folder/$note ]] && grep -qx copied "$folder/$note" ;;
     not-copied) [[ -e $folder/$note ]] && grep -vx copied "$folder/$note" ;;
     added-tables) [[ $(list_added | wc -c) != 0 ]] ;;
+    no-sound-input) lacks_sound_input ;;
     libraries) libraries ;;
     media) media ;;
     documents) echo "$(folder_of DOCUMENTS Documents)/BlackmagicDesign/DaVinci Resolve" ;;
