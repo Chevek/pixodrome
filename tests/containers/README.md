@@ -150,6 +150,7 @@ convert phone.mp4 "dnxhd pcm_s16le" before-editing
 - Chaque ligne doit produire un seul fichier. Il est refusé si un codec n'est pas celui attendu, si sa durée s'écarte de plus de 0,1 s, si son image ressemble à moins de 0,95 à l'original, ou si une piste son est muette.
 - **Écart accepté entre la taille annoncée et la taille réelle : 3 %**, arrondi de l'affichage compris. Pour un format dont la taille ne se calcule pas exactement : `gap=30 convert …`.
 - Quatre conversions tournent ensemble. Des vidéos de 2 secondes suffisent, et gardent l'essai à une minute.
+- Ce qu'une ligne ne dit pas a sa fonction, lancée après les conversions : `phone` (10 bits, HDR, image droite et régulière), `again` (une vidéo déjà lue n'est pas convertie).
 - À la fin, l'essai abîme lui-même un fichier pour prouver qu'il voit un son muet, une autre image et une vidéo coupée.
 - `converter.sh --keep DOSSIER` garde les nouveaux fichiers, pour les donner au vrai DaVinci Resolve : [`tools/resolve/README.md`](../../tools/resolve/README.md#contrôler-les-vidéos-converties).
 

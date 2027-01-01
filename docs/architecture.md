@@ -42,11 +42,15 @@ une vidéo ──> crates/converter-engine : décrire, décider, produire, rendr
 | Question | Fichier |
 |---|---|
 | Ce que contient une vidéo ; un fichier refusé parce que ce n'en est pas une | `crates/converter-engine/src/describe.rs` |
-| Ce qui sera produit, sa taille estimée, et ce qui l'empêche : place, dossier protégé, codec absent | `crates/converter-engine/src/decide.rs` |
+| Images par seconde : sont-elles irrégulières, et lesquelles leur donner | `crates/converter-engine/src/rate.rs` |
+| Ce que DaVinci Resolve lit : codecs et conteneurs | `crates/converter-engine/src/resolve.rs` |
+| Avant le montage : ce qui est copié, converti ou laissé de côté, pourquoi, et la taille | `crates/converter-engine/src/before_editing.rs` |
+| Ce qui sera produit, et ce qui l'empêche : place, dossier protégé | `crates/converter-engine/src/decide.rs` |
 | Les formats écrits : codecs, conteneur, calcul de la taille | `crates/converter-engine/src/formats.rs` |
 | Nom du nouveau fichier, numéro, nom provisoire, jamais d'écrasement | `crates/converter-engine/src/files.rs` |
 | `ffmpeg` : où il est, ses codecs | `crates/converter-engine/src/tools.rs` |
-| `ffmpeg` : ses arguments, son avancement, la cause d'un échec, une vidéo convertie en partie | `crates/converter-engine/src/produce.rs` |
+| `ffmpeg` : ses arguments | `crates/converter-engine/src/arguments.rs` |
+| `ffmpeg` : son avancement, la cause d'un échec, une vidéo convertie en partie | `crates/converter-engine/src/produce.rs` |
 | Codes des refus et des échecs | `crates/converter-engine/src/report.rs` ; leurs phrases, `crates/converter/src/text.rs` |
 | Options de la commande ; codes de sortie | `crates/converter/src/arguments.rs` ; `Exit` dans `crates/converter/src/main.rs` |
 
@@ -220,7 +224,8 @@ Un nouveau code : sa variante, avant `Other`, puis sa phrase dans `crates/cli/sr
 ### Un format du convertisseur
 
 - Une entrée dans la table de `crates/converter-engine/src/formats.rs` : ses codecs, son conteneur, et comment calculer sa taille. Un calcul nouveau s'ajoute à `ImageSize` ou `SoundSize`, au même endroit.
-- Le nom de ses codecs, tel que l'utilisateur les connaît : `codec` dans `crates/converter/src/text.rs`.
+- Son nom et celui de ses codecs, tels que l'utilisateur les connaît : `format_name` et `codec` dans `crates/converter/src/text.rs`.
+- Une nouvelle version de DaVinci Resolve lit autre chose : `crates/converter-engine/src/resolve.rs`, après la mesure notée dans [`recherche-logiciels.md`](../documentations/recherche-logiciels.md#davinci-resolve).
 - Les encodeurs qu'il demande, dans la liste `CODECS` de `crates/converter/tests/harness/mod.rs`, et un test dans `crates/converter/tests/`.
 - Une ligne dans `tests/containers/converter-formats.sh`, pour le vrai `ffmpeg`.
 - Le format et son usage : [`recherche-convertisseur.md`](../documentations/recherche-convertisseur.md).
