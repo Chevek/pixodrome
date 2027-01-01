@@ -9,6 +9,7 @@ use std::time::Duration;
 use crate::decide::Recipe;
 use crate::files::UnfinishedFolder;
 use crate::quality::Goal;
+use crate::tasks::Tasks;
 use crate::{Output, Progress, Video, arguments};
 
 /// How long the first reading takes, when the second one takes 1: it writes no image, but
@@ -82,15 +83,16 @@ impl Pass<'_> {
         self,
         video: &Video,
         output: &Output,
+        tasks: Tasks,
     ) -> (Vec<OsString>, Option<&'static Path>) {
         let with_notes = |output: &Output, number: &str, folder: &UnfinishedFolder| {
-            let mut arguments = arguments::of(video, output);
+            let mut arguments = arguments::of(video, output, tasks);
             arguments.extend(["-pass", number, "-passlogfile"].map(Into::into));
             arguments.push(folder.path().join("reading").into());
             arguments
         };
         match self {
-            Self::Only => (arguments::of(video, output), None),
+            Self::Only => (arguments::of(video, output, tasks), None),
             Self::First(folder) => {
                 let silent = Output {
                     sounds: Vec::new(),

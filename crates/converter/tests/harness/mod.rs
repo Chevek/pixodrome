@@ -145,15 +145,21 @@ impl Video {
     }
 }
 
-/// A folder of videos, and the false tools.
+/// A folder of videos, the false tools, and a false computer.
 pub struct Bench {
     root: PathBuf,
+    processors: usize,
     patience: Option<&'static str>,
     hangup: &'static str,
 }
 
 /// How long the command waits for an `ffmpeg` that does nothing, in seconds.
 const PATIENCE: &str = "PIXODROME_CONVERTER_PATIENCE";
+
+/// Where the command reads how much memory is free, instead of `/`, and how many processors it
+/// believes to have: the same on each computer that runs the tests.
+const COMPUTER: &str = "PIXODROME_CONVERTER_COMPUTER";
+const PROCESSORS: &str = "PIXODROME_CONVERTER_PROCESSORS";
 
 /// A command in progress.
 pub struct Running<'a> {
@@ -184,12 +190,14 @@ impl Bench {
         let _ = fs::remove_dir_all(&root);
         let bench = Self {
             root,
+            processors: 32,
             patience: None,
             hangup: "--default-signal=HUP",
         };
         for folder in ["bin", "videos", "ffmpeg/requests", "ffmpeg/fails"] {
             fs::create_dir_all(bench.root.join(folder)).unwrap();
         }
+        let bench = bench.memory(64_000, 64_000);
         let tool = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fake-ffmpeg");
         for name in ["ffmpeg", "ffprobe"] {
             symlink(&tool, bench.root.join("bin").join(name)).unwrap();
@@ -253,6 +261,54 @@ impl Bench {
         self
     }
 
+    pub fn processors(mut self, count: usize) -> Self {
+        self.processors = count;
+        self
+    }
+
+    /// Of the whole computer, and what is free now, in MB. A large and free one if the test says
+    /// nothing.
+    pub fn memory(self, total: u64, free: u64) -> Self {
+        let text = format!(
+            "MemTotal: {} kB\nMemAvailable: {} kB\n",
+            total * 1_000_000 / 1024,
+            free * 1_000_000 / 1024
+        );
+        self.computer("proc/meminfo", &text)
+    }
+
+    /// A file of the false computer, such as `proc/self/cgroup`.
+    pub fn computer(self, file: &str, content: &str) -> Self {
+        let file = self.root.join("computer").join(file);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, content).unwrap();
+        self
+    }
+
+    /// Adds a program of this computer to those that the command finds.
+    pub fn with_tool(self, name: &str) -> Self {
+        symlink(
+            Path::new("/usr/bin").join(name),
+            self.root.join("bin").join(name),
+        )
+        .unwrap();
+        self
+    }
+
+    /// A program of bash that stands in for this one. `$root` is the folder of the test.
+    pub fn with_false_tool(self, name: &str, commands: &str) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+        let tool = self.root.join("bin").join(name);
+        let root = self.root.display();
+        fs::write(
+            &tool,
+            format!("#!/usr/bin/bash\nPATH=/usr/bin root='{root}'\n{commands}\n"),
+        )
+        .unwrap();
+        fs::set_permissions(&tool, fs::Permissions::from_mode(0o755)).unwrap();
+        self
+    }
+
     pub fn patience(mut self, seconds: &'static str) -> Self {
         self.patience = Some(seconds);
         self
@@ -275,6 +331,8 @@ impl Bench {
             .env_clear()
             .env("PATH", self.root.join("bin"))
             .env("FAKE_FFMPEG", self.root.join("ffmpeg"))
+            .env(COMPUTER, self.root.join("computer"))
+            .env(PROCESSORS, self.processors.to_string())
             .envs(self.patience.map(|seconds| (PATIENCE, seconds)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -356,6 +414,12 @@ impl Running<'_> {
     pub fn stop_listening(&mut self) {
         self.command.stdout = None;
         self.command.stderr = None;
+    }
+
+    /// The command itself was killed: it gives no result, and can leave an unfinished file.
+    pub fn killed(mut self) {
+        let ended = self.command.wait().unwrap();
+        assert!(!ended.success() && ended.code().is_none(), "{ended}");
     }
 
     pub fn end(self) -> Run {

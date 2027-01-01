@@ -74,6 +74,17 @@ fn a_stop_before_anything_is_finished_converts_nothing() {
     assert_eq!((run.exit, run.new_files.len()), (1, 0), "{}", run.errors);
 }
 
+/// The end of the terminal can kill the command, which then says nothing to `ffmpeg`.
+#[test]
+fn ffmpeg_ends_with_a_command_that_is_killed() {
+    let bench = bench("stop-killed").with_tool("setpriv");
+    let mut running = bench.start(&["before-editing", "--yes", "b.mp4"], "");
+    let ffmpeg = running.wait_for("waiting");
+    running.signal("KILL");
+    running.killed();
+    ended(&ffmpeg);
+}
+
 /// `nohup` asks for it, for who starts a long work then leaves.
 #[test]
 fn a_command_started_with_nohup_survives_the_closing_of_the_terminal() {
@@ -101,12 +112,16 @@ fn a_blocked_ffmpeg_is_a_failure() {
     assert_eq!(run.new_files, [] as [PathBuf; 0]);
     let why = "a.mp4 was not converted: ffmpeg did nothing for 1 s";
     assert!(run.errors.contains(why), "{}", run.errors);
-    // The system removes it a little after its end.
     let child = fs::read_to_string(bench.path("../child")).unwrap();
-    let child = Path::new("/proc").join(child.trim());
+    ended(&child);
+}
+
+/// The system removes it a little after its end.
+fn ended(process: &str) {
+    let process = Path::new("/proc").join(process.trim());
     let limit = Instant::now() + Duration::from_secs(60);
-    while child.exists() {
-        assert!(Instant::now() < limit, "{} goes on", child.display());
+    while process.exists() {
+        assert!(Instant::now() < limit, "{} goes on", process.display());
         thread::sleep(Duration::from_millis(5));
     }
 }

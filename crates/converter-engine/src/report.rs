@@ -87,6 +87,9 @@ pub enum Failure {
     Converter { detail: String },
     /// `ffmpeg` did nothing for this long, and was killed.
     ConverterBlocked { after: Duration },
+    /// The system ended `ffmpeg`, as it does when the memory runs out, or refused to give it
+    /// more.
+    OutOfMemory,
     /// The new file could not be created, or finished. In the words of the system.
     File { detail: String },
     /// The disk became full: the new file is larger than estimated, or something else was

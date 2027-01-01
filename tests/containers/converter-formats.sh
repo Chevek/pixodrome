@@ -284,6 +284,42 @@ read_twice() {
         echo "FAIL two readings: $size bytes, $after s"
     fi
 }
+
+# The system ends ffmpeg when the memory runs out, and only it: this is said, and nothing is left. And
+# ffmpeg ends with the converter, even if this one is killed.
+killed() {
+    local code killed converter ffmpeg score folder=~/new/killed
+    mkdir "$folder"
+    make ~/busy.mkv -f lavfi -i "testsrc2=s=1280x720:r=30:d=60" -c:v libx264 -preset ultrafast -pix_fmt yuv420p
+    for killed in ffmpeg converter; do
+        pixodrome-converter after-editing --yes --format h266 --folder "$folder" ~/busy.mkv > ~/killed.output 2>&1 &
+        converter=$!
+        for _ in {1..200}; do
+            ffmpeg="$(grep -lsz -- '^-progress$' /proc/[0-9]*/cmdline | grep -o '[0-9]*' | head -n 1)" || true
+            [[ -z $ffmpeg || $(cat "/proc/$ffmpeg/comm" || true) != ffmpeg ]] || break
+            sleep 0.05
+        done
+        # Chosen before any other program. Written just after its start.
+        for _ in {1..40}; do
+            score="$(< "/proc/$ffmpeg/oom_score_adj")"
+            [[ $score != 1000 ]] || break
+            sleep 0.05
+        done
+        kill -KILL "${!killed}"
+        code=0
+        # Without what bash says of it.
+        { wait "$converter" || code=$?; } 2> /dev/null
+        for _ in {1..100}; do [[ -e /proc/$ffmpeg ]] || break; sleep 0.05; done
+        if [[ -e /proc/$ffmpeg || $score != 1000 ]]; then
+            echo "FAIL $killed is killed: ffmpeg goes on, or would not be the first to end ($score)"
+        elif [[ $killed == ffmpeg ]] && ! { [[ $code == 1 && -z $(ls "$folder") ]] && grep -q 'the memory ran out' ~/killed.output; }; then
+            echo "FAIL ffmpeg is killed: the converter ends with $code, and leaves: $(ls "$folder")"$'\n'"$(< ~/killed.output)"
+        else
+            echo "ok   $killed is killed: ffmpeg ends, and nothing else goes on"
+        fi
+    done
+    rm -r ~/busy.mkv "$folder"
+}
 image_of() { ffmpeg -nostdin -v error -i "$1" -map 0:v -c copy -f md5 -; }
 
 # What the codecs do not say of the video of a phone: HDR in 10 bits, upright, regular.
@@ -355,6 +391,7 @@ wait
     again
     full_disk
     long_video
+    killed
     sees "a silent sound" "it is silent" -c:v copy -c:a pcm_s16le -af volume=0
     sees "another image" "its image is not" -c:v dnxhd -profile:v dnxhr_hq -pix_fmt yuv422p -vf hflip -c:a copy
     sees "a video cut short" "it lasts" -c copy -t 1

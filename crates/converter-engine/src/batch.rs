@@ -12,8 +12,8 @@ use crate::files::{folder_of, is_left_over, same_path};
 use crate::produce::{Step, produce};
 use crate::tools::Codecs;
 use crate::{
-    Decision, Outcome, Output, Progress, Refusal, RefusedUses, Request, Stop, Tools, Video, Wanted,
-    encoder,
+    Decision, Outcome, Output, Progress, Refusal, RefusedUses, Request, ShortOfMemory, Stop, Tools,
+    Video, Wanted, encoder, tasks,
 };
 
 /// What is decided for some videos. Nothing is written yet.
@@ -29,6 +29,9 @@ pub struct Batch {
     /// Files that an earlier conversion of these videos seems to have left, after a power cut
     /// for example. They are never deleted: nothing proves whose they are.
     pub left_over: Vec<PathBuf>,
+    /// Of the file that needs the most memory, if it is more than what is free: the work can
+    /// be slow, or fail. It can start all the same.
+    pub short_of_memory: Option<ShortOfMemory>,
 }
 
 #[derive(Debug)]
@@ -115,6 +118,7 @@ pub fn prepare(videos: &[PathBuf], request: &Request, tools: &Tools) -> Result<B
         videos: Vec::new(),
         disks: Vec::new(),
         left_over: Vec::new(),
+        short_of_memory: None,
     };
     let (mut given, mut names) = (BTreeSet::new(), BTreeSet::new());
     for path in videos {
@@ -135,6 +139,11 @@ pub fn prepare(videos: &[PathBuf], request: &Request, tools: &Tools) -> Result<B
         });
     }
     batch.left_over = batch.find_left_over();
+    let short = batch.plans().flat_map(|Plan { video, decision }| {
+        let outputs = decision.outputs.iter();
+        outputs.filter_map(|output| tasks::short(video, output, &tools.computer))
+    });
+    batch.short_of_memory = short.max_by_key(|short| short.needed);
     Ok(batch)
 }
 

@@ -3,7 +3,7 @@
 use std::io::{self, BufRead, BufReader};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{ChildStderr, Command, ExitStatus, Stdio};
+use std::process::{Child, ChildStderr, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
@@ -22,9 +22,10 @@ pub(crate) enum End<T> {
 }
 
 /// `written` is the file that it writes. `errors` reads its messages in another thread, as a
-/// full pipe would block it.
+/// full pipe would block it. `started` is called once, as soon as it runs.
 pub(crate) fn run<T: Send + 'static>(
     command: &mut Command,
+    started: impl FnOnce(&Child),
     written: &Path,
     patience: Duration,
     stop: &Stop,
@@ -49,6 +50,7 @@ pub(crate) fn run<T: Send + 'static>(
         lines.map(|line| sender.send(line)).find(Result::is_err);
     });
 
+    started(&ffmpeg);
     let mut idle = Idle::default();
     let interval = patience / Idle::LOOKS;
     let mut next_look = Instant::now() + interval;

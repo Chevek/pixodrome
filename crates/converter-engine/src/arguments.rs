@@ -2,13 +2,14 @@
 
 use std::ffi::OsString;
 
+use crate::tasks::Tasks;
 use crate::tools::file_argument;
 use crate::{Container, Output, Video, encoder, filters};
 
 /// The name of the new file comes after these arguments.
-pub(crate) fn of(video: &Video, output: &Output) -> Vec<OsString> {
+pub(crate) fn of(video: &Video, output: &Output, tasks: Tasks) -> Vec<OsString> {
     let mut arguments = Vec::<OsString>::new();
-    arguments.extend(["-threads", encoder::THREADS_TO_READ].map(Into::into));
+    arguments.extend(["-threads".into(), tasks.read.to_string().into()]);
     if output.image.is_none() {
         // Some containers, such as .mpg, do not say when each image is shown: a copy would show
         // them out of order.
@@ -38,8 +39,8 @@ pub(crate) fn of(video: &Video, output: &Output) -> Vec<OsString> {
         }
         Some(new) => {
             add(&["-c:v", new.encoder]);
-            if let Some(threads) = encoder::threads(new.encoder) {
-                add(&["-threads", &threads.to_string()]);
+            for word in encoder::at_once(new.encoder, tasks.write) {
+                add(&[&word]);
             }
             add(new.format.image.options);
             if let Some(pixels) = &new.pixels {

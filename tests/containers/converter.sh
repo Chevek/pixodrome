@@ -49,7 +49,7 @@ try_version() {
     version="$1"
     : > "$work/log"
     wait_for_memory "Fedora $version" || fail "the memory is short"
-    local tools="dnf install -y --setopt=install_weak_deps=False cargo gcc"
+    local tools="dnf install -y --setopt=install_weak_deps=False cargo gcc util-linux"
     prepare_image "$version" "$tools" || fail "the tools cannot be installed"
     # shellcheck disable=SC2154  # image: prepare_image
     # A disk that is soon full, and the memory of a small computer. Not on GitHub, where a container

@@ -182,6 +182,15 @@ pub fn whole_decision(batch: &Batch) -> String {
         1 => "The original video will not change.\n",
         _ => "The original videos will not change.\n",
     };
+    if let Some(short) = &batch.short_of_memory {
+        text += &format!(
+            "Warning: the memory is short: about {} are needed, and {} are free, besides what\n\
+             the other open software needs. Close some of it first, such as a web browser.\n\
+             Otherwise, the conversion can be very slow, or fail.\n",
+            size(short.needed),
+            size(short.free)
+        );
+    }
     for file in &batch.left_over {
         text += &format!(
             "An unfinished file is already there: {}\n\
@@ -504,6 +513,11 @@ pub fn failure(video: &Path, uses: &[&Use], failure: &Failure) -> String {
                 "ffmpeg did nothing for {}, and was stopped",
                 duration(*after)
             )
+        }
+        Failure::OutOfMemory => {
+            "the system stopped ffmpeg, most likely because the memory ran out.\n\
+             Close other software, such as a web browser, and try again"
+                .into()
         }
         Failure::File { detail } => {
             format!("the new file could not be written: {}", plain(detail))

@@ -270,14 +270,7 @@ pub static H265: Format = Format {
     container: Container::Mp4,
     image: ImageFormat {
         encoder: "libx265",
-        options: &[
-            "-pix_fmt",
-            "yuv420p",
-            "-tag:v",
-            "hvc1",
-            "-x265-params",
-            "log-level=error:frame-threads=3",
-        ],
+        options: &["-pix_fmt", "yuv420p", "-tag:v", "hvc1"],
         smallest: (16, 16),
         ..USUAL
     },
@@ -291,16 +284,8 @@ pub static H265_10_BIT: Format = Format {
     container: Container::Mp4,
     image: ImageFormat {
         encoder: "libx265",
-        // The devices of Apple want this tag. libx265 has its own messages.
-        options: &[
-            "-pix_fmt",
-            "yuv420p10le",
-            "-tag:v",
-            "hvc1",
-            "-x265-params",
-            // Not more images at once: see `crate::encoder::threads`.
-            "log-level=error:frame-threads=3",
-        ],
+        // The devices of Apple want this tag.
+        options: &["-pix_fmt", "yuv420p10le", "-tag:v", "hvc1"],
         deep: true,
         smallest: (16, 16),
         ..USUAL
@@ -317,15 +302,7 @@ const AV1_10_BIT: Format = Format {
     container: Container::Mp4,
     image: ImageFormat {
         encoder: "libsvtav1",
-        options: &[
-            "-preset",
-            "8",
-            "-pix_fmt",
-            "yuv420p10le",
-            // For the memory: see `crate::encoder::threads`.
-            "-svtav1-params",
-            "lp=3",
-        ],
+        options: &["-preset", "8", "-pix_fmt", "yuv420p10le"],
         deep: true,
         smallest: (64, 64),
         ..USUAL

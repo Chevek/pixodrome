@@ -34,6 +34,9 @@ pub fn convert(
         if let Some(patience) = crate::patience() {
             tools.patience = patience;
         }
+        if let Some(computer) = crate::computer() {
+            tools.computer = computer;
+        }
         let batch = prepare(videos, request, &tools)?;
         Ok((tools, batch))
     });

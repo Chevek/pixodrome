@@ -55,6 +55,9 @@ impl View for Json<'_> {
                 "free": disk.free,
             })
         });
+        let memory = batch.short_of_memory.map(
+            |short| json!({ "code": "memory-short", "needed": short.needed, "free": short.free }),
+        );
         self.write(&json!({
             "event": "decided",
             "format": FORMAT,
@@ -66,6 +69,7 @@ impl View for Json<'_> {
             "read_twice": batch.read_twice,
             "videos": videos.collect::<Vec<_>>(),
             "disks": disks.collect::<Vec<_>>(),
+            "warnings": memory.into_iter().collect::<Vec<_>>(),
             "unfinished": batch.left_over.iter().map(|file| place(file)).collect::<Vec<_>>(),
         }))
     }
@@ -302,6 +306,7 @@ fn result(output: &Output, outcome: &Outcome) -> Value {
                 Failure::ConverterBlocked { after } => {
                     json!({ "code": "converter-blocked", "seconds": seconds(*after) })
                 }
+                Failure::OutOfMemory => json!({ "code": "out-of-memory" }),
                 Failure::DiskFull => json!({ "code": "disk-full" }),
                 Failure::TooLargeForDisk => json!({ "code": "too-large-for-disk" }),
                 Failure::OverLimit { size, limit } => {

@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use rustix::fs::{Access, access};
 
-use crate::Refusal;
+use crate::protection::Protection;
+use crate::{Computer, Refusal};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Program {
@@ -34,22 +35,21 @@ pub struct Tools {
     /// How long an `ffmpeg` can do nothing before it is taken for blocked. Long: a slow
     /// computer can take minutes for the first images of some formats.
     pub patience: Duration,
+    /// Its memory and its processors decide how fast a conversion goes.
+    pub computer: Computer,
+    pub(crate) protection: Protection,
 }
 
 impl Tools {
     /// Those of the `PATH`.
     pub fn find() -> Result<Self, Refusal> {
-        let find = |program: Program| {
-            let path = env::var_os("PATH").unwrap_or_default();
-            env::split_paths(&path)
-                .map(|folder| folder.join(program.name()))
-                .find(|file| file.is_file() && access(file, Access::EXEC_OK).is_ok())
-                .ok_or(Refusal::ToolMissing(program))
-        };
+        let find = |program: Program| in_path(program.name()).ok_or(Refusal::ToolMissing(program));
         Ok(Self {
             ffmpeg: find(Program::Ffmpeg)?,
             ffprobe: find(Program::Ffprobe)?,
             patience: Duration::from_secs(5 * 60),
+            computer: Computer::this(),
+            protection: Protection::find(),
         })
     }
 
@@ -72,13 +72,20 @@ impl Tools {
 
     /// Without the keyboard, which `ffmpeg` would read instead of the interface.
     pub(crate) fn command(&self, program: Program) -> Command {
-        let mut command = Command::new(match program {
+        let mut command = self.protection.of_command(match program {
             Program::Ffmpeg => &self.ffmpeg,
             Program::Ffprobe => &self.ffprobe,
         });
         command.stdin(Stdio::null());
         command
     }
+}
+
+pub(crate) fn in_path(program: &str) -> Option<PathBuf> {
+    let path = env::var_os("PATH").unwrap_or_default();
+    env::split_paths(&path)
+        .map(|folder| folder.join(program))
+        .find(|file| file.is_file() && access(file, Access::EXEC_OK).is_ok())
 }
 
 /// How to name a file to these programs: without this, they take `-a.mp4` for an option and

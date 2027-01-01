@@ -72,6 +72,8 @@ Summary:        Converts videos for DaVinci Resolve
 # to install. "Requires", or the path /usr/bin/ffmpeg, would bring the ones of Fedora: they cannot
 # read H.265, and are in the way of the others (tried on Fedora 44 and 45, 01/01/2027).
 Recommends:     ffmpeg
+# setpriv, with which ffmpeg runs apart from the terminal. Every Fedora that is not a container has it.
+Recommends:     util-linux
 
 %description -n pixodrome-converter
 Pixodrome Converter makes, from a video, a file that the free version of DaVinci

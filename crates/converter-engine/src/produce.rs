@@ -1,13 +1,17 @@
 //! Makes a file with `ffmpeg`.
 
 use std::io::BufRead;
+use std::os::unix::process::ExitStatusExt;
+use std::process::Child;
 use std::time::Duration;
+
+use rustix::process::Signal;
 
 use crate::files::{Unfinished, UnfinishedFolder};
 use crate::follow::{self, End, Reports};
 use crate::readings::{Pass, Reading, Readings};
 use crate::tools::{Program, Tools, file_argument};
-use crate::{Failure, Outcome, Output, Stop, Video, size_limit};
+use crate::{Failure, Outcome, Output, Stop, Video, size_limit, tasks};
 
 /// How far a file is.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -116,13 +120,14 @@ fn run(
     watch: &mut dyn FnMut(Progress),
 ) -> Result<Option<Duration>, Failure> {
     let failed = |detail| Failure::Converter { detail };
+    let (tasks, memory) = tasks::choose(video, output, &tools.computer);
     let mut command = tools.command(Program::Ffmpeg);
     // The encoder of AV1 would describe itself where the errors are read.
     command.env("SVT_LOG", "1");
     // "-y": the unfinished file is already there, to keep its name.
     command.args(["-v", "error", "-nostdin", "-nostats", "-y"]);
     command.args(["-progress", "pipe:1"]);
-    let (arguments, elsewhere) = pass.arguments(video, output);
+    let (arguments, elsewhere) = pass.arguments(video, output, tasks);
     command.args(arguments);
     command.arg(file_argument(elsewhere.unwrap_or(unfinished.path())));
 
@@ -131,14 +136,33 @@ fn run(
     let mut reports = Reports::new(video.duration, watch);
     let (written, patience) = (unfinished.path(), tools.patience);
     let errors = move |errors| cause(errors, codecs);
-    match follow::run(&mut command, written, patience, stop, &mut reports, errors) {
+    let started = |ffmpeg: &Child| tools.protection.cover(ffmpeg, memory);
+    match follow::run(
+        &mut command,
+        started,
+        written,
+        patience,
+        stop,
+        &mut reports,
+        errors,
+    ) {
         Err(error) => Err(failed(error.to_string())),
         Ok(End::Blocked) => Err(Failure::ConverterBlocked { after: patience }),
         Ok(End::Exited { status, .. }) if status.success() => Ok(reports.converted),
+        // A stop and a block, which use the same signal, are already known.
+        Ok(End::Exited { status, .. }) if status.signal() == Some(Signal::KILL.as_raw()) => {
+            Err(Failure::OutOfMemory)
+        }
         Ok(End::Exited { status, errors }) => Err(match errors.flatten() {
             // In the words of the system, which ffmpeg never translates.
             Some(cause) if cause.contains("No space left on device") => Failure::DiskFull,
             Some(cause) if cause.contains("File too large") => Failure::TooLargeForDisk,
+            // In those of the system, then of libx264.
+            Some(cause)
+                if cause.contains("Cannot allocate memory") || cause.contains("malloc of size") =>
+            {
+                Failure::OutOfMemory
+            }
             cause => failed(cause.unwrap_or_else(|| status.to_string())),
         }),
     }

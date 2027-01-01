@@ -1,35 +1,86 @@
 //! Which encoder writes an image after editing, how each one is asked for a quality, and how
 //! much of the computer it takes. Only those of the processor for now.
 
-use std::thread;
-
-use crate::Format;
 use crate::quality::{Goal, Level};
+use crate::{Format, NewImage};
 
 /// The encoder that writes this format.
 pub(crate) fn choose(format: &Format) -> &'static str {
     format.image.encoder
 }
 
-/// Each thread keeps whole images in memory: without a limit, a 4K video asks for more than a
-/// computer with 8 GB has, if its processor has many cores
-/// (documentations/recherche-convertisseur.md, "Mémoire"). Reading is never what takes time.
-pub(crate) const THREADS_TO_READ: &str = "4";
+/// The memory that reading a video or writing an image takes, and how many tasks at once make
+/// it faster. To measure for each encoder in 1080p and in 4K, with one task and with many, until
+/// the memory does not grow any more: documentations/recherche-convertisseur.md, "Mémoire".
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Cost {
+    /// In bytes, whatever the image.
+    pub always: f64,
+    /// In bytes for each pixel of an image, whatever the number of tasks.
+    pub fixed: f64,
+    /// The same for each task.
+    pub per_task: f64,
+    /// More of them take memory for nothing, or spoil the image. From the number of processors.
+    pub most_tasks: fn(usize) -> usize,
+}
 
-/// For the same reason, how many threads write the image. None if this encoder is reasonable
-/// by itself.
-pub(crate) fn threads(encoder: &str) -> Option<usize> {
-    match encoder {
-        // More of them are not faster.
-        "dnxhd" | "cfhd" => Some(4),
-        "prores_ks" => Some(8),
-        "libx264" => {
-            let cores = thread::available_parallelism().map_or(4, usize::from);
-            // What it takes by itself, until it would be too much.
-            Some((cores * 3 / 2).clamp(1, 16))
-        }
-        _ => None,
+/// To read a video of this codec.
+pub(crate) fn cost_to_read(codec: &str) -> Cost {
+    let (fixed, per_task) = match codec {
+        "av1" => (42.0, 2.5),
+        _ => (24.0, 5.0),
+    };
+    Cost {
+        always: 0.0,
+        fixed,
+        per_task,
+        most_tasks: |processors| processors.min(8),
     }
+}
+
+/// To write this image.
+pub(crate) fn cost(new: &NewImage) -> Cost {
+    let format = &new.format.image;
+    let cost = |megabytes: f64, fixed, per_task, most_tasks| Cost {
+        always: megabytes * 1e6,
+        fixed,
+        per_task,
+        most_tasks,
+    };
+    match new.encoder {
+        // With more of them, it wastes a part of what a maximal rate leaves: the worst images
+        // are then clearly worse.
+        "libx264" => cost(0.0, 175.0, 11.5, |processors| (processors * 3 / 2).min(16)),
+        // As many as it takes by itself.
+        "libx265" if format.deep => cost(280.0, 255.0, 20.0, |p| (p / 4 + 1).min(6)),
+        "libx265" => cost(235.0, 160.0, 16.0, |p| (p / 4 + 1).min(6)),
+        "libsvtav1" => cost(60.0, 140.0, 95.0, |processors| processors.min(4)),
+        "libvvenc" => cost(130.0, 430.0, 2.0, |processors| processors.min(32)),
+        "libvpx-vp9" => cost(40.0, 125.0, 3.0, |processors| processors.min(16)),
+        "prores_ks" if format.transparent => cost(0.0, 40.0, 27.0, |p| p.min(16)),
+        "prores_ks" => cost(0.0, 20.0, 5.0, |processors| processors.min(32)),
+        "cfhd" => cost(0.0, 47.0, 22.0, |processors| processors.min(4)),
+        "ffv1" => cost(0.0, 60.0, 0.0, |processors| processors.min(8)),
+        "liboapv" => cost(0.0, 25.0, 0.0, |processors| processors.min(16)),
+        "mpeg2video" | "libxvid" => cost(0.0, 36.0, 1.0, |processors| processors.min(4)),
+        // DNxHR.
+        _ if format.deep => cost(0.0, 44.0, 38.0, |processors| processors.min(4)),
+        _ => cost(0.0, 44.0, 31.0, |processors| processors.min(4)),
+    }
+}
+
+/// The arguments of `ffmpeg` that make this encoder run this many tasks at once. Those of an
+/// encoder that has its own options, whole: the last ones replace the others.
+pub(crate) fn at_once(encoder: &str, tasks: usize) -> [String; 2] {
+    let (option, value) = match encoder {
+        "libx265" => (
+            "-x265-params",
+            format!("log-level=error:frame-threads={tasks}"),
+        ),
+        "libsvtav1" => ("-svtav1-params", format!("lp={tasks}")),
+        _ => ("-threads", tasks.to_string()),
+    };
+    [option.to_owned(), value]
 }
 
 /// The same quality has another number for each encoder, and another size: in bits for each
