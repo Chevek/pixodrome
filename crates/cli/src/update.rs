@@ -4,26 +4,25 @@
 use std::io::{self, BufRead, Write};
 
 use pixodrome_application::flow::{
-    CodeBeforeUpdates, RestartReason, UpdateRestart, UpdatesNext, still_needs_root,
+    CodeBeforeUpdates, RestartReason, ScheduledUpdate, UpdateRestart, UpdatesNext,
 };
 use pixodrome_application::session::{Ending, LogCopy};
 use pixodrome_application::transaction::{RemovalCause, Removed, Transaction};
 use pixodrome_application::update::flatpaks::UserFlatpaks;
 use pixodrome_application::update::scheduled::downloaded_version;
 use pixodrome_application::update::session::{Interface, UpdateEnding, update};
-use pixodrome_application::{
-    Event, FailureReason, GivenFiles, UpdateOutcome, UpdatePhase, UpdateReport,
-};
+use pixodrome_application::{Event, FailureReason, UpdateOutcome, UpdatePhase, UpdateReport};
 
 use crate::apply::{
     Situation, create_copy, is_yes, printable, read_answer, refusal, write_logs, write_progress,
     write_removed, write_session_not_left, write_transaction,
 };
 use crate::background_build::{self, AfterBuild};
-use crate::code_before_updates::{check, code_before_updates};
+use crate::code_before_updates::{ask, code_before_updates};
 use crate::flatpaks::{self, Flatpaks};
 use crate::follow::write_why;
 use crate::held_back::write_held_back;
+use crate::preliminaries::{self, Reached, follow};
 use crate::remote;
 use crate::requirement::{self, Requirement};
 use crate::restart;
@@ -39,14 +38,28 @@ pub const SHOW_UPDATES: &str = "sudo dnf upgrade --assumeno";
 
 /// What the updates that come first lead to.
 pub enum Before {
-    /// The application can follow. The Flatpaks may have changed already.
-    GoesOn(Flatpaks),
+    /// The application can follow.
+    GoesOn {
+        /// They may have changed already.
+        flatpaks: Flatpaks,
+        /// The scheduled update that the application cancels, as the user knows.
+        cancels: Option<ScheduledUpdate>,
+    },
     Ends(Exit),
 }
 
-/// Proposes to install the system updates that must come first, and says whether the
-/// application may follow. A plan that changes nothing in the system waits for none. With `--yes`, only says why not: that accepts nothing more than
-/// the application.
+impl Before {
+    fn goes_on(flatpaks: Flatpaks) -> Self {
+        Self::GoesOn {
+            flatpaks,
+            cancels: None,
+        }
+    }
+}
+
+/// Leads the preliminaries, and proposes to install the system updates that must come first. Says
+/// whether the application may follow. With `--yes`, only says why not: that accepts nothing more
+/// than the application.
 pub fn come_first(
     situation: &Situation,
     confirmed: bool,
@@ -54,19 +67,20 @@ pub fn come_first(
     output: &mut dyn Write,
     errors: &mut dyn Write,
 ) -> io::Result<Before> {
-    let plan = situation.plan;
-    // The files are only asked for once the updates are there, but --yes never gives any.
-    let needs_root = if confirmed {
-        still_needs_root(plan, &GivenFiles::for_plan(plan))
-    } else {
-        plan.needs_root()
-    };
-    if !needs_root {
-        return Ok(Before::GoesOn(Flatpaks::default()));
+    let mut preliminaries = preliminaries::start(situation, confirmed);
+    if preliminaries.needs_system_updates() {
+        firmware_updates::announce(situation, output)?;
     }
-    firmware_updates::announce(situation, output)?;
-    match requirement::check(situation, confirmed, session, output)? {
-        Requirement::Met => return Ok(Before::GoesOn(Flatpaks::default())),
+    match follow(&mut preliminaries, situation, confirmed, session, output)? {
+        Reached::SystemUpdates => {}
+        Reached::Ready { cancels } => {
+            let flatpaks = Flatpaks::default();
+            return Ok(Before::GoesOn { flatpaks, cancels });
+        }
+        Reached::Ends(exit) => return Ok(Before::Ends(exit)),
+    }
+    match requirement::check(&mut preliminaries, situation, confirmed, session, output)? {
+        Requirement::Met => return Ok(Before::goes_on(Flatpaks::default())),
         Requirement::Ends(exit) => return Ok(Before::Ends(exit)),
         Requirement::UpdatesFirst => {}
     }
@@ -76,9 +90,11 @@ pub fn come_first(
         return Ok(Before::Ends(Exit::NothingApplied));
     }
     let code = code_before_updates(situation);
-    match check(situation, code.as_ref(), session, output)? {
+    let answers = ask(situation, code.as_ref(), session, output)?;
+    let next = code.as_ref().map(|code| code.next(answers));
+    match next.unwrap_or(UpdatesNext::Updates) {
         UpdatesNext::Updates => {}
-        UpdatesNext::ApplyFirst => return Ok(Before::GoesOn(Flatpaks::default())),
+        UpdatesNext::ApplyFirst => return Ok(Before::goes_on(Flatpaks::default())),
         UpdatesNext::CancelScheduled | UpdatesNext::FollowAdvice | UpdatesNext::OnceInFront => {
             return Ok(Before::Ends(Exit::NothingApplied));
         }
@@ -187,7 +203,7 @@ fn install(
     write_logs(output, copy_path.as_deref(), true, OF_UPDATE)?;
     // An update can be announced that DNF cannot install: it must not be in the way.
     Ok(match report.outcome {
-        UpdateOutcome::NothingToDo => Before::GoesOn(flatpaks),
+        UpdateOutcome::NothingToDo => Before::goes_on(flatpaks),
         _ => Before::Ends(Exit::NothingApplied),
     })
 }

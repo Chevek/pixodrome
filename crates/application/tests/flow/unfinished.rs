@@ -61,7 +61,7 @@ commands = "request key"
 "#;
 
 /// The kernel and the driver cannot be installed yet.
-fn computer(machine: FakeMachine) -> FakeComputer {
+pub fn computer(machine: FakeMachine) -> FakeComputer {
     let machine = machine
         .file(INSTALLED_CATALOGUE, CATALOGUE)
         .command("is key missing", 0, "")

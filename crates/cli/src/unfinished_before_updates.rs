@@ -24,7 +24,24 @@ pub fn come_before(
     let Some(unfinished) = UnfinishedBeforeUpdates::new(situation.machine, situation.plan) else {
         return Ok(None);
     };
-    let (ApplyFirst { ids } | CancelScheduled { ids, .. } | NotAppliedAgain { ids }) = &unfinished;
+    write(situation, &unfinished, waiting, confirmed, output)?;
+    Ok(Some(match unfinished {
+        _ if confirmed => Requirement::Ends(Exit::UpdatesFirst),
+        ApplyFirst { .. } => Requirement::Met,
+        CancelScheduled { .. } | NotAppliedAgain { .. } => Requirement::Ends(Exit::NothingApplied),
+    }))
+}
+
+/// What is unfinished, and what the user can do about it.
+pub fn write(
+    situation: &Situation,
+    unfinished: &UnfinishedBeforeUpdates,
+    waiting: &str,
+    confirmed: bool,
+    output: &mut dyn Write,
+) -> io::Result<()> {
+    use UnfinishedBeforeUpdates::{ApplyFirst, CancelScheduled, NotAppliedAgain};
+    let (ApplyFirst { ids } | CancelScheduled { ids, .. } | NotAppliedAgain { ids }) = unfinished;
     let styles = situation.styles;
     writeln!(
         output,
@@ -35,38 +52,30 @@ pub fn come_before(
     )?;
     let without_yes = if confirmed { " without --yes" } else { "" };
     let not_yet = styles.paint(Style::Warning, "Better not restart yet");
-    match &unfinished {
+    match unfinished {
         ApplyFirst { .. } if confirmed => writeln!(
             output,
             "{not_yet}, nor install the updates with another tool. Nothing was changed. Run this \
              command without --yes: this time, your changes come first."
-        )?,
-        ApplyFirst { .. } => {
-            writeln!(
-                output,
-                "\n{}, without the updates. Run this command again after the restart to install \
-                 the updates.",
-                styles.paint(Style::Action, "This time, your changes come first")
-            )?;
-            return Ok(Some(Requirement::Met));
-        }
+        ),
+        ApplyFirst { .. } => writeln!(
+            output,
+            "\n{}, without the updates. Run this command again after the restart to install \
+             the updates.",
+            styles.paint(Style::Action, "This time, your changes come first")
+        ),
         CancelScheduled { scheduled, .. } => writeln!(
             output,
             "{not_yet}. Nothing was changed. To finish it first, cancel the scheduled update, then \
              run this command again{without_yes}. {}",
             how_to_cancel(Some(*scheduled))
-        )?,
+        ),
         NotAppliedAgain { .. } => writeln!(
             output,
             "{not_yet}. Nothing was changed: this plan does not apply it again. Run this command \
              again{without_yes}, with the options that you used then, and without refusing it. If \
              it fails each time, only restart if you can choose the kernel of Fedora in the \
              startup menu."
-        )?,
+        ),
     }
-    Ok(Some(Requirement::Ends(if confirmed {
-        Exit::UpdatesFirst
-    } else {
-        Exit::NothingApplied
-    })))
 }

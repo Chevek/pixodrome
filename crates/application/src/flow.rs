@@ -14,9 +14,11 @@ mod end;
 mod left_out;
 mod license;
 mod plan;
+mod preliminaries;
 mod remote;
 mod restart;
 mod resume;
+mod scheduled_update;
 mod unfinished;
 mod uninstall;
 
@@ -35,11 +37,13 @@ pub use left_out::{left_out, still_needs_root, still_to_run};
 pub use license::{LicenseAnswer, LicenseQuestion, LicenseStatus, Preparation};
 pub use pixodrome_engine::is_remote_session;
 pub use plan::{Planned, plan, without_declined};
+pub use preliminaries::{Preliminaries, PreliminaryInputs, PreliminaryStep, only_repairs_driver};
 pub use remote::OnSite;
 pub use restart::{
     ChoicesOutcome, During, RestartReason, RestartRequest, RestartingDesktop, Screen,
     restarting_desktop,
 };
 pub use resume::{Changes, LeftOut, Resumed};
+pub use scheduled_update::ScheduledUpdate;
 pub use unfinished::UnfinishedBeforeUpdates;
 pub use uninstall::{Kept, Leaving, UninstallRequest, Uninstallation, uninstall};

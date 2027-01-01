@@ -22,6 +22,7 @@ mod json;
 mod kept_kernel;
 mod license;
 mod other_desktops;
+mod preliminaries;
 mod remote;
 mod requirement;
 mod restart;
@@ -465,7 +466,7 @@ fn show_and_apply(
         later: &[],
     };
     // Secure Boot can wait until the driver works.
-    let asks = !confirmed && !driver_module::is_missing(&plan);
+    let asks = !confirmed && !flow::only_repairs_driver(&plan);
     if asks && let Some(turn) = change::ask(&situation, session.input, output)? {
         let inputs = change::Inputs {
             catalogue: &catalogue,

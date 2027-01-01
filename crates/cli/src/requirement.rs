@@ -3,7 +3,7 @@
 
 use std::io::{self, Write};
 
-use pixodrome_application::flow::{RestartReason, UpdateRestart};
+use pixodrome_application::flow::{Preliminaries, RestartReason, UpdateRestart};
 use pixodrome_application::update::last::{LastResult, LastUpdate, last_update};
 use pixodrome_application::{
     SystemUpdates, UnknownUpdates, UpdateSearch, changed_since_start, system_updates,
@@ -14,9 +14,9 @@ use crate::apply::{Situation, printable};
 use crate::background_build::{self, AfterBuild};
 use crate::code_before_updates::code_before_updates;
 use crate::held_back::write_held_back;
+use crate::preliminaries::{Reached, follow};
 use crate::remote;
 use crate::restart;
-use crate::scheduled::{comes_first, waiting, waiting_that_blocks_an_update};
 use crate::style::Style;
 use crate::text::{UPDATE_WITH_DNF, app_store};
 use crate::unfinished_before_updates;
@@ -36,17 +36,15 @@ pub enum Requirement {
 }
 
 /// Looks for system updates until it has an answer, or until the user gives up. With
-/// `--yes`, nothing is asked. An update already scheduled comes before all that, except one that
-/// the preliminary update would replace: it only comes before the application.
+/// `--yes`, nothing is asked. An update that the preliminary one would replace only comes before the
+/// application.
 pub fn check(
+    preliminaries: &mut Preliminaries,
     situation: &Situation,
     confirmed: bool,
     session: &mut Session,
     output: &mut dyn Write,
 ) -> io::Result<Requirement> {
-    if let Some(waiting) = waiting_that_blocks_an_update(situation.machine) {
-        return comes_first(situation, waiting, confirmed, session, output);
-    }
     let styles = situation.styles;
     let warning = styles.paint(Style::Warning, "Warning");
     let last = last_update(situation.machine);
@@ -84,8 +82,12 @@ pub fn check(
             SystemUpdates::None | SystemUpdates::HeldBack(_) => true,
             SystemUpdates::Available | SystemUpdates::Unknown(_) => is_recent,
         };
-        if goes_on && let Some(waiting) = waiting(situation.machine) {
-            return comes_first(situation, waiting, confirmed, session, output);
+        if goes_on {
+            preliminaries.updates_can_wait();
+            let reached = follow(preliminaries, situation, confirmed, session, output)?;
+            if let Reached::Ends(exit) = reached {
+                return Ok(Requirement::Ends(exit));
+            }
         }
         if updates == SystemUpdates::Available && !is_recent {
             let waiting = "system updates are waiting";

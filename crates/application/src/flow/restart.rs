@@ -40,7 +40,9 @@ pub enum RestartReason {
     SecureBoot,
     /// The updates that Pixodrome has just scheduled. The user has already agreed.
     PreparedUpdates,
-    /// An update that was already scheduled: by Pixodrome earlier, or by another tool.
+    /// An update that was already scheduled: by Pixodrome earlier, or by another tool. Only
+    /// [`super::Preliminaries`] gives this restart: no interface can make this reason.
+    #[non_exhaustive]
     ScheduledUpdate { is_ours: bool },
     /// Packages have changed since the computer started.
     ChangedPackages,
@@ -143,7 +145,7 @@ impl ChoicesOutcome {
 
 /// A restart that can be asked for. To show before that. Without [`Self::send`], nothing
 /// restarts, and the choices stay saved.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RestartRequest {
     /// `None` if [`super::End`] gave it.

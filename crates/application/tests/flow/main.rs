@@ -10,6 +10,7 @@ mod end;
 mod fake_computer;
 mod license;
 mod plan;
+mod preliminaries;
 mod remote;
 mod restart;
 mod resume;

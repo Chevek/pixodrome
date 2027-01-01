@@ -6,7 +6,7 @@ use std::path::Path;
 
 use pixodrome_application::flow::{
     self, Answers, CodeAdvice, During, End, EndInputs, LostCode, NextPass, NextPassStart, Question,
-    Remaining, RestartRefusal, RestartRequest,
+    Remaining, RestartRefusal, RestartRequest, only_repairs_driver,
 };
 use pixodrome_application::session::{self, Ending, LogCopy};
 use pixodrome_application::transaction::{
@@ -22,15 +22,14 @@ use pixodrome_engine::{
 };
 
 use crate::downloaded_file;
-use crate::driver_module::{is_missing, write_nothing_allowed, write_rest};
+use crate::driver_module::write_rest;
 use crate::end_of_life;
-use crate::flatpaks::Flatpaks;
 use crate::follow::{Followed, write_why};
 use crate::license;
 use crate::remote;
 use crate::restart;
 use crate::resume;
-use crate::scheduled::{is_unchanged, waiting, warn_of_loss};
+use crate::scheduled::is_unchanged;
 use crate::style::{Style, Styles};
 use crate::text::{
     additions, are, desktop, detection_names, key_of, not_known, not_yet, parts_missing,
@@ -87,29 +86,14 @@ pub fn confirm_and_apply(
     errors: &mut dyn Write,
 ) -> io::Result<Exit> {
     let (plan, styles) = (situation.plan, situation.styles);
-    let ids = plan.ids_to_run();
-    if ids.is_empty() && is_missing(plan) {
-        write_nothing_allowed(situation, output)?;
-        return Ok(Exit::NothingApplied);
-    }
-    if ids.is_empty() {
+    if plan.ids_to_run().is_empty() && !only_repairs_driver(plan) {
         return nothing_to_apply(situation, session, output);
     }
-    // The repair of the NVIDIA driver waits for nothing.
-    let (flatpaks, scheduled) = if is_missing(plan) {
-        let scheduled = waiting(situation.machine);
-        if let Some(waiting) = scheduled
-            && !warn_of_loss(situation, waiting, confirmed, output)?
-        {
-            return Ok(Exit::UpdatesFirst);
-        }
-        (Flatpaks::default(), scheduled)
-    } else {
+    let (flatpaks, scheduled) =
         match come_first(situation, confirmed, &mut session, output, errors)? {
-            Before::GoesOn(flatpaks) => (flatpaks, None),
+            Before::GoesOn { flatpaks, cancels } => (flatpaks, cancels),
             Before::Ends(exit) => return Ok(exit),
-        }
-    };
+        };
     let unchanged = flatpaks.nothing_was("changed");
     let files = if confirmed {
         downloaded_file::leave_out(situation, output)?

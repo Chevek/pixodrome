@@ -34,13 +34,27 @@ pub fn check(
     session: &mut Session,
     output: &mut dyn Write,
 ) -> io::Result<AfterBuild> {
-    let (machine, styles) = (situation.machine, situation.styles);
-    let build = match BuildBeforeRestart::new(machine, situation.plan, restart) {
-        None => return Ok(AfterBuild::Restart),
-        Some(BuildBeforeRestart::Failed(failed)) => {
-            return write_failed(situation, restart, &failed, output);
+    match BuildBeforeRestart::new(situation.machine, situation.plan, restart) {
+        None => Ok(AfterBuild::Restart),
+        Some(mut build) => show(situation, restart, &mut build, confirmed, session, output),
+    }
+}
+
+/// The same for this build, which knows how it ended if the user waits for it.
+pub fn show(
+    situation: &Situation,
+    restart: UpdateRestart,
+    build: &mut BuildBeforeRestart,
+    confirmed: bool,
+    session: &mut Session,
+    output: &mut dyn Write,
+) -> io::Result<AfterBuild> {
+    let styles = situation.styles;
+    let build = match build {
+        BuildBeforeRestart::Failed(failed) => {
+            return write_failed(situation, restart, failed, output);
         }
-        Some(BuildBeforeRestart::InProgress(build)) => build,
+        BuildBeforeRestart::InProgress(build) => build,
     };
     write_driver_build(output, styles, &DriverBuild::Unfinished)?;
     if confirmed {
@@ -73,7 +87,7 @@ pub fn check(
 /// Ctrl+C ends this command as usual: what it means is said before.
 fn wait(
     situation: &Situation,
-    mut build: BuildInProgress,
+    build: &mut BuildInProgress,
     output: &mut dyn Write,
 ) -> io::Result<BuildEnd> {
     writeln!(

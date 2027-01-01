@@ -22,7 +22,7 @@ use crate::support::{DESKTOPS, choices, ids, saved};
 
 const SSH: Option<&str> = Some("192.0.2.1 50000 192.0.2.2 22");
 
-fn by_ssh(mut computer: FakeComputer) -> FakeComputer {
+pub fn by_ssh(mut computer: FakeComputer) -> FakeComputer {
     computer.machine = computer.machine.copy().by_ssh();
     computer
 }

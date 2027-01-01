@@ -34,6 +34,11 @@ impl UnfinishedBeforeUpdates {
     /// For the same reason as [`super::Remaining::Unfinished`] at the end: an application waits for
     /// a restart, and a step that it needs did not succeed.
     pub fn new(machine: &dyn Machine, plan: &Plan) -> Option<Self> {
+        Self::with_scheduled(plan, scheduled(machine))
+    }
+
+    /// The same, once it is known which update is scheduled: never [`Self::ApplyFirst`] then.
+    pub(super) fn with_scheduled(plan: &Plan, scheduled: Option<Scheduled>) -> Option<Self> {
         let steps = NextSteps::new(plan, &Report::default());
         let is_restart_wanted = steps.expected.is_some_and(|expected| expected.is_wanted());
         if !is_restart_wanted || steps.unfinished.is_empty() {
@@ -47,7 +52,7 @@ impl UnfinishedBeforeUpdates {
             .partition(|id| to_run.contains(id));
         Some(if !left.is_empty() {
             Self::NotAppliedAgain { ids: owned(left) }
-        } else if let Some(scheduled) = scheduled(machine) {
+        } else if let Some(scheduled) = scheduled {
             let ids = owned(again);
             Self::CancelScheduled { ids, scheduled }
         } else {

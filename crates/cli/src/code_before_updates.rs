@@ -22,16 +22,16 @@ pub fn code_before_updates(situation: &Situation) -> Option<CodeBeforeUpdates> {
 }
 
 /// Shows the steps of that screen and asks for the code, if a request waits for it. Says why if
-/// the updates do not come next.
-pub fn check(
+/// these answers do not allow the updates to come next.
+pub fn ask(
     situation: &Situation,
     code: Option<&CodeBeforeUpdates>,
     session: &mut Session,
     output: &mut dyn Write,
-) -> io::Result<UpdatesNext> {
+) -> io::Result<Answers> {
     let (machine, plan) = (situation.machine, situation.plan);
     let Some(code) = code else {
-        return Ok(UpdatesNext::Updates);
+        return Ok(Answers::default());
     };
     let styles = situation.styles;
     let code_is_noted = match &code.advice {
@@ -56,12 +56,12 @@ pub fn check(
     };
     let is_in_front = code.asks_presence(code_is_noted)
         && remote::confirm_presence(session.input, output, styles)?;
-    let next = code.next(Answers {
+    let answers = Answers {
         code_is_noted,
         is_in_front,
         ..Answers::default()
-    });
-    match next {
+    };
+    match code.next(answers) {
         UpdatesNext::Updates => {}
         UpdatesNext::OnceInFront => remote::write_nobody_in_front(output)?,
         UpdatesNext::ApplyFirst => writeln!(
@@ -85,5 +85,5 @@ pub fn check(
         }
         UpdatesNext::FollowAdvice => write_code_not_noted(output, styles, None)?,
     }
-    Ok(next)
+    Ok(answers)
 }

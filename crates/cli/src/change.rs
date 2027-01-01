@@ -150,7 +150,7 @@ pub fn prepare(
         write_numbered(output, styles, &after_restart)?;
     }
     let flatpaks = match come_first(situation, false, &mut session, output, errors)? {
-        Before::GoesOn(flatpaks) => flatpaks,
+        Before::GoesOn { flatpaks, .. } => flatpaks,
         Before::Ends(exit) => return Ok(exit),
     };
     let unchanged = flatpaks.nothing_was("changed");
