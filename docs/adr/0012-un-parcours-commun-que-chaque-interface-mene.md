@@ -20,4 +20,5 @@ Le parcours donne des faits et des codes, jamais des phrases. Il écrit lui-mêm
 ## Consequences
 
 - Une interface qui n'emploierait pas le parcours pourrait appliquer avant les mises à jour : root ne l'en empêcherait pas.
+- Le parcours devient le seul chemin de la bibliothèque pour appliquer et pour redémarrer (décision du mainteneur, 01/01/2027, à écrire avec la tranche 2) : une interface qui saute une étape ne compilera pas. Cela protège d'un oubli, pas d'un programme qui appellerait root sans la bibliothèque.
 - Une nouvelle question s'ajoute dans le parcours, et chaque interface doit alors savoir la montrer.
