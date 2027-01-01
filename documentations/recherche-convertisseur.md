@@ -126,7 +126,31 @@ Le convertisseur lui-même, sur 40 secondes sans son, avec une limite réduite e
 
 Chaque fichier faisait de 79 à 96 % de la limite, sauf la mire presque fixe, plus petite. Le film est averti dès 5 minutes, les autres à 10.
 
-**Écarté : encoder en deux passes** (`-pass 1`, `-pass 2`). À 450 kb/s en 540p, sur 40 secondes à plusieurs plans, la moyenne est la même (76 au lieu de 77 pour le film, 63 au lieu de 64 pour le dessin animé), mais les pires moments sont nettement meilleurs (69 au lieu de 49, 44 au lieu de 23). Il faudrait lire la vidéo deux fois et garder des fichiers provisoires, environ 70 Mo pour dix minutes [D]. À reprendre si le mainteneur trouve les scènes agitées trop laides.
+### Lire la vidéo deux fois
+
+`--read-twice`, au choix de l'utilisateur (décision du mainteneur, 01/01/2027). La première lecture (`-pass 1`) repère les moments difficiles, la seconde (`-pass 2`) leur donne plus de place. Seulement pour un fichier que sa limite abîme. Réglages : `crates/converter-engine/src/readings.rs`.
+
+Ressemblance VMAF moyenne, puis celle des 5 % d'images les plus abîmées, sur 60 secondes (`ffmpeg` 9.0.3, Fedora 45, 01/01/2027). Le film est en 2,4:1, donc moins haut que la définition indiquée :
+
+| Vidéo | Débit, définition | Une lecture | Deux lectures |
+|---|---|---|---|
+| film, action | 300 kb/s, 480p | 60, 29 | 60, **48** |
+| film, action | 450 kb/s, 540p | 71, 41 | 72, **62** |
+| film, action | 800 kb/s, 720p | 80, 58 | 82, **74** |
+| film, dialogue | 450 kb/s, 540p | 76, 66 | 78, **73** |
+| dessin animé | 300 kb/s, 480p | 54, 12 | 52, **32** |
+| dessin animé | 450 kb/s, 540p | 64, 22 | 64, **45** |
+| dessin animé | 800 kb/s, 720p | 75, 32 | 77, **65** |
+| 40 s calmes, puis 20 s agitées | 450 kb/s, 540p | 80, 67 | 82, **73** |
+| mire presque fixe | 450 kb/s, 540p | 85, 85 | 86, 86 |
+
+- **La moyenne ne change guère ; les pires moments gagnent de 6 à 33 points.** Le seuil « mauvais », qui parle de la moyenne, ne change donc pas.
+- **Durée** : la première lecture prend de 0,6 à 1 fois le temps de la seconde, car elle décode les mêmes images ; l'avancement la compte pour 0,8. Pour une minute de DNxHR en 1080p : 4,3 s au lieu de 2,7.
+- **Ce que la première lecture écrit** prend 2,5 à 8 Mo par minute, soit 0,005 octet par pixel de chaque image au plus : trop pour `/tmp`, qui est en mémoire. C'est donc dans un dossier provisoire à côté du nouveau fichier, compté dans la place demandée et toujours supprimé.
+- **Le nombre de fils ne change pas le résultat** : avec 1, 4, 8 ou 16, la moyenne varie de 0,5 point au plus, et la taille de 0,5 %. La plus grande différence est celle des pires moments du dessin animé, de 45 à 49.
+- **`-qmin 16`** : sans lui, une vidéo calme remplirait la limite pour rien (487 kb/s au lieu de 155, même image).
+- **La taille obtenue** dépasse le débit demandé de 2 % au plus sur une minute ; la marge de `size_limit.rs` suffit. Dix minutes pour Discord : 19,5 Mo (conteneur Fedora 44).
+- **Refaire un fichier trop gros** : jusqu'à 10 % de trop, la première lecture ressert, avec moins de débit pour la même image. Au-delà, l'image doit être plus petite, et `x264` refuse alors ce qu'elle a écrit [D]. Essayé seulement avec un faux `ffmpeg`.
 
 ## Tailles et durées
 

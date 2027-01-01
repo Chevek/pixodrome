@@ -49,13 +49,14 @@ des vidéos ─> crates/converter-engine : décrire, décider, produire, rendre 
 | Après le montage : ce qu'une vidéo devient pour chaque usage, sa taille sans l'agrandir, un seul fichier pour deux usages identiques | `crates/converter-engine/src/after_editing.rs` |
 | La qualité demandée à une image, et la taille estimée qui en vient | `crates/converter-engine/src/quality.rs` |
 | Tenir sous la limite d'un service : définition, débit, son, résultat mauvais, vidéo trop longue, fichier à refaire plus petit | `crates/converter-engine/src/size_limit.rs` ; les limites et leur date, `crates/converter-engine/src/uses.rs` |
+| Lire la vidéo deux fois : pour quel fichier, arguments de chaque lecture, avancement des deux, place demandée | `crates/converter-engine/src/readings.rs` |
 | L'encodeur employé, ce que chacun appelle « bonne qualité », combien de fils il lance | `crates/converter-engine/src/encoder.rs` |
 | La définition, les couleurs, et le HDR perdu sans délaver l'image | `crates/converter-engine/src/filters.rs` |
 | Ce qui sera produit pour une vidéo, et un dossier protégé | `crates/converter-engine/src/decide.rs` |
 | Plusieurs vidéos : noms qui ne se répètent pas, ordre, avancement de l'ensemble, bilan, fichiers provisoires laissés par une coupure | `crates/converter-engine/src/batch.rs` |
 | Place libre, additionnée par disque ; fichier trop gros pour du FAT32 | `crates/converter-engine/src/disks.rs` |
 | Les formats écrits : codecs, conteneur, calcul de la taille quand elle est connue d'avance | `crates/converter-engine/src/formats.rs` |
-| Nom du nouveau fichier, numéro, nom provisoire, jamais d'écrasement | `crates/converter-engine/src/files.rs` |
+| Nom du nouveau fichier, numéro, nom et dossier provisoires, jamais d'écrasement | `crates/converter-engine/src/files.rs` |
 | `ffmpeg` : où il est, ses codecs | `crates/converter-engine/src/tools.rs` |
 | `ffmpeg` : ses arguments | `crates/converter-engine/src/arguments.rs` |
 | `ffmpeg` : la cause d'un échec, une vidéo convertie en partie, un fichier refait une fois | `crates/converter-engine/src/produce.rs` |

@@ -16,7 +16,7 @@ pixodrome-converter after-editing --json --yes --for youtube,tv VIDÉO…
 
 **Sortie standard** : un objet JSON par ligne, au fil de l'eau. Une commande mal écrite donne le code 2 et un texte sur la sortie d'erreur, sans JSON.
 
-- `--folder DOSSIER` demande un autre dossier ; `--lighter`, avant le montage, des fichiers plus légers ; `--for`, après le montage, les [usages](#usages), séparés par des virgules. Sans `--for` : `share-anywhere`. `--limit discord=50MB` change la limite d'un service : `MB`, `GB`, `MiB` ou `GiB`.
+- `--folder DOSSIER` demande un autre dossier ; `--lighter`, avant le montage, des fichiers plus légers ; `--for`, après le montage, les [usages](#usages), séparés par des virgules. Sans `--for` : `share-anywhere`. `--limit discord=50MB` change la limite d'un service : `MB`, `GB`, `MiB` ou `GiB`. `--read-twice` lit la vidéo deux fois pour un fichier que sa limite abîme : ses pires moments sont plus beaux, mais c'est plus long.
 - **`--yes` évite la question.** Il n'écrase toujours rien : un nom pris reçoit un numéro. Sans lui, la commande écrit `question` et attend une ligne : `y` ou `yes` accepte, toute autre réponse ou la fin de l'entrée refuse. Rien n'est écrit avant.
 - **Arrêter** : envoyer `SIGTERM`, `SIGINT` ou `SIGHUP` à la commande, pas à `ffmpeg`. Le fichier commencé est supprimé, les fichiers finis restent, et `report` vient. Avant le début des conversions, le signal termine la commande sans `report`, et rien n'est écrit. Un signal que la commande était chargée d'ignorer au lancement, comme `SIGHUP` avec `nohup`, le reste.
 - Fermer la sortie n'arrête pas une conversion commencée.
@@ -41,11 +41,11 @@ pixodrome-converter after-editing --json --yes --for youtube,tv VIDÉO…
 
 | `event` | Champs | Sens |
 |---|---|---|
-| `decided` | `format`, `action`, `lighter`, `videos`, `disks`, `unfinished` | ce qui sera fait : [ci-dessous](#ce-qui-est-décidé) |
+| `decided` | `format`, `action`, `lighter`, `read_twice`, `videos`, `disks`, `unfinished` | ce qui sera fait : [ci-dessous](#ce-qui-est-décidé) |
 | `question` | | la réponse est attendue sur l'entrée standard. Absent avec `--yes`, ou s'il n'y a rien à convertir |
 | `file-started` | `position`, `video`, `file`, `uses` | la conversion vers ce fichier commence. Son nom peut encore changer, s'il est pris entre-temps |
-| `progress` | `position`, `share`, `seconds_left`, `all_share`, `all_seconds_left` | environ deux fois par seconde : le fichier en cours, puis l'ensemble. Un temps inconnu vaut `null` |
-| `file-again` | `position`, `uses`, `size`, `limit` | le fichier fini dépasse la limite d'un service : il est refait, plus petit, une seule fois. `share` repart de 0, `all_share` ne recule pas. Il compte toujours pour un seul fichier, et `file-finished` ne vient qu'à la fin |
+| `progress` | `position`, `share`, `seconds_left`, `all_share`, `all_seconds_left` | environ deux fois par seconde : le fichier en cours, puis l'ensemble. Un temps inconnu vaut `null`. Si la vidéo est lue deux fois, `share` et `seconds_left` comptent les deux lectures, et deux champs s'ajoutent : `reading`, 1 ou 2, et `reading_share`, la part de cette lecture |
+| `file-again` | `position`, `uses`, `size`, `limit` | le fichier fini dépasse la limite d'un service : il est refait, plus petit, une seule fois. `share` repart de 0, `all_share` ne recule pas. Lu deux fois, il reprend à la seconde lecture si la première peut resservir. Il compte toujours pour un seul fichier, et `file-finished` ne vient qu'à la fin |
 | `file-finished` | `position`, `result` | le [résultat](#résultat-dun-fichier) de ce fichier |
 
 L'ensemble est une estimation : une vidéo y compte pour sa durée et la taille de ses images, et une vidéo en échec y compte comme faite.
@@ -64,6 +64,7 @@ Le dernier événement est toujours l'un de ces trois :
 |---|---|
 | `action` | `before-editing` ou `after-editing` |
 | `lighter` | `true` avec `--lighter`. Toujours `false` après le montage |
+| `read_twice` | `true` avec `--read-twice`. Si aucun fichier n'a lui-même `read_twice`, l'option ne change rien : le dire |
 | `videos` | pour chacune, `video`, puis un seul des trois champs du tableau suivant. Une vidéo sautée n'empêche pas les autres |
 | `disks` | les disques qui reçoivent les fichiers : `folder`, le premier dossier employé, `needed`, le total de ce qui y va, et `free` |
 | `unfinished` | des fichiers provisoires qu'une conversion précédente de ces vidéos semble avoir laissés. Jamais supprimés, car rien ne prouve à qui ils sont : le dire à l'utilisateur. Celui d'une conversion en cours n'y est pas, sauf sur un disque en réseau qui ne sait pas le dire |
@@ -110,6 +111,7 @@ Après le montage, aussi :
 | `sounds_not_taken` | numéros des sons qui pourraient être lus, mais que ce fichier ne prend pas |
 | `size_varies` | `true` : `size` n'est qu'un ordre de grandeur, car la taille dépend de ce que montre la vidéo |
 | `size_limits` | pour chaque usage qui en a une, `use`, `size`, et `checked`, le jour où la page du service a été lue, ou `null` si la limite vient de `--limit`. Le fichier ne la dépasse jamais : ce serait un échec, `over-limit` |
+| `read_twice` | `true` : la vidéo sera lue deux fois pour ce fichier. Seulement si c'est demandé, et si sa limite abîme l'image |
 | `good_up_to_seconds` | `null` si l'image sera bonne. Sinon, la limite la rendra mauvaise : à dire avant de commencer, avec cette durée, jusqu'à laquelle la vidéo resterait bonne |
 
 ### Usages
@@ -144,7 +146,7 @@ Dans `skipped`, pour une vidéo, et dans `reason` de `refused` :
 |---|---|---|
 | `tool-missing` | `program` | `ffmpeg` ou `ffprobe` n'est pas installé |
 | `tool-failed` | `program`, `detail` | il ne répond pas comme prévu |
-| `not-enough-space` | `folder`, `needed`, `free` | la place manque pour l'ensemble des fichiers de ce disque |
+| `not-enough-space` | `folder`, `needed`, `free` | la place manque pour l'ensemble des fichiers de ce disque, avec ce que deux lectures y écrivent en attendant |
 | `file-missing`, `not-a-file` | | il n'existe pas ; c'est un dossier, ou autre chose qu'un fichier |
 | `file-unreadable` | `detail` | il ne peut pas être lu |
 | `not-a-video` | `detail`, absent s'il n'y en a pas | ce n'est pas une vidéo, ou elle est abîmée |

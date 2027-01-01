@@ -32,7 +32,7 @@ overwritten. Ctrl+C stops: the finished files stay.
   --read-twice   for whatsapp and discord, when their limit spoils the image:
                  read the video a first time to find its busiest moments, then
                  give them more room. They look clearly better, the rest about
-                 the same, but it takes almost twice as long
+                 the same, but it can take twice as long
   --lighter      before editing, make smaller files, with a little less quality
   --folder DIR   put the new files there, instead of beside each original
   --yes          do not ask
