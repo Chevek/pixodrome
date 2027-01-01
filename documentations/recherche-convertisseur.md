@@ -220,25 +220,47 @@ Ressemblance VMAF moyenne, puis celle des 5 % d'images les plus abîmées, sur 6
 
 ### Mémoire
 
-`ffmpeg` garde des images entières pour chaque fil d'exécution (*thread*), et en lance autant que le processeur en a. Mémoire la plus haute et durée, pour 60 images en 4K, 32 fils, 9.0.3, Fedora 45, 01/01/2027 :
+`ffmpeg` garde des images entières pour chaque tâche parallèle, et en lance autant que le processeur en a : sans limite, deux essais en 4K ont rempli 32 Go et fermé la session.
 
-| Conversion | Sans limite | Limites retenues |
-|---|---|---|
-| lire du DNxHR | 0,9 Go, 0,5 s | 4 fils : 0,4 Go, 0,8 s |
-| vers DNxHR HQ | plus de 6 Go, arrêtée | lire 4, écrire 4 : 1,8 Go, 2,6 s. 8 pour écrire : 2,1 s, mais 1 Go de plus |
-| vers H.264 | 4,6 Go, 2,2 s | lire 4, écrire 16 au plus : 2,7 Go, 4,8 s |
-| vers H.265 10 bits | 4,4 Go, 5,7 s | lire 4, `frame-threads=3` : 3,3 Go, 7,7 s |
-| vers VP9, réduit en 1080p | 1,6 Go, 1,9 s | lire 4 : 1,0 Go |
-| vers VP9, en 4K | | lire 4 : 1,6 Go, 11,5 s |
-| vers ProRes 422 HQ | 1,6 Go, 4,1 s | écrire 8 : 0,9 Go, 5,3 s |
-| vers ProRes 4444 | plus de 6 Go, arrêtée | écrire 8 : 2,4 Go, 8,0 s |
-| vers CineForm | non mesuré | écrire 4 : 1,4 Go, 2,5 s |
-| vers FFV1 ; vers APV | 0,9 Go, 3,5 s ; 0,5 Go, 2,8 s | |
-| vers AV1 10 bits | 6 Go ou plus, arrêtée | `lp=3` : 3,5 Go, 3,5 s. `lp=2` : 2,6 Go, 4,6 s |
-| vers H.265 en 8 bits | | `frame-threads=3` : 2,3 Go, 5,9 s |
-| vers H.266 | 3,2 Go, 21 s | |
+**Ce que fait le convertisseur** (décision du mainteneur, 01/01/2027)
 
-Avec ces limites, 180 images en 4K HDR demandent 3,5 Go au plus, en H.264 comme en H.265 : un ordinateur de 8 Go y arrive. En AV1, 3,7 Go ; en H.266, 3,8 Go. En 1080p, DNxHR passe de 2,3 à 0,5 Go. **Un encodeur ajouté se mesure aussi** (`/usr/bin/time -f '%M %e'`), dans une limite de mémoire (`systemd-run --user --scope -p MemoryMax=6G`) : sans elle, deux essais en 4K ont rempli 32 Go et fermé la session.
+- Avant chaque `ffmpeg`, il lit la mémoire disponible et prend le plus de tâches qui y tiennent, pour lire et pour écrire, en les divisant par deux jusqu'à une. Il en laisse aux autres logiciels : un huitième de la mémoire de l'ordinateur, entre 0,5 et 2 Go.
+- La mémoire disponible est celle de `/proc/meminfo`, ou ce qui reste dans le plus petit des groupes (*cgroups*) qui le contiennent : un conteneur ou une session peut avoir moins que l'ordinateur.
+- Même avec une seule tâche, il en faudrait plus : il le dit avant la question, et l'utilisateur peut continuer.
+
+**Estimation** : 80 Mo, ce que la lecture prend, ce que l'encodeur prend, et 10 % de marge. Pour chaque pixel d'une image, en octets ; `t` est le nombre de tâches. Les nombres sont dans `crates/converter-engine/src/encoder.rs`, d'après ces mesures (32 processeurs, 9.0.3, Fedora 45, 01/01/2027, vidéo fabriquée de 60 à 200 images) :
+
+| | Estimation | 1080p, selon `t` | 4K, selon `t` | Le plus de tâches |
+|---|---|---|---|---|
+| lire H.264, H.265, DNxHR, ProRes, VP9 | 24 + 5 `t` | 1 : 0,1 Go ; 8 : 0,2 Go | 1 : 0,2 à 0,3 Go ; 8 : 0,2 à 0,5 Go | 8 |
+| lire AV1 | 42 + 2,5 `t` | 8 : 0,2 Go | 8 : 0,6 Go | 8 |
+| DNxHR HQ | 44 + 31 `t` ; HQX : 38 `t` | 1 : 0,2 Go ; 4 : 0,4 Go, 1,3 s | 1 : 0,5 Go, 9,4 s ; 4 : 1,5 Go, 3,7 s | 4 : avec 8, 2,5 Go et 3,9 s |
+| ProRes 422 HQ | 20 + 5 `t` | 32 : 0,5 Go, 1,6 s | 4 : 0,5 Go, 13 s ; 16 : 1,0 Go, 4,1 s | 32 |
+| ProRes 4444 | 40 + 27 `t` | 4 : 0,4 Go ; 16 : 1,1 Go | 2 : 0,9 Go, 25 s ; 16 : 3,9 Go, 4,1 s | 16 |
+| CineForm | 47 + 22 `t` | 4 : 0,4 Go, 1,3 s | 1 : 0,5 Go, 7,8 s ; 4 : 1,1 Go, 3,5 s | 4 |
+| FFV1 ; APV | 60 ; 25 | 0,2 Go ; 0,1 Go | 0,6 Go ; 0,4 Go | 8 ; 16 |
+| H.264 | 175 + 11,5 `t` | 1 : 0,5 Go, 19 s ; 16 : 0,8 Go, 2,2 s | 2 : 1,7 Go, 32 s ; 16 : 2,8 Go, 8,1 s ; 48 : 5,2 Go, 6,3 s | 16 |
+| H.265 | 235 Mo, puis 160 + 16 `t` | 1 : 0,7 Go, 9,4 s ; 6 : 0,9 Go, 3,5 s | 1 : 1,8 Go, 25 s ; 6 : 2,3 Go, 11 s | 6 |
+| H.265 10 bits | 280 Mo, puis 255 + 20 `t` | 1 : 1,0 Go ; 6 : 1,2 Go | 1 : 2,7 Go, 23 s ; 6 : 3,4 Go | 6 |
+| AV1 | 60 Mo, puis 140 + 95 `t` | 1 : 0,6 Go, 8 s ; 4 : 1,2 Go, 2,1 s | 1 : 1,9 Go, 20 s ; 4 : 4,0 Go, 5,1 s ; 6 : 6,1 Go, 5,5 s | 4 |
+| H.266 | 130 Mo, puis 430 + 2 `t` | 1 : 1,0 Go, 12 s ; 32 : 1,1 Go, 3,9 s | 4 : 3,4 Go, 36 s ; 32 : 3,5 Go, 15 s ; 3,8 Go avec 180 images | 32 |
+| VP9 | 40 Mo, puis 125 + 3 `t` | 1 : 0,4 Go, 33 s ; 16 : 0,5 Go, 4,0 s | 2 : 1,2 Go, 48 s ; 16 : 1,3 Go, 10 s | 16 |
+| MPEG-2 ; Xvid | 36 + `t` | 0,2 Go | jamais aussi grand | 4 |
+
+- Perdre le HDR ajoute 45 octets par pixel de la nouvelle image.
+- **En 8K** (limite de 6 Go) : DNxHR, une tâche, 1,8 Go, et quatre, 5,6 Go ; ProRes 422 HQ, huit, 2,4 Go ; ProRes 4444, quatre, 4,8 Go ; CineForm, deux, 3,0 Go ; FFV1 2,2 Go ; APV 1,2 Go ; VP9 4,4 Go ; AV1, une tâche, 5,0 Go sur 50 images ; H.264, deux tâches, 6,1 Go ; H.265, une, 6,0 Go. L'estimation est au-dessus de toutes, jusqu'au double pour l'AV1. H.265 en 10 bits et H.266 demandent plus de 6 Go, même avec le moins de tâches : environ 10 et 16 Go [D].
+- **Le convertisseur entier en 4K**, de l'estimation à la réalité : 3,9 Go et 3,2 Go pour YouTube ; 4,4 et 4,1 pour la télé ; 5,5 et 4,8 en AV1 ; 2,1 et 2,0 pour YouTube avec une seule tâche ; 1,1 et 0,7 en DNxHR HQX, de même.
+
+**Même qualité quel que soit le nombre de tâches** (VMAF sur `crowd_run` et `sunflower`, 90 images en 1080p, 01/01/2027) : DNxHR, ProRes, CineForm, FFV1, APV et Xvid donnent le même fichier, au bit près ; AV1 aussi, d'une à six tâches ; H.265, H.266 et VP9 à 0,2 point près. **H.264 est le seul à y perdre**, quand son débit maximal le freine, car x264 décide alors trop tard : sur 48 secondes en 720p limitées à 1 Mbit/s, 74,3 avec une tâche, 73,3 avec 16, 70,4 avec 48, et pour les pires images 50, 48 et 41. Il s'arrête donc à 16, pour 20 % de temps en plus en 4K.
+
+**Si la mémoire manque quand même**
+
+- systemd ferme tout le groupe d'un programme que le noyau tue (`OOMPolicy=stop`) : le terminal partait avec `ffmpeg` (reproduit le 01/01/2027, Fedora 45). Chaque `ffmpeg` reçoit donc son propre groupe, demandé au gestionnaire de la session par `busctl --user … StartTransientUnit`, une fois lancé : sans gestionnaire, la demande échoue et la conversion continue. Sans `setpriv`, du paquet `util-linux`, elle n'est pas faite : voir plus bas. `systemd-run --scope` ferait pareil, mais `ffmpeg` ne partirait pas sans lui.
+- Ce groupe ne peut pas prendre plus que la mémoire qui était disponible (`MemoryMax`) : au-delà, il échoue seul, sans ralentir le reste.
+- `oom_score_adj` vaut 1000 : si l'ordinateur entier ou un conteneur manque de mémoire, le noyau choisit `ffmpeg` en premier.
+- Dans son groupe, `ffmpeg` survivrait à un convertisseur tué : `setpriv --pdeathsig KILL` l'arrête avec lui. Le fil (*thread*) qui appelle `Batch::convert` doit donc vivre jusqu'à la fin.
+- Un `ffmpeg` tué par un signal `KILL` que le convertisseur n'a pas envoyé compte comme un manque de mémoire : ni le noyau ni `systemd-oomd` ne le disent au programme.
+- **Essayé** le 01/01/2027, sans root. Avec le vrai `ffmpeg` 9.0.3, dans un terminal de Fedora 45 : mémoire épuisée, Ctrl+C, fermeture du terminal, convertisseur tué, `ffmpeg` suspendu, vidéo lue deux fois. Dans des conteneurs Fedora 45, avec un faux `ffmpeg` qui remplit la mémoire : sans systemd, limité à 600 Mo, et par SSH avec systemd, limité à 1 Go. Quand la mémoire manque, seul `ffmpeg` est arrêté, et la vidéo suivante est convertie ; aucun `ffmpeg` ne reste après le convertisseur.
 
 ### Garder l'image et le son intacts
 

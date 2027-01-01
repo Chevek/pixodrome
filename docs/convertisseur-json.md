@@ -42,7 +42,7 @@ pixodrome-converter list --json
 
 | `event` | Champs | Sens |
 |---|---|---|
-| `decided` | `format`, `action`, `lighter`, `read_twice`, `videos`, `disks`, `unfinished` | ce qui sera fait : [ci-dessous](#ce-qui-est-décidé) |
+| `decided` | `format`, `action`, `lighter`, `read_twice`, `videos`, `disks`, `warnings`, `unfinished` | ce qui sera fait : [ci-dessous](#ce-qui-est-décidé) |
 | `question` | | la réponse est attendue sur l'entrée standard. Absent avec `--yes`, ou s'il n'y a rien à convertir |
 | `file-started` | `position`, `video`, `file`, `uses` | la conversion vers ce fichier commence. Son nom peut encore changer, s'il est pris entre-temps |
 | `progress` | `position`, `share`, `seconds_left`, `all_share`, `all_seconds_left` | environ deux fois par seconde : le fichier en cours, puis l'ensemble. Un temps inconnu vaut `null`. Si la vidéo est lue deux fois, `share` et `seconds_left` comptent les deux lectures, et deux champs s'ajoutent : `reading`, 1 ou 2, et `reading_share`, la part de cette lecture |
@@ -68,7 +68,12 @@ Le dernier événement est toujours l'un de ces trois :
 | `read_twice` | `true` avec `--read-twice`. Si aucun fichier n'a lui-même `read_twice`, l'option ne change rien : le dire |
 | `videos` | pour chacune, `video`, puis un seul des trois champs du tableau suivant. Une vidéo sautée n'empêche pas les autres |
 | `disks` | les disques qui reçoivent les fichiers : `folder`, le premier dossier employé, `needed`, le total de ce qui y va, et `free` |
+| `warnings` | ce qu'il faut dire avant de commencer, pour l'ensemble. Vide s'il n'y a rien. Les avertissements d'un seul fichier sont dans ce fichier |
 | `unfinished` | des fichiers provisoires qu'une conversion précédente de ces vidéos semble avoir laissés. Jamais supprimés, car rien ne prouve à qui ils sont : le dire à l'utilisateur. Celui d'une conversion en cours n'y est pas, sauf sur un disque en réseau qui ne sait pas le dire |
+
+| `code`, dans `warnings` | Autres champs | Sens |
+|---|---|---|
+| `memory-short` | `needed`, `free` | même au plus lent, le fichier qui demande le plus de mémoire en prendrait plus que ce qui est disponible, une fois laissée la part des autres logiciels. La conversion peut être très lente, ou échouer : conseiller de fermer d'autres logiciels. Elle est quand même possible |
 
 | Champ d'une vidéo | Sens |
 |---|---|
@@ -146,7 +151,8 @@ Après le montage, aussi :
 
 | `code` de `reason`, dans `failed` | Autres champs | Sens |
 |---|---|---|
-| `converter-failed` | `detail` | `ffmpeg` a échoué, ou a été tué |
+| `converter-failed` | `detail` | `ffmpeg` a échoué |
+| `out-of-memory` | | le système a arrêté `ffmpeg`, sans doute faute de mémoire, ou lui en a refusé. Les vidéos suivantes continuent |
 | `converter-blocked` | `seconds` | `ffmpeg` n'a rien fait pendant ce temps, cinq minutes, et a été arrêté |
 | `file-not-written` | `detail` | le fichier n'a pas pu être créé ou terminé |
 | `disk-full` | | le disque s'est rempli en route : le fichier est plus gros qu'estimé, ou autre chose y a été écrit |
