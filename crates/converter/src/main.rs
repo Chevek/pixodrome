@@ -14,12 +14,11 @@ mod text;
 
 use std::io::{ErrorKind, IsTerminal, Write};
 use std::process::ExitCode;
-use std::time::Duration;
 use std::{env, io};
 
 use arguments::{Command, USAGE};
 use convert::View;
-use pixodrome_converter_engine::{Computer, Request};
+use pixodrome_converter_engine::{Computer, Patience, Request};
 
 /// What the exit code says.
 #[derive(Debug, Clone, Copy)]
@@ -102,12 +101,16 @@ fn run(command: &Command) -> io::Result<Exit> {
 fn computer() -> Option<Computer> {
     let root = env::var_os("PIXODROME_CONVERTER_COMPUTER")?;
     let processors = env::var("PIXODROME_CONVERTER_PROCESSORS").ok()?;
-    Some(Computer::simulated(root.into(), processors.parse().ok()?))
+    let free_space = env::var("PIXODROME_CONVERTER_FREE_SPACE").ok()?;
+    Some(Computer::simulated(
+        root.into(),
+        processors.parse().ok()?,
+        free_space.parse().ok()?,
+    ))
 }
 
-/// How long to wait for an `ffmpeg` that does nothing, in seconds. Only for the tests, which
-/// cannot wait as long as the engine does.
-fn patience() -> Option<Duration> {
-    let seconds = env::var("PIXODROME_CONVERTER_PATIENCE").ok()?;
-    Duration::try_from_secs_f64(seconds.parse().ok()?).ok()
+/// Only for the tests, which cannot wait for a blocked `ffmpeg` as long as the engine does.
+fn patience() -> Option<Patience> {
+    let blocked = env::var_os("PIXODROME_CONVERTER_BLOCKED")?;
+    Some(Patience::simulated(blocked.into()))
 }

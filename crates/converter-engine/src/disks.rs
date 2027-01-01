@@ -3,9 +3,9 @@
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
-use rustix::fs::{statfs, statvfs};
+use rustix::fs::statfs;
 
-use crate::Refusal;
+use crate::{Computer, Refusal};
 
 /// FAT32, which many USB drives and memory cards have: 4 GiB, less one byte.
 const FAT: u64 = 0x4d44;
@@ -39,13 +39,12 @@ impl Disk {
         self.needed.saturating_add(self.notes)
     }
 
-    fn read(folder: &Path) -> Option<Self> {
-        let volume = statvfs(folder).ok()?;
+    fn read(folder: &Path, computer: &Computer) -> Option<Self> {
         Some(Self {
             folder: folder.to_owned(),
             needed: 0,
             notes: 0,
-            free: volume.f_bavail.saturating_mul(volume.f_frsize),
+            free: computer.free_space(folder)?,
             device: folder.metadata().ok()?.dev(),
             largest_file: largest_file(statfs(folder).ok()?.f_type as u64),
         })
@@ -71,12 +70,13 @@ fn largest_file(file_system: u64) -> Option<u64> {
 /// making needs beside it.
 pub(crate) fn add(
     disks: &mut Vec<Disk>,
+    computer: &Computer,
     folder: &Path,
     size: u64,
     notes: u64,
 ) -> Result<(), Refusal> {
     let missing = || Refusal::FolderMissing(folder.to_owned());
-    let mut disk = Disk::read(folder).ok_or_else(missing)?;
+    let mut disk = Disk::read(folder, computer).ok_or_else(missing)?;
     disk.check(size)?;
     match disks.iter_mut().find(|known| known.device == disk.device) {
         Some(known) => {
@@ -123,9 +123,9 @@ mod tests {
     #[test]
     fn the_largest_notes_need_room_beside_all_the_files() {
         let mut disks = Vec::new();
-        let here = Path::new(".");
+        let (here, computer) = (Path::new("."), Computer::simulated("/".into(), 1, 100));
         for (size, notes) in [(10, 5), (20, 7), (30, 0)] {
-            add(&mut disks, here, size, notes).unwrap();
+            add(&mut disks, &computer, here, size, notes).unwrap();
         }
         let [disk] = &mut disks[..] else {
             panic!("{disks:?}");

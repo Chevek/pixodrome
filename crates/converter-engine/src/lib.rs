@@ -59,5 +59,5 @@ pub use readings::Reading;
 pub use report::{Failure, Outcome, Refusal};
 pub use stop::Stop;
 pub use tasks::ShortOfMemory;
-pub use tools::{Program, Tools};
+pub use tools::{Patience, Program, Tools};
 pub use uses::{Limit, Use};

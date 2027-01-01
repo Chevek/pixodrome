@@ -105,8 +105,7 @@ fn a_command_started_with_nohup_survives_the_closing_of_the_terminal() {
 fn a_blocked_ffmpeg_is_a_failure() {
     let bench = Bench::new("blocked")
         .video("a.mp4", Video::small(60))
-        .during_conversion("sleep 1000 & echo $! > ../child; wait")
-        .patience("1");
+        .during_conversion("sleep 1000 & echo $! > ../child; echo $$ > ../blocked; wait");
     let run = bench.run(&["before-editing", "--yes", "a.mp4"], "");
     assert_eq!(run.exit, 1);
     assert_eq!(run.new_files, [] as [PathBuf; 0]);

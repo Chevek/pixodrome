@@ -226,7 +226,7 @@ fn ask(card: &Card, question: &[String], written: &[OsString], tools: &Tools) ->
         &mut command,
         |_| (),
         Path::new("/dev/null"),
-        tools.patience.min(PATIENCE),
+        &tools.patience.at_most(PATIENCE),
         &Stop::default(),
         &mut Reports::new(Duration::from_secs(1), &mut ignore),
         // Its reason interests nobody: the processor does it.

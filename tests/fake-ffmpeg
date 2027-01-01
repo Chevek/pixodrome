@@ -99,7 +99,7 @@ if [[ $encoder == *_vaapi || $encoder == *_nvenc ]]; then
         size="${input#color=size=}"
         [[ $how != small || ${size%x*} -le 4096 ]] \
             || fail "[$encoder @ 0x55d0] Hardware does not support encoding at size $size" 234
-        [[ $how != blocked ]] || { sleep 60 & wait; }
+        [[ $how != blocked ]] || { echo $$ > "$FAKE_FFMPEG/../blocked"; sleep 1000 & wait; }
         # Its image, as ffprobe then describes it.
         width="${size%x*}" height="${size#*x}"
         [[ $how != blocks ]] || width=$(((width + 63) / 64 * 64)) height=$(((height + 15) / 16 * 16))

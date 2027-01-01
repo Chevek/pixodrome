@@ -92,8 +92,7 @@ impl Video {
         }))
     }
 
-    /// The same with small images: its new file is small too, as the free space is the real
-    /// one. About 700 MB for ten minutes.
+    /// The same with small images. Its new file is small too: about 700 MB for ten minutes.
     pub fn small(seconds: u64) -> Self {
         Self::h264_aac(seconds)
             .with("/streams/0/width", 320)
@@ -156,17 +155,19 @@ impl Video {
 pub struct Bench {
     root: PathBuf,
     processors: usize,
-    patience: Option<&'static str>,
+    free_space: u64,
     hangup: &'static str,
 }
 
-/// How long the command waits for an `ffmpeg` that does nothing, in seconds.
-const PATIENCE: &str = "PIXODROME_CONVERTER_PATIENCE";
+/// The file where an `ffmpeg` that is about to do nothing writes its number: see
+/// [`Bench::during_conversion`].
+const BLOCKED: &str = "PIXODROME_CONVERTER_BLOCKED";
 
-/// Where the command reads how much memory is free, instead of `/`, and how many processors it
-/// believes to have: the same on each computer that runs the tests.
+/// Where the command reads how much memory is free, instead of `/`, and how many processors and
+/// how much space it believes to have: the same on each computer that runs the tests.
 const COMPUTER: &str = "PIXODROME_CONVERTER_COMPUTER";
 const PROCESSORS: &str = "PIXODROME_CONVERTER_PROCESSORS";
+const FREE_SPACE: &str = "PIXODROME_CONVERTER_FREE_SPACE";
 
 /// A graphics card of the false computer.
 pub struct Card {
@@ -239,7 +240,7 @@ impl Bench {
         let bench = Self {
             root,
             processors: 32,
-            patience: None,
+            free_space: 1_000_000_000_000,
             hangup: "--default-signal=HUP",
         };
         for folder in ["bin", "videos", "ffmpeg/requests", "ffmpeg/fails"] {
@@ -298,7 +299,9 @@ impl Bench {
         self
     }
 
-    /// Commands of bash, in the folder of the videos, in the middle of the conversion.
+    /// Commands of bash, in the folder of the videos, in the middle of the conversion. To do nothing
+    /// until the command gives up, they first write `$$` in `../blocked`: it then waits for half a
+    /// second. It never gives up another one, however slow the computer is.
     pub fn during_conversion(self, commands: &str) -> Self {
         fs::write(self.root.join("ffmpeg/during"), commands).unwrap();
         self
@@ -392,8 +395,9 @@ impl Bench {
         self
     }
 
-    pub fn patience(mut self, seconds: &'static str) -> Self {
-        self.patience = Some(seconds);
+    /// On each disk, in bytes. A thousand GB if the test says nothing.
+    pub fn free_space(mut self, bytes: u64) -> Self {
+        self.free_space = bytes;
         self
     }
 
@@ -416,7 +420,8 @@ impl Bench {
             .env("FAKE_FFMPEG", self.root.join("ffmpeg"))
             .env(COMPUTER, self.root.join("computer"))
             .env(PROCESSORS, self.processors.to_string())
-            .envs(self.patience.map(|seconds| (PATIENCE, seconds)))
+            .env(FREE_SPACE, self.free_space.to_string())
+            .env(BLOCKED, self.root.join("blocked"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

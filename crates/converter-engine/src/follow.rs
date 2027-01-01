@@ -8,6 +8,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
+use crate::tools::Patience;
 use crate::{Progress, Stop};
 
 /// How an `ffmpeg` ended.
@@ -27,7 +28,7 @@ pub(crate) fn run<T: Send + 'static>(
     command: &mut Command,
     started: impl FnOnce(&Child),
     written: &Path,
-    patience: Duration,
+    patience: &Patience,
     stop: &Stop,
     reports: &mut Reports,
     errors: impl FnOnce(BufReader<ChildStderr>) -> T + Send + 'static,
@@ -52,7 +53,7 @@ pub(crate) fn run<T: Send + 'static>(
 
     started(&ffmpeg);
     let mut idle = Idle::default();
-    let interval = patience / Idle::LOOKS;
+    let interval = patience.most / Idle::LOOKS;
     let mut next_look = Instant::now() + interval;
     let (mut finished_speaking, mut blocked) = (false, false);
     loop {
@@ -79,7 +80,7 @@ pub(crate) fn run<T: Send + 'static>(
             continue;
         }
         next_look = Instant::now() + interval;
-        if idle.look(Sign::of(reports, written)) {
+        if patience.concerns(&ffmpeg) && idle.look(Sign::of(reports, written)) {
             if blocked {
                 // The system itself cannot end it, as when a disk does not answer.
                 stop.forget();

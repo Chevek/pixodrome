@@ -150,9 +150,7 @@ fn a_card_still_obeys_the_limit_of_a_service() {
 
 #[test]
 fn a_driver_that_never_answers_is_not_waited_for() {
-    let bench = bench("blocked")
-        .patience("0.5")
-        .card(&AMD, &["h264_vaapi blocked"]);
+    let bench = bench("blocked").card(&AMD, &["h264_vaapi blocked"]);
     assert_eq!(encoders(&bench, &[]), ["libx264"]);
 }
 
@@ -423,9 +421,8 @@ fn a_program_learns_that_the_card_failed() {
 #[test]
 fn a_card_that_does_nothing_any_more_is_replaced() {
     let bench = bench("frozen")
-        .patience("0.5")
         .card(&AMD, &ALL)
-        .during_conversion("has h264_vaapi \"$@\" && kill -STOP $$ || true");
+        .during_conversion("! has h264_vaapi \"$@\" || { echo $$ > ../blocked; kill -STOP $$; }");
     assert_eq!(encoders(&bench, &[]), ["h264_vaapi", "libx264"]);
 }
 

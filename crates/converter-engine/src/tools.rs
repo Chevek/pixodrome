@@ -2,11 +2,11 @@
 //! this `ffmpeg` has.
 
 use std::collections::BTreeSet;
-use std::env;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::time::Duration;
+use std::{env, fs};
 
 use rustix::fs::{Access, access};
 
@@ -32,12 +32,45 @@ impl Program {
 pub struct Tools {
     ffmpeg: PathBuf,
     ffprobe: PathBuf,
-    /// How long an `ffmpeg` can do nothing before it is taken for blocked. Long: a slow
-    /// computer can take minutes for the first images of some formats.
-    pub patience: Duration,
+    pub patience: Patience,
     /// Its memory and its processors decide how fast a conversion goes.
     pub computer: Computer,
     pub(crate) protection: Protection,
+}
+
+/// How long an `ffmpeg` can do nothing before it is taken for blocked. Long: a slow computer can
+/// take minutes for the first images of some formats.
+#[derive(Debug, Clone)]
+pub struct Patience {
+    pub(crate) most: Duration,
+    /// The file that names the only one that can be blocked.
+    only: Option<PathBuf>,
+}
+
+impl Patience {
+    /// Half a second, for the tests, but only for the `ffmpeg` that writes its number in this file:
+    /// the others can be as slow as the computer is.
+    pub fn simulated(blocked: PathBuf) -> Self {
+        Self {
+            most: Duration::from_millis(500),
+            only: Some(blocked),
+        }
+    }
+
+    pub(crate) fn at_most(&self, most: Duration) -> Self {
+        Self {
+            most: self.most.min(most),
+            only: self.only.clone(),
+        }
+    }
+
+    pub(crate) fn concerns(&self, ffmpeg: &Child) -> bool {
+        let named = |file: &PathBuf| {
+            let number = fs::read_to_string(file).unwrap_or_default();
+            number.trim() == ffmpeg.id().to_string()
+        };
+        self.only.as_ref().is_none_or(named)
+    }
 }
 
 impl Tools {
@@ -47,7 +80,10 @@ impl Tools {
         Ok(Self {
             ffmpeg: find(Program::Ffmpeg)?,
             ffprobe: find(Program::Ffprobe)?,
-            patience: Duration::from_secs(5 * 60),
+            patience: Patience {
+                most: Duration::from_secs(5 * 60),
+                only: None,
+            },
             computer: Computer::this(),
             protection: Protection::find(),
         })

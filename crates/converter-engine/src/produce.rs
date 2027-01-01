@@ -143,7 +143,7 @@ fn run(
     let sounds = video.sounds.iter().map(|sound| &sound.codec);
     let codecs = sounds.chain([&video.image.codec]).cloned().collect();
     let mut reports = Reports::new(video.duration, watch);
-    let (written, patience) = (unfinished.path(), tools.patience);
+    let (written, patience) = (unfinished.path(), &tools.patience);
     let errors = move |errors| cause(errors, codecs);
     let started = |ffmpeg: &Child| tools.protection.cover(ffmpeg, memory);
     match follow::run(
@@ -156,7 +156,9 @@ fn run(
         errors,
     ) {
         Err(error) => Err(failed(error.to_string())),
-        Ok(End::Blocked) => Err(Failure::FfmpegBlocked { after: patience }),
+        Ok(End::Blocked) => Err(Failure::FfmpegBlocked {
+            after: patience.most,
+        }),
         Ok(End::Exited { status, .. }) if status.success() => Ok(reports.converted),
         // A stop and a block, which use the same signal, are already known.
         Ok(End::Exited { status, .. }) if status.signal() == Some(Signal::KILL.as_raw()) => {

@@ -174,7 +174,8 @@ fn plan(
     }
     decision.keep_what_fits(|output| {
         let notes = output.notes(&video);
-        disks::add(disks, folder_of(&output.file), output.size, notes)
+        let folder = folder_of(&output.file);
+        disks::add(disks, &tools.computer, folder, output.size, notes)
     })?;
     Ok(Plan { video, decision })
 }

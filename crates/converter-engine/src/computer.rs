@@ -4,6 +4,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::thread;
 
+use rustix::fs::statvfs;
+
 /// Of the memory of the computer, what is left to the other software that is open: it needs
 /// more as soon as it is used. An eighth, within these limits, in bytes.
 const LEFT_TO_OTHERS: std::ops::RangeInclusive<u64> = 500_000_000..=2_000_000_000;
@@ -13,18 +15,37 @@ pub struct Computer {
     /// Where the files of the system are.
     root: PathBuf,
     pub(crate) processors: usize,
+    /// In bytes, on any disk. None to ask the system.
+    free_space: Option<u64>,
 }
 
 impl Computer {
     pub(crate) fn this() -> Self {
         // Those that this program can use, if a container has fewer.
         let processors = thread::available_parallelism().map_or(4, usize::from);
-        Self::simulated("/".into(), processors)
+        Self {
+            root: "/".into(),
+            processors,
+            free_space: None,
+        }
     }
 
-    /// Another one, for the tests: `root` has the files that the system would show.
-    pub fn simulated(root: PathBuf, processors: usize) -> Self {
-        Self { root, processors }
+    /// Another one, for the tests: `root` has the files that the system would show. Each of its
+    /// disks has this free space, in bytes.
+    pub fn simulated(root: PathBuf, processors: usize, free_space: u64) -> Self {
+        Self {
+            root,
+            processors,
+            free_space: Some(free_space),
+        }
+    }
+
+    /// What the user can still write in this folder, in bytes.
+    pub(crate) fn free_space(&self, folder: &Path) -> Option<u64> {
+        self.free_space.or_else(|| {
+            let volume = statvfs(folder).ok()?;
+            Some(volume.f_bavail.saturating_mul(volume.f_frsize))
+        })
     }
 
     /// A file of the system, such as `proc/meminfo`.

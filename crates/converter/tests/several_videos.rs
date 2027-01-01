@@ -6,7 +6,6 @@ mod harness;
 use std::fs;
 
 use harness::{Bench, Video};
-use rustix::fs::statvfs;
 
 const ALL: [&str; 4] = ["before-editing", "a.mp4", "b.mp4", "c.mp4"];
 
@@ -79,15 +78,11 @@ fn the_progress_of_all_counts_the_size_of_the_images() {
 
 #[test]
 fn the_space_is_checked_for_all_of_them_before_the_first() {
-    let bench = Bench::new("several-space");
-    let volume = statvfs(bench.path("")).unwrap();
-    let free = volume.f_bavail * volume.f_frsize;
-    // Each one fits, with room for what other programs write or delete meanwhile. An hour of
-    // such a video takes about 100 GB.
-    let seconds = (free as f64 * 0.7 / 27.6e6) as u64;
-    let bench = bench
-        .video("a.mp4", Video::h264_aac(seconds))
-        .video("b.mp4", Video::h264_aac(seconds));
+    // Each one fits: an hour takes about 100 GB.
+    let bench = Bench::new("several-space")
+        .free_space(150_000_000_000)
+        .video("a.mp4", Video::h264_aac(3600))
+        .video("b.mp4", Video::h264_aac(3600));
     let run = bench.run(&["before-editing", "a.mp4", "b.mp4"], "y\n");
     assert_eq!((run.exit, run.new_files.len()), (1, 0), "{}", run.output);
     assert_eq!(bench.conversions().len(), 0);
