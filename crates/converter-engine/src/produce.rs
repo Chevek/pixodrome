@@ -1,4 +1,4 @@
-//! Third time: makes a file with `ffmpeg`, and says how far it is.
+//! Makes a file with `ffmpeg`.
 
 use std::io::BufRead;
 use std::time::Duration;

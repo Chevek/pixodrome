@@ -1,4 +1,4 @@
-//! First time: what a video contains, as `ffprobe` describes it.
+//! What a video contains, as `ffprobe` describes it.
 
 use std::fs::File;
 use std::io::{self, ErrorKind};

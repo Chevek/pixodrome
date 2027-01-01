@@ -158,7 +158,9 @@ impl Batch {
 
     fn find_left_over(&self) -> Vec<PathBuf> {
         let outputs = || self.videos.iter().flat_map(Planned::outputs);
-        let folders: BTreeSet<_> = outputs().map(|output| folder_of(&output.file)).collect();
+        let folders: BTreeSet<_> = outputs()
+            .map(|output| same_path(folder_of(&output.file)))
+            .collect();
         let mut found: Vec<_> = folders
             .into_iter()
             .filter_map(|folder| fs::read_dir(folder).ok())

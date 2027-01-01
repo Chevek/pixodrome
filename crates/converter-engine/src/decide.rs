@@ -1,4 +1,4 @@
-//! Second time: which files to make from a video, and what prevents it. Nothing is written.
+//! Which files to make from a video, and what prevents it. Nothing is written.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -38,8 +38,8 @@ pub struct Output {
     pub(crate) name: Name,
 }
 
-/// For one video. What depends on the others of the batch is decided there: the free space,
-/// and another name if one of them already has this one.
+/// For one video. [`crate::prepare`] decides what depends on the others: whether there is
+/// enough space, and another name if one of them already has this one.
 pub(crate) fn decide(
     video: &Video,
     request: Request,
