@@ -636,6 +636,7 @@ Nombre de résultats différents selon la carte, toutes situations comprises :
 | `default-kernel-followed` | le menu de démarrage suit le noyau par défaut (`GRUB_DEFAULT=saved`) | sinon, un avertissement dit qu'aucun choix de noyau n'aura d'effet |
 | `cachyos-with-local-key` | un noyau CachyOS est là, et la clé locale est enrôlée | la clé locale signe ce noyau, même si Secure Boot est inactif |
 | `removable-mok` | la clé locale, ou celle qu'akmods avait avant, est enrôlée, ou peut-être | l'utilisateur peut demander sa suppression, pour les jeux protégés |
+| `pixodrome-repository` | DNF utilise un dépôt de Pixodrome | rien ici : il sert au convertisseur de vidéos |
 
 ### Ce qui peut être appliqué
 
@@ -700,6 +701,7 @@ Nombre de résultats différents selon la carte, toutes situations comprises :
 | `on_demand` | ne vient que si une autre en a besoin |
 | `needs_module` | logiciel qui ne sert à rien sans un module du noyau, que Secure Boot peut refuser |
 | `selected_with` | vient d'office avec ce logiciel, sauf refus |
+| `accompanies` | vient et part avec ce logiciel, sans en avoir besoin pour s'installer |
 | `needed_to_start` | si elle échoue, aucun redémarrage n'est proposé |
 | `takes_effect` | effet au redémarrage, ou à la prochaine session |
 | `guided` | ce que seul l'utilisateur peut faire : confirmer une clé à l'écran MOK, ou télécharger un fichier |

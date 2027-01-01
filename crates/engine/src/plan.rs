@@ -484,7 +484,7 @@ pub enum RetainedReason {
     NeededBy {
         modifications: Vec<String>,
     },
-    /// It completes this software, which the plan retains.
+    /// It completes or accompanies this software, which the plan retains.
     SelectedWith {
         software: String,
     },
@@ -855,7 +855,7 @@ pub(crate) fn tell<'a>(
                 {
                     RetainedReason::RefusedKernels(refused.clone())
                 }
-                _ if let Some(software) = selection.software_behind(modification) => {
+                _ if let Some(software) = resolution.software_behind(modification, &selection) => {
                     RetainedReason::SelectedWith {
                         software: software.into(),
                     }

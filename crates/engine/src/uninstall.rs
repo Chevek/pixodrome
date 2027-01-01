@@ -72,6 +72,29 @@ pub fn uninstall_objections(ids: &[&str], catalogue: &Catalogue, run: &RunCheck)
     ids.iter().enumerate().filter_map(of_one).collect()
 }
 
+/// What accompanies this software and is there, installed by Pixodrome or not: it leaves with it. Or
+/// all that prevents that, for the same reasons.
+pub fn uninstalled_with<'a>(
+    id: &str,
+    catalogue: &'a Catalogue,
+    run: &RunCheck,
+) -> Result<Vec<&'a Modification>, Vec<Objection>> {
+    let (mut there, mut objections) = (Vec::new(), Vec::new());
+    let modifications = catalogue.modifications.iter();
+    for other in modifications.filter(|m| m.accompanies.as_deref() == Some(id)) {
+        match &uninstall_objections(&[&other.id], catalogue, run)[..] {
+            [] => there.push(other),
+            [Objection::NotInstalled { .. }] => {}
+            others => objections.extend_from_slice(others),
+        }
+    }
+    if objections.is_empty() {
+        Ok(there)
+    } else {
+        Err(objections)
+    }
+}
+
 impl Uninstall {
     /// [`State::Done`] if the software is open, [`State::ToDo`] if not, or if nothing can tell in the
     /// catalogue.

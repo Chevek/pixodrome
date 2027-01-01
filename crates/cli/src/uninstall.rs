@@ -2,7 +2,7 @@
 
 use std::io::{self, Write};
 
-use pixodrome_application::flow::{self, Answers, Kept, Uninstallation};
+use pixodrome_application::flow::{self, Answers, Kept, Leaving, Uninstallation};
 use pixodrome_application::session::Ending;
 use pixodrome_application::{Event, FailureReason, Outcome, RefusalReason, Report};
 use pixodrome_engine::{Catalogue, DataFound, INSTALLED_CATALOGUE, Machine, Objection, analyse};
@@ -84,7 +84,6 @@ pub fn run(
         return write_in_json(&uninstallation, confirmed, machine, session, output, errors).map(Ok);
     }
     let styles = Styles::new(session.terminal.is_some(), machine);
-    let title = &uninstallation.software.title;
     let display = Display::new(session.terminal, machine);
     write_before(output, styles, &display, &uninstallation)?;
     let mut answers = Answers {
@@ -92,7 +91,7 @@ pub fn run(
         ..Answers::default()
     };
     if !options.confirmed {
-        let question = format!("Uninstall {title}? [y/N]");
+        let question = format!("Uninstall {}? [y/N]", titles(&uninstallation));
         write!(output, "\n{} ", styles.paint(Style::Question, &question))?;
         output.flush()?;
         answers.uninstall = is_yes(&read_answer(session.input)?);
@@ -110,8 +109,8 @@ pub fn run(
     let (helper, executor) = (session.helper, session.executor);
     let ending = request.send(helper, machine, executor, copy, &mut |event| {
         followed.tell(event, |output, in_progress| match event {
-            Event::StepStarted { .. } => {
-                let title = format!("Uninstalling {title}");
+            Event::StepStarted { id, .. } => {
+                let title = format!("Uninstalling {}", title_of(&uninstallation, id));
                 writeln!(output, "{}", styles.paint(Style::Entry, &title))
             }
             Event::StepFinished { id, outcome } => {
@@ -204,28 +203,50 @@ fn write_before(
 ) -> io::Result<()> {
     let Uninstallation {
         software,
-        uninstall,
         kept,
         data,
         notices,
         ..
     } = uninstallation;
-    let title = styles.paint(Style::Entry, &software.title);
-    writeln!(output, "{title} ({})", software.id)?;
-    Steps::from(*uninstall).write(output, display)?;
-    if !uninstall.removes.is_empty() {
-        let packages = format!(
-            "Packages that leave, if they are there: {}. If any other one would leave too, \
-             nothing is done.",
-            uninstall.removes.join(", ")
-        );
-        write_text(output, display, &packages)?;
+    for (index, leaving) in software.iter().enumerate() {
+        let Leaving {
+            software,
+            uninstall,
+        } = leaving;
+        let title = styles.paint(Style::Entry, &software.title);
+        let why = match index {
+            0 => "",
+            _ => ", which leaves with it",
+        };
+        writeln!(output, "{title} ({}){why}", software.id)?;
+        Steps::from(*uninstall).write(output, display)?;
+        if !uninstall.removes.is_empty() {
+            let packages = format!(
+                "Packages that leave, if they are there: {}. If any other one would leave too, \
+                 nothing is done.",
+                uninstall.removes.join(", ")
+            );
+            write_text(output, display, &packages)?;
+        }
     }
     let stays = format!("What stays: {}.", self::kept(kept));
     write_text(output, display, &stays)?;
     write_data(output, display, data)?;
     let mut notices = notices.iter();
     notices.try_for_each(|notice| write_text(output, display, notice))
+}
+
+/// All that leaves, in the words of a sentence.
+fn titles(uninstallation: &Uninstallation) -> String {
+    let titles = uninstallation.software.iter();
+    let titles: Vec<_> = titles.map(|one| one.software.title.as_str()).collect();
+    titles.join(" and ")
+}
+
+fn title_of<'a>(uninstallation: &Uninstallation<'a>, id: &str) -> &'a str {
+    let mut software = uninstallation.software.iter().map(|one| one.software);
+    let found = software.find(|software| software.id == id);
+    found.map_or("", |software| &software.title)
 }
 
 /// Where they are, one on each line.
@@ -261,19 +282,11 @@ fn write_report(
     report: &Report,
 ) -> io::Result<()> {
     writeln!(output, "{}", styles.paint(Style::Heading, "Report:"))?;
-    let title = styles.paint(Style::Entry, &uninstallation.software.title);
     for step in &report.steps {
+        let title = styles.paint(Style::Entry, title_of(uninstallation, &step.id));
         let outcome = outcome_of(styles, catalogue, &step.id, &step.outcome);
         writeln!(output, "- {title} ({}): {outcome}", step.id)?;
         match &step.outcome {
-            Outcome::Uninstalled => {
-                let kept = kept(&uninstallation.kept);
-                writeln!(output, "  Still on this computer: {kept}.")?;
-                write_data(output, display, &uninstallation.data)?;
-                for notice in &uninstallation.notices {
-                    write_text(output, display, notice)?;
-                }
-            }
             Outcome::Failed { messages, .. } if !messages.is_empty() => {
                 writeln!(output, "  Its last messages:")?;
                 for message in messages {
@@ -281,6 +294,15 @@ fn write_report(
                 }
             }
             _ => {}
+        }
+    }
+    let mut steps = report.steps.iter();
+    if steps.any(|step| step.outcome == Outcome::Uninstalled) {
+        let kept = kept(&uninstallation.kept);
+        writeln!(output, "  Still on this computer: {kept}.")?;
+        write_data(output, display, &uninstallation.data)?;
+        for notice in &uninstallation.notices {
+            write_text(output, display, notice)?;
         }
     }
     Ok(())
@@ -311,9 +333,12 @@ fn not_uninstalled(reasons: &[RefusalReason]) -> String {
 
 /// Why there is no report.
 fn without_report(ending: &Ending, uninstallation: &Uninstallation) -> String {
-    let title = &uninstallation.software.title;
+    let title = titles(uninstallation);
+    // What only the session removes is judged here, before the password.
+    let mut uninstalls = uninstallation.software.iter().map(|one| one.uninstall);
+    let is_all_for_root = uninstalls.all(|uninstall| uninstall.commands.is_some());
     match ending {
-        Ending::Refused(reasons) if !uninstallation.needs_root() => not_uninstalled(reasons),
+        Ending::Refused(reasons) if !is_all_for_root => not_uninstalled(reasons),
         Ending::Refused(reasons) => format!(
             "The administrator program refused to uninstall {title}: {}. {UNCHANGED}",
             sentences(reasons)

@@ -1607,5 +1607,6 @@ fn detection(detection: Detection) -> &'static str {
         Detection::DefaultKernelFollowed => "startup menu that starts the default kernel",
         Detection::CachyosWithLocalKey => "CachyOS kernel that the key of this computer can sign",
         Detection::RemovableMok => "key made on this computer, enrolled as a MOK key",
+        Detection::PixodromeRepository => "software source of Pixodrome",
     }
 }

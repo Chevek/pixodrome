@@ -1,9 +1,9 @@
 //! What an application leaves out because the user did not give what it needs, a file or an
 //! agreement to its license: the software itself,
-//! what needs it, and what the plan only had for it. The computer gets nothing for software that it
+//! what needs it, and what the plan only had for it, such as what accompanies it. The computer gets nothing for software that it
 //! does not get.
 
-use pixodrome_engine::{Plan, State, Step};
+use pixodrome_engine::{Modification, Plan, RetainedReason, State, Step};
 
 use super::resume::state;
 use crate::rules::{needs, outcome_without_running};
@@ -48,18 +48,22 @@ pub fn still_needs_root(plan: &Plan, files: &GivenFiles) -> bool {
     still_to_run(plan, files).iter().any(Step::needs_root)
 }
 
-/// What is missing for all those that need this step, each one once. `None` if it stays: it did not
-/// come on demand, or something else of the plan needs it, even if that is already applied.
+/// What is missing for all those that this step came for, each one once. `None` if it stays: it came
+/// by itself, or something else of the plan needs it, even if that is already applied.
 fn behind(step: &Step, plan: &Plan, reports: &[StepReport]) -> Option<Vec<String>> {
     let Step::Modification(modification) = step else {
         return None;
     };
-    if !modification.on_demand {
+    let accompanied = accompanied(modification, plan);
+    if !modification.on_demand && accompanied.is_none() {
         return None;
     }
     let mut causes: Vec<String> = Vec::new();
     let retained = plan.retained.iter().map(|retained| retained.modification);
-    for dependent in retained.filter(|other| needs(other, &modification.id)) {
+    for dependent in retained.filter(|other| match accompanied {
+        Some(software) => other.id == software,
+        None => needs(other, &modification.id),
+    }) {
         // Only its update is left out: the version that is there needs this step too.
         if state(plan, &dependent.id).is_some_and(State::is_applied) {
             return None;
@@ -78,4 +82,12 @@ fn behind(step: &Step, plan: &Plan, reports: &[StepReport]) -> Option<Vec<String
         }
     }
     (!causes.is_empty()).then_some(causes)
+}
+
+/// The software that brought this one, which does not need it. `None` if the user asked for this one.
+fn accompanied<'a>(modification: &'a Modification, plan: &Plan) -> Option<&'a str> {
+    let mut retained = plan.retained.iter();
+    let found = retained.find(|retained| retained.modification.id == modification.id)?;
+    let is_brought = matches!(found.reason, RetainedReason::SelectedWith { .. });
+    modification.accompanies.as_deref().filter(|_| is_brought)
 }

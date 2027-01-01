@@ -194,6 +194,7 @@ Detected on this computer:
    startup menu that starts the default kernel: yes
    CachyOS kernel that the key of this computer can sign: no
    key made on this computer, enrolled as a MOK key: undetermined
+   software source of Pixodrome: no
 
 Would be applied, in this order (2):
 
