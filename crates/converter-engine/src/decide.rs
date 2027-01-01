@@ -19,7 +19,7 @@ use crate::{Format, Rate, Refusal, Video, after_editing};
 pub enum Wanted {
     /// A file that DaVinci Resolve reads.
     BeforeEditing(Quality),
-    /// A file for each use.
+    /// A file for each use: at least one, such as [`crate::uses::DEFAULT`].
     AfterEditing(Vec<&'static Use>),
 }
 
