@@ -1,6 +1,6 @@
 # Recherche : le convertisseur pour DaVinci Resolve
 
-Ce que le convertisseur doit lire et produire, comment il pilote `ffmpeg`, et ce qui reste à vérifier. À lire avant sa spec et avant d'écrire son moteur. Ce que le mainteneur a décidé est dans la [feuille de route](../docs/feuille-de-route.md#5-infrastructure-des-logiciels), étape 5 ; ce que Resolve lit, dans [`recherche-logiciels.md`](recherche-logiciels.md#davinci-resolve).
+Ce que le convertisseur lit et produit, comment il pilote `ffmpeg`, les mesures derrière ses réglages, et ce qui reste à vérifier. À lire avant de changer un format, un usage ou un réglage. Ce que le mainteneur a décidé est dans la [feuille de route](../docs/feuille-de-route.md#5-infrastructure-des-logiciels), étape 5 ; ce que Resolve lit, dans [`recherche-logiciels.md`](recherche-logiciels.md#davinci-resolve).
 
 Mesures du 31/12/2026, en conteneur, Fedora 44, `ffmpeg` 8.1.4 de RPM Fusion, un PC AMD. [P] : source primaire. [T] : rapporté par un tiers. [D] : déduction. **[M] : de mémoire, à vérifier.**
 
@@ -277,7 +277,7 @@ Ressemblance à l'original (VMAF, de 0 à 100, puis bits par pixel), en 1080p, a
 - La taille annoncée compte ce supplément : bits par pixel du processeur, augmentés de ce que la carte ajoute sur ces extraits.
 - **HDR** : en H.265 10 bits et en AV1, PQ, BT.2020 et les luminances de l'écran d'origine sont gardés.
 - **Mémoire de l'ordinateur** : 0,16 Go en 1080p et 0,3 Go en 4K, pour les deux puces et tous les formats, lecture comprise. Estimation : 35 Mo, puis 24 octets par pixel.
-- **Si la carte échoue en route**, le processeur recommence le fichier, et convertit les suivants. Sauf si le disque est plein : il échouerait aussi.
+- **Si la carte échoue en route**, le processeur recommence le fichier, et convertit les suivants s'il y parvient. S'il échoue aussi, la vidéo est abîmée, et la carte sert encore. Si le disque est plein, il ne recommence pas : il échouerait aussi.
 - Les réglages pour NVIDIA (`-preset p5 -rc vbr -cq N`) et pour Intel ne sont pas mesurés : [`reste-a-verifier.md`](reste-a-verifier.md).
 
 ### Mémoire
@@ -334,7 +334,13 @@ Mesuré le 01/01/2027, `ffmpeg` 9.0.3, Fedora 45, sur de courtes vidéos fabriqu
 - **HDR** : en DNxHR HQX, PQ, HLG et BT.2020 sont gardés, ainsi que les luminances de l'écran d'origine, sans option.
 - **Les couleurs d'un téléphone ou d'une vieille vidéo** (BT.601) changent sans rien dire : un DNxHR annonce toujours BT.709, et un rouge `be2f20` devenait `ca3c1c`. `scale=out_color_matrix=bt709` les garde (`bc2d1e`).
 - **Copier une image peut la mettre dans le désordre** : un `.mpg` ou un `.avi` ne dit pas quand montrer chaque image. `-fflags +genpts` suffit, sauf pour du MPEG-4 en `.avi`, qui peut contenir deux images en une : il est donc converti.
-- **Ce que la vidéo dit d'elle-même** (décision du mainteneur, 01/01/2027) : tout ce que `ffmpeg` recopie est gardé avant le montage et pour « garder une copie ». Pour les autres usages, `-map_metadata -1` retire tout, car `ffmpeg` recopie sans rien demander le titre, le code temporel et la position d'un téléphone, qui partaient ainsi dans le fichier pour YouTube. La langue du son part aussi. « Garder une copie » le dit avant de convertir, pour qu'elle ne soit pas partagée sans le savoir.
+- **Ce que la vidéo dit d'elle-même** (décision du mainteneur, 01/01/2027) : tout ce que `ffmpeg` sait recopier est gardé avant le montage et pour « garder une copie », chapitres compris. Pour les autres usages, `-map_metadata -1` et `-map_chapters -1` retirent tout, car `ffmpeg` recopie sans rien demander le titre, le code temporel et la position d'un téléphone, qui partaient ainsi dans le fichier pour YouTube. La langue du son part aussi. « Garder une copie » le dit avant de convertir, pour qu'elle ne soit pas partagée sans le savoir.
+- **Les noms d'un iPhone** (`com.apple.quicktime.*` : lieu, marque, modèle, date avec son fuseau) sont perdus sans rien dire, sauf avec `-movflags use_metadata_tags`, en `.mov` et en `.mp4`. Resolve 21.0.4 lit la date et le code temporel d'un tel `.mov` (01/01/2027).
+  - Seulement si la vidéo a ces noms : avec cette option, `ffmpeg` n'écrit plus un titre ou un lieu à sa place habituelle, où les autres logiciels le cherchent.
+  - Elle écrit aussi la date une seconde fois, et `ffprobe` donne alors les deux, séparées par « ; ». Rendue telle quelle à `ffmpeg`, cette valeur fait disparaître la date, sans erreur : le convertisseur garde la première.
+- **Ce qu'une caméra cache dans l'image** : les messages SEI d'un H.264 peuvent contenir la date et le lieu, comme en AVCHD. Une image convertie ne les a plus ; une image copiée les garde, même avec `-map_metadata -1`. C'est le cas d'une vidéo déjà sous la limite de Discord ou de WhatsApp.
+  - `-bsf:v filter_units=remove_types=6` les retire tous, y compris ceux qui disent où un lecteur peut commencer. Une vidéo sans image IDR après la première, comme en AVCHD, en a besoin : sans eux, elle se lit du début, mais `ffmpeg` ne rend plus aucune image après un saut. Essayé le 01/01/2027, `ffmpeg` 9.0.3, avec quatre H.264 fabriqués : IDR, « open GOP », « intra refresh », entrelacé.
+  - Le convertisseur cherche donc une image clé qui n'est pas IDR (`filter_units=pass_types=1-4,noise=drop=not(key)`, sans décoder ; 0,1 s pour 39 Mo). S'il y en a une, il convertit l'image au lieu de la copier.
 - **La date de tournage** (`creation_time`) est la seule que `ffmpeg` ne recopie pas sans qu'on la demande. Sans elle, Resolve montre dans « Date Created » la date du fichier, donc celle de la conversion.
 - **Resolve 21.0.4 gratuit ne lit que la date et le code temporel** (conteneur Fedora 45, 01/01/2027, `GetClipProperty` et `GetMetadata`) : ni titre, auteur, commentaire, description, mots-clés, marque, modèle, lieu, bobine, scène, nom ou langue d'une piste son, même écrits comme le fait un iPhone (`-movflags use_metadata_tags`).
 - **La seconde piste son des iPhone récents** (`apple_apac`) est connue de `ffmpeg`, mais pas décodée.
@@ -364,7 +370,7 @@ Mesuré le 01/01/2027, `ffmpeg` 9.0.3, Fedora 45, sur de courtes vidéos fabriqu
 - **Installé ou retiré par Pixodrome, il n'emporte pas `ffmpeg`** : les codecs du catalogue passent avant lui, il vient sans ce qu'il recommande, et `packaging/pixodrome.actions` empêche DNF de retirer ce qui ne sert plus. Vrai aussi s'il était venu à la main avec `ffmpeg`. Essayé avec DaVinci Resolve : les deux installés, l'un retiré, puis les deux (`tests/containers/uninstall.sh --only-resolve`, dépôt local, Fedora 44 et 45, 01/01/2027).
 - **Une mise à jour du convertisseur ne l'apporte pas** s'il manquait : ajouter le dépôt de RPM Fusion après coup ne suffit pas, il faut `dnf install ffmpeg` (essayé avec un paquet factice).
 
-## À vérifier avant ou pendant la spec
+## Reste à vérifier
 
 - [ ] Un vrai appareil pour chaque « autre format », surtout le son MP2 d'un `.mpg` sur un lecteur DVD, et l'AV1 10 bits sur une télé.
 - [ ] Les limites de WhatsApp et de Discord, qui changent souvent : lues le 01/01/2027, date que la commande affiche (`size_limit`, `crates/converter-engine/src/uses.rs`).

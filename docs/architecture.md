@@ -41,7 +41,7 @@ des vidéos ─> crates/converter-engine : décrire, décider, produire, rendre 
 
 | Question | Fichier |
 |---|---|
-| Ce que contient une vidéo ; un fichier refusé parce que ce n'en est pas une | `crates/converter-engine/src/describe.rs` |
+| Ce que contient une vidéo ; un fichier refusé parce que ce n'en est pas une ; ce qui demande de lire tout le fichier, seulement si l'image est copiée | `crates/converter-engine/src/describe.rs` ; `look_closer`, au même endroit |
 | Images par seconde : sont-elles irrégulières, et lesquelles leur donner | `crates/converter-engine/src/rate.rs` |
 | Ce que DaVinci Resolve lit : codecs et conteneurs | `crates/converter-engine/src/resolve.rs` |
 | Avant le montage : ce qui est copié, converti ou laissé de côté, pourquoi, et la taille ; codec absent, image trop petite | `crates/converter-engine/src/before_editing.rs` |
@@ -58,7 +58,7 @@ des vidéos ─> crates/converter-engine : décrire, décider, produire, rendre 
 | La mémoire disponible, limite d'un conteneur comprise, et le nombre de processeurs | `crates/converter-engine/src/computer.rs` |
 | La mémoire manque en route : seul `ffmpeg` est arrêté ; il s'arrête aussi avec un convertisseur tué | `crates/converter-engine/src/protection.rs` |
 | La définition, les couleurs, et le HDR perdu sans délaver l'image | `crates/converter-engine/src/filters.rs` |
-| Ce qui sera produit pour une vidéo, et un dossier protégé | `crates/converter-engine/src/decide.rs` |
+| Ce qui sera produit pour une vidéo, et un dossier protégé ; les choix qui ne vont pas ensemble, `Request::check` | `crates/converter-engine/src/decide.rs` |
 | Plusieurs vidéos : noms qui ne se répètent pas, ordre, avancement de l'ensemble, bilan, fichiers provisoires laissés par une coupure | `crates/converter-engine/src/batch.rs` |
 | Place libre, additionnée par disque ; fichier trop gros pour du FAT32 | `crates/converter-engine/src/disks.rs` |
 | Les formats écrits : codecs, conteneur, calcul de la taille quand elle est connue d'avance | `crates/converter-engine/src/formats.rs` |

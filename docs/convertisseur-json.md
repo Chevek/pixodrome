@@ -47,7 +47,7 @@ pixodrome-converter list --json
 | `file-started` | `position`, `video`, `file`, `uses` | la conversion vers ce fichier commence. Son nom peut encore changer, s'il est pris entre-temps |
 | `progress` | `position`, `share`, `seconds_left`, `all_share`, `all_seconds_left` | environ deux fois par seconde : le fichier en cours, puis l'ensemble. Un temps inconnu vaut `null`. Si la vidéo est lue deux fois, `share` et `seconds_left` comptent les deux lectures, et deux champs s'ajoutent : `reading`, 1 ou 2, et `reading_share`, la part de cette lecture |
 | `file-again` | `position`, `uses`, `size`, `limit` | le fichier fini dépasse la limite d'un service : il est refait, plus petit, une seule fois. `share` repart de 0, `all_share` ne recule pas. Lu deux fois, il reprend à la seconde lecture : la première ressert. Il compte toujours pour un seul fichier, et `file-finished` ne vient qu'à la fin |
-| `card-failed` | `position`, `uses`, `reason` | la carte graphique a échoué : le processeur recommence ce fichier, et convertit les suivants. `reason` est celle d'un [échec](#résultat-dun-fichier). `share` repart de 0, `all_share` ne recule pas. Après `over-limit`, la carte sert encore pour les suivants |
+| `card-failed` | `position`, `uses`, `reason` | la carte graphique a échoué : le processeur recommence ce fichier. S'il y parvient, il convertit aussi les suivants ; sinon, la vidéo elle-même est abîmée, et la carte sert encore. `reason` est celle d'un [échec](#résultat-dun-fichier). `share` repart de 0, `all_share` ne recule pas. Après `over-limit`, la carte n'a pas échoué : elle n'a pas pu rester sous la limite, et sert encore pour les suivants |
 | `file-finished` | `position`, `result` | le [résultat](#résultat-dun-fichier) de ce fichier |
 
 L'ensemble est une estimation : une vidéo y compte pour sa durée et la taille de ses images, et une vidéo en échec y compte comme faite.
@@ -85,7 +85,7 @@ Le dernier événement est toujours l'un de ces trois :
 
 Après le montage, `files` peut venir avec `refused_uses`, dans `decided` et dans `report` : les usages pour lesquels rien ne peut être produit, sans empêcher les autres. Chaque élément a `uses` et `reason`, une [raison](#raisons-dun-refus). Absent si tout est possible ; `files` est vide si rien ne l'est.
 
-Avec `files` ou `already_read`, `decided` donne aussi `left_out`, ce qu'aucun nouveau fichier n'aura. Vide si tout y est :
+Avec `files` ou `already_read`, `decided` donne aussi `left_out`, ce qu'aucun nouveau fichier n'aura, ou ce que Resolve ne lira pas d'une vidéo laissée telle quelle. Vide si tout y est :
 
 | `code` | Autres champs | Sens |
 |---|---|---|
@@ -103,7 +103,7 @@ Dans `files` de `decided`. Les codecs et les encodeurs ont le nom que `ffprobe` 
 | `image_reason` | absent si elle est copiée, et après le montage. `codec` : Resolve ne lit pas ce codec. `irregular` : ses images sont irrégulières. `turned` : le fichier dit seulement qu'il faut la tourner. `old-file` : un ancien fichier, comme un `.avi`, dont la copie serait dans le désordre. `chosen` : l'utilisateur a demandé ce format, même si Resolve lit déjà la vidéo |
 | `made_regular` | absent si elle est copiée. `true` : ses images étaient irrégulières et deviennent régulières, même si ce n'est pas la raison principale |
 | `transparency_lost` | absent si elle est copiée. `true` : ce qui était transparent devient opaque. À dire avant de commencer |
-| `sounds` | pour chaque son gardé, `number`, `codec`, et `encoder`, ou `copied`. Un son est converti quand Resolve ne le lirait pas : il serait muet, sans erreur |
+| `sounds` | pour chaque son gardé, `number`, `codec`, et `encoder`, ou `copied`. Avant le montage, un son est converti quand Resolve ne le lirait pas : il serait muet, sans erreur. Avec un format demandé, tout autre son que du PCM l'est |
 | `file` | son nom, entier |
 | `size` | sa taille, estimée |
 | `size_varies` | `true` : `size` n'est qu'un ordre de grandeur, car la taille dépend de ce que montre la vidéo |
@@ -114,7 +114,7 @@ Après le montage, aussi :
 | Champ | Sens |
 |---|---|
 | `uses` | les [usages](#usages) de ce fichier, et les formats demandés par `--format`, plusieurs s'ils ont besoin du même. **C'est lui, et non `format`, qui distingue deux fichiers d'une vidéo** |
-| `width`, `height` | la nouvelle image, une fois droite. Jamais plus grande que l'ancienne. Absents, comme `images_per_second` et `hdr_lost`, si elle est copiée |
+| `width`, `height` | la nouvelle image, une fois droite. Jamais plus grande que l'ancienne. Absents, comme `images_per_second`, `hdr_lost` et `very_slow`, si elle est copiée |
 | `images_per_second` | nombre décimal |
 | `encoder` | celui de l'image. Absent, comme `card` et `card_missing`, si elle est copiée |
 | `card` | la carte graphique qui la convertit : `maker`, `amd`, `intel` ou `nvidia`, et `address`, sa place dans l'ordinateur. `null` : le processeur. Le pilote vient de l'accepter, mais il peut encore échouer : voir `card-failed` |
@@ -159,7 +159,7 @@ Après le montage, aussi :
 |---|---|---|
 | `ffmpeg-failed` | `detail` | `ffmpeg` a échoué |
 | `out-of-memory` | | le système a arrêté `ffmpeg`, sans doute faute de mémoire, ou lui en a refusé. Les vidéos suivantes continuent |
-| `ffmpeg-blocked` | `seconds` | `ffmpeg` n'a rien fait pendant ce temps, cinq minutes, et a été arrêté |
+| `ffmpeg-blocked` | `seconds` | `ffmpeg` n'a rien fait pendant ce temps, cinq minutes : il a été abandonné, et arrêté si le système le pouvait |
 | `file-not-written` | `detail` | le fichier n'a pas pu être créé ou terminé |
 | `disk-full` | | le disque s'est rempli en route : le fichier est plus gros qu'estimé, ou autre chose y a été écrit |
 | `over-limit` | `size`, `limit` | le fichier dépasse encore la limite du service, même refait |
@@ -177,8 +177,8 @@ Dans `skipped`, pour une vidéo, et dans `reason` de `refused` :
 | `file-missing`, `not-a-file` | | il n'existe pas ; c'est un dossier, ou autre chose qu'un fichier |
 | `file-unreadable` | `detail` | il ne peut pas être lu |
 | `not-a-video` | `detail`, absent s'il n'y en a pas | ce n'est pas une vidéo, ou elle est abîmée |
-| `cannot-read` | `codec`, nommé par `ffprobe` | ce `ffmpeg` ne lit pas ce codec : installer celui de RPM Fusion |
-| `cannot-write` | `encoder`, nommé par `ffmpeg` | ce `ffmpeg` n'a pas cet encodeur : de même |
+| `cannot-read` | `codec`, nommé par `ffprobe`, et `rpm_fusion_can` | ce `ffmpeg` ne lit pas ce codec. `rpm_fusion_can` : `true` si installer celui de RPM Fusion suffirait ; `false` s'il est déjà là, ou ne le lit pas non plus, comme le son APAC des iPhone : ne pas le conseiller |
+| `cannot-write` | `encoder`, nommé par `ffmpeg`, et `rpm_fusion_can` | ce `ffmpeg` n'a pas cet encodeur : de même |
 | `image-too-small` | `format`, `width`, `height`, `least_width`, `least_height` | l'image, une fois droite, est plus petite que ce que ce format accepte |
 | `width-not-accepted` | `format`, `width`, `multiple_of` | ce format demande une largeur multiple de ce nombre |
 | `folder-missing`, `folder-not-writable` | `folder` | le dossier d'arrivée n'existe pas, ou est protégé : en proposer un autre |

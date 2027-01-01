@@ -321,7 +321,7 @@ Aucun n'efface les données du logiciel dans le dossier personnel [D].
 
 Seulement pour des fonctions futures. Ce qui manque à celles qui existent est dans [`reste-a-verifier.md`](reste-a-verifier.md).
 
-- [ ] Convertisseur : ce qui manque est dans [`recherche-convertisseur.md`](recherche-convertisseur.md#à-vérifier-avant-ou-pendant-la-spec).
+- [ ] Convertisseur : ce qui manque est dans [`recherche-convertisseur.md`](recherche-convertisseur.md#reste-à-vérifier).
 - [ ] OBS : la caméra virtuelle avec le module d'Universal Blue, puis avec celui d'un noyau CachyOS.
 - [ ] Module d'Universal Blue sans verrou du noyau : que fait DNF de ce paquet quand il retire l'ancien noyau ?
 - [ ] EAC v2 accepte-t-il un démarrage avec `v4l2loopback` signé par Universal Blue ?
