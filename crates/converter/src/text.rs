@@ -7,7 +7,7 @@ use crate::after_editing;
 
 use pixodrome_converter_engine::{
     Batch, Card, Disk, Failure, ImageReason, Maker, Output, Overall, Plan, Quality, Reading,
-    Refusal, Sound, Use, Video, Wanted,
+    Refusal, Sound, Use, Video, Wanted, WrongRequest,
 };
 
 const INSTALL_FFMPEG: &str = "\
@@ -363,6 +363,18 @@ pub fn overall(batch: &Batch, all: &Overall) -> String {
     match has_several_files_for_a_video(batch) {
         true => format!(". All files: {text}"),
         false => format!(". All videos: {text}"),
+    }
+}
+
+/// Why the choices of the user cannot go together.
+pub fn wrong_request(wrong: WrongRequest) -> String {
+    match wrong {
+        WrongRequest::TwoReadingsByCard => {
+            "Only the processor reads a video twice: choose --read-twice or --with card.".into()
+        }
+        WrongRequest::LimitTooSmall { least } => {
+            format!("A limit under {} is too small for a video.", size(least))
+        }
     }
 }
 

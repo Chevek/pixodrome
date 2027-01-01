@@ -206,7 +206,7 @@ fn a_wrong_limit_is_explained() {
         ),
         (
             &["--for", "discord", "--limit", "discord=0MB"],
-            "A limit under 1 MB is too small for a video.",
+            "A limit under 1.0 MB is too small for a video.",
         ),
         (
             &["--for", "discord", "--limit", "youtube=50MB"],

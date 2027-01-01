@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use pixodrome_converter_engine::formats::BEFORE_EDITING;
 use pixodrome_converter_engine::other_formats::OTHER_FORMATS;
 use pixodrome_converter_engine::uses::{DEFAULT, USES};
-use pixodrome_converter_engine::{Preference, Quality, Use, Wanted};
+use pixodrome_converter_engine::{Preference, Quality, Request, Use, Wanted};
 
 use crate::{limits, text};
 
@@ -155,23 +155,26 @@ pub fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Command, St
     if lighter && format.is_some() {
         return Err("Choose --format or --lighter, not both.".into());
     }
-    if read_twice && preference == Preference::Card {
-        return Err(
-            "Only the processor reads a video twice: choose --read-twice or --with card.".into(),
-        );
-    }
     if uses.is_empty() {
         uses.push(DEFAULT);
     }
     limits::check(&limits, &uses)?;
-    Ok(Command::Convert {
-        videos,
+    let request = Request {
         wanted: match (before_editing, format) {
             (true, Some(format)) => Wanted::BeforeEditingIn(format),
             (true, None) if lighter => Wanted::BeforeEditing(Quality::Lighter),
             (true, None) => Wanted::BeforeEditing(Quality::High),
             (false, _) => Wanted::AfterEditing(uses),
         },
+        limits: &limits,
+        read_twice,
+        preference,
+        folder: folder.as_deref(),
+    };
+    request.check().map_err(text::wrong_request)?;
+    Ok(Command::Convert {
+        videos,
+        wanted: request.wanted,
         limits,
         read_twice,
         preference,

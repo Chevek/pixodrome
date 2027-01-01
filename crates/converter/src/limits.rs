@@ -42,9 +42,6 @@ fn read_one(given: &str) -> Result<(&'static Use, u64), String> {
         let size = name(size.as_ref());
         format!("Write a size as 50MB, 50MiB or 1GB, not {size}.")
     })?;
-    if bytes < 1_000_000 {
-        return Err("A limit under 1 MB is too small for a video.".into());
-    }
     Ok((usage, bytes))
 }
 

@@ -12,6 +12,7 @@ use crate::describe::{Container, Sound};
 use crate::files::{Name, folder_of};
 use crate::formats::{ImageSize, dnxhr_bytes};
 use crate::quality::{Goal, Level};
+use crate::size_limit::SMALLEST_LIMIT;
 use crate::tools::Codecs;
 use crate::uses::{Limit, Use};
 use crate::{Format, Rate, Refusal, Video, after_editing, encoder, readings, resolve};
@@ -41,6 +42,29 @@ pub struct Request<'a> {
     pub preference: Preference,
     /// Where the new files go: beside the original without one.
     pub folder: Option<&'a Path>,
+}
+
+/// What no video can change: the user has to ask something else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WrongRequest {
+    /// Only the processor reads a video twice.
+    TwoReadingsByCard,
+    /// Under this many bytes, a limit leaves nothing to a video.
+    LimitTooSmall { least: u64 },
+}
+
+impl Request<'_> {
+    /// To call before [`crate::prepare`], and as soon as the user chooses.
+    pub fn check(&self) -> Result<(), WrongRequest> {
+        if self.read_twice && self.preference == Preference::Card {
+            return Err(WrongRequest::TwoReadingsByCard);
+        }
+        let least = SMALLEST_LIMIT;
+        match self.limits.iter().any(|(_, bytes)| *bytes < least) {
+            true => Err(WrongRequest::LimitTooSmall { least }),
+            false => Ok(()),
+        }
+    }
 }
 
 #[derive(Debug)]

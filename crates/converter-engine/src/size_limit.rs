@@ -7,6 +7,9 @@ use std::time::Duration;
 use crate::uses::SoundWish;
 use crate::{Output, Rate, Refusal};
 
+/// The smallest limit that means something, in bytes.
+pub(crate) const SMALLEST_LIMIT: u64 = 1_000_000;
+
 /// How many bits each pixel needs in a second, however many images there are. With fewer, a
 /// smaller image looks better, even enlarged to fill the screen.
 const ENOUGH: f64 = 0.75;
