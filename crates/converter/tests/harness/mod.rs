@@ -452,7 +452,7 @@ impl Bench {
     pub fn conversions(&self) -> Vec<Vec<OsString>> {
         let mut requests = self.requests();
         // The others only ask something, and write no file.
-        requests.retain(|words| words.last().is_none_or(|word| word != "-"));
+        requests.retain(|words| !words.iter().any(|word| word == "lavfi" || word == "-"));
         requests
     }
 

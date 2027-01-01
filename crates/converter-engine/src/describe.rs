@@ -225,6 +225,13 @@ pub fn describe(path: &Path, tools: &Tools) -> Result<Video, Refusal> {
     })
 }
 
+/// The width and the height of an image in AV1 without any container, which could say another size.
+pub(crate) fn size_of_av1(path: &Path, tools: &Tools) -> Option<(u64, u64)> {
+    let answer = ask(path, tools, &["-f", "obu"]).ok()?;
+    let stream = answer.streams.first()?;
+    Some((stream.width?, stream.height?))
+}
+
 /// Before `ffprobe`, whose messages are less clear. Gives the size.
 fn check_file(path: &Path) -> Result<u64, Refusal> {
     let unreadable = |error: io::Error| match error.kind() {

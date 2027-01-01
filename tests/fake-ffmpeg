@@ -17,6 +17,7 @@
 #                  ok        all
 #                  8-bit     not with more bits per colour
 #                  small     not over 4096 pixels wide
+#                  blocks    all, but it adds black up to whole blocks of 64 × 16 pixels, and does not say it
 #                  blocked   it never answers
 #   requests/N   each request in order: the program, then its arguments, each ended by \0
 set -euo pipefail
@@ -99,6 +100,10 @@ if [[ $encoder == *_vaapi || $encoder == *_nvenc ]]; then
         [[ $how != small || ${size%x*} -le 4096 ]] \
             || fail "[$encoder @ 0x55d0] Hardware does not support encoding at size $size" 234
         [[ $how != blocked ]] || { sleep 60 & wait; }
+        # Its image, as ffprobe then describes it.
+        width="${size%x*}" height="${size#*x}"
+        [[ $how != blocks ]] || width=$(((width + 63) / 64 * 64)) height=$(((height + 15) / 16 * 16))
+        [[ ${!#} == - ]] || printf '{"streams": [{"index": 0, "width": %s, "height": %s}]}\n' "$width" "$height" > "$(path_of "${!#}")"
         exit
     fi
 fi

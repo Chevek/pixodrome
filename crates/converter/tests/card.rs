@@ -263,31 +263,25 @@ fn the_driver_is_asked_at_each_launch_for_each_size() {
     }
 }
 
-/// Measured on a real one: it adds black lines to the other sizes, and says nothing.
+/// Measured on a real one: it adds black to some sizes, and nothing says it but the image itself.
 #[test]
-fn a_card_of_amd_writes_av1_only_in_whole_blocks() {
-    for (width, height, by_card) in [
-        (1920, 1080, false),
-        (720, 1280, false),
-        (1280, 720, true),
-        (3840, 2160, true),
+fn a_card_that_writes_another_size_is_not_used_for_it() {
+    for (how, width, height, encoder) in [
+        ("blocks", 1920, 1080, "libsvtav1"),
+        ("blocks", 720, 1280, "libsvtav1"),
+        ("blocks", 1280, 720, "av1_vaapi"),
+        ("blocks", 3840, 2160, "av1_vaapi"),
+        // A more recent one.
+        ("ok", 1920, 1080, "av1_vaapi"),
     ] {
         let video = montage()
             .with("/streams/0/width", width)
             .with("/streams/0/height", height);
-        for (card, writes, encoder) in [
-            (&AMD, "av1_vaapi ok", "av1_vaapi"),
-            (&NVIDIA, "av1_nvenc ok", "av1_nvenc"),
-        ] {
-            let bench = Bench::new(&format!("card-av1-{encoder}-{width}"))
-                .video("a.mov", video.clone())
-                .card(card, &[writes]);
-            let expected = match by_card || card.driver == "nvidia" {
-                true => encoder,
-                false => "libsvtav1",
-            };
-            assert_eq!(encoders(&bench, &["--format", "av1"]), [expected]);
-        }
+        let bench = Bench::new(&format!("card-av1-{how}-{width}"))
+            .video("a.mov", video)
+            .card(&AMD, &[&format!("av1_vaapi {how}")]);
+        let found = encoders(&bench, &["--format", "av1"]);
+        assert_eq!(found, [encoder], "{how}, {width} × {height}");
     }
 }
 

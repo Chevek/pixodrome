@@ -3,16 +3,20 @@
 //! documentations/recherche-convertisseur.md, "Carte graphique".
 
 use std::collections::BTreeMap;
-use std::io;
+use std::ffi::OsString;
+use std::os::fd::AsRawFd;
 use std::path::Path;
-use std::process::Command;
+use std::process::{self, Command};
 use std::time::Duration;
-use std::{cmp, fs};
+use std::{cmp, fs, io};
+
+use rustix::fs::{MemfdFlags, memfd_create};
 
 use crate::decide::NewImage;
+use crate::describe::size_of_av1;
 use crate::follow::{self, End, Reports};
 use crate::formats::CardFormat;
-use crate::tools::{Codecs, Program};
+use crate::tools::{Codecs, Program, file_argument};
 use crate::{Computer, Stop, Tools, arguments};
 
 /// A driver that does not answer for so long is blocked. The usual answer takes 0.2 s.
@@ -90,13 +94,6 @@ impl Card {
         format!("format={pixels}{sent}")
     }
 
-    /// In AV1, cards of AMD accept any size, but add black lines to what is not made of whole
-    /// blocks of 64 × 16 pixels: 1920 × 1080 becomes 1920 × 1082. Nothing says it.
-    fn writes_this_size(&self, new: &NewImage) -> bool {
-        let whole = new.width.is_multiple_of(64) && new.height.is_multiple_of(16);
-        whole || (self.maker, new.encoder) != (Maker::Amd, "av1_vaapi")
-    }
-
     pub(crate) fn prepare(&self, command: &mut Command) {
         if self.maker == Maker::Nvidia {
             // `ffmpeg` takes the first one that knows the format.
@@ -159,8 +156,7 @@ impl<'a> Cards<'a> {
                     card: Some(card.clone()),
                     ..new.clone()
                 };
-                let possible = self.codecs.can_write(encoder) && card.writes_this_size(&by_card);
-                if possible && self.accepts(card, &by_card) {
+                if self.codecs.can_write(encoder) && self.accepts(card, &by_card) {
                     *new = by_card;
                     return false;
                 }
@@ -175,13 +171,13 @@ impl<'a> Cards<'a> {
         if let Some(answer) = self.answers.get(&question) {
             return *answer;
         }
-        let answer = ask(card, &question, self.tools);
+        let answer = accepts(card, new, &question, self.tools).unwrap_or(false);
         self.answers.insert(question, answer);
         answer
     }
 }
 
-/// The arguments of `ffmpeg`.
+/// The arguments of `ffmpeg`, without what becomes of the image.
 fn question(card: &Card, new: &NewImage) -> Vec<String> {
     let source = format!("color=size={}x{}", new.width, new.height);
     let filter = card.last_filter(new.format.image.deep);
@@ -191,15 +187,40 @@ fn question(card: &Card, new: &NewImage) -> Vec<String> {
     for word in arguments::encoder(new, 1) {
         add(&[&word]);
     }
-    add(&["-vf", &filter, "-f", "null", "-"]);
+    add(&["-vf", &filter]);
     words
 }
 
-fn ask(card: &Card, question: &[String], tools: &Tools) -> bool {
+/// In AV1, the size of the image is read too: some cards, such as the RX 7000 of AMD, add black to
+/// the sizes that they cannot write, and nothing else says it.
+fn accepts(card: &Card, new: &NewImage, question: &[String], tools: &Tools) -> io::Result<bool> {
+    if !new.encoder.starts_with("av1_") {
+        return Ok(ask(
+            card,
+            question,
+            &["-f", "null", "-"].map(Into::into),
+            tools,
+        ));
+    }
+    // In memory, and without a name: nothing can remain of it.
+    let image = memfd_create("image", MemfdFlags::CLOEXEC)?;
+    let path = format!("/proc/{}/fd/{}", process::id(), image.as_raw_fd());
+    let written = [
+        "-y".into(),
+        "-f".into(),
+        "obu".into(),
+        file_argument(path.as_ref()),
+    ];
+    Ok(ask(card, question, &written, tools)
+        && size_of_av1(path.as_ref(), tools) == Some((new.width, new.height)))
+}
+
+fn ask(card: &Card, question: &[String], written: &[OsString], tools: &Tools) -> bool {
     let mut command = tools.command(Program::Ffmpeg);
     card.prepare(&mut command);
     command.args(["-v", "error", "-nostdin", "-nostats"]);
-    command.args(["-progress", "pipe:1"]).args(question);
+    command.args(["-progress", "pipe:1"]);
+    command.args(question).args(written);
     let mut ignore = |_| ();
     let end = follow::run(
         &mut command,

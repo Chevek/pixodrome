@@ -77,7 +77,7 @@ Tout ce qui reste à y voir :
 - L'application complète, sur le PC du mainteneur, avec son accord ce jour-là.
 - Un jeu protégé après une mise à jour du noyau (essai E de `recherche-eac-v2.md`), et avec une ancienne clé personnelle dans « db ». En machine virtuelle, les 15 conditions sont remplies avec cette clé ; ce qu'en pense EAC n'est pas connu.
 - Accélération vidéo, Steam.
-- Convertisseur avec une carte AMD plus récente que celle des [essais](recherche-convertisseur.md#carte-graphique) : écrit-elle l'AV1 en 1920 × 1080 sans bande noire ? Si oui, réserver `writes_this_size` (`cards.rs`) aux cartes qui ont ce bug.
+- Convertisseur avec une carte AMD RX 9000 : AMD dit qu'elle écrit l'AV1 en 1920 × 1080 sans bande noire ([source](recherche-convertisseur.md#carte-graphique)). La carte doit alors convertir ce format, et non le processeur, et `tests/containers/converter-card.sh` doit trouver l'image juste.
 - DaVinci Resolve avec une ancienne carte que ROCm accepte (R9 285 à RX 5000) : seule une carte récente l'a fait calculer. La détection `gpu-amd-rocm` elle-même n'a été lue que sur un PC AMD, Fedora 45 GNOME.
 - DaVinci Resolve dans une vraie session, ce que l'[essai du 01/01/2027](recherche-logiciels.md#davinci-resolve) (21.0.4, Fedora 45 KDE) n'a pas fait : GNOME ; la 21.2.2 ; la coupe et l'export à la souris ; rouvrir les projets après une réinstallation ; un PC qui n'a jamais eu de micro. Le son en retard d'un export débloqué : vient-il du blocage, ou du service de son relancé pendant l'export ?
 - Mise à jour de DaVinci Resolve avec de vrais projets, dont une bibliothèque sur un autre disque : ils s'ouvrent ensuite. Fait en conteneur avec la bibliothèque par défaut ; l'autre disque, en machine virtuelle, avec de faux projets.
