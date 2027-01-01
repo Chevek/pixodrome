@@ -463,7 +463,23 @@ impl Bench {
         requests
     }
 
+    /// How many times `ffprobe` was asked about each image of a whole video.
+    pub fn whole_readings(&self) -> usize {
+        let has = |words: &[OsString], wanted: &str| words.iter().any(|word| word == wanted);
+        let requests = self.all_requests().into_iter();
+        requests
+            .filter(|words| has(words, "packet=pts_time") && !has(words, "-read_intervals"))
+            .count()
+    }
+
+    /// Those to `ffmpeg` about a video.
     fn requests(&self) -> Vec<Vec<OsString>> {
+        let mut requests = self.all_requests();
+        requests.retain(|words| words[0] == "ffmpeg" && words.iter().any(|word| word == "-i"));
+        requests
+    }
+
+    fn all_requests(&self) -> Vec<Vec<OsString>> {
         use std::os::unix::ffi::OsStringExt;
         let requests = fs::read_dir(self.root.join("ffmpeg/requests")).unwrap();
         let mut requests: Vec<_> = requests.map(|request| request.unwrap().path()).collect();
@@ -478,7 +494,6 @@ impl Bench {
                     .map(|word| OsString::from_vec(word.to_vec()))
                     .collect::<Vec<_>>()
             })
-            .filter(|words| words[0] == "ffmpeg" && words.iter().any(|word| word == "-i"))
             .collect()
     }
 }

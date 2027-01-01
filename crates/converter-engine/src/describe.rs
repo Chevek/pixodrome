@@ -124,6 +124,18 @@ impl Video {
     /// it must then be decided again.
     pub(crate) fn look_closer(&mut self, tools: &Tools) -> Result<bool, Refusal> {
         let image = &mut self.image;
+        if self.container == Some(Container::Matroska) && !image.irregular {
+            let packets = packets(&self.path, tools, image.index, &[])?;
+            let regular = Regular {
+                rate: image.per_second,
+                irregular: false,
+            };
+            let regular = regular.check(times(&packets).collect());
+            (image.per_second, image.irregular) = (regular.rate, regular.irregular);
+            if image.irregular {
+                return Ok(true);
+            }
+        }
         if image.codec == "h264" && !image.relies_on_messages {
             image.relies_on_messages = relies_on_messages(&self.path, tools, image.index)?;
             return Ok(image.relies_on_messages);
@@ -195,9 +207,10 @@ pub fn describe(path: &Path, tools: &Tools) -> Result<Video, Refusal> {
         .and_then(Container::read);
     let mut regular = Regular::from_rates(stream.best_rate().unwrap_or(average), average, seconds);
     if container == Some(Container::Matroska) {
-        // It announces a rate that its images do not always follow.
+        // It announces a rate that its images do not always follow. The rest of them only matters to
+        // copy the image: see `look_closer`.
         let first_minute = packets(path, tools, stream.index, &["-read_intervals", "%+60"])?;
-        regular = regular.check(times(&first_minute).collect());
+        regular = regular.check_start(times(&first_minute).collect());
     }
     Ok(Video {
         path: path.to_owned(),

@@ -57,6 +57,8 @@ if [[ $program == ffprobe ]]; then
     read_description "${!#}"
     # The real one only gives it when it is asked to, as it then reads the file.
     has packet=pts_time "$@" || description="$(sed '/"pts_time"/d' <<< "$description")"
+    # Or only for the images of the first minute.
+    ! has %+60 "$@" || description="$(awk -F '"' '!/"pts_time"/ || $4 < 60' <<< "$description")"
     printf '%s\n' "$description"
     exit
 fi

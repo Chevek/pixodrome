@@ -239,6 +239,26 @@ fn irregular_images_are_converted_even_if_resolve_reads_their_codec() {
     }
 }
 
+/// As a recording of the screen that stays still after a while.
+#[test]
+fn an_image_is_only_copied_after_it_was_checked_to_its_end() {
+    let late = |codec| {
+        let times = (0..3600).map(|image| f64::from(image) / 30.0 + f64::from(image / 2700) * 2.0);
+        let video = Video::h264_aac(122).image(codec, MKV).sounds(&[]);
+        Bench::new(&format!("late-{codec}")).video("clip.mkv", video.shown_at(times))
+    };
+    for (codec, whole_readings) in [("vp9", 1), ("h264", 0)] {
+        let bench = late(codec);
+        let run = bench.run(&["before-editing", "--yes", "clip.mkv"], "");
+        assert_eq!(run.exit, 0, "{}", run.errors);
+        let request = &bench.conversions()[0];
+        assert!(asks(request, &["-c:v", "dnxhd"]), "{request:?}");
+        assert!(asks(request, &["-r", "30/1"]), "{request:?}");
+        // It takes time for a large file: never for an image that is converted anyway.
+        assert_eq!(bench.whole_readings(), whole_readings, "{codec}");
+    }
+}
+
 /// `ffmpeg` turns the image by itself, but only if it converts it.
 #[test]
 fn a_video_that_is_only_marked_as_turned_is_converted() {

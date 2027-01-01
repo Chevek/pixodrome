@@ -53,13 +53,19 @@ impl Regular {
         }
     }
 
-    /// From the times when the first images are shown, for a container whose word is not
-    /// enough.
-    pub fn check(self, mut times: Vec<f64>) -> Self {
+    /// From the times when the images of its first part are shown, for a container whose word is
+    /// not enough.
+    pub fn check_start(self, mut times: Vec<f64>) -> Self {
         times.sort_by(f64::total_cmp);
         if times.len() > 2 * NOT_YET_THERE {
             times.truncate(times.len() - NOT_YET_THERE);
         }
+        self.check(times)
+    }
+
+    /// The same from those of all its images.
+    pub fn check(self, mut times: Vec<f64>) -> Self {
+        times.sort_by(f64::total_cmp);
         let Some(first) = times.first() else {
             return self;
         };
