@@ -178,7 +178,7 @@ journalctl -k --since -10min | grep -iE 'amdgpu|i915|xe '   # rien ne doit s'aff
 
 - Chaque ligne dit qui a converti, et la ressemblance de la pire image, de 0 à 1. `FAIL` : image fausse, mauvaise taille, images perdues, HDR perdu, ou en-tête de fichier qu'un autre lecteur ne comprendrait pas.
 - `--mesa none` ne demande rien de précis, seulement des images justes : pour une carte Intel.
-- `--in CONTENEUR` emploie un conteneur déjà prêt : si un dépôt ne répond pas, ou tant que les clés de Terra empêchent d'installer son Mesa ([nº 261](https://github.com/Chevek/pixodrome/issues/261)).
+- `--in CONTENEUR` emploie un conteneur déjà prêt : si un dépôt ne répond pas.
 - **Carte NVIDIA** : aucun conteneur d'ici ne la voit. Sur le PC, avec `pixodrome-converter` et le `ffmpeg` de RPM Fusion installés, lancer `tests/containers/converter-card-inside.sh --card h264,h265` en simple utilisateur. Il n'écrit que dans un dossier de `/var/tmp`, qu'il supprime.
 
 ## Paquet RPM local

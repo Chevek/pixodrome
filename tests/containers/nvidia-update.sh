@@ -104,7 +104,7 @@ make_computer() {
             polkit util-linux procps-ng libdnf5-plugin-actions rpm-build gcc gcc-c++ make openssl kmod elfutils-libelf-devel
         dnf config-manager setopt terra-nvidia.includepkgs=
         # That of a computer whose driver came from Terra.
-        rpm -ql terra-gpg-keys | grep -- '-terra$version-nvidia\$' | xargs rpmkeys --import
+        rpmkeys --import /usr/share/pki/rpm-gpg/RPM-GPG-KEY-terra$version-nvidia
         dnf config-manager setopt terra-nvidia.enabled=1
         ln -s /dev/null /etc/systemd/system/polkit.service
         useradd --groups systemd-journal alice
