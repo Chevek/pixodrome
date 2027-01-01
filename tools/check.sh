@@ -10,6 +10,8 @@
 # A check that takes more than 10 minutes is stopped with all that it started, and fails:
 # PIXODROME_CHECK_LIMIT sets another limit, in seconds.
 #
+# Interrupted, it ends with 130, and says by which signal and what had not finished.
+#
 # What passed is noted in .git/checked-trees, as the name that git gives to this content. The
 # hook of Claude Code only lets it merge that (.claude/hooks/judge-command.py).
 set -uo pipefail
@@ -30,8 +32,13 @@ content() {
 }
 checked="$(content 2> /dev/null)" || checked=""
 
+# Every check, for an interruption. This one starts last, once clippy has ended.
+names=(rust-tests)
 # Starts a command as the check of this name, in the background. The result is a file.
-check() { run_check "$@" & }
+check() {
+    [[ $1 == rust-tests ]] || names+=("$1")
+    run_check "$@" &
+}
 run_check() {
     local name="$1" pid code=0 why=""
     shift
@@ -40,6 +47,7 @@ run_check() {
     trap 'kill "$pid"; exit 130' TERM
     wait "$pid" || code=$?
     if [[ $code == 0 ]]; then
+        : > "$logs/$name.passed"
         echo "ok      $name"
     else
         # 137: it did not stop when asked to.
@@ -50,7 +58,21 @@ run_check() {
 }
 # Without waiting for them: when the signal arrives while a check starts, bash 5.3 can stay in
 # this "wait" for ever and fill the disk with "pid ... is not a child of this shell".
-trap 'trap "" INT TERM; kill $(jobs -p); exit 130' INT TERM
+interrupted() {
+    local name unfinished=()
+    trap "" INT TERM
+    # Some may have just ended.
+    # shellcheck disable=SC2046
+    kill $(jobs -p) 2> /dev/null
+    for name in "${names[@]}"; do
+        [[ -e $logs/$name.passed || -e $logs/$name.failed ]] || unfinished+=("$name")
+    done
+    printf '\nINTERRUPTED by SIG%s after %s s: this proves nothing, run it again\n' "$1" "$SECONDS"
+    echo "Not finished: ${unfinished[*]}"
+    exit 130
+}
+trap 'interrupted INT' INT
+trap 'interrupted TERM' TERM
 
 scripts=(shellcheck -x system/pixodrome-* system/*.install tests/*.sh tests/fake-* tests/*/*.sh packaging/*.sh tools/*.sh tools/*/*.sh .claude/hooks/*.sh)
 

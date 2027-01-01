@@ -41,7 +41,14 @@ code=0
 wait "$check" || code=$?
 [[ $code == 130 ]] || fail "an interruption gives $code"
 stops "$(< "$work/pid")" || fail "a check goes on after an interruption"
-echo "ok   an interruption stops the checks"
+grep -q "^INTERRUPTED by SIGTERM after " "$work/output" || fail "an interruption is not told"
+unfinished="$(sed -n 's/^Not finished: //p' "$work/output")"
+[[ " $unfinished " == *" stuck "* ]] || fail "the check that was interrupted is not named"
+while read -r _ passed; do
+    [[ " $unfinished " != *" $passed "* ]] || fail "$passed has passed, but is said not finished"
+done < <(grep '^ok ' "$work/output")
+if grep -q "All the checks passed" "$work/output"; then fail "an interruption passes"; fi
+echo "ok   an interruption stops the checks, and is told with what had not finished"
 
 rm "$work/tests/stuck.sh"
 "$work/tools/check.sh" > "$work/output" 2>&1 || fail "good checks fail"
