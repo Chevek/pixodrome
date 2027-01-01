@@ -32,6 +32,10 @@ pub enum Container {
     Mov,
     Matroska,
     Mxf,
+    /// Only written: `ffprobe` does not tell it from `Mov`.
+    Mp4,
+    /// Only written: `ffprobe` does not tell it from `Matroska`.
+    Webm,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -54,6 +58,10 @@ pub struct Image {
     pub(crate) sideways: bool,
     /// As `ffprobe` names the way its colours are coded, such as `bt709`.
     pub(crate) colours: Option<String>,
+    /// As `ffprobe` names its purest red, green and blue.
+    pub(crate) primaries: Option<String>,
+    /// As `ffprobe` names the way its light is coded.
+    pub(crate) transfer: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -67,8 +75,14 @@ pub struct Sound {
 }
 
 impl Image {
+    /// Whether it is in HDR: lights that are brighter, and more colours, than an ordinary
+    /// screen shows.
+    pub fn is_hdr(&self) -> bool {
+        matches!(self.transfer.as_deref(), Some("smpte2084" | "arib-std-b67"))
+    }
+
     /// The width and the height once it is upright.
-    pub(crate) fn upright(&self) -> (u64, u64) {
+    pub fn upright(&self) -> (u64, u64) {
         match self.sideways {
             true => (self.height, self.width),
             false => (self.width, self.height),
@@ -101,6 +115,8 @@ impl Container {
             Self::Mov => "mov",
             Self::Matroska => "matroska",
             Self::Mxf => "mxf",
+            Self::Mp4 => "mp4",
+            Self::Webm => "webm",
         }
     }
 
@@ -109,6 +125,8 @@ impl Container {
             Self::Mov => "mov",
             Self::Matroska => "mkv",
             Self::Mxf => "mxf",
+            Self::Mp4 => "mp4",
+            Self::Webm => "webm",
         }
     }
 }
@@ -273,6 +291,8 @@ struct Stream {
     height: Option<u64>,
     pix_fmt: Option<String>,
     color_space: Option<String>,
+    color_primaries: Option<String>,
+    color_transfer: Option<String>,
     avg_frame_rate: Option<String>,
     r_frame_rate: Option<String>,
     channels: Option<u64>,
@@ -339,7 +359,9 @@ impl Stream {
             irregular: regular.irregular,
             turned: self.side_data_list.iter().any(turned),
             sideways: self.side_data_list.iter().any(sideways),
-            colours: self.color_space.clone(),
+            colours: known(&self.color_space),
+            primaries: known(&self.color_primaries),
+            transfer: known(&self.color_transfer),
         })
     }
 
@@ -375,6 +397,12 @@ fn bits(pixels: &str) -> u32 {
         48 | 64 | 32 => 16,
         _ => 8,
     }
+}
+
+/// `ffprobe` can also say that it does not know.
+fn known(name: &Option<String>) -> Option<String> {
+    name.clone()
+        .filter(|name| !matches!(name.as_str(), "unknown" | "reserved"))
 }
 
 fn number(text: &str) -> Option<f64> {

@@ -2,7 +2,7 @@
 # What tests/containers/converter.sh runs in its container, as an ordinary user: makes short videos,
 # converts them with pixodrome-converter, and reads each new file again with ffmpeg.
 #
-# To add a format or a usage: a line in "conversions" below.
+# To add a format: a line in "conversions" below. To add a use: a line in "uses".
 set -euo pipefail
 [[ -e /run/.containerenv ]] || { echo "Only in a container" >&2; exit 1; }
 here="$(dirname "$0")"
@@ -28,6 +28,21 @@ originals() {
     make dnxhr.mkv "${image[@]}" "${sound[@]}" -c:v dnxhd -profile:v dnxhr_hq -pix_fmt yuv422p -c:a pcm_s16le
     # Its images are stored out of order, without saying when each is shown.
     make camera.mpg "${image[@]}" "${sound[@]}" -c:v mpeg2video -b:v 20M -bf 2 -c:a ac3
+    montages "${sound[@]}"
+}
+
+# What DaVinci Resolve exports, above 1080p, upright, and in HDR: DNxHR and PCM. The last two show the
+# same image as sdr.mkv, whose white becomes the one of paper in HDR.
+montages() {
+    local sound=("$@") dnxhr=(-c:v dnxhd -threads 4 -c:a pcm_s16le) curve
+    make montage.mov -f lavfi -i "testsrc2=s=2560x1440:r=30:d=2" "${sound[@]}" "${dnxhr[@]}" -profile:v dnxhr_hq -pix_fmt yuv422p
+    make vertical.mov -f lavfi -i "testsrc2=s=720x1280:r=30:d=2" "${sound[@]}" "${dnxhr[@]}" -profile:v dnxhr_hq -pix_fmt yuv422p
+    make sdr.mkv -f lavfi -i "testsrc2=s=1280x720:r=30:d=2" "${sound[@]}" -c:a pcm_s16le -c:v ffv1 \
+        -vf "scale=out_color_matrix=bt709,format=yuv444p10le,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv"
+    for curve in pq=smpte2084 hlg=arib-std-b67; do
+        make "${curve%=*}.mov" -i sdr.mkv "${dnxhr[@]}" -profile:v dnxhr_hqx -vf "zscale=t=linear:npl=100,format=gbrpf32le,\
+zscale=p=bt2020:t=${curve#*=}:m=bt2020nc:r=tv:npl=203,format=yuv422p10le"
+    done
 }
 
 # convert VIDEO CODECS ARGUMENT...: what pixodrome-converter makes of this video with these arguments
@@ -42,6 +57,29 @@ conversions() {
     gap=30 convert av1.mkv "av1 pcm_s16le" before-editing
     convert dnxhr.mkv "dnxhd pcm_s16le" before-editing
     gap=10 convert camera.mpg "mpeg2video pcm_s16le" before-editing
+}
+
+# share VIDEO USES FILE...: what pixodrome-converter makes of this video for these uses is exactly these
+# files. Each one: "the end of its name: what it contains", which is the codecs, the width and the
+# height, then the colours if the video was in HDR. Before it, like=VIDEO: another video that shows what the
+# image must be.
+uses() {
+    share montage.mov share-anywhere,youtube,tiktok-instagram,whatsapp,discord,tv,website,copy \
+        "Share Anywhere, TikTok and Instagram, Discord.mp4: h264 aac 1920 1080" \
+        "YouTube.mp4: h264 aac 2560 1440" \
+        "WhatsApp.mp4: h264 aac 1280 720" \
+        "TV.mp4: hevc aac 2560 1440" \
+        "Website.webm: vp9 opus 1920 1080" \
+        "Copy.mp4: hevc aac 2560 1440"
+    share vertical.mov tiktok-instagram,whatsapp,tv \
+        "TikTok and Instagram, TV.mp4: h264 aac 720 1280" \
+        "WhatsApp.mp4: h264 aac 720 1280"
+    # Without HDR, the image must not be grey: a mere copy of its numbers is at 0.88 from it, or 0.92.
+    like=sdr.mkv share pq.mov share-anywhere,website \
+        "Share Anywhere.mp4: h264 aac 1280 720 bt709 bt709 bt709" \
+        "Website.webm: vp9 opus 1280 720 bt709 bt709 bt709"
+    like=sdr.mkv share hlg.mov share-anywhere "Share Anywhere.mp4: h264 aac 1280 720 bt709 bt709 bt709"
+    share pq.mov copy "Copy.mp4: hevc aac 1280 720 bt2020nc smpte2084 bt2020"
 }
 
 make() { ffmpeg -nostdin -v error "${@:2}" "$1"; }
@@ -95,6 +133,53 @@ report() {
     fi > "$shown"
 }
 
+share() {
+    while (($(jobs -pr | wc -l) >= 4)); do wait -n || true; done
+    count=$((count + 1))
+    report_uses "$(printf %02d "$count")" "${like:-$1}" "$@" &
+}
+report_uses() {
+    local number="$1" reference="$2" video="$3" uses="$4" code=0 expected file image sound size found wrong
+    shift 4
+    local folder=~/new/"$number" shown=~/reports/"$number"
+    mkdir "$folder"
+    timeout 120 pixodrome-converter after-editing --for "$uses" --folder "$folder" "$video" > "$shown.output" 2>&1 <<< y || code=$?
+    if [[ $code != 0 || $(find "$folder" -type f | wc -l) != "$#" ]]; then
+        echo "FAIL $video for $uses: the converter ends with $code, and leaves: $(ls "$folder")"$'\n'"$(< "$shown.output")" > "$shown"
+        return
+    fi
+    for expected; do
+        file="$folder/${video%.*} - ${expected%%: *}"
+        read -r image sound size <<< "${expected#*: }"
+        wrong="$(problems "$file" "$reference" "$image $sound")"
+        found="$(probe stream=width,height,color_space,color_transfer,color_primaries "$file" | xargs)"
+        [[ "$found " == "$size "* ]] || wrong+="${wrong:+$'\n'}its image is \"$found\" instead of \"$size\""
+        # To play before the end of the download.
+        [[ $file != *.mp4 ]] || holds "$(place_of moov "$file") < $(place_of mdat "$file")" ||
+            wrong+="${wrong:+$'\n'}its index is not at the start"
+        if [[ -z $wrong ]]; then
+            echo "ok   $video for ${expected%%.*}: ${expected#*: }, $(stat -c %s "$file") bytes"
+        else
+            echo "FAIL $video for ${expected%%.*}: $wrong"
+        fi
+    done > "$shown"
+}
+place_of() { grep -abom1 "$1" "$2" | head -n 1 | cut -d : -f 1; }
+
+# A video that is much larger than estimated fills the disk: it is said, and nothing is left.
+full_disk() {
+    local code=0
+    make ~/noise.mov -f lavfi -i "color=gray:s=1280x720:r=30:d=4,noise=alls=60:allf=t" -c:v dnxhd -threads 4 \
+        -profile:v dnxhr_hq -pix_fmt yuv422p
+    pixodrome-converter after-editing --for copy --folder /small ~/noise.mov > ~/full.output 2>&1 <<< y || code=$?
+    if [[ $code == 1 && -z $(ls /small) ]] && grep -q 'for Copy: the disk is full' ~/full.output; then
+        echo "ok   a disk that becomes full is said, and nothing is left there"
+    else
+        echo "FAIL a disk that becomes full: the converter ends with $code, and leaves: $(ls /small)"$'\n'"$(< ~/full.output)"
+    fi
+    rm ~/noise.mov
+}
+
 # What the codecs do not say of the video of a phone: HDR in 10 bits, upright, regular.
 phone() {
     local file found wanted="720 1280 yuv422p10le bt2020nc arib-std-b67 bt2020 30/1 30/1"
@@ -137,6 +222,7 @@ originals
 sha256sum -- * > ~/before
 stat -c '%n %s %Y %a' -- * >> ~/before
 conversions
+uses
 wait
 {
     for ((number = 1; number <= count; number++)); do
@@ -144,6 +230,7 @@ wait
     done
     phone
     again
+    full_disk
     sees "a silent sound" "it is silent" -c:v copy -c:a pcm_s16le -af volume=0
     sees "another image" "its image is not" -c:v dnxhd -profile:v dnxhr_hq -pix_fmt yuv422p -vf hflip -c:a copy
     sees "a video cut short" "it lasts" -c copy -t 1

@@ -23,18 +23,7 @@ Listes validées par le mainteneur le 31/12/2026. `ffmpeg` a produit chacun de c
 
 Laissés de côté : MPEG-2, MPEG-4 et VP9, lus mais sans avantage.
 
-**Après le montage, par usage** : plusieurs à la fois
-
-| Usage | Format | Limite |
-|---|---|---|
-| **Partager partout**, au départ | H.264 + AAC, `.mp4` | |
-| YouTube | H.264 High + AAC-LC 48 kHz, `.mp4`, index au début du fichier (`faststart`), qualité élevée | [P] [réglages conseillés](https://support.google.com/youtube/answer/1722171) |
-| TikTok, Instagram | H.264 + AAC, `.mp4` ; 1080 × 1920 si le montage est vertical | [T] seulement |
-| WhatsApp | H.264 + AAC, 720p | [P] [64 Mo](https://faq.whatsapp.com/823886715479103/), page sans date |
-| Discord | H.264 + AAC | [T] [20 Mo](https://www.dexerto.com/entertainment/discord-raises-free-upload-limit-to-20mb-after-lowering-it-two-years-ago-3398251/) sans abonnement, depuis le 14/08/2026 |
-| Clé USB pour la télé | H.264, ou H.265 si la vidéo est en 4K | |
-| Site web | VP9 + Opus, `.webm` | |
-| Garder une copie | H.265 10 bits, haute qualité | |
+**Après le montage, par usage** : plusieurs à la fois. Réglages et preuves : [plus bas](#après-le-montage-par-usage).
 
 **Après le montage, par appareils**, dans « Autres formats »
 
@@ -50,11 +39,70 @@ Laissés de côté : MPEG-2, MPEG-4 et VP9, lus mais sans avantage.
 | AV1 10 bits + AAC, `.mp4` | matériel depuis 2020 environ |
 | H.266 + AAC, `.mp4` | le plus récent, encore très peu lu |
 
+## Après le montage, par usage
+
+Pages consultées le 01/01/2027. [P-ext] : page officielle, lue seulement par l'extrait d'un moteur de recherche. La table du programme est `crates/converter-engine/src/uses.rs`.
+
+| Usage | Ce qui est produit | Ce que disent les sources |
+|---|---|---|
+| **Partager partout**, au départ | H.264 et AAC, `.mp4`, 1080p et 60 images par seconde au plus, 20 Mb/s au plus | 1080p en 8 bits est lu par toutes les télés, tous les téléphones et tous les navigateurs étudiés [P] |
+| YouTube | H.264 et AAC à 384 kb/s, taille d'origine, haute qualité, 2 images B, une image entière toutes les demi-secondes | [P] [réglages](https://support.google.com/youtube/answer/1722171?hl=en) ; 256 Go ou 12 h [P] [limites](https://support.google.com/youtube/answer/71673?hl=en) |
+| TikTok et Instagram | comme « partager partout » | TikTok : H.264 en `.mp4` conseillé, 23 à 60 images par seconde [P] [programmes](https://developers.tiktok.com/doc/content-posting-api-media-requirements) (16/12/2026). Instagram : H.264 et AAC à 48 kHz, 1920 de large, 25 Mb/s et 60 images par seconde au plus, 9:16 conseillé [P] [programmes](https://developers.facebook.com/documentation/instagram-platform/instagram-graph-api/reference/ig-user/media.md) |
+| WhatsApp | H.264 *Main* sans image B et AAC, `.mp4`, 720p au plus | 64 Mo, ou 100 Mo et 720p avec une connexion rapide [P] [vidéos longues](https://faq.whatsapp.com/823886715479103/?locale=en_US), sans date |
+| Discord | comme « partager partout » | 20 Mio sans abonnement [P] [référence](https://docs.discord.com/developers/reference), 50 Mo avec Nitro Basic, 1 Go avec Nitro [P] [Nitro](https://discord.com/nitro) |
+| Clé USB pour la télé | jusqu'en 1080p, comme « partager partout » ; au-delà, H.265 10 bits et AAC, 4K et 50 Mb/s au plus | H.264 et H.265 en `.mp4` avec AAC, H.265 10 bits sur les modèles 4K : [Samsung 2015](https://developer.samsung.com/smarttv/develop/specifications/media-specifications/2015-tv-video-specifications.html), [LG webOS 2.0](https://webostv.developer.lge.com/develop/specifications/video-audio-20), [Sony 2025](https://helpguide.sony.net/tv/musltn1/v1/en-003/contents/TP1001675652.html) [P] |
+| Site web | VP9 et Opus, `.webm`, 1080p et 10 Mb/s au plus | lu par tous les navigateurs [P] [MDN](https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Formats/Video_codecs), sur iPhone depuis iOS 17.4 [P] [WebKit](https://webkit.org/blog/15063/webkit-features-in-safari-17-4/) |
+| Garder une copie | H.265 10 bits, haute qualité, et AAC à 320 kb/s, `.mp4`, taille et rythme d'origine, tous les sons | choix du mainteneur |
+
+Choisi par déduction [D] :
+
+- **WhatsApp sans images B** : sa page [pour les entreprises](https://developers.facebook.com/documentation/business-messaging/whatsapp/business-phone-numbers/media) [P] dit que les téléphones Android ne lisent pas H.264 *High* avec images B. Elle parle d'un envoi par un programme ; ce choix est lu dans les deux cas. À essayer sur un téléphone, car l'image est un peu moins bonne à taille égale.
+- **WhatsApp se contredit** : 64 Mo « sur toutes les plateformes », puis 100 Mo. Garder 64.
+- **Discord** : ni AAC ni H.264 ne sont exigés ; H.265 et AV1 dépendent de l'appareil de celui qui regarde. 20 Mio depuis août 2026. Beaucoup de pages disent encore 500 Mo pour Nitro, qui est à 1 Go depuis octobre 2026.
+- **AAC à 192 kb/s pour Instagram**, qui n'écrit que 128 pour un envoi par un programme : son application accepte les vidéos des téléphones, dont le son en a souvent plus. « Partager partout », TikTok, Instagram et Discord n'ont ainsi besoin que d'un fichier. Aucune page de TikTok ne nomme AAC.
+- **Le rythme d'un montage à 24 ou 25 images par seconde ne change pas**, même si l'aide d'Instagram en demande 30.
+- **H.265 dès que l'image dépasse 1080p** pour la télé, et pas seulement en 4K : une télé qui affiche plus que du 1080p lit le H.265.
+- **En stéréo, un seul son**, sauf pour une copie : la plupart des lecteurs et des services ne jouent que le premier.
+- **Étiquette `hvc1`** pour le H.265, qu'attendent les appareils Apple [M].
+
+Durées, non vérifiées par le convertisseur : TikTok 30 minutes et 10 Go sur son site [P-ext], ou 60 minutes et 30 Go [[P]](https://www.tiktok.com/creator-academy/article/power-of-tiktok-studio-web?lang=en) ; Instagram 20 minutes, 3 conseillées [[P]](https://help.instagram.com/225190788256708). Instagram demande aussi 720 pixels au moins [[P]](https://help.instagram.com/1038071743007909/).
+
+### Perdre le HDR sans délaver l'image
+
+H.264 et VP9 sont écrits en 8 bits : la vidéo perd le HDR, et l'image doit être convertie. La même image, en SDR et en HDR (PQ puis HLG), le blanc du papier à 203 cd/m² comme le veut la recommandation UIT-R BT.2408, a été convertie, puis comparée à celle en SDR (`ffmpeg` 9.0.3, Fedora 45, et 8.1.4, conteneur Fedora 44, mêmes nombres, 01/01/2027) :
+
+| Conversion | Lumière moyenne | Couleur moyenne | Ressemblance |
+|---|---|---|---|
+| image d'origine, en SDR | 114,6 | 76,4 | 1 |
+| aucune : les nombres sont copiés | 102 (PQ), 113 (HLG) | 18, 31 : image grise | 0,88, 0,92 |
+| `scale=out_primaries=…:out_transfer=…` | 124, 126 | 62, 51 | 0,95 |
+| `zscale` et `tonemap=hable`, souvent conseillé | 79 : image sombre | 45 | 0,92 |
+| **`zscale` et `tonemap=mobius:param=0.6:peak=4.93`**, retenu | 111 | 67 | 0,97 |
+
+- Jusqu'au blanc du papier, la lumière ne change presque pas ; de là à 1 000 cd/m², elle se resserre peu à peu.
+- **Le décodeur DNxHR annonce BT.709 pour chaque image, même en HDR** ; seul le conteneur dit vrai. Les couleurs lues par `ffprobe` sont donc redonnées à `ffmpeg` avec `setparams`.
+- Un fichier en H.265 10 bits garde PQ, HLG, BT.2020 et les luminances de l'écran d'origine.
+- Une vidéo en BT.601, en RVB, en niveaux complets (0 à 255) ou aux couleurs d'un écran P3 garde ses couleurs : un rouge `be2f20` reste à 4 niveaux près (9.0.3, 01/01/2027).
+
 ## Tailles et durées
 
 - 1080p à 30 images par seconde : DNxHR LB 339 Mo par minute, SQ 1 091, HQ 1 651. En 4K, environ quatre fois plus [D].
 - **La taille d'un DNxHR se calcule** : chaque image a la même, qui ne dépend que de la définition. HQ et HQX : 28 672 octets pour 255 blocs de 16 × 16 pixels, SQ : 18 944, LB : 5 888, arrondis à 4 096 octets près, 8 192 au moins (`dnxhddata.c` de FFmpeg). Annoncé et obtenu, avec un son PCM en 16 bits : 110 Mo pour 4 s en 1080p, 219 Mo pour 2 s en 4K (9.0.3, Fedora 45, 01/01/2027).
 - L'essai de nuit refuse plus de 3 % d'écart entre la taille annoncée et la taille réelle. Obtenu en DNxHR HQ : 2 %, dû à l'arrondi de l'affichage, 25 Mo pour 24,5 (Fedora 44 et 45, 01/01/2027).
+- **Un fichier à qualité fixe (H.264, H.265, VP9) a une taille imprévisible** : elle dépend de ce que montre la vidéo. L'estimation est un nombre de bits par pixel, mesuré sur dix séquences filmées de [Xiph](https://media.xiph.org/video/derf/), calmes et agitées, et quatre fabriquées, en 720p, 1080p et 4K (9.0.3, Fedora 45, 01/01/2027) :
+
+  | Encodeur et qualité | Bits par pixel, séquences filmées en 1080p | Estimation |
+  |---|---|---|
+  | `libx264 -crf 20` | 0,09 à 0,59 | 0,20 |
+  | `libx264 -crf 18`, réglé pour YouTube | 0,20 à 0,79 | 0,33 |
+  | `libx265 -crf 21` | 0,06 à 0,43 | 0,18 |
+  | `libx265 -crf 18`, 10 bits | 0,11 à 0,63 | 0,30 |
+  | `libvpx-vp9 -crf 31` | 0,05 à 0,53 | 0,14 |
+  | `libvpx-vp9 -crf 24` | 0,10 à 0,95 | 0,35 |
+
+  Avec le convertisseur, le fichier fait de 0,3 à 2,4 fois la taille annoncée pour une vidéo filmée, environ 1 % pour une image fixe, et jusqu'à 10 fois pour du bruit pur.
+- **Un débit maximal** (`-maxrate`) borne ces fichiers, sauf celui de « garder une copie ». x264 et x265 le respectent ; VP9 le dépasse du double sur du bruit, mais pas sur une vidéo filmée.
+- **Un disque qui se remplit en route** : `ffmpeg` dit « No space left on device » et rend 228. Le convertisseur dit que le disque est plein, et supprime le fichier commencé (essayé chaque nuit).
 - Sur un processeur puissant, 10 s de vidéo 1080p : H.264 4,5 s, H.265 10,7 s, AV1 3,6 s. H.266 : 12,3 s pour 3 s de vidéo.
 
 ## Piloter `ffmpeg`
@@ -74,6 +122,20 @@ Laissés de côté : MPEG-2, MPEG-4 et VP9, lus mais sans avantage.
 - **Copier une image est environ 25 fois plus rapide que la convertir en DNxHR** : 0,1 s au lieu de 2,5 s pour une minute en 1080p, sur un processeur puissant. L'avancement de plusieurs vidéos en tient compte (9.0.3, Fedora 45, 01/01/2027).
 - **Ce que la carte AMD sait écrire dépend de Mesa** : celui de Fedora n'écrit que l'AV1 ; celui de Terra, que le catalogue installe (`amd-codecs`), écrit aussi H.264 et H.265.
 - Réglages prévus : NVENC pour NVIDIA, VA-API pour AMD et Intel. Seul AMD a été essayé. La carte n'est proposée qu'après avoir vraiment écrit une seconde de vidéo.
+
+### Mémoire
+
+`ffmpeg` garde des images entières pour chaque fil d'exécution (*thread*), et en lance autant que le processeur en a. Mémoire la plus haute et durée, pour 60 images en 4K, 32 fils, 9.0.3, Fedora 45, 01/01/2027 :
+
+| Conversion | Sans limite | Limites retenues |
+|---|---|---|
+| lire du DNxHR | 0,9 Go, 0,5 s | 4 fils : 0,4 Go, 0,8 s |
+| vers DNxHR HQ | plus de 6 Go, arrêtée | lire 4, écrire 4 : 1,8 Go, 2,6 s. 8 pour écrire : 2,1 s, mais 1 Go de plus |
+| vers H.264 | 4,6 Go, 2,2 s | lire 4, écrire 16 au plus : 2,7 Go, 4,8 s |
+| vers H.265 10 bits | 4,4 Go, 5,7 s | lire 4, `frame-threads=3` : 3,3 Go, 7,7 s |
+| vers VP9, réduit en 1080p | 1,6 Go, 1,9 s | lire 4 : 1,0 Go |
+
+Avec ces limites, 180 images en 4K HDR demandent 3,5 Go au plus, en H.264 comme en H.265 : un ordinateur de 8 Go y arrive. En 1080p, DNxHR passe de 2,3 à 0,5 Go. **Un encodeur ajouté se mesure aussi** (`/usr/bin/time -f '%M %e'`), dans une limite de mémoire (`systemd-run --user --scope -p MemoryMax=6G`) : sans elle, deux essais en 4K ont rempli 32 Go et fermé la session.
 
 ### Garder l'image et le son intacts
 
@@ -114,8 +176,9 @@ Mesuré le 01/01/2027, `ffmpeg` 9.0.3, Fedora 45, sur de courtes vidéos fabriqu
 
 ## À vérifier avant ou pendant la spec
 
-- [ ] Les époques et appareils marqués [M], et les réglages de TikTok et d'Instagram sur une page officielle.
-- [ ] Les limites de WhatsApp et de Discord, qui changent souvent : l'utilisateur peut les modifier.
+- [ ] Les époques et appareils marqués [M].
+- [ ] Les limites de WhatsApp et de Discord ne sont pas encore respectées : la commande le dit. Elles changent souvent ; l'utilisateur pourra les modifier.
+- [ ] Un fichier pour WhatsApp, envoyé depuis un téléphone Android ; un H.265 sur un iPhone ; une clé USB sur une vraie télé, en HDR aussi.
 - [ ] Écrire avec une carte NVIDIA (NVENC) et une carte Intel (VA-API).
 - [ ] Une vraie vidéo de téléphone, irrégulière et tournée, dans Resolve : image droite, et son synchronisé jusqu'à la fin. Fait seulement avec `ffmpeg`, sur une vidéo fabriquée.
 - [ ] Une vidéo HDR : ce que Resolve garde d'un DNxHR HQX.

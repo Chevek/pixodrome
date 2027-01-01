@@ -59,7 +59,8 @@ case "$1" in
     remove) for name in "${@:4}"; do
         sed -i "/^$name\$/d" "$PIXODROME_ROOT/packages"; name="${name#*-devel-}"; rmdir "${kernels:?}/${name:?}"; done ;;
 esac'
-fake rpmkeys 'cat "$PIXODROME_ROOT/signature"'
+# The key of Terra, once imported, makes the signature valid.
+fake rpmkeys 'if [[ $1 == --import ]]; then cp "$2" "$PIXODROME_ROOT/signature"; else cat "$PIXODROME_ROOT/signature"; fi'
 fake rpm2cpio 'cat "$1"'
 # The package of a module is this module here, and any other one is empty.
 fake cpio 'cat > file; if [[ -s file ]]; then mkdir -p lib/modules; mv file lib/modules/nvidia.ko
@@ -190,6 +191,15 @@ for signature in "a.rpm: digests OK" "a.rpm: digests SIGNATURES NOT OK"; do
     ! runs prepare || fail "accepted"
     [[ ! -e $work/driver.src.rpm ]] || fail "kept"
 done; ok
+
+for folder in usr/share/pki/rpm-gpg etc/pki/rpm-gpg; do
+    what="the key of Terra is found in /$folder"; computer "" $used; plan "${driver_comes[@]}"
+    echo "a.rpm: digests SIGNATURES NOT OK" > "$PIXODROME_ROOT/signature"
+    mkdir -p "$PIXODROME_ROOT/$folder"
+    echo "a.rpm: digests signatures OK" > "$PIXODROME_ROOT/$folder/RPM-GPG-KEY-terra45-nvidia"
+    runs prepare || fail "the driver is refused"
+    rm -r "${PIXODROME_ROOT:?}/$folder"; ok
+done
 
 without_headers() { sed -i "/devel-$1/d" "$PIXODROME_ROOT/packages"; rmdir "${headers:?}/${1:?}"; }
 what="a kernel without headers that never had the driver is left alone"

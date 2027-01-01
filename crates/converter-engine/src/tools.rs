@@ -139,4 +139,16 @@ impl Codecs {
     pub fn can_write(&self, encoder: &str) -> bool {
         self.encoders.contains(encoder)
     }
+
+    /// Whether this `ffmpeg` can convert one to the other.
+    pub fn check(&self, codec: &str, encoder: &'static str) -> Result<(), Refusal> {
+        if !self.can_read(codec) {
+            let codec = codec.to_owned();
+            return Err(Refusal::CannotRead { codec });
+        }
+        if !self.can_write(encoder) {
+            return Err(Refusal::CannotWrite { encoder });
+        }
+        Ok(())
+    }
 }

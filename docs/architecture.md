@@ -26,7 +26,7 @@ l'ordinateur ───────┘            │
 
 ## Le convertisseur, un programme à part
 
-`pixodrome-converter` convertit des vidéos pour DaVinci Resolve, sans root et sans Pixodrome. Il ne partage aucun code avec le reste du dépôt.
+`pixodrome-converter` convertit des vidéos pour DaVinci Resolve, avant et après le montage, sans root et sans Pixodrome. Il ne partage aucun code avec le reste du dépôt.
 
 ```
 des vidéos ─> crates/converter-engine : décrire, décider, produire, rendre compte     aucune phrase
@@ -45,10 +45,15 @@ des vidéos ─> crates/converter-engine : décrire, décider, produire, rendre 
 | Images par seconde : sont-elles irrégulières, et lesquelles leur donner | `crates/converter-engine/src/rate.rs` |
 | Ce que DaVinci Resolve lit : codecs et conteneurs | `crates/converter-engine/src/resolve.rs` |
 | Avant le montage : ce qui est copié, converti ou laissé de côté, pourquoi, et la taille ; codec absent, image trop petite | `crates/converter-engine/src/before_editing.rs` |
+| Après le montage : les usages, et tout ce qui dépend de chacun | `crates/converter-engine/src/uses.rs`, une table |
+| Après le montage : ce qu'une vidéo devient pour chaque usage, sa taille sans l'agrandir, un seul fichier pour deux usages identiques | `crates/converter-engine/src/after_editing.rs` |
+| La qualité demandée à une image, et la taille estimée qui en vient | `crates/converter-engine/src/quality.rs` |
+| L'encodeur employé, ce que chacun appelle « bonne qualité », combien de fils il lance | `crates/converter-engine/src/encoder.rs` |
+| La définition, les couleurs, et le HDR perdu sans délaver l'image | `crates/converter-engine/src/filters.rs` |
 | Ce qui sera produit pour une vidéo, et un dossier protégé | `crates/converter-engine/src/decide.rs` |
 | Plusieurs vidéos : noms qui ne se répètent pas, ordre, avancement de l'ensemble, bilan, fichiers provisoires laissés par une coupure | `crates/converter-engine/src/batch.rs` |
 | Place libre, additionnée par disque ; fichier trop gros pour du FAT32 | `crates/converter-engine/src/disks.rs` |
-| Les formats écrits : codecs, conteneur, calcul de la taille | `crates/converter-engine/src/formats.rs` |
+| Les formats écrits : codecs, conteneur, calcul de la taille quand elle est connue d'avance | `crates/converter-engine/src/formats.rs` |
 | Nom du nouveau fichier, numéro, nom provisoire, jamais d'écrasement | `crates/converter-engine/src/files.rs` |
 | `ffmpeg` : où il est, ses codecs | `crates/converter-engine/src/tools.rs` |
 | `ffmpeg` : ses arguments | `crates/converter-engine/src/arguments.rs` |
@@ -57,6 +62,7 @@ des vidéos ─> crates/converter-engine : décrire, décider, produire, rendre 
 | Arrêter : `ffmpeg` ; Ctrl+C et la fermeture du terminal | `crates/converter-engine/src/stop.rs` ; `crates/converter/src/signals.rs` |
 | Refus et échecs, des faits | `crates/converter-engine/src/report.rs` ; leurs phrases, `crates/converter/src/text.rs` ; leurs codes, `crates/converter/src/json.rs` et [convertisseur-json.md](convertisseur-json.md) |
 | Ce que la commande montre, dans l'ordre | `View` dans `crates/converter/src/convert.rs` ; pour une personne, `crates/converter/src/sentences.rs` ; pour un programme, `crates/converter/src/json.rs` |
+| Après le montage : ce qui est dit avant la question, et les avertissements | `crates/converter/src/after_editing.rs` |
 | Options de la commande ; codes de sortie | `crates/converter/src/arguments.rs` ; `Exit` dans `crates/converter/src/main.rs` |
 
 ## Où chercher
@@ -229,12 +235,20 @@ Un nouveau code : sa variante, avant `Other`, puis sa phrase dans `crates/cli/sr
 
 ### Un format du convertisseur
 
-- Une entrée dans la table de `crates/converter-engine/src/formats.rs` : ses codecs, son conteneur, la plus petite image qu'il accepte, et comment calculer sa taille. Un calcul nouveau s'ajoute à `ImageSize` ou `SoundSize`, au même endroit.
+- Une entrée dans la table de `crates/converter-engine/src/formats.rs` : ses codecs, son conteneur, la plus petite image qu'il accepte, et comment calculer sa taille. Un calcul nouveau s'ajoute à `ImageSize`, au même endroit ; si la taille dépend de ce que montre la vidéo, c'est `Varies`, et les bits par pixel de son encodeur vont dans `crates/converter-engine/src/encoder.rs`.
+- La mémoire et la durée de son encodeur, mesurées en 4K, et une limite si elle dépasse 4 Go : `threads`, dans `encoder.rs` ([mesures](../documentations/recherche-convertisseur.md#mémoire)).
 - Son nom et celui de ses codecs, tels que l'utilisateur les connaît : `format_name` et `codec` dans `crates/converter/src/text.rs`. Son code, dans [convertisseur-json.md](convertisseur-json.md).
 - Une nouvelle version de DaVinci Resolve lit autre chose : `crates/converter-engine/src/resolve.rs`, après la mesure notée dans [`recherche-logiciels.md`](../documentations/recherche-logiciels.md#davinci-resolve).
 - Les encodeurs qu'il demande, dans la liste `CODECS` de `crates/converter/tests/harness/mod.rs`, et un test dans `crates/converter/tests/`.
 - Une ligne dans `tests/containers/converter-formats.sh`, pour le vrai `ffmpeg`.
 - Le format et son usage : [`recherche-convertisseur.md`](../documentations/recherche-convertisseur.md).
+
+### Un usage d'une vidéo
+
+- Une ligne dans la table `USES` de `crates/converter-engine/src/uses.rs` : code, nom anglais (il va dans le nom du fichier et à l'écran), format, qualité, plus grande image, débit, son. Corriger un usage ne touche que cette table.
+- Son code dans l'aide de la commande (`USAGE`, `crates/converter/src/arguments.rs`) et dans [convertisseur-json.md](convertisseur-json.md#usages).
+- Une ligne dans `uses`, de `tests/containers/converter-formats.sh`.
+- Ses réglages et leur source, avec la date : [`recherche-convertisseur.md`](../documentations/recherche-convertisseur.md#après-le-montage-par-usage).
 
 ### Une nouvelle interface
 

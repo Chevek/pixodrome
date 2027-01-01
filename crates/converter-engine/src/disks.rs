@@ -42,8 +42,7 @@ impl Disk {
         })
     }
 
-    fn check(&self, sizes: &[u64]) -> Result<(), Refusal> {
-        let size = sizes.iter().copied().max().unwrap_or(0);
+    fn check(&self, size: u64) -> Result<(), Refusal> {
         match self.largest_file {
             Some(largest) if size > largest => Err(Refusal::TooLargeForDisk {
                 folder: self.folder.clone(),
@@ -59,16 +58,15 @@ fn largest_file(file_system: u64) -> Option<u64> {
     (file_system == FAT).then_some(LARGEST_FILE_OF_FAT)
 }
 
-/// Adds the files of a video to what its disk receives, unless one is too large for it.
-pub(crate) fn add(disks: &mut Vec<Disk>, folder: &Path, sizes: &[u64]) -> Result<(), Refusal> {
+/// Adds a file to what its disk receives, unless it is too large for it.
+pub(crate) fn add(disks: &mut Vec<Disk>, folder: &Path, size: u64) -> Result<(), Refusal> {
     let missing = || Refusal::FolderMissing(folder.to_owned());
     let mut disk = Disk::read(folder).ok_or_else(missing)?;
-    disk.check(sizes)?;
-    let needed = sizes.iter().copied().fold(0, u64::saturating_add);
+    disk.check(size)?;
     match disks.iter_mut().find(|known| known.device == disk.device) {
-        Some(known) => known.needed = known.needed.saturating_add(needed),
+        Some(known) => known.needed = known.needed.saturating_add(size),
         None => {
-            disk.needed = needed;
+            disk.needed = size;
             disks.push(disk);
         }
     }
@@ -90,15 +88,15 @@ mod tests {
             largest_file: largest_file(file_system),
         };
         let (fat, btrfs) = (disk(0x4d44), disk(0x9123_683e));
-        assert_eq!(fat.check(&[1, 4_294_967_295]), Ok(()));
+        assert_eq!(fat.check(4_294_967_295), Ok(()));
         assert_eq!(
-            fat.check(&[1, 4_294_967_296]),
+            fat.check(4_294_967_296),
             Err(Refusal::TooLargeForDisk {
                 folder: "/run/media/user/USB".into(),
                 size: 4_294_967_296,
                 largest: 4_294_967_295,
             })
         );
-        assert_eq!(btrfs.check(&[4_294_967_296]), Ok(()));
+        assert_eq!(btrfs.check(4_294_967_296), Ok(()));
     }
 }

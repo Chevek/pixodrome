@@ -74,7 +74,7 @@ _En anglais_: converter (`pixodrome-converter`)
 _Avoid_: encodeur, transcodeur
 
 **Usage d'une vidéo**:
-Ce que l'utilisateur veut faire d'une vidéo après le montage, comme la mettre sur YouTube ou la lire sur une télé. Le **convertisseur** en déduit le format et la taille. Plusieurs à la fois donnent un fichier chacune.
+Ce que l'utilisateur veut faire d'une vidéo après le montage, comme la mettre sur YouTube ou la lire sur une télé. Le **convertisseur** en déduit le format et la taille. Plusieurs à la fois donnent un fichier chacun, ou un seul pour ceux qui ont besoin du même.
 _En anglais_: use
 _Avoid_: destination, préréglage, profil
 
