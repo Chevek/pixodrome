@@ -185,18 +185,18 @@ impl<'a> Preliminaries<'a> {
     }
 
     /// The build of [`PreliminaryStep::Build`], once [`BuildInProgress::wait`] has told how it
-    /// ended. If it has not, nothing comes next.
+    /// ended. If it has not, this changes nothing: no restart comes next.
     pub fn waited(&mut self, build: BuildInProgress) {
-        if let Stage::Building(scheduled) = self.stage {
-            self.stage = match build.ended() {
-                Some(
-                    BuildEnd::Ready
-                    | BuildEnd::Failed(FailedBuild {
-                        next: AfterFailedBuild::Restart,
-                        ..
-                    }),
-                ) => Stage::Built(scheduled),
-                _ => Stage::Stopped,
+        if let Stage::Building(scheduled) = self.stage
+            && let Some(ended) = build.ended()
+        {
+            self.stage = match ended {
+                BuildEnd::Ready
+                | BuildEnd::Failed(FailedBuild {
+                    next: AfterFailedBuild::Restart,
+                    ..
+                }) => Stage::Built(scheduled),
+                BuildEnd::Failed(_) | BuildEnd::Unfinished => Stage::Stopped,
             };
         }
     }

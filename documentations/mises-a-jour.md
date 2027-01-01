@@ -61,7 +61,7 @@ Les autres questions. Vue d'ensemble : `docs/architecture.md`.
 | Taille, place, connexion, batterie | `crates/application/src/update/conditions.rs`, `system/pixodrome-update-needs`, `system/pixodrome-dnf-plan` | `crates/cli/tests/update_conditions.rs` |
 | Déroulement en root, commandes DNF | `crates/application/src/update.rs`, `update/helper.rs`, `update/prepared.rs`, `update/answers.rs` | `crates/application/tests/update.rs`, `tests/containers/update.sh` |
 | Étape nécessaire au démarrage, à finir avant les mises à jour | `crates/application/src/flow/unfinished.rs`, `crates/cli/src/unfinished_before_updates.rs` | `crates/application/tests/flow/unfinished.rs`, `crates/cli/tests/unfinished_before_updates.rs`, `tests/containers/update.sh` |
-| Mise à jour programmée par un autre outil | `crates/application/src/update/scheduled.rs`, `crates/cli/src/scheduled.rs` | `crates/cli/tests/update.rs` |
+| Mise à jour programmée par un autre outil | `crates/application/src/update/scheduled.rs`, `crates/application/src/flow/preliminaries.rs`, `crates/cli/src/scheduled.rs` | `crates/cli/tests/update.rs` |
 | Flatpak, firmwares | `crates/application/src/update/flatpaks.rs`, `crates/application/src/firmware.rs` | `crates/cli/tests/flatpaks.rs` |
 | Module compilé d'avance | `system/pixodrome-module-build`, `crates/application/src/update/module.rs` | `crates/cli/tests/nvidia_module.rs`, `tests/module-build.sh` |
 | Demande de redémarrage | `crates/application/src/flow/restart.rs`, `desktop_restart.rs`, `crates/cli/src/restart.rs` | `crates/application/tests/flow/restart.rs`, `crates/cli/tests/restart.rs` |

@@ -5,7 +5,7 @@ use std::fs;
 
 use pixodrome_application::flow::{
     AfterFailedBuild, Answers, Awaited, BuildBeforeRestart, BuildInProgress, ChoicesOutcome,
-    CodeAdvice, CodeBeforeUpdates, During, FailedBuild, Preliminaries, PreliminaryInputs,
+    CodeAdvice, CodeBeforeUpdates, During, FailedBuild, LostCode, Preliminaries, PreliminaryInputs,
     PreliminaryStep as Step, RestartReason, RestartRequest, ScheduledUpdate,
     UnfinishedBeforeUpdates, UpdateRestart, plan,
 };
@@ -38,15 +38,15 @@ fn lead<T>(
     is_attended: bool,
     then: impl FnOnce(&mut Preliminaries) -> T,
 ) -> T {
-    lead_with(computer, choices, is_attended, &[], then)
+    lead_with(computer, choices, is_attended, None, then)
 }
 
-/// The same, when this comes after the plan.
+/// The same, if the plan prepares the computer for Secure Boot, and this only comes with it.
 fn lead_with<T>(
     computer: &FakeComputer,
     choices: &Choices,
     is_attended: bool,
-    later: &[String],
+    later: Option<&[String]>,
     then: impl FnOnce(&mut Preliminaries) -> T,
 ) -> T {
     let machine = &computer.machine;
@@ -57,8 +57,8 @@ fn lead_with<T>(
     let inputs = PreliminaryInputs {
         plan: &planned.plan,
         choices: &planned.choices,
-        later,
-        before_secure_boot: false,
+        later: later.unwrap_or_default(),
+        before_secure_boot: later.is_some(),
         is_attended,
     };
     then(&mut Preliminaries::new(machine, inputs))
@@ -175,14 +175,45 @@ check = "check launcher"
 user_commands = "install launcher"
 uninstall_summary = "Removes the launcher."
 uninstall_user_commands = "remove launcher"
+
+[[modification]]
+id = "libraries"
+mode = "auto"
+on_demand = true
+title = "Libraries"
+windows = "None"
+summary = "Installs what the editor needs."
+check = "check libraries"
+commands = "install libraries"
+
+[[modification]]
+id = "editor"
+mode = "optional"
+default = false
+requires = ["libraries"]
+category = "software"
+title = "Editor"
+windows = "Editor"
+summary = "Installs an editor."
+guided = "downloaded-file"
+file_page = "https://editor.example/"
+file_names = ["Editor*.run"]
+check_file = "check file"
+check = "check editor"
+user_commands = "install editor"
+uninstall_summary = "Removes the editor."
+uninstall_user_commands = "remove editor"
 "#;
 
-/// Root has the fonts to install, and the session a launcher if it is asked for.
+/// Root has the fonts to install, and the session a launcher if it is asked for. Nobody has given
+/// the file of the editor, whose libraries are for root.
 fn ordinary() -> FakeComputer {
     let machine = FakeMachine::fedora("45", "GNOME")
         .file(INSTALLED_CATALOGUE, SYSTEM)
         .command("check fonts", 1, "")
-        .command("check launcher", 1, "");
+        .command("check launcher", 1, "")
+        .command("check libraries", 1, "")
+        .command("check editor", 1, "");
     FakeComputer::new(machine)
 }
 
@@ -206,6 +237,16 @@ fn a_plan_without_root_waits_for_no_update() {
             assert!(computer.has_an_update_of(other));
         }
     }
+}
+
+#[test]
+fn what_lacks_its_file_waits_for_updates_only_if_someone_can_give_it() {
+    let computer = ordinary();
+    let editor = choices(&["editor"], &["fonts"]);
+    let steps = without_answers(&computer, &editor, true);
+    assert_eq!(steps, [Step::SystemUpdates, Step::Stopped]);
+    let steps = without_answers(&computer, &editor, false);
+    assert_eq!(steps, [Step::Ready]);
 }
 
 const DISCOVER: ScheduledUpdate = ScheduledUpdate::OfOther(Scheduled::PackageKit);
@@ -353,25 +394,16 @@ fn without_anyone_to_answer_no_restart_is_given() {
 }
 
 #[test]
-fn what_comes_after_the_plan_is_saved_with_it() {
-    let (all, later) = (choices(&[], &[]), ids(&["key"]));
-    let computer = with_discover();
-    let save = |computer: &FakeComputer| {
-        lead_with(computer, &all, true, &later, |preliminaries| {
-            preliminaries.next_step();
-            preliminaries.next_step();
-            restart_request(preliminaries.next_step())
-        })
-    };
-    save(&computer);
-    assert_eq!(saved(&computer).unwrap().remaining, ["fonts", "key"]);
-
-    // This prevents nothing.
+fn choices_that_cannot_be_saved_prevent_nothing() {
     let computer = with_discover();
     prevent_saving(&computer);
-    let request = save(&computer);
-    assert!(matches!(request.choices, ChoicesOutcome::NotSaved { .. }));
-    request.send(&computer).unwrap();
+    lead(&computer, &choices(&[], &[]), true, |preliminaries| {
+        preliminaries.next_step();
+        preliminaries.next_step();
+        let request = restart_request(preliminaries.next_step());
+        assert!(matches!(request.choices, ChoicesOutcome::NotSaved { .. }));
+        request.send(&computer).unwrap();
+    });
 }
 
 /// A kernel whose module is missing.
@@ -432,7 +464,9 @@ fn without_the_end_of_the_build_nothing_comes_next() {
 fn a_build_is_only_told_without_anyone_to_wait() {
     let computer = building(Build::Succeeds);
     lead(&computer, &choices(&[], &[]), false, |preliminaries| {
-        build_in_progress(preliminaries);
+        let build = build_in_progress(preliminaries);
+        // Given back as it is, which an interface can do each time.
+        preliminaries.waited(build);
         let told = Step::ScheduledRestart {
             scheduled: DISCOVER,
             code: None,
@@ -506,9 +540,11 @@ fn what_the_next_start_needs_comes_before_the_restart() {
 }
 
 /// A request of an earlier application waits for the MOK screen.
-fn with_a_code(computer: FakeComputer) -> FakeComputer {
-    crate::end::end(&computer, &choices(&[], &[]));
-    fs::remove_file(computer.saved_choices()).unwrap();
+fn with_a_code(computer: FakeComputer, added: &[&str]) -> FakeComputer {
+    crate::end::end(&computer, &choices(added, &[]));
+    if saved(&computer).is_some() {
+        fs::remove_file(computer.saved_choices()).unwrap();
+    }
     computer.with_an_update_of(Other::Discover)
 }
 
@@ -524,8 +560,8 @@ fn code_to_have(preliminaries: &mut Preliminaries) -> CodeBeforeUpdates {
 
 #[test]
 fn the_restart_waits_for_the_code_and_for_the_user() {
-    let here = with_a_code(code::computer("GNOME"));
-    let remote = with_a_code(by_ssh(code::computer("GNOME")));
+    let here = with_a_code(code::computer("GNOME"), &[]);
+    let remote = with_a_code(by_ssh(code::computer("GNOME")), &[]);
     let all = choices(&["driver"], &[]);
     for (computer, is_remote) in [(&here, false), (&remote, true)] {
         for (code_is_noted, is_in_front) in
@@ -564,6 +600,23 @@ fn the_restart_waits_for_the_code_and_for_the_user() {
         assert_eq!(saved(computer), None);
         assert_eq!(computer.asked_to_restart(), [""; 0]);
     }
+}
+
+#[test]
+fn what_secure_boot_waits_for_is_saved_with_what_comes_with_it() {
+    let computer = with_a_code(code::with_secure_boot(false, "GNOME"), &["driver"]);
+    let (driver, later) = (choices(&["driver"], &[]), ids(&["key"]));
+    computer.machine.change_command("check driver", 1, "");
+    lead_with(&computer, &driver, true, Some(&later), |preliminaries| {
+        let code = code_to_have(preliminaries);
+        let CodeAdvice::Find { if_lost, .. } = code.advice else {
+            panic!("{code:?}");
+        };
+        assert_eq!(if_lost, LostCode::KeyBeforeSecureBoot);
+        preliminaries.answer(crate::end::YES);
+        restart_request(preliminaries.next_step());
+    });
+    assert_eq!(saved(&computer).unwrap().remaining, ["driver", "key"]);
 }
 
 /// The user goes back to the choices, or closes the window.

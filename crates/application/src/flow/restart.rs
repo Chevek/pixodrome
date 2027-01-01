@@ -33,15 +33,16 @@ pub fn restarting_desktop(machine: &dyn Machine) -> Option<RestartingDesktop> {
 }
 
 /// Why an interface makes the computer restart, apart from the end of an application: only
-/// [`super::End`] gives that restart, once the user has the code of the MOK screen.
+/// [`super::End`] gives that restart, once the user has the code of the MOK screen. A reason that is
+/// `non_exhaustive` is only for the step that checks its restart: no interface can make it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RestartReason {
     /// The user turns Secure Boot on or off, in the settings of the firmware.
     SecureBoot,
     /// The updates that Pixodrome has just scheduled. The user has already agreed.
     PreparedUpdates,
-    /// An update that was already scheduled: by Pixodrome earlier, or by another tool. Only
-    /// [`super::Preliminaries`] gives this restart: no interface can make this reason.
+    /// An update that was already scheduled: by Pixodrome earlier, or by another tool. From
+    /// [`super::Preliminaries`] only.
     #[non_exhaustive]
     ScheduledUpdate { is_ours: bool },
     /// Packages have changed since the computer started.
@@ -166,7 +167,8 @@ impl RestartRequest {
     /// **Refuses nothing**, except the settings of the firmware from a remote session, with
     /// [`Self::is_out_of_reach`]. It does not check that the user has a code that waits for the MOK
     /// screen, that what the next start needs has succeeded, nor that no driver is being built:
-    /// only [`super::End::restart_request`] does. Until these restarts have their own checks here
+    /// only [`super::End::restart_request`] does, and [`super::Preliminaries`] for an update that
+    /// was already scheduled. Until the other restarts have their own checks here
     /// (docs/feuille-de-route.md, second part of the flow), the interface has to make sure of it:
     /// before updates, with [`super::UnfinishedBeforeUpdates`], [`super::BuildBeforeRestart`] and
     /// [`super::CodeBeforeUpdates`], in this order.
