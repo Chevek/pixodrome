@@ -3,15 +3,18 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use pixodrome_converter_engine::Quality;
+
 use crate::text;
 
 pub const USAGE: &str = "\
-Usage: pixodrome-converter before-editing [--folder DIR] VIDEO
+Usage: pixodrome-converter before-editing [--lighter] [--folder DIR] VIDEO
 
 before-editing makes, from a video, a file that the free version of DaVinci
-Resolve reads. It shows the new file and its size, then asks. The original
-video is never changed.
+Resolve reads. It converts only what has to be. It shows the new file and its
+size, then asks. The original video is never changed.
 
+  --lighter      make a smaller file, with a little less quality
   --folder DIR   put the new file there, instead of beside the original
   --help         show this text
 ";
@@ -21,6 +24,7 @@ pub enum Command {
     Help,
     BeforeEditing {
         video: PathBuf,
+        quality: Quality,
         folder: Option<PathBuf>,
     },
 }
@@ -34,10 +38,11 @@ pub fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Command, St
     if action != "before-editing" {
         return Err(format!("Unknown action: {}", text::name(action.as_ref())));
     }
-    let (mut videos, mut folder) = (Vec::new(), None);
+    let (mut videos, mut folder, mut quality) = (Vec::new(), None, Quality::High);
     while let Some(argument) = arguments.next() {
         match argument.to_str() {
             Some("--help") => return Ok(Command::Help),
+            Some("--lighter") => quality = Quality::Lighter,
             Some("--folder") => {
                 let given = arguments.next().ok_or("Say which folder after --folder.")?;
                 folder = Some(given.into());
@@ -53,7 +58,11 @@ pub fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Command, St
     }
     let mut videos = videos.into_iter();
     match (videos.next(), videos.next()) {
-        (Some(video), None) => Ok(Command::BeforeEditing { video, folder }),
+        (Some(video), None) => Ok(Command::BeforeEditing {
+            video,
+            quality,
+            folder,
+        }),
         (None, _) => Err("Say which video to convert.".into()),
         (Some(_), Some(_)) => Err("Only one video at a time for now.".into()),
     }

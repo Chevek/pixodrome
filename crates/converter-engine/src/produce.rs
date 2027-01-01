@@ -5,6 +5,7 @@ use std::process::Stdio;
 use std::thread;
 use std::time::Duration;
 
+use crate::arguments;
 use crate::files::Unfinished;
 use crate::tools::{Program, Tools, file_argument};
 use crate::{Failure, Outcome, Output, Video};
@@ -63,16 +64,7 @@ fn run(
     // "-y": the unfinished file is already there, to keep its name.
     command.args(["-v", "error", "-nostdin", "-nostats", "-y"]);
     command.args(["-progress", "pipe:1"]);
-    command.arg("-i").arg(file_argument(&video.path));
-    let sounds = video.sounds.iter().map(|sound| sound.index);
-    for index in std::iter::once(video.image.index).chain(sounds) {
-        command.args(["-map", &format!("0:{index}")]);
-    }
-    let format = output.format;
-    command.args(["-c:v", format.image.encoder]);
-    command.args(format.image.options);
-    command.args(["-c:a", format.sound.encoder]);
-    command.args(["-f", format.container]);
+    command.args(arguments::of(video, output));
     command.arg(file_argument(unfinished.path()));
 
     let mut ffmpeg = command

@@ -14,6 +14,7 @@ use arguments::{Command, USAGE};
 /// What the exit code says.
 #[derive(Debug, Clone, Copy)]
 pub enum Exit {
+    /// There is a new file, or DaVinci Resolve already reads the video.
     Success = 0,
     /// Refused, declined or failed: there is no new file.
     NothingConverted = 1,
@@ -50,10 +51,21 @@ fn run(command: &Command) -> io::Result<Exit> {
             output.write_all(USAGE.as_bytes())?;
             Ok(Exit::Success)
         }
-        Command::BeforeEditing { video, folder } => {
+        Command::BeforeEditing {
+            video,
+            quality,
+            folder,
+        } => {
             let in_terminal = output.is_terminal();
             let folder = folder.as_deref();
-            convert::before_editing(video, folder, &mut input, &mut output, in_terminal)
+            convert::before_editing(
+                video,
+                *quality,
+                folder,
+                &mut input,
+                &mut output,
+                in_terminal,
+            )
         }
     }
 }

@@ -48,8 +48,8 @@ read_description() {
 
 if [[ $program == ffprobe ]]; then
     read_description "${!#}"
-    # The real one only counts when it is asked to, as it then reads the whole file.
-    has -count_packets "$@" || description="$(sed '/"nb_read_packets"/d' <<< "$description")"
+    # The real one only gives it when it is asked to, as it then reads the file.
+    has packet=pts_time "$@" || description="$(sed '/"pts_time"/d' <<< "$description")"
     printf '%s\n' "$description"
     exit
 fi
@@ -78,8 +78,7 @@ echo "[h264 @ 0x55d0] frame=    1 fps=0.0 q=0.0 size=1KiB time=99:00:00.00 bitra
 # Twice as fast as the video plays. ffmpeg knows nothing yet in its first report.
 seconds="$(sed -n 's/^ *"duration": "\([0-9]*\).*/\1/p' <<< "$description" | head -n 1)"
 if [[ -z $seconds ]]; then
-    images="$(sed -n 's/^ *"nb_read_packets": "\([0-9]*\).*/\1/p' <<< "$description" | head -n 1)"
-    seconds=$((images / 30))
+    seconds=$(($(grep -c '"pts_time"' <<< "$description") / 30))
 fi
 report() {
     [[ $progress != pipe:1 ]] || printf 'frame=1\nout_time_us=%s\nspeed=%s\nprogress=%s\n' "$@"

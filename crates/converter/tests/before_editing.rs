@@ -41,7 +41,7 @@ fn converts_a_video_beside_the_original() {
     for expected in [
         ["-c:v", "dnxhd"],
         ["-profile:v", "dnxhr_hq"],
-        ["-c:a", "pcm_s16le"],
+        ["-c:a:0", "pcm_s16le"],
         ["-f", "mov"],
     ] {
         assert!(asks(&conversions[0], &expected), "{conversions:?}");
@@ -263,7 +263,7 @@ fn a_file_that_is_not_a_video_is_refused_with_its_reason() {
         .with("/streams/0/disposition/attached_pic", 1);
     let picture = clip()
         .with("/format/duration", Value::Null)
-        .with("/streams/0/nb_read_packets", "1");
+        .shown_at([0.0].into_iter());
     let sound = clip().with("/streams/0/codec_type", "data");
     let bench = Bench::new("not-a-video")
         .folder("folder.mp4")
@@ -320,16 +320,22 @@ fn any_name_is_accepted() {
     assert_eq!(run.exit, 0, "{}", run.errors);
 }
 
-/// What OBS Studio leaves when the computer stops during a recording.
+/// What OBS Studio leaves when the computer stops during a recording, or what a browser
+/// records, without the rate of its images.
 #[test]
 fn a_video_that_does_not_give_its_duration_is_measured() {
-    let video = Video::h264_aac(60)
-        .with("/format/duration", Value::Null)
-        .with("/streams/0/nb_read_packets", "1800");
-    let bench = Bench::new("no-duration").video("clip.mkv", video);
-    let run = bench.run(&["before-editing", "clip.mkv"], "y\n");
-    assert_eq!(run.exit, 0, "{}", run.errors);
-    assert!(run.output.contains("1.7 GB"), "{}", run.output);
+    for rate in ["30/1", "1000/1"] {
+        let video = Video::h264_aac(60)
+            .image("h264", "matroska,webm")
+            .with("/format/duration", Value::Null)
+            .with("/streams/0/r_frame_rate", rate)
+            .with("/streams/0/avg_frame_rate", rate)
+            .shown_at((0..1800).map(|image| f64::from(image) / 30.0));
+        let bench = Bench::new("no-duration").video("clip.mkv", video);
+        let run = bench.run(&["before-editing", "clip.mkv"], "y\n");
+        assert_eq!(run.exit, 0, "{}", run.errors);
+        assert!(run.output.contains("1.7 GB"), "{}", run.output);
+    }
 }
 
 #[test]

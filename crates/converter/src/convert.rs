@@ -4,7 +4,7 @@ use std::io::{self, BufRead, Write};
 use std::path::Path;
 
 use pixodrome_converter_engine::{
-    Outcome, Request, Tools, Wanted, decide, describe, formats, produce,
+    Outcome, Quality, Request, Tools, Wanted, decide, describe, produce,
 };
 
 use crate::progress::Display;
@@ -12,6 +12,7 @@ use crate::{Exit, text};
 
 pub fn before_editing(
     video: &Path,
+    quality: Quality,
     folder: Option<&Path>,
     input: &mut dyn BufRead,
     output: &mut dyn Write,
@@ -20,7 +21,7 @@ pub fn before_editing(
     let prepared = Tools::find().and_then(|tools| {
         let described = describe(video, &tools)?;
         let request = Request {
-            wanted: Wanted::BeforeEditing(&formats::DNXHR_HQ),
+            wanted: Wanted::BeforeEditing(quality),
             folder,
         };
         let decision = decide(&described, request, &tools.codecs()?)?;
@@ -34,7 +35,11 @@ pub fn before_editing(
         }
     };
 
-    write!(output, "{}", text::decision(video, &decision))?;
+    if decision.outputs.is_empty() {
+        write!(output, "{}", text::already_read(&described, &decision))?;
+        return Ok(Exit::Success);
+    }
+    write!(output, "{}", text::decision(&described, quality, &decision))?;
     if !agrees(input, output)? {
         writeln!(output, "Nothing was converted.")?;
         return Ok(Exit::NothingConverted);

@@ -3,7 +3,9 @@
 use std::path::Path;
 use std::time::Duration;
 
-use pixodrome_converter_engine::{Decision, Failure, Refusal};
+use pixodrome_converter_engine::{
+    Decision, Failure, Format, ImageReason, Output, Quality, Refusal, Sound, Video,
+};
 
 const INSTALL_FFMPEG: &str = "\
 Install the ffmpeg of RPM Fusion, a source of software for Fedora: the one of
@@ -65,25 +67,152 @@ fn clock(time: Duration) -> String {
 fn codec(name: &str) -> String {
     match name {
         "aac" => "AAC",
+        "ac3" => "AC-3",
+        "alac" => "ALAC",
+        "apple_apac" => "APAC",
+        "apv" => "APV",
+        "av1" => "AV1",
+        "cfhd" => "CineForm",
         "dnxhd" => "DNxHR",
+        "dts" => "DTS",
+        "eac3" => "E-AC-3",
+        "ffv1" => "FFV1",
+        "flac" => "FLAC",
         "h264" => "H.264",
         "hevc" => "H.265",
-        "pcm_s16le" => "PCM",
+        "mjpeg" => "Motion JPEG",
+        "mp2" => "MP2",
+        "mp3" => "MP3",
+        "mpeg2video" => "MPEG-2",
+        "mpeg4" => "MPEG-4",
+        "opus" => "Opus",
+        "png" => "PNG",
+        "prores" => "ProRes",
+        "vorbis" => "Vorbis",
+        "vp8" => "VP8",
+        "vp9" => "VP9",
         "vvc" => "H.266",
+        other if other.starts_with("pcm_") => "PCM",
         other => return plain(other),
     }
     .into()
 }
 
+fn format_name(format: &Format) -> &'static str {
+    match format.code {
+        "dnxhr-hq" => "DNxHR HQ",
+        "dnxhr-hqx" => "DNxHR HQX",
+        "dnxhr-sq" => "DNxHR SQ",
+        other => other,
+    }
+}
+
+/// Instead of the question.
+pub fn already_read(video: &Video, decision: &Decision) -> String {
+    let name = name(&video.path);
+    let text = format!("DaVinci Resolve already reads {name}: there is nothing to convert.\n");
+    text + &left_out(video, decision)
+}
+
 /// What will be made, before the question.
-pub fn decision(video: &Path, decision: &Decision) -> String {
-    let mut text = format!("Video: {}\n", name(video));
+pub fn decision(video: &Video, quality: Quality, decision: &Decision) -> String {
+    let mut text = format!("Video: {}\n", name(&video.path));
     for output in &decision.outputs {
         text += &format!("New file: {}\n", place(&output.file));
-        text += &format!("Estimated size: {}\n", size(output.size));
+        text += &contents(video, output);
+        text += &left_out(video, decision);
+        text += &sizes(video, quality, output);
     }
     text += &format!("Free space: {}\n", size(decision.free));
     text + "The original video will not change.\n"
+}
+
+/// What becomes of the image and of each sound, and why.
+fn contents(video: &Video, output: &Output) -> String {
+    let codec_of_image = codec(&video.image.codec);
+    let mut text = match output.image {
+        None => format!("Image: {codec_of_image}, copied as it is\n"),
+        Some((format, reason)) => {
+            let why = match reason {
+                ImageReason::Codec | ImageReason::OldFile => "which DaVinci Resolve reads",
+                ImageReason::Irregular => "because its images are irregular",
+                ImageReason::Turned => "to be upright",
+            };
+            let format = format_name(format);
+            format!("Image: {codec_of_image} converted to {format}, {why}\n")
+        }
+    };
+    if video.image.irregular {
+        text += "Irregular images become regular, to stay in step with the sound.\n";
+    }
+    for kept in &output.sounds {
+        let label = sound_label(video, &kept.sound);
+        let codec_of_sound = codec(&kept.sound.codec);
+        text += &match kept.encoder {
+            None => format!("{label}: {codec_of_sound}, copied as it is\n"),
+            Some(encoder) => {
+                let another = if codec(encoder) == codec_of_sound {
+                    "another "
+                } else {
+                    ""
+                };
+                format!(
+                    "{label}: {codec_of_sound} converted to {another}{}\n",
+                    codec(encoder)
+                )
+            }
+        };
+    }
+    if output.sounds.iter().any(|kept| kept.encoder.is_some()) {
+        text += "Without this, DaVinci Resolve could be silent, and would show no error.\n";
+    } else if output.image.is_none() {
+        text += "Nothing is converted: DaVinci Resolve reads this in another kind of file.\n";
+    }
+    text
+}
+
+/// With its number if there are several.
+fn sound_label(video: &Video, sound: &Sound) -> String {
+    match video.sounds.iter().position(|other| other == sound) {
+        Some(place) if video.sounds.len() > 1 => format!("Sound {}", place + 1),
+        _ => "Sound".into(),
+    }
+}
+
+fn left_out(video: &Video, decision: &Decision) -> String {
+    let sounds = decision.left_out.iter().map(|sound| {
+        let (label, codec) = (sound_label(video, sound), codec(&sound.codec));
+        format!("{label}: left out, as this ffmpeg cannot read {codec}\n")
+    });
+    let mut text: String = sounds.collect();
+    if video.subtitles && !decision.outputs.is_empty() {
+        text += "Subtitles: left out\n";
+    }
+    text
+}
+
+/// The size of each choice.
+fn sizes(video: &Video, quality: Quality, output: &Output) -> String {
+    let mut text = format!("Estimated size: {}", size(output.size));
+    if let Some(other) = output.other_size {
+        let option = match quality {
+            Quality::High => "with --lighter",
+            Quality::Lighter => "without --lighter",
+        };
+        text += &format!(" ({} {option})", size(other));
+    }
+    text += "\n";
+    if quality == Quality::Lighter && output.other_size.is_none() {
+        let why = match output.image {
+            None => "the image is copied".to_owned(),
+            Some((format, _)) => {
+                let (bits, format) = (video.image.bits, format_name(format));
+                format!("the colors of a {bits}-bit video need {format}")
+            }
+        };
+        text += &format!("--lighter changes nothing here: {why}.\n");
+    }
+    text
 }
 
 /// `share` goes from 0 to 1.
