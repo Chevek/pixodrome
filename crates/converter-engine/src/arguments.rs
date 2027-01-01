@@ -40,6 +40,10 @@ pub(crate) fn of(video: &Video, output: &Output, tasks: Tasks) -> Vec<OsString> 
                 // It has other names, which DaVinci Resolve is not known to read.
                 add(&["-tag:v", "mp4v"]);
             }
+            if video.image.codec == "h264" && !output.keeps_details() {
+                // The messages beside the image: a camera can write there when and where it filmed.
+                add(&["-bsf:v", "filter_units=remove_types=6"]);
+            }
         }
         Some(new) => {
             for word in encoder(new, tasks.write) {

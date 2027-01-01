@@ -343,6 +343,24 @@ fn a_video_that_already_suits_is_copied() {
     assert_eq!(image("deep", ready("High 10"), "discord"), "libx264");
 }
 
+/// A camera can write in the image itself when and where it was filmed.
+#[test]
+fn a_copied_image_says_nothing_of_itself_or_is_converted() {
+    let ready = || Video::h264_aac(600).with("/streams/0/profile", "High");
+    for (name, video, encoder) in [
+        ("plain", ready(), "copy"),
+        // Without these messages, nobody could start this one from its middle.
+        ("messages", ready().relies_on_messages(), "libx264"),
+    ] {
+        let bench = bench(&format!("hidden-{name}"), video);
+        convert(&bench, &["--for", "discord"]);
+        let request = &bench.conversions()[0];
+        assert!(asks(request, &["-c:v", encoder]), "{request:?}");
+        let removed = ["-bsf:v", "filter_units=remove_types=6"];
+        assert_eq!(asks(request, &removed), encoder == "copy", "{request:?}");
+    }
+}
+
 #[test]
 fn a_video_that_is_already_small_is_not_reduced() {
     let calm = Video::h264_aac(600)

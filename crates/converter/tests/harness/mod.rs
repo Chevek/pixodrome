@@ -134,6 +134,12 @@ impl Video {
         self
     }
 
+    /// Only messages beside the H.264 image, which can also say where it was filmed, tell a player
+    /// where it can start. As the files of many cameras.
+    pub fn relies_on_messages(self) -> Self {
+        self.with("/format/relies_on_messages", true)
+    }
+
     /// Changes a field, such as `/streams/0/codec_name`. `null` removes it.
     pub fn with(mut self, pointer: &str, value: impl Into<Value>) -> Self {
         let (parent, field) = pointer.rsplit_once('/').unwrap();
@@ -445,7 +451,8 @@ impl Bench {
     /// The arguments of each conversion asked to `ffmpeg`.
     pub fn conversions(&self) -> Vec<Vec<OsString>> {
         let mut requests = self.requests();
-        requests.retain(|words| !words.iter().any(|word| word == "lavfi"));
+        // The others only ask something, and write no file.
+        requests.retain(|words| words.last().is_none_or(|word| word != "-"));
         requests
     }
 

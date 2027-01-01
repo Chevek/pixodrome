@@ -72,6 +72,10 @@ pub struct Image {
     pub turned: bool,
     /// Whether turning it exchanges its width and its height.
     pub(crate) sideways: bool,
+    /// Whether only messages beside an H.264 image say where a player can start, as in the files of
+    /// many cameras. Such messages can also hold when and where it was filmed. Known once
+    /// [`Video::look_closer`] is called.
+    pub(crate) relies_on_messages: bool,
     /// As `ffprobe` names the way its colours are coded, such as `bt709`.
     pub(crate) colours: Option<String>,
     /// As `ffprobe` names its purest red, green and blue.
@@ -111,6 +115,17 @@ impl Video {
     pub fn number_of(&self, sound: &Sound) -> usize {
         let before = self.sounds.iter().take_while(|other| *other != sound);
         before.count() + 1
+    }
+
+    /// Learns what only matters if the image is copied, as it reads the whole file. Returns whether
+    /// it must then be decided again.
+    pub(crate) fn look_closer(&mut self, tools: &Tools) -> Result<bool, Refusal> {
+        let image = &mut self.image;
+        if image.codec == "h264" && !image.relies_on_messages {
+            image.relies_on_messages = relies_on_messages(&self.path, tools, image.index)?;
+            return Ok(image.relies_on_messages);
+        }
+        Ok(false)
     }
 }
 
@@ -242,6 +257,25 @@ fn times(packets: &[Packet]) -> impl Iterator<Item = f64> {
         .iter()
         .filter_map(|packet| packet.pts_time.as_deref());
     times.filter_map(number)
+}
+
+/// Looks for an H.264 image where a player can start, though it is not of the kind that says it by
+/// itself. Nothing is decoded.
+fn relies_on_messages(path: &Path, tools: &Tools, index: u32) -> Result<bool, Refusal> {
+    let answer = tools
+        .command(Program::Ffmpeg)
+        .args(["-v", "error", "-nostdin", "-i"])
+        .arg(file_argument(path))
+        .args(["-map", &format!("0:{index}"), "-c", "copy", "-bsf:v"])
+        .arg("filter_units=pass_types=1-4,noise=drop=not(key)")
+        .args(["-frames:v", "1", "-f", "data", "-"])
+        .output()
+        .map_err(|error| Refusal::ToolFailed {
+            program: Program::Ffmpeg,
+            detail: error.to_string(),
+        })?;
+    // Without an answer, the image is converted: nothing can then be hidden in it.
+    Ok(!answer.status.success() || !answer.stdout.is_empty())
 }
 
 fn ask(path: &Path, tools: &Tools, options: &[&str]) -> Result<Answer, Refusal> {
@@ -410,6 +444,7 @@ impl Stream {
             irregular: regular.irregular,
             turned: self.side_data_list.iter().any(turned),
             sideways: self.side_data_list.iter().any(sideways),
+            relies_on_messages: false,
             colours: known(&self.color_space),
             primaries: known(&self.color_primaries),
             transfer: known(&self.color_transfer),

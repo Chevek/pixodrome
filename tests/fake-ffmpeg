@@ -101,8 +101,13 @@ if [[ $encoder == *_vaapi || $encoder == *_nvenc ]]; then
     fi
 fi
 
-output="$(path_of "${!#}")"
 read_description "$input"
+# Only a question: does a whole image need a message to be known as such?
+if has "filter_units=pass_types=1-4,noise=drop=not(key)" "$@"; then
+    ! grep -q '"relies_on_messages": true' <<< "$description" || echo "its image"
+    exit
+fi
+output="$(path_of "${!#}")"
 if [[ -e $output ]] && ! has -y "$@"; then
     fail "File '$output' already exists. Exiting."
 fi

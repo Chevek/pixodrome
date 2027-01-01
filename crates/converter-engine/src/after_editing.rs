@@ -163,6 +163,7 @@ fn as_it_is(
         && image.profile.as_deref().is_some_and(plays)
         && !image.irregular
         && !image.turned
+        && !image.relies_on_messages
         && !image.is_hdr()
         && fit(image.upright(), usage.largest) == image.upright()
         && usage

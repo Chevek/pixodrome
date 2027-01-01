@@ -167,8 +167,11 @@ fn plan(
     cards: &mut Cards,
     disks: &mut Vec<Disk>,
 ) -> Result<Plan, Refusal> {
-    let video = describe(path, tools)?;
+    let mut video = describe(path, tools)?;
     let mut decision = decide(&video, request, codecs, cards)?;
+    if decision.copies_image() && video.look_closer(tools)? {
+        decision = decide(&video, request, codecs, cards)?;
+    }
     decision.keep_what_fits(|output| {
         let notes = output.notes(&video);
         disks::add(disks, folder_of(&output.file), output.size, notes)
@@ -177,6 +180,16 @@ fn plan(
 }
 
 impl Decision {
+    /// Or leaves it where it is, as it is already read.
+    fn copies_image(&self) -> bool {
+        let mut outputs = self.outputs.iter();
+        self.is_nothing_to_do() || outputs.any(|output| output.image.is_none())
+    }
+
+    fn is_nothing_to_do(&self) -> bool {
+        self.outputs.is_empty() && self.refused.is_empty()
+    }
+
     /// A file that its disk does not accept does not prevent the others.
     fn keep_what_fits(
         &mut self,
@@ -374,7 +387,7 @@ impl Planned {
 impl Plan {
     /// The video is already as wanted: it counts as a success, without a new file.
     pub fn is_already_read(&self) -> bool {
-        self.decision.outputs.is_empty() && self.decision.refused.is_empty()
+        self.decision.is_nothing_to_do()
     }
 
     /// No new file has them.

@@ -373,6 +373,30 @@ filmed() {
     rm -r ~/filmed.mp4 "$folder"
 }
 
+# What a camera wrote in the image itself is not shared, even if this image is copied. That of a camera
+# that also needs it to start from the middle is converted.
+hidden() {
+    local kind options expected file found frame folder=~/new/hidden
+    mkdir "$folder"
+    for kind in closed open; do
+        options=(-g 25) expected=copied
+        [[ $kind == closed ]] || options+=(-x264-params open-gop=1) expected="converted to H.264"
+        make ~/$kind.mts -f lavfi -i testsrc2=s=1280x720:r=25:d=4 -f lavfi -i sine=d=4 -c:v libx264 -b:v 2M "${options[@]}" -pix_fmt yuv420p \
+            -bsf:v "h264_metadata=sei_user_data=17ee8c60f84d11d98cd60800200c9a66+2026-08-15 N48.8584 E2.2945" -c:a aac
+        pixodrome-converter after-editing --yes --for discord --limit discord=2MB --folder "$folder" ~/$kind.mts > ~/hidden.output 2>&1 || true
+        file="$folder/$kind - Discord.mp4"
+        found="$(grep -o "^Image: H.264,\? $expected" ~/hidden.output || true)"
+        # Each image, one more when it is converted, then one from the middle.
+        frame="$(count_images "$file") $(ffmpeg -nostdin -v error -ss 2.5 -i "$file" -map 0:v -frames:v 1 -f framecrc - | grep -vc "^#" || true)"
+        if [[ -n $found && $frame =~ ^10[01]\ 1$ && $(grep -ac "N48.8584" ~/$kind.mts) != 0 ]] && ! grep -aq "N48.8584" "$file"; then
+            echo "ok   $kind.mts: what the camera hid in its image is not shared"
+        else
+            echo "FAIL $kind.mts: images $frame; $(< ~/hidden.output)"
+        fi
+    done
+    rm -r ~/closed.mts ~/open.mts "$folder"
+}
+
 # DaVinci Resolve already reads what was made: there is nothing more to make.
 again() {
     mkdir ~/again
@@ -411,6 +435,7 @@ wait
     phone
     title
     filmed
+    hidden
     again
     full_disk
     long_video
