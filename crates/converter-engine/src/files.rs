@@ -140,7 +140,10 @@ impl Drop for Unfinished {
 fn rename_to_free(from: &Path, to: &Path) -> io::Result<()> {
     match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
         // Some file systems cannot promise it, such as those of a network.
-        Err(Errno::INVAL | Errno::NOSYS | Errno::NOTSUP) if !is_taken(to) => fs::rename(from, to),
+        Err(Errno::INVAL | Errno::NOSYS | Errno::NOTSUP) if is_taken(to) => {
+            Err(ErrorKind::AlreadyExists.into())
+        }
+        Err(Errno::INVAL | Errno::NOSYS | Errno::NOTSUP) => fs::rename(from, to),
         result => Ok(result?),
     }
 }
