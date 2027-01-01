@@ -221,6 +221,7 @@ Un nouveau code : sa variante, avant `Other`, puis sa phrase dans `crates/cli/sr
 - Une entrée dans la table de `crates/converter-engine/src/formats.rs` : ses codecs, son conteneur, et comment calculer sa taille. Un calcul nouveau s'ajoute à `ImageSize` ou `SoundSize`, au même endroit.
 - Le nom de ses codecs, tel que l'utilisateur les connaît : `codec` dans `crates/converter/src/text.rs`.
 - Les encodeurs qu'il demande, dans la liste `CODECS` de `crates/converter/tests/harness/mod.rs`, et un test dans `crates/converter/tests/`.
+- Une ligne dans `tests/containers/converter-formats.sh`, pour le vrai `ffmpeg`.
 - Le format et son usage : [`recherche-convertisseur.md`](../documentations/recherche-convertisseur.md).
 
 ### Une nouvelle interface
@@ -252,7 +253,7 @@ Une version est retirée à sa fin de vie officielle (décision du mainteneur, 2
     À la fin, la liste des cas en échec, comme `7:1934:3` (graine, machine, choix). `PIXODROME_SEEDS=7:1934:3` n'en refait qu'un, en moins d'une seconde une fois compilé ; `PIXODROME_SEEDS=7`, toute la graine. `usual:…` est un cas du tirage de `tools/check.sh`. Chercher qui a tort, le code ou le modèle du test, avant de changer l'un ou l'autre, puis ajouter un test fixe, qui ne dépend d'aucune graine.
   - Chaque nuit, GitHub essaie 40 graines neuves (`.github/workflows/random-machines.yml`). Après un échec, il reprend les mêmes jusqu'à ce qu'elles réussissent (`tools/next-seeds.sh`). Le journal nomme chaque cas : `gh run view NUMERO --log-failed | grep 'This was the case'`. Le rejouer ici, sur le commit de cette nuit-là si `main` a changé depuis : une modification du test ou du catalogue peut donner d'autres machines à la même graine.
 - Application et commande : `crates/application/tests/` et `crates/cli/tests/`, avec `fake_computer`, qui simule aussi les commandes. `crates/cli/tests/harness` lance `apply` de bout en bout avec le vrai assistant.
-- Convertisseur : `crates/converter/tests/`, la commande entière, avec `tests/fake-ffmpeg` à la place de `ffmpeg` et de `ffprobe`. Il décrit la vidéo voulue, note ce qui lui est demandé, et échoue sur commande. Après chaque lancement, `harness` vérifie que les fichiers déjà là sont intacts et qu'aucun fichier provisoire ne reste.
+- Convertisseur : `crates/converter/tests/`, la commande entière, avec `tests/fake-ffmpeg` à la place de `ffmpeg` et de `ffprobe`. Il décrit la vidéo voulue, note ce qui lui est demandé, et échoue sur commande. Après chaque lancement, `harness` vérifie que les fichiers déjà là sont intacts et qu'aucun fichier provisoire ne reste. Le vrai `ffmpeg` : `tests/containers/converter.sh`, chaque nuit ; le vrai DaVinci Resolve : `tools/resolve.sh import`, à la main.
 - Un script de `system/` : `tests/*.sh`.
 - Vraies commandes : `tests/containers/README.md`. Vraie session et vrai démarrage : `tests/vm/`.
 - Le vrai DaVinci Resolve, installé par Pixodrome puis ouvert et piloté dans un conteneur : `tools/resolve.sh`, [mode d'emploi](../tools/resolve/README.md). À la main seulement : il faut son fichier, que le dépôt ne peut pas contenir.
