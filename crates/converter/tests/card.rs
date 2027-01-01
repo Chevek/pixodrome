@@ -231,6 +231,14 @@ fn the_most_powerful_card_that_works_is_used_whatever_its_number() {
         convert(&second, &[]);
         assert_eq!(device(&second), format!("renderD{}", small.device));
     }
+    let arc = Card {
+        driver: "xe",
+        address: "0000:04:00.0",
+        ..numbered(&INTEL, 129)
+    };
+    let intel = bench("intel-both").card(&INTEL, &ALL).card(&arc, &ALL);
+    convert(&intel, &[]);
+    assert_eq!(device(&intel), "renderD129");
     let laptop = bench("laptop")
         .card(&INTEL, &ALL)
         .card(&NVIDIA, &["h264_nvenc ok"]);
@@ -387,6 +395,16 @@ fn a_program_learns_that_the_card_failed() {
             "reason": failed,
         })
     );
+    // The whole work is longer than announced: it is not finished before its end.
+    let shares = events.iter().filter(|event| event["event"] == "progress");
+    let shares: Vec<_> = shares
+        .map(|event| event["all_share"].as_f64().unwrap())
+        .collect();
+    assert!(shares.is_sorted(), "{shares:?}");
+    let [.., half, end] = shares[..] else {
+        panic!("{shares:?}");
+    };
+    assert!(half < 1.0 && end == 1.0, "{shares:?}");
     let result = &of("report")["videos"][0]["files"][0];
     assert_eq!(result["outcome"], "done");
     assert_eq!(result["card_failed"], failed);
@@ -410,6 +428,16 @@ fn a_card_that_does_not_obey_a_limit_is_replaced() {
     let found = encoders(&bench, &options);
     // Smaller, then by what has the last word.
     assert_eq!(found, ["h264_vaapi", "h264_vaapi", "libx264"]);
+}
+
+/// Its own memory, which has nothing to do with that of the computer.
+#[test]
+fn a_card_without_enough_memory_is_replaced() {
+    let bench = bench("memory").card(&AMD, &ALL).ffmpeg_fails(
+        "h264_vaapi",
+        "[h264_vaapi @ 0x55d0] Failed to map: Cannot allocate memory",
+    );
+    assert_eq!(encoders(&bench, &[]), ["h264_vaapi", "libx264"]);
 }
 
 /// The processor would fail as well.
