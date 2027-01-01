@@ -6,8 +6,8 @@ use std::time::Duration;
 use crate::after_editing;
 
 use pixodrome_converter_engine::{
-    Batch, Disk, Failure, Format, ImageReason, Output, Overall, Plan, Quality, Refusal, Sound, Use,
-    Video, Wanted,
+    Batch, Disk, Failure, Format, ImageReason, Output, Overall, Plan, Quality, Reading, Refusal,
+    Sound, Use, Video, Wanted,
 };
 
 const INSTALL_FFMPEG: &str = "\
@@ -172,6 +172,9 @@ pub fn decision(plan: &Plan, wanted: &Wanted) -> String {
 pub fn whole_decision(batch: &Batch) -> String {
     let count = batch.to_convert();
     let mut text = String::new();
+    if batch.asks_two_readings_for_nothing() {
+        text += "--read-twice changes nothing here: no new file loses quality to a limit.\n";
+    }
     if let [disk] = &batch.disks[..] {
         if batch.files() > 1 {
             text += &format!("All the new files: {}\n", size(disk.needed));
@@ -325,6 +328,11 @@ pub fn progress(share: f64, left: Option<Duration>) -> String {
     }
 }
 
+/// Before the progress of a file, which counts both readings.
+pub fn reading(reading: &Reading) -> String {
+    format!("Reading {} of 2: ", reading.number)
+}
+
 /// After the progress of a file among others.
 pub fn overall(batch: &Batch, all: &Overall) -> String {
     let text = progress(all.share, all.left).replacen(" done", "", 1);
@@ -431,7 +439,7 @@ pub fn disk_full(disk: &Disk, batch: &Batch) -> String {
         "Not enough free space: about {} are needed, and {} are left in {}\n\
          Free some space, or choose a folder on another disk with --folder DIR{fewer}.\n\
          Nothing was converted.\n",
-        size(disk.needed),
+        size(disk.needed_at_once()),
         size(disk.free),
         place(&disk.folder)
     )

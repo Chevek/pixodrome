@@ -3,21 +3,23 @@
 use std::io::BufRead;
 use std::time::Duration;
 
-use crate::arguments;
-use crate::files::Unfinished;
+use crate::files::{Unfinished, UnfinishedFolder};
 use crate::follow::{self, End, Reports};
+use crate::readings::{self, Pass, Reading, Readings};
 use crate::tools::{Program, Tools, file_argument};
 use crate::{Failure, Outcome, Output, Stop, Video, size_limit};
 
 /// How far a file is.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Progress {
-    /// How much of the video is converted.
+    /// How much of the video is converted. Two readings count for more than one.
     pub done: Duration,
-    /// The whole video.
+    /// The whole video, counted in the same way.
     pub total: Duration,
     /// The time left, at the speed so far. Unknown at the start.
     pub left: Option<Duration>,
+    /// How far the reading in progress is, if the video is read twice.
+    pub reading: Option<Reading>,
 }
 
 impl Progress {
@@ -33,7 +35,12 @@ pub(crate) enum Step {
     /// About twice per second.
     Progress(Progress),
     /// This many bytes are over the limit of a service: the file is made again, smaller.
-    Again { size: u64, limit: u64 },
+    Again {
+        size: u64,
+        limit: u64,
+        /// Whether the first reading of the video serves again.
+        only_second: bool,
+    },
 }
 
 /// Waits for the end. The original is only read.
@@ -63,20 +70,37 @@ fn make(
         detail: error.to_string(),
     };
     let unfinished = Unfinished::create(&output.name).map_err(file_error)?;
-    let run = |output: &Output, watch: &mut dyn FnMut(Step)| {
-        let mut watch_progress = |progress| watch(Step::Progress(progress));
-        let done = run(video, output, &unfinished, tools, stop, &mut watch_progress)?;
+    let notes = output.is_read_twice();
+    let notes = notes.then(|| UnfinishedFolder::create(&output.name));
+    let notes = notes.transpose().map_err(file_error)?;
+    let run = |output: &Output, only_second: bool, watch: &mut dyn FnMut(Step)| {
+        let passes = match &notes {
+            None => &[Pass::Only][..],
+            Some(notes) if only_second => &[Pass::Second(notes)],
+            Some(notes) => &[Pass::First(notes), Pass::Second(notes)],
+        };
+        let mut readings = Readings::new(only_second);
+        let mut done = None;
+        for pass in passes {
+            let mut watch = |reading| watch(Step::Progress(readings.whole(*pass, reading)));
+            done = run(video, output, *pass, &unfinished, tools, stop, &mut watch)?;
+        }
         let size = unfinished.size().map_err(file_error)?;
         Ok::<_, Failure>((done, size))
     };
-    let (mut done, mut size) = run(output, watch)?;
+    let (mut done, mut size) = run(output, false, watch)?;
     if let Some(limit) = output.smallest_limit().filter(|limit| size > *limit) {
         // Only once: what cannot obey would not obey better.
-        if let Some(smaller) = size_limit::smaller(output, size, limit)
+        let only_second = notes.is_some() && readings::serves_again(size, limit);
+        if let Some(smaller) = size_limit::smaller(output, size, limit, only_second)
             && !stop.is_requested()
         {
-            watch(Step::Again { size, limit });
-            (done, size) = run(&smaller, watch)?;
+            watch(Step::Again {
+                size,
+                limit,
+                only_second,
+            });
+            (done, size) = run(&smaller, only_second, watch)?;
         }
         if size > limit {
             return Err(Failure::OverLimit { size, limit });
@@ -94,6 +118,7 @@ fn make(
 fn run(
     video: &Video,
     output: &Output,
+    pass: Pass,
     unfinished: &Unfinished,
     tools: &Tools,
     stop: &Stop,
@@ -104,8 +129,9 @@ fn run(
     // "-y": the unfinished file is already there, to keep its name.
     command.args(["-v", "error", "-nostdin", "-nostats", "-y"]);
     command.args(["-progress", "pipe:1"]);
-    command.args(arguments::of(video, output));
-    command.arg(file_argument(unfinished.path()));
+    let (arguments, elsewhere) = pass.arguments(video, output);
+    command.args(arguments);
+    command.arg(file_argument(elsewhere.unwrap_or(unfinished.path())));
 
     let sounds = video.sounds.iter().map(|sound| &sound.codec);
     let codecs = sounds.chain([&video.image.codec]).cloned().collect();

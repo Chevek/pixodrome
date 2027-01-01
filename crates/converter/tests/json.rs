@@ -328,6 +328,7 @@ fn says_what_each_file_is_for() {
             "sounds": [{ "number": 1, "codec": "pcm_s16le", "encoder": "aac", "channels": 2 }],
             "sounds_not_taken": [2],
             "size_limits": [],
+            "read_twice": false,
             "good_up_to_seconds": null,
             "file": place("a - Share Anywhere, TV.mp4"),
             "size": shared["size"],

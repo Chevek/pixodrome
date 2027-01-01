@@ -210,6 +210,7 @@ long_video() {
             echo "FAIL ten minutes for $name:$wrong"
         fi
     done
+    read_twice "$folder"
     # Already under a limit that would spoil its image: it is copied.
     mkdir "$folder/again"
     if pixodrome-converter after-editing --yes --for discord --limit discord=25MB --folder "$folder/again" \
@@ -220,6 +221,25 @@ long_video() {
         echo "FAIL a video already under the limit: $(< ~/long.output)"
     fi
     rm -r ~/long.mov "$folder"
+}
+# The same video again for Discord, from two readings: under the limit, whole, and nothing else is left.
+read_twice() {
+    local folder="$1/twice" code=0 size after
+    local file="$folder/long - Discord.mp4"
+    mkdir "$folder"
+    timeout 300 pixodrome-converter after-editing --yes --for discord --read-twice --folder "$folder" ~/long.mov \
+        > ~/twice.output 2>&1 || code=$?
+    if [[ $code != 0 || $(ls -A "$folder") != "long - Discord.mp4" ]] || ! grep -q 'Reading 2 of 2' ~/twice.output; then
+        echo "FAIL two readings: the converter ends with $code, and leaves: $(ls -A "$folder")"$'\n'"$(< ~/twice.output)"
+        return
+    fi
+    size="$(stat -c %s "$file")" after="$(probe format=duration "$file")"
+    if holds "$size <= 20000000 && $size >= 16000000 && ($after - 600)^2 <= 0.1^2" &&
+        [[ $(probe stream=codec_name "$file" | xargs) == "h264 aac" ]]; then
+        echo "ok   ten minutes read twice for Discord: $size bytes$(grep -q 'made again' ~/twice.output && echo ", made again")"
+    else
+        echo "FAIL two readings: $size bytes, $after s"
+    fi
 }
 image_of() { ffmpeg -nostdin -v error -i "$1" -map 0:v -c copy -f md5 -; }
 

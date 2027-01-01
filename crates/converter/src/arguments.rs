@@ -29,6 +29,10 @@ overwritten. Ctrl+C stops: the finished files stay.
   --limit USE=SIZE
                  the largest file that this use accepts, for whatsapp and
                  discord, such as discord=50MB with a subscription
+  --read-twice   for whatsapp and discord, when their limit spoils the image:
+                 read the video a first time to find its busiest moments, then
+                 give them more room. They look clearly better, the rest about
+                 the same, but it takes almost twice as long
   --lighter      before editing, make smaller files, with a little less quality
   --folder DIR   put the new files there, instead of beside each original
   --yes          do not ask
@@ -48,6 +52,7 @@ pub enum Command {
         wanted: Wanted,
         /// In bytes, instead of those of the services.
         limits: Vec<(&'static Use, u64)>,
+        read_twice: bool,
         folder: Option<PathBuf>,
         /// Without the question.
         agreed: bool,
@@ -66,7 +71,7 @@ pub fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Command, St
     };
     let (mut videos, mut folder, mut quality) = (Vec::new(), None, Quality::High);
     let (mut agreed, mut json, mut uses) = (false, false, Vec::new());
-    let mut limits = Vec::new();
+    let (mut limits, mut read_twice) = (Vec::new(), false);
     while let Some(argument) = arguments.next() {
         match argument.to_str() {
             Some("--help") => return Ok(Command::Help),
@@ -83,6 +88,8 @@ pub fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Command, St
                 let given = arguments.next().ok_or("Say which limit after --limit.")?;
                 limits.extend(limits::read(&given)?);
             }
+            Some("--read-twice") if !before_editing => read_twice = true,
+            Some("--read-twice") => return Err("--read-twice is only for after-editing.".into()),
             Some("--limit") => return Err("--limit is only for after-editing.".into()),
             Some("--lighter") => return Err("--lighter is only for before-editing.".into()),
             Some("--for") => return Err("--for is only for after-editing.".into()),
@@ -111,6 +118,7 @@ pub fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Command, St
             false => Wanted::AfterEditing(uses),
         },
         limits,
+        read_twice,
         folder,
         agreed,
         json,

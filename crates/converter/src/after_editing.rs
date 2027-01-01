@@ -28,6 +28,9 @@ pub fn decision(plan: &Plan) -> String {
         for (usage, limit) in &output.limits {
             text += &limit_of(usage, limit);
         }
+        if output.is_read_twice() {
+            text += "The video is read twice, to give more room to its busiest moments.\n";
+        }
         text += &warnings(output);
     }
     text
@@ -103,6 +106,9 @@ fn warnings(output: &Output) -> String {
             size(limit),
             at_most(good_up_to)
         );
+        if !output.is_read_twice() {
+            text += "With --read-twice, its busiest moments look better, but it takes longer.\n";
+        }
     }
     if output.image.as_ref().is_some_and(|new| new.loses_hdr) {
         text += &format!(

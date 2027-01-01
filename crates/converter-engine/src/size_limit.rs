@@ -4,7 +4,6 @@
 
 use std::time::Duration;
 
-use crate::quality::Goal;
 use crate::uses::SoundWish;
 use crate::{Output, Rate, Refusal};
 
@@ -151,19 +150,19 @@ fn pixels((width, height): (u64, u64)) -> f64 {
     (width * height) as f64
 }
 
-/// What to make instead of a file that is over the limit: an image with fewer pixels, and as
-/// many bits for each. None if the image is copied.
-pub(crate) fn smaller(output: &Output, size: u64, limit: u64) -> Option<Output> {
+/// What to make instead of a file that is over the limit: an image with fewer pixels, unless
+/// its size has to stay, and with fewer bits. None if the image is copied.
+pub(crate) fn smaller(output: &Output, size: u64, limit: u64, same_image: bool) -> Option<Output> {
     let share = limit as f64 / size as f64 * AGAIN;
     let mut smaller = output.clone();
     let image = smaller.image.as_mut()?;
-    (image.width, image.height) = reduced((image.width, image.height), share.sqrt());
-    if let Some(Goal::Level {
-        most_bits_per_second: Some(most),
-        ..
-    }) = &mut image.goal
+    if !same_image {
+        (image.width, image.height) = reduced((image.width, image.height), share.sqrt());
+    }
+    if let Some(goal) = image.goal
+        && let Some(most) = goal.most()
     {
-        *most = (*most as f64 * share) as u64;
+        image.goal = Some(goal.with_most((most as f64 * share) as u64));
     }
     Some(smaller)
 }

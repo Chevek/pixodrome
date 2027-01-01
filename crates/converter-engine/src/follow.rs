@@ -176,7 +176,12 @@ impl<'a> Reports<'a> {
                         let left = total.saturating_sub(done).as_secs_f64();
                         Duration::try_from_secs_f64(left / speed).ok()
                     });
-                    (self.watch)(Progress { done, total, left });
+                    (self.watch)(Progress {
+                        done,
+                        total,
+                        left,
+                        reading: None,
+                    });
                 }
             }
             _ => {}

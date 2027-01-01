@@ -64,6 +64,7 @@ impl View for Json<'_> {
                 Wanted::AfterEditing(_) => "after-editing",
             },
             "lighter": matches!(batch.wanted, Wanted::BeforeEditing(Quality::Lighter)),
+            "read_twice": batch.read_twice,
             "videos": videos.collect::<Vec<_>>(),
             "disks": disks.collect::<Vec<_>>(),
             "unfinished": batch.left_over.iter().map(|file| place(file)).collect::<Vec<_>>(),
@@ -75,7 +76,7 @@ impl View for Json<'_> {
             json!({
                 "code": "not-enough-space",
                 "folder": place(&disk.folder),
-                "needed": disk.needed,
+                "needed": disk.needed_at_once(),
                 "free": disk.free,
             })
         });
@@ -101,14 +102,21 @@ impl View for Json<'_> {
                     "file": place(&output.file),
                 }),
             )),
-            Event::Progress { number, file, all } => self.write(&json!({
-                "event": "progress",
-                "position": number + 1,
-                "share": share(file.share()),
-                "seconds_left": file.left.map(seconds),
-                "all_share": share(all.share),
-                "all_seconds_left": all.left.map(seconds),
-            })),
+            Event::Progress { number, file, all } => {
+                let mut about = json!({
+                    "event": "progress",
+                    "position": number + 1,
+                    "share": share(file.share()),
+                    "seconds_left": file.left.map(seconds),
+                    "all_share": share(all.share),
+                    "all_seconds_left": all.left.map(seconds),
+                });
+                if let Some(reading) = &file.reading {
+                    about["reading"] = reading.number.into();
+                    about["reading_share"] = share(reading.share).into();
+                }
+                self.write(&about)
+            }
             Event::Again {
                 number,
                 output,
@@ -229,6 +237,7 @@ fn decided_file(video: &Video, output: &Output) -> Value {
         let others = output.other_sounds.iter();
         let others: Vec<_> = others.map(|sound| video.number_of(sound)).collect();
         file["sounds_not_taken"] = others.into();
+        file["read_twice"] = output.is_read_twice().into();
         file["size_varies"] = output.size_varies().into();
         let limits = output.limits.iter().map(|(usage, limit)| {
             json!({ "use": usage.code, "size": limit.bytes, "checked": limit.checked })

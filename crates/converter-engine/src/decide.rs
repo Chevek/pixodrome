@@ -13,7 +13,7 @@ use crate::formats::{ImageSize, dnxhr_bytes};
 use crate::quality::Goal;
 use crate::tools::Codecs;
 use crate::uses::{Limit, Use};
-use crate::{Format, Rate, Refusal, Video, after_editing};
+use crate::{Format, Rate, Refusal, Video, after_editing, readings};
 
 /// What the user wants to do with a video.
 #[derive(Debug, Clone)]
@@ -29,6 +29,9 @@ pub struct Request<'a> {
     pub wanted: Wanted,
     /// After editing, the limits that the user changes, in bytes.
     pub limits: &'a [(&'static Use, u64)],
+    /// After editing, to read the video twice for each file whose limit takes bits away: its
+    /// busiest moments look better, but it takes longer.
+    pub read_twice: bool,
     /// Where the new files go: beside the original without one.
     pub folder: Option<&'a Path>,
 }
@@ -82,6 +85,8 @@ pub(crate) struct Recipe {
     pub container: Container,
     /// See [`Output::good_up_to`].
     pub good_up_to: Option<Duration>,
+    /// Whether a limit takes bits away from the image.
+    pub limited: bool,
 }
 
 /// What the image is converted to.
@@ -208,7 +213,7 @@ pub(crate) fn decide(
     let folder = request.folder.unwrap_or_else(|| folder_of(&video.path));
     match &request.wanted {
         Wanted::BeforeEditing(quality) => before(video, *quality, folder, codecs),
-        Wanted::AfterEditing(uses) => after(video, uses, request.limits, folder, codecs),
+        Wanted::AfterEditing(uses) => after(video, uses, request, folder, codecs),
     }
 }
 
@@ -229,6 +234,7 @@ fn before(
             sounds: plan.sounds,
             container: plan.container,
             good_up_to: None,
+            limited: false,
         };
         outputs.push(Output {
             other_size,
@@ -245,13 +251,17 @@ fn before(
 fn after(
     video: &Video,
     uses: &[&'static Use],
-    limits: &[(&'static Use, u64)],
+    request: &Request,
     folder: &Path,
     codecs: &Codecs,
 ) -> Result<Decision, Refusal> {
+    let limits = request.limits;
     let plan = after_editing::plan(video, uses, limits, codecs)?;
     check_folder(folder)?;
-    let files = plan.files.into_iter().map(|(uses, recipe)| {
+    let files = plan.files.into_iter().map(|(uses, mut recipe)| {
+        if request.read_twice {
+            readings::ask(&mut recipe);
+        }
         let names: Vec<_> = uses.iter().map(|usage| usage.name).collect();
         let other_sounds = after_editing::other_sounds(&recipe, video, &plan.left_out);
         let size = after_editing::size(video, &recipe);

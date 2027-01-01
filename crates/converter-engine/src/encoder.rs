@@ -59,10 +59,15 @@ pub(crate) fn slowness(encoder: &str) -> f64 {
 
 /// The arguments of `ffmpeg` that ask it for this quality.
 pub(crate) fn arguments(encoder: &str, goal: Goal) -> Vec<String> {
-    let Goal::Level {
-        level,
-        most_bits_per_second: most,
-    } = goal;
+    let (level, most) = match goal {
+        Goal::Level {
+            level,
+            most_bits_per_second,
+        } => (level, most_bits_per_second),
+        Goal::TwoReadings {
+            bits_per_second, ..
+        } => return two_readings(bits_per_second),
+    };
     let mut words = vec!["-crf", setting(encoder, level).0];
     let (most, twice) = (
         most.unwrap_or(0).to_string(),
@@ -76,4 +81,21 @@ pub(crate) fn arguments(encoder: &str, goal: Goal) -> Vec<String> {
         _ => words.extend(["-maxrate", &most, "-bufsize", &twice]),
     }
     words.into_iter().map(str::to_owned).collect()
+}
+
+/// The same for both readings of a video by libx264. A moment can have four times the average,
+/// and a calm one never more than it needs: without `-qmin`, it would fill the limit for
+/// nothing.
+fn two_readings(bits_per_second: u64) -> Vec<String> {
+    let most = bits_per_second * 4;
+    let words = [
+        ("-b:v", bits_per_second),
+        ("-maxrate", most),
+        ("-bufsize", most * 2),
+        ("-qmin", 16),
+    ];
+    let words = words.into_iter();
+    words
+        .flat_map(|(option, value)| [option.to_owned(), value.to_string()])
+        .collect()
 }

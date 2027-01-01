@@ -95,17 +95,13 @@ fn recipe(
         None => image.per_second,
     };
     let mut goal = Goal::level(wish.level, wish.most_megabits, size.0 * size.1);
-    let mut good_up_to = None;
+    let (mut good_up_to, mut limited) = (None, false);
     if let Some(limit) = limit {
-        let Goal::Level {
-            most_bits_per_second: most,
-            ..
-        } = &mut goal;
         let unlimited = Unlimited {
             duration: video.duration,
             size,
             per_second,
-            most_bits_per_second: most.unwrap_or(u64::MAX),
+            most_bits_per_second: goal.most().unwrap_or(u64::MAX),
             sound: kept.first().map(|_| &usage.sound),
             original_bits_per_second: image.bits_per_second,
         };
@@ -116,8 +112,8 @@ fn recipe(
             return Ok(recipe);
         }
         if let Some(fit) = fit? {
-            (size, *most) = (fit.size, Some(fit.most_bits_per_second));
-            good_up_to = fit.good_up_to;
+            (size, goal) = (fit.size, goal.with_most(fit.most_bits_per_second));
+            (good_up_to, limited) = (fit.good_up_to, true);
             for wish in kept.iter_mut().filter_map(|kept| kept.wish.as_mut()) {
                 wish.kilobits = fit.kilobits;
             }
@@ -138,6 +134,7 @@ fn recipe(
         sounds: kept,
         container: format.container,
         good_up_to,
+        limited,
     })
 }
 
@@ -176,6 +173,7 @@ fn as_it_is(
         sounds: sounds.collect(),
         container: Container::Mp4,
         good_up_to: None,
+        limited: false,
     };
     (suits && size_limit::is_under(size(video, &recipe), limit)).then_some(recipe)
 }

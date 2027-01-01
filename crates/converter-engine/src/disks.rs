@@ -18,6 +18,9 @@ pub struct Disk {
     pub folder: PathBuf,
     /// The estimated size of all that goes there, in bytes.
     pub needed: u64,
+    /// What the work also needs there, in bytes: deleted after each file, so only the most
+    /// counts.
+    notes: u64,
     /// What the user can still write, in bytes.
     pub free: u64,
     /// As the system numbers it. Two subvolumes of Btrfs count as two disks.
@@ -28,7 +31,12 @@ pub struct Disk {
 
 impl Disk {
     pub fn is_large_enough(&self) -> bool {
-        self.needed <= self.free
+        self.needed_at_once() <= self.free
+    }
+
+    /// The new files, and what is only there during the work.
+    pub fn needed_at_once(&self) -> u64 {
+        self.needed.saturating_add(self.notes)
     }
 
     fn read(folder: &Path) -> Option<Self> {
@@ -36,6 +44,7 @@ impl Disk {
         Some(Self {
             folder: folder.to_owned(),
             needed: 0,
+            notes: 0,
             free: volume.f_bavail.saturating_mul(volume.f_frsize),
             device: folder.metadata().ok()?.dev(),
             largest_file: largest_file(statfs(folder).ok()?.f_type as u64),
@@ -58,15 +67,24 @@ fn largest_file(file_system: u64) -> Option<u64> {
     (file_system == FAT).then_some(LARGEST_FILE_OF_FAT)
 }
 
-/// Adds a file to what its disk receives, unless it is too large for it.
-pub(crate) fn add(disks: &mut Vec<Disk>, folder: &Path, size: u64) -> Result<(), Refusal> {
+/// Adds a file to what its disk receives, unless it is too large for it. `notes` is what its
+/// making needs beside it.
+pub(crate) fn add(
+    disks: &mut Vec<Disk>,
+    folder: &Path,
+    size: u64,
+    notes: u64,
+) -> Result<(), Refusal> {
     let missing = || Refusal::FolderMissing(folder.to_owned());
     let mut disk = Disk::read(folder).ok_or_else(missing)?;
     disk.check(size)?;
     match disks.iter_mut().find(|known| known.device == disk.device) {
-        Some(known) => known.needed = known.needed.saturating_add(size),
+        Some(known) => {
+            known.needed = known.needed.saturating_add(size);
+            known.notes = known.notes.max(notes);
+        }
         None => {
-            disk.needed = size;
+            (disk.needed, disk.notes) = (size, notes);
             disks.push(disk);
         }
     }
@@ -83,6 +101,7 @@ mod tests {
         let disk = |file_system| Disk {
             folder: "/run/media/user/USB".into(),
             needed: 0,
+            notes: 0,
             free: 64_000_000_000,
             device: 1,
             largest_file: largest_file(file_system),
@@ -98,5 +117,23 @@ mod tests {
             })
         );
         assert_eq!(btrfs.check(4_294_967_296), Ok(()));
+    }
+
+    /// What two readings of a video write is deleted after each file.
+    #[test]
+    fn the_largest_notes_need_room_beside_all_the_files() {
+        let mut disks = Vec::new();
+        let here = Path::new(".");
+        for (size, notes) in [(10, 5), (20, 7), (30, 0)] {
+            add(&mut disks, here, size, notes).unwrap();
+        }
+        let [disk] = &mut disks[..] else {
+            panic!("{disks:?}");
+        };
+        assert_eq!((disk.needed, disk.needed_at_once()), (60, 67));
+        disk.free = 66;
+        assert!(!disk.is_large_enough());
+        disk.free = 67;
+        assert!(disk.is_large_enough());
     }
 }

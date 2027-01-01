@@ -24,7 +24,8 @@ impl Display {
     /// `all` is what to add on the others, if there are some. The conversion goes on even if nobody reads this
     /// any more.
     pub fn show(&mut self, output: &mut dyn Write, file: &Progress, all: &str) {
-        let text = text::progress(file.share(), file.left) + all;
+        let reading = file.reading.map(|reading| text::reading(&reading));
+        let text = reading.unwrap_or_default() + &text::progress(file.share(), file.left) + all;
         if self.in_terminal {
             let _ = write!(output, "\r\x1b[K{text}");
             let _ = output.flush();

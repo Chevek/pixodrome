@@ -13,6 +13,8 @@ use rustix::io::Errno;
 /// What the system accepts for a name, in bytes.
 const LONGEST_NAME: usize = 255;
 const UNFINISHED: &str = ".unfinished";
+/// What is written beside an unfinished file, only to make it.
+const NOTES: &str = ".notes";
 
 /// The name of a new file, which gets a number if it is taken.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,7 +29,7 @@ impl Name {
     /// The name of the original, then what the new file is for.
     pub fn new(original: &Path, folder: &Path, purpose: &str, extension: &'static str) -> Self {
         let end = format!(" - {purpose}");
-        let longest_end = format!("{end} (999).{extension}{UNFINISHED}");
+        let longest_end = format!("{end} (999).{extension}{NOTES}{UNFINISHED}");
         let stem = original.file_stem().unwrap_or_default().as_bytes();
         let mut kept = stem.len().min(LONGEST_NAME - longest_end.len());
         // Not in the middle of a character of UTF-8.
@@ -167,6 +169,49 @@ impl Drop for Unfinished {
         if !self.finished {
             let _ = fs::remove_file(&self.path);
         }
+    }
+}
+
+/// A folder for what is written only to make a file, which can be too large for `/tmp`, in
+/// memory. It is deleted with all that it contains.
+#[derive(Debug)]
+pub(crate) struct UnfinishedFolder {
+    path: PathBuf,
+    /// Locked until the end, for [`is_left_over`].
+    _lock: Option<File>,
+}
+
+impl UnfinishedFolder {
+    pub fn create(name: &Name) -> io::Result<Self> {
+        for path in name.candidates() {
+            let mut path = path.into_os_string();
+            path.push(NOTES);
+            path.push(UNFINISHED);
+            let path = PathBuf::from(path);
+            match fs::create_dir(&path) {
+                // Not ours.
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(error) => return Err(error),
+                Ok(()) => {
+                    let lock = File::open(&path).ok();
+                    if let Some(folder) = &lock {
+                        let _ = folder.try_lock();
+                    }
+                    return Ok(Self { path, _lock: lock });
+                }
+            }
+        }
+        unreachable!("the numbers do not end")
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for UnfinishedFolder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
     }
 }
 

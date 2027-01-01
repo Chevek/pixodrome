@@ -20,6 +20,8 @@ use crate::{
 #[derive(Debug)]
 pub struct Batch {
     pub wanted: Wanted,
+    /// As in [`Request::read_twice`].
+    pub read_twice: bool,
     /// In the order of the user, each once.
     pub videos: Vec<Planned>,
     /// Those that receive the new files.
@@ -109,6 +111,7 @@ pub fn prepare(videos: &[PathBuf], request: &Request, tools: &Tools) -> Result<B
     let codecs = tools.codecs()?;
     let mut batch = Batch {
         wanted: request.wanted.clone(),
+        read_twice: request.read_twice,
         videos: Vec::new(),
         disks: Vec::new(),
         left_over: Vec::new(),
@@ -144,7 +147,10 @@ fn plan(
 ) -> Result<Plan, Refusal> {
     let video = describe(path, tools)?;
     let mut decision = decide(&video, request, codecs)?;
-    decision.keep_what_fits(|output| disks::add(disks, folder_of(&output.file), output.size))?;
+    decision.keep_what_fits(|output| {
+        let notes = output.notes(&video);
+        disks::add(disks, folder_of(&output.file), output.size, notes)
+    })?;
     Ok(Plan { video, decision })
 }
 
@@ -176,6 +182,12 @@ impl Batch {
     /// How many files there are to make.
     pub fn files(&self) -> usize {
         self.videos.iter().map(|video| video.outputs().len()).sum()
+    }
+
+    /// Whether the user wants two readings, but no file needs them.
+    pub fn asks_two_readings_for_nothing(&self) -> bool {
+        let mut outputs = self.videos.iter().flat_map(Planned::outputs);
+        self.read_twice && self.files() > 0 && !outputs.any(Output::is_read_twice)
     }
 
     /// The first disk where the space is missing. Nothing must start then.
@@ -223,14 +235,22 @@ impl Batch {
                         continue;
                     }
                     watch(Event::Started { number, output });
-                    let work = video.work(output);
+                    let mut work = video.work(output);
                     let outcome = produce(video, output, tools, stop, &mut |step| match step {
                         Step::Progress(file) => {
                             let all = pace.overall(work, file);
                             watch(Event::Progress { number, file, all });
                         }
-                        Step::Again { size, limit } => {
-                            pace.again(work);
+                        Step::Again {
+                            size,
+                            limit,
+                            only_second,
+                        } => {
+                            pace.finished += work;
+                            if only_second {
+                                work /= output.readings();
+                            }
+                            pace.all += work;
                             watch(Event::Again {
                                 number,
                                 output,
@@ -290,7 +310,7 @@ impl Video {
                 pixels * image.per_second.per_second() / COPY_IS_FASTER
             }
         };
-        per_second * self.duration.as_secs_f64()
+        per_second * self.duration.as_secs_f64() * output.readings()
     }
 }
 
@@ -309,12 +329,6 @@ struct Pace {
 }
 
 impl Pace {
-    /// The same work is to be done once more.
-    fn again(&mut self, work: f64) {
-        self.all += work;
-        self.finished += work;
-    }
-
     fn overall(&mut self, work: f64, file: Progress) -> Overall {
         let share = file.share();
         if let Some(left) = file.left.filter(|left| !left.is_zero()) {

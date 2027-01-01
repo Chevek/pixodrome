@@ -21,6 +21,9 @@ pub(crate) enum Goal {
         /// could refuse it.
         most_bits_per_second: Option<u64>,
     },
+    /// So many bits in all, given to each moment as the first reading of the video found that
+    /// it needs them.
+    TwoReadings { level: Level, bits_per_second: u64 },
 }
 
 impl Goal {
@@ -33,16 +36,39 @@ impl Goal {
         }
     }
 
+    /// In bits per second.
+    pub fn most(self) -> Option<u64> {
+        match self {
+            Self::Level {
+                most_bits_per_second,
+                ..
+            } => most_bits_per_second,
+            Self::TwoReadings {
+                bits_per_second, ..
+            } => Some(bits_per_second),
+        }
+    }
+
+    pub fn with_most(self, bits_per_second: u64) -> Self {
+        match self {
+            Self::Level { level, .. } => Self::Level {
+                level,
+                most_bits_per_second: Some(bits_per_second),
+            },
+            Self::TwoReadings { level, .. } => Self::TwoReadings {
+                level,
+                bits_per_second,
+            },
+        }
+    }
+
     /// The size of the image that this encoder writes, in bytes. An estimate, for a video that
     /// moves as most do: a calm one is several times smaller, and a busy one can be three times
     /// larger (documentations/recherche-convertisseur.md, "Tailles et durées").
     pub fn bytes(self, encoder: &str, pixels_per_second: f64, seconds: f64) -> u64 {
-        let Self::Level {
-            level,
-            most_bits_per_second,
-        } = self;
+        let (Self::Level { level, .. } | Self::TwoReadings { level, .. }) = self;
         let usual = encoder::bits_per_pixel(encoder, level) * pixels_per_second;
-        let most = most_bits_per_second.map_or(f64::INFINITY, |most| most as f64);
+        let most = self.most().map_or(f64::INFINITY, |most| most as f64);
         (usual.min(most) * seconds / 8.0).ceil() as u64
     }
 }

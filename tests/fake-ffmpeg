@@ -60,11 +60,13 @@ if has -codecs "$@"; then
     exit
 fi
 
-input="" progress="" previous=""
+input="" progress="" previous="" pass="" notes=""
 for argument; do
     case "$previous" in
         -i) input="$argument" ;;
         -progress) progress="$argument" ;;
+        -pass) pass="$argument" ;;
+        -passlogfile) notes="$argument" ;;
     esac
     previous="$argument"
 done
@@ -76,6 +78,10 @@ fi
 # A message for humans on the original, that nobody must take for the progress nor for a failure.
 codec="$(sed -n 's/^ *"codec_name": "\(.*\)".*/\1/p' <<< "$description" | head -n 1)"
 echo "[$codec @ 0x55d0] frame=    1 fps=0.0 q=0.0 size=1KiB time=99:00:00.00 bitrate=N/A speed=99x" >&2
+
+# The second reading needs what the first one wrote.
+if [[ $pass == 2 && ! -s $notes-0.log ]]; then fail "[libx264 @ 0x55d0] ratecontrol_init: can't open stats file"; fi
+if [[ $pass == 1 ]]; then echo "notes" | tee "$notes-0.log" > "$notes-0.log.mbtree"; fi
 
 # Twice as fast as the video plays. ffmpeg knows nothing yet in its first report.
 seconds="$(sed -n 's/^ *"duration": "\([0-9]*\).*/\1/p' <<< "$description" | head -n 1)"
@@ -98,5 +104,5 @@ for rule in "$FAKE_FFMPEG"/fails/*; do
     fi
 done
 echo "the whole video" > "$output"
-[[ -z ${bytes:-} ]] || truncate --size "$bytes" -- "$output"
+[[ -z ${bytes:-} || $pass == 1 ]] || truncate --size "$bytes" -- "$output"
 report "$((seconds * 1000000))" " 2.0x" end
