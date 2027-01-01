@@ -62,8 +62,9 @@ fn with_a_new_kernel() -> FakeComputer {
     computer().having_changed_since_the_start(&["kernel-core"])
 }
 
-/// Each restart that the updates lead to, and its question.
-const SITUATIONS: [(fn() -> FakeComputer, &str); 3] = [
+/// A computer whose updates lead to a restart, and the question about it.
+type Situation = (fn() -> FakeComputer, &'static str);
+const SITUATIONS: [Situation; 3] = [
     (with_updates, FIRST),
     (with_an_update_of_discover, FOR_OTHER),
     (with_a_new_kernel, FOR_CHANGED),

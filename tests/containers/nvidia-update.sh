@@ -306,7 +306,7 @@ END
 build_in_background() {
     local wait="Wait for its end, for 30 minutes at most?" first="Install the system updates first?"
     local changed="has not restarted since these packages changed: kernel-core"
-    local failed="the NVIDIA driver could not be built for this version of the Linux kernel"
+    local not_built="the NVIDIA driver could not be built for this version of the Linux kernel"
     # With ccache, it could end before anybody looks.
     prepare '[[ ! -e /etc/ccache.conf ]] || echo "disable = true" >> /etc/ccache.conf
         cat > /root/is-building <<"END"
@@ -344,7 +344,7 @@ END
     shown "$wait"
     shown "The build has ended."
     shown "$first"
-    not_shown "$failed"
+    not_shown "$not_built"
     expect "waits for the end of a real build, whose module is there" '
         refute /root/is-building; /usr/libexec/pixodrome/pixodrome-driver-module check "$(< /root/new)"
         [[ $(modinfo -k "$(< /root/new)" -F version nvidia) == '"$older"' ]]'
@@ -353,7 +353,7 @@ END
         /root/build-again'
     apply 7 $'y\nn'
     shown "$wait"
-    shown "$failed, the core of the system: $new."
+    shown "$not_built, the core of the system: $new."
     shown "$first"
     expect "a build that failed is told, although systemd calls it a success" '
         refute /root/is-building
@@ -365,7 +365,7 @@ END
     prepare 'dnf config-manager setopt "*.excludepkgs=*"; /root/build-again'
     apply 7 $'y\ny'
     shown "$wait"
-    shown "$failed, the core of the system: $new."
+    shown "$not_built, the core of the system: $new."
     shown "Run this command again: its new plan repairs the driver if it can."
     not_shown "$first"
     not_shown "$changed"
@@ -378,7 +378,7 @@ END
         systemctl is-failed "akmods@$(< /root/new).service"'
     apply 7 n
     not_shown "$wait"
-    shown "$failed, the core of the system: $new. The display may not work with it. It is better not to restart for now."
+    shown "$not_built, the core of the system: $new. The display may not work with it. It is better not to restart for now."
     shown "$changed"
     not_shown "Restart now?"
     shown "Apply 1 change to this computer?"
@@ -387,7 +387,7 @@ END
         /usr/libexec/pixodrome/pixodrome-driver-module check "$(< /root/new)"
         systemctl is-failed "akmods@$(< /root/new).service"'
     apply 7 $'n\nn'
-    not_shown "$failed"
+    not_shown "$not_built"
     shown "Restart now?"
     ok "once something else repaired it, this failure no longer counts"
 
