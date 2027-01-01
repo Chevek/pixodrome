@@ -92,7 +92,8 @@ Après un `sudo dnf upgrade` qui apporte un noyau ou un pilote NVIDIA, `akmods` 
 - **Un plan fait après l'échec continue**, sans proposer de redémarrer : il contient peut-être la réparation. Si l'échec survient pendant l'attente, le plan est trop ancien : dire de relancer.
 - L'attente se fait par tours de 10 secondes. Après `Ctrl+C`, la compilation continue, et ce qui la surveillait s'arrête en 10 secondes au plus [conteneur, Fedora 44, 01/01/2027].
 - La réparation du pilote n'attend rien ici : ses commandes attendent elles-mêmes `akmods`. La fin d'une application et le changement de Secure Boot gardent leur propre règle, plus stricte, et leur limite de 20 minutes (`crates/application/src/background.rs`).
-- **Limite** : la fin d'une application ne regarde que systemd. Après un échec qu'il appelle « réussi », elle propose donc de redémarrer [conteneur, Fedora 44, 01/01/2027].
+- **À la fin d'une application**, root ne regarde que systemd. Avant de proposer un redémarrage, la session lit donc les mêmes journaux, et ne le propose pas après un échec (décision du mainteneur, 01/01/2027). Deux exceptions : un noyau gardé, et un ordinateur où Pixodrome ne laisse démarrer par défaut qu'[un noyau qui a son module](noyaux.md#jamais-un-noyau-sans-son-module-nvidia), si le menu de démarrage suit ce choix.
+- **Limite** : avant de changer Secure Boot, seul systemd est encore regardé [code].
 - **Limite** : sur un ordinateur dont un ancien noyau n'a jamais eu le module, une autre compilation, comme celle de la caméra d'OBS Studio, peut être dite en échec pour ce noyau. Relancer suffit [code].
 
 ## Savoir s'il y a des mises à jour, sans root

@@ -23,7 +23,7 @@ use std::time::{Duration, SystemTime};
 
 use fake_machine::FakeMachine;
 use pixodrome_application::background::{BUILD_FAILED, BUILDING, BUILDING_ENDS};
-use pixodrome_application::flow::{FAILED_BUILDS, WITHOUT_MODULE};
+use pixodrome_application::flow::{DEFAULT_HAS_MODULE, FAILED_BUILDS, WITHOUT_MODULE};
 use pixodrome_application::mok::{MOK_DELETIONS, MOK_ENROLMENTS};
 use pixodrome_application::session::Helper;
 use pixodrome_application::transaction::{
@@ -391,6 +391,7 @@ impl FakeComputer {
                 .command(NEEDED, 1, "")
                 .command(BUILDING, 1, "")
                 .command(BUILD_FAILED, 1, "")
+                .command(DEFAULT_HAS_MODULE, 1, "")
                 .printing_command(FAILED_BUILDS, "")
                 .printing_command(WITHOUT_MODULE, ""),
             executions: HashMap::new(),
@@ -577,6 +578,13 @@ impl FakeComputer {
         self.machine
             .change_output(FAILED_BUILDS, &kernels.join("\n"));
         self
+    }
+
+    /// The same, but akmods called it a success: only its logs tell it.
+    pub fn having_silently_failed_to_build_for(self, kernels: &[&str]) -> Self {
+        let computer = self.having_failed_to_build_for(kernels);
+        computer.machine.change_command(BUILD_FAILED, 1, "");
+        computer.without_module_for(kernels)
     }
 
     /// `/run` is full: what an application leaves there is lost.

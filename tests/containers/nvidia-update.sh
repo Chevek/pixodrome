@@ -372,13 +372,19 @@ END
     not_shown "$changed"
     expect "on a system that is up to date, no restart is proposed after a failure" '
         refute test -e /var/tmp/restarts; refute test -e /change; nothing_waits'
-    # As the user is told to do. For systemd, nothing failed.
-    apply 7 n
+    # As the user is told to do. For systemd, nothing failed. This change waits for a restart.
+    local catalogue=/usr/share/pixodrome/modifications.toml
+    prepare "sed -i 's|^commands = .touch /change.|takes_effect = \"restart\"\n&|' $catalogue; grep takes_effect $catalogue"
+    apply 0 $'y\ny'
     not_shown "$wait"
     shown "$not_built, the core of the system: $new. The display may not work with it. It is better not to restart for now."
     shown "$changed"
     not_shown "Restart now?"
-    ok "this failure is still told once the build has ended, although systemd does not remember it"
+    shown "Result: applied, active after the restart"
+    shown "Do not restart yet: $not_built, the core of the system: $new."
+    expect "this failure is still told once the build has ended, before and after the application, although systemd does not remember it" '
+        test -e /change; refute test -e /var/tmp/restarts'
+    prepare "rm /change /run/pixodrome-restart.json; sed -i /^takes_effect/d $catalogue"
     # Without its headers, the service itself fails, and systemd remembers it.
     prepare 'sed -i "/broken on purpose/d" /usr/src/kernels/"$(< /root/new)"/include/linux/module.h
         mv /usr/src/kernels/"$(< /root/new)" /root/headers; /root/build-again

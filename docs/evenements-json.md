@@ -497,7 +497,7 @@ L'appeler une fois le bilan reçu, et aussi quand le plan n'a rien à exécuter.
 | `KernelChoiceNotSaved` | le choix du noyau par défaut n'a pas pu être enregistré : dire pourquoi, et de le redonner au prochain plan |
 | `RestartExpected` | des applications précédentes attendaient déjà un redémarrage : dire tout ce qui l'attend maintenant (`ids`) |
 | `NotReadyForSecureBoot` | l'avertissement `not-ready-for-secure-boot`. Dire quoi faire pour chaque élément |
-| `FinishBeforeSecureBoot` | en Setup Mode : ne pas réactiver Secure Boot avant d'avoir fini ce que disent le bilan, `DriverBuild` ou `Unfinished` |
+| `FinishBeforeSecureBoot` | en Setup Mode : ne pas réactiver Secure Boot avant d'avoir fini ce que disent le bilan, `DriverBuild`, `DriverNotBuilt` ou `Unfinished` |
 | `RestartBeforeSecureBoot` | en Setup Mode : redémarrer normalement, puis relancer Pixodrome, et **ne pas** restaurer les clés d'usine avant |
 | `TurnSecureBootBackOn` | l'avertissement `turn-secure-boot-back-on`, une fois l'ordinateur prêt : le redémarrage proposé ouvre les réglages du firmware |
 | `FirmwareOnSite` | la session est [à distance](../documentations/interface-parcours.md#à-distance) : ce redémarrage vers le firmware n'est pas proposé. Dire de faire devant l'ordinateur ce que demande `TurnSecureBootBackOn`, qui le précède toujours |
@@ -505,6 +505,7 @@ L'appeler une fois le bilan reçu, et aussi quand le plan n'a rien à exécuter.
 | `NextPass` | ce qui attend une clé, la clé locale ou celle d'Universal Blue (`key`), selon l'avertissement `local-key-first`. `starts_on` : le noyau qui démarre d'ici là, comme dans cet avertissement. `start` dit quand relancer avec les mêmes choix : `AfterMokScreen`, après le redémarrage et l'écran MOK ; `Now`, tout de suite, car Secure Boot accepte déjà la clé ; `OnceKeyIsAskedFor`, la demande n'a pas abouti et elle est à refaire. Cet échec n'est pas dans `Unfinished` : ni le pilote en place ni le noyau de Fedora n'ont besoin de cette clé. Sauf si seul un logiciel l'attend : un pilote du même passage peut en avoir besoin |
 | `Kernel` | un avertissement sur un noyau, à répéter : `unsigned-kernels`, avec les seuls noyaux installés ; `default-kernel-ignored` ou `default-kernel-unknown`, si cette application a lancé le pilote ou le choix qu'il nomme, car un autre noyau peut démarrer ; `kernel-kept`, sans attendre l'analyse suivante |
 | `DriverBuild` | un pilote se compile encore, ou sa compilation a échoué : dire de ne pas redémarrer, et comment la suivre |
+| `DriverNotBuilt` | le pilote NVIDIA n'a pas pu être compilé pour ces noyaux (`kernels`), dont l'un peut démarrer, alors que systemd annonce une réussite ([détail](../documentations/mises-a-jour.md#si-un-pilote-se-compile-encore)). Seulement si un redémarrage serait proposé sans cela : dire de ne pas redémarrer, sauf en choisissant un autre noyau dans le menu de démarrage |
 | `Unfinished` | ce dont le démarrage a besoin et qui n'a pas abouti (`ids`). Déconseiller de redémarrer, dire d'appliquer de nouveau **sans refuser la modification** : la refuser ne lève pas la prudence |
 | `Afterwards` | une ligne que l'utilisateur colle lui-même ailleurs, comme dans les options de lancement d'un jeu (`told` : `explanation`, `line`), pour une modification (`id`) qui est là et qu'il a demandée, même déjà faite. Montrer la ligne telle quelle, facile à copier. Pixodrome ne la colle jamais lui-même |
 | `AppliedNotice` | ce que l'utilisateur ne devinerait pas (`says`), pour une modification (`id`) que cette application vient de faire : le fichier téléchargé ne sert plus, par exemple, ou ce qui l'empêche de bien marcher sur cet ordinateur (`notice_once_there` du [plan](plan-json.md#une-modification)), dit en premier. À montrer tel quel. Rien si elle était déjà faite ou a échoué |
@@ -532,7 +533,7 @@ L'appeler une fois le bilan reçu, et aussi quand le plan n'a rien à exécuter.
 `questions` est vide, et le redémarrage refusé, quand :
 
 - rien n'attend de redémarrage ;
-- ou un redémarrage pourrait laisser la machine sans affichage ou incapable de démarrer : pilote non compilé (`DriverBuild`), ou une modification marquée `needed_to_start` dans le catalogue (pilote, noyau, clé de signature) qui n'a pas abouti. L'échec d'une autre, un réglage de la mémoire par exemple, n'empêche rien ;
+- ou un redémarrage pourrait laisser la machine sans affichage ou incapable de démarrer : pilote non compilé (`DriverBuild`, `DriverNotBuilt`), ou une modification marquée `needed_to_start` dans le catalogue (pilote, noyau, clé de signature) qui n'a pas abouti. L'échec d'une autre, un réglage de la mémoire par exemple, n'empêche rien ;
 - ou il ouvrirait les réglages du firmware, et la session est à distance (`FirmwareOnSite`) ;
 - ou `NotReadyForSecureBoot` l'interdit, si rien n'attend le redémarrage normal : jamais de redémarrage dans les réglages du firmware tant qu'il est là.
 
