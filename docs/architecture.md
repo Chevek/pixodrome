@@ -24,6 +24,55 @@ l'ordinateur ───────┘            │
 - **Une interface écrite en Rust appelle ces bibliothèques**, sans passer par le JSON : celui-ci sert aux autres programmes, et aux rapports de bogue.
 - **L'assistant root ne croit pas l'interface.** Il reçoit des identifiants, jamais une commande, et juge la liste avec `crates/engine/src/review.rs`.
 
+## Le convertisseur, un programme à part
+
+`pixodrome-converter` convertit des vidéos pour DaVinci Resolve, avant et après le montage, sans root et sans Pixodrome. Il ne partage aucun code avec le reste du dépôt.
+
+```
+des vidéos ─> crates/converter-engine : décrire, décider, produire, rendre compte     aucune phrase
+                         ▲                                │
+                         │                                ▼
+              crates/converter : montre, demande      ffprobe et ffmpeg, du PATH
+```
+
+- **Le moteur** (`crates/converter-engine`) donne des faits et des codes ; les interfaces de l'étape 7 l'emploieront tel quel. Ses deux appels sont en tête de `crates/converter-engine/src/lib.rs` : `prepare` n'écrit rien, mais interroge aussi les cartes graphiques, 0,2 s par question et jusqu'à 20 s si un pilote est bloqué : à appeler hors du fil d'une fenêtre. `Batch::convert` attend la fin, que `Stop` demande depuis un autre fil.
+- **La commande** (`crates/converter`) a les phrases ou le [JSON](convertisseur-json.md), la question et les signaux. Aucune règle n'y vit : `Request::check` dit à toute interface quels choix ne vont pas ensemble.
+- **Le paquet** `pixodrome-converter` est le second de `packaging/pixodrome.spec` : même construction et même version que `pixodrome`, mais aucun des deux ne demande l'autre. Le catalogue l'installe avec DaVinci Resolve : [où](#où-chercher), « Logiciel qui en accompagne un autre ». Il recommande `ffmpeg`, sans l'exiger : [pourquoi](../documentations/recherche-convertisseur.md#comment-le-paquet-demande-ffmpeg).
+
+| Question | Fichier |
+|---|---|
+| Ce que contient une vidéo ; un fichier refusé parce que ce n'en est pas une ; ce qui demande de lire tout le fichier, seulement si l'image est copiée | `crates/converter-engine/src/describe.rs` ; `look_closer`, au même endroit |
+| Images par seconde : sont-elles irrégulières, et lesquelles leur donner | `crates/converter-engine/src/rate.rs` |
+| Ce que DaVinci Resolve lit : codecs et conteneurs | `crates/converter-engine/src/resolve.rs` |
+| Avant le montage : ce qui est copié, converti ou laissé de côté, pourquoi, et la taille ; codec absent, image trop petite | `crates/converter-engine/src/before_editing.rs` |
+| Après le montage : les usages, et tout ce qui dépend de chacun | `crates/converter-engine/src/uses.rs`, une table |
+| Après le montage : ce qu'une vidéo devient pour chaque usage, sa taille sans l'agrandir, un seul fichier pour deux usages identiques | `crates/converter-engine/src/after_editing.rs` |
+| Après le montage : les formats que l'utilisateur choisit lui-même | `crates/converter-engine/src/other_formats.rs`, une table de même forme que celle des usages |
+| Ce qui peut être choisi, et ce que ce `ffmpeg` ne sait pas écrire ; à quoi sert chaque choix, et quels appareils il vise | `crates/converter-engine/src/choices.rs` ; `purpose`, dans `crates/converter/src/choices.rs` |
+| La qualité demandée à une image, et la taille estimée qui en vient | `crates/converter-engine/src/quality.rs` |
+| Tenir sous la limite d'un service : définition, débit, son, résultat mauvais, vidéo trop longue, fichier à refaire plus petit | `crates/converter-engine/src/size_limit.rs` ; les limites et leur date, `crates/converter-engine/src/uses.rs` |
+| Lire la vidéo deux fois : pour quel fichier, arguments de chaque lecture, avancement des deux, place demandée | `crates/converter-engine/src/readings.rs` |
+| L'encodeur employé, ce que chacun appelle « bonne qualité », la mémoire qu'il prend et combien de tâches parallèles lui servent | `crates/converter-engine/src/encoder.rs` |
+| La carte graphique : lesquelles sont là, la plus puissante, la question à son pilote, à qui elle ne convient pas | `crates/converter-engine/src/cards.rs` ; ses encodeurs, `card` dans `crates/converter-engine/src/formats.rs` ; leurs réglages, `of_card` dans `crates/converter-engine/src/encoder.rs` ; les usages laissés au processeur, `by_card` dans `crates/converter-engine/src/uses.rs` ; échec en route, `Job` dans `crates/converter-engine/src/batch.rs` |
+| La mémoire : combien de tâches y tiennent, et l'avertissement si même une seule n'y tient pas | `crates/converter-engine/src/tasks.rs` |
+| La mémoire disponible, limite d'un conteneur comprise, et le nombre de processeurs | `crates/converter-engine/src/computer.rs` |
+| La mémoire manque en route : seul `ffmpeg` est arrêté ; il s'arrête aussi avec un convertisseur tué | `crates/converter-engine/src/protection.rs` |
+| La définition, les couleurs, et le HDR perdu sans délaver l'image | `crates/converter-engine/src/filters.rs` |
+| Ce qui sera produit pour une vidéo, et un dossier protégé ; les choix qui ne vont pas ensemble, `Request::check` | `crates/converter-engine/src/decide.rs` |
+| Plusieurs vidéos : noms qui ne se répètent pas, ordre, avancement de l'ensemble, bilan, fichiers provisoires laissés par une coupure | `crates/converter-engine/src/batch.rs` |
+| Place libre, additionnée par disque ; fichier trop gros pour du FAT32 | `crates/converter-engine/src/disks.rs` |
+| Les formats écrits : codecs, conteneur, calcul de la taille quand elle est connue d'avance | `crates/converter-engine/src/formats.rs` |
+| Nom du nouveau fichier, numéro, nom et dossier provisoires, jamais d'écrasement | `crates/converter-engine/src/files.rs` |
+| `ffmpeg` : où il est, ses codecs | `crates/converter-engine/src/tools.rs` |
+| `ffmpeg` : ses arguments | `crates/converter-engine/src/arguments.rs` |
+| `ffmpeg` : la cause d'un échec, une vidéo convertie en partie, un fichier refait une fois | `crates/converter-engine/src/produce.rs` |
+| `ffmpeg` en cours : son avancement, sa fin, et s'il est bloqué | `crates/converter-engine/src/follow.rs` |
+| Arrêter : `ffmpeg` ; Ctrl+C et la fermeture du terminal | `crates/converter-engine/src/stop.rs` ; `crates/converter/src/signals.rs` |
+| Refus et échecs, des faits | `crates/converter-engine/src/report.rs` ; leurs phrases, `crates/converter/src/text.rs` ; leurs codes, `crates/converter/src/json.rs` et [convertisseur-json.md](convertisseur-json.md) |
+| Ce que la commande montre, dans l'ordre | `View` dans `crates/converter/src/convert.rs` ; pour une personne, `crates/converter/src/sentences.rs` ; pour un programme, `crates/converter/src/json.rs` |
+| Après le montage : ce qui est dit avant la question, et les avertissements | `crates/converter/src/after_editing.rs` |
+| Options de la commande ; codes de sortie | `crates/converter/src/arguments.rs`, et `crates/converter/src/limits.rs` pour `--limit` ; `Exit` dans `crates/converter/src/main.rs` |
+
 ## Où chercher
 
 Le point d'entrée pour chaque question.
@@ -53,7 +102,8 @@ Le point d'entrée pour chaque question.
 | Déroulement d'une application, échec, arrêt | l'ordre et les sauts, communs à root et à la session, `crates/application/src/in_order.rs` et `rules.rs` ; côté root, `apply.rs` ; arrêt, `stop.rs` |
 | Ce qui s'exécute sans root : la fin d'une étape de root, ou une étape entière | qui exécute quoi, `Step` dans `crates/engine/src/catalogue.rs` et `Plan::needs_root` ; le tri entre root et la session, `crates/application/src/session.rs` ; l'exécution, `crates/application/src/in_session.rs` ; tests, `crates/cli/tests/without_root.rs` ; [événements](evenements-json.md#étapes-sans-root) |
 | Parties qui manquent à ce qui est installé, comme un greffon d'OBS Studio ; ligne que l'utilisateur colle ailleurs ; ce qu'il doit savoir une fois l'application faite ; ce qui empêche un logiciel déjà là de bien marcher | `check_parts`, `afterwards`, `applied_notices` et `notice_once_there` dans `modifications.toml` ; `State::PartsMissing`, `crates/engine/src/states.rs` ; `Analysis::notice_once_there`, `crates/engine/src/analysis.rs`, pour le plan ; `Remaining::Afterwards` et `Remaining::AppliedNotice`, `crates/application/src/flow/end.rs` ; d'où vient un Flatpak, `system/pixodrome-flatpak-from` ; tests, `crates/cli/tests/software_parts.rs` et `tests/obs-studio.sh` |
-| Caméra virtuelle d'OBS Studio : elle vient avec lui, ce qui l'empêche, son retour après un changement de noyau ou de clé, sa perte annoncée | `selected_with`, `needs_module` et `obs-virtual-camera` dans `modifications.toml` ; ce que Secure Boot, la clé locale et le noyau par défaut font de son module, `crates/engine/src/software_module.rs`, que `resolution.rs`, `decided.rs` (l'attente de la clé) et `review.rs` (pour root) interrogent ; `Selection::software_behind` et `Resolution::comes_back` dans `resolution.rs`, d'après `check_lost` ; le pilote qui l'empêche, et ce qui la fait perdre, `software_conflicts.rs` ; son module et ses réglages, `system/pixodrome-camera`, que `system/pixodrome-nvidia-signed` appelle pour la retirer ; sa signature, `system/pixodrome-signatures` ; phrases, `crates/cli/src/text.rs`, et avant d'activer Secure Boot, `write_stopped_software` dans `change.rs` ; tests, `crates/engine/tests/virtual_camera.rs`, `crates/cli/tests/virtual_camera.rs` et `local_key_first.rs`, `tests/camera.sh`, `tests/signatures.sh`, cas `virtual_camera` et `cachyos_local_key` de `tests/containers/leftovers.sh` ; faits, `documentations/recherche-logiciels.md` |
+| Caméra virtuelle d'OBS Studio : elle vient avec lui, ce qui l'empêche, son retour après un changement de noyau ou de clé, sa perte annoncée | `selected_with`, `needs_module` et `obs-virtual-camera` dans `modifications.toml` ; ce que Secure Boot, la clé locale et le noyau par défaut font de son module, `crates/engine/src/software_module.rs`, que `resolution.rs`, `decided.rs` (l'attente de la clé) et `review.rs` (pour root) interrogent ; `Resolution::software_behind` et `Resolution::comes_back` dans `resolution.rs`, d'après `check_lost` ; le pilote qui l'empêche, et ce qui la fait perdre, `software_conflicts.rs` ; son module et ses réglages, `system/pixodrome-camera`, que `system/pixodrome-nvidia-signed` appelle pour la retirer ; sa signature, `system/pixodrome-signatures` ; phrases, `crates/cli/src/text.rs`, et avant d'activer Secure Boot, `write_stopped_software` dans `change.rs` ; tests, `crates/engine/tests/virtual_camera.rs`, `crates/cli/tests/virtual_camera.rs` et `local_key_first.rs`, `tests/camera.sh`, `tests/signatures.sh`, cas `virtual_camera` et `cachyos_local_key` de `tests/containers/leftovers.sh` ; faits, `documentations/recherche-logiciels.md` |
+| Logiciel qui en accompagne un autre sans en avoir besoin, comme le convertisseur avec DaVinci Resolve : il vient, est sauté et part avec lui, ou seul | `accompanies` et `pixodrome-converter` dans `modifications.toml` ; ce qu'une entrée peut dire, `Modification::can_accompany`, `crates/engine/src/catalogue.rs` ; venu avec son installation et non avec sa mise à jour, `Resolution::software_behind`, `resolution.rs` ; en attente d'une clé avec lui, `next_pass`, `decided.rs` ; sauté avec lui, `accompanied`, `crates/application/src/flow/left_out.rs` ; parti avec lui, `uninstalled_with`, `crates/engine/src/uninstall.rs`, puis `flow/uninstall.rs` ; pas proposé sans dépôt de Pixodrome, `crates/engine/src/detections/repository.rs` ; tests, `crates/engine/tests/converter.rs`, `crates/cli/tests/accompanying_software.rs`, et `tests/containers/uninstall.sh --only-resolve` |
 | Fichier que seul l'utilisateur peut télécharger : la page, le dossier Téléchargements, la question, le refus | le reconnaître, `crates/engine/src/downloaded_file.rs`, qui interroge `system/pixodrome-downloaded-file` et `check_file` du catalogue ; la question, `crates/application/src/flow/downloaded_file.rs` ; ce qui est sauté sans lui, avec ce qui ne vient que pour lui, `flow/left_out.rs` ; son chemin, `GivenFiles` dans `in_session.rs`, jamais vers root ; phrases, `crates/cli/src/downloaded_file.rs` ; tests, `crates/cli/tests/downloaded_file.rs`, `left_out.rs`, `software_update.rs` pour un fichier plus récent que ce qui est là, et `tests/downloaded-file.sh` ; [parcours](../documentations/interface-parcours.md#le-fichier-à-télécharger) |
 | Licence contenue dans ce fichier : la place nécessaire, la préparation, l'accord, le ménage | les champs `space_needed`, `prepare_file` et `accepted_license` du catalogue, `License` dans `crates/engine/src/downloaded_file.rs` ; les étapes et la question, `crates/application/src/flow/license.rs` ; le dossier préparé, qui disparaît même si Pixodrome est tué, `crates/application/src/prepared.rs` ; l'accord noté, `Agreement` dans `in_session.rs` ; phrases et pages, `crates/cli/src/license.rs` ; tests, `crates/cli/tests/license.rs`, `crates/application/tests/flow/license.rs`, et Ctrl+C dans un vrai terminal, `tests/containers/apply.sh` ; [parcours](../documentations/interface-parcours.md#la-licence) |
 | Assistant root : entrée, refus, verrou | `crates/application/src/helper.rs`, `request.rs`, `executor.rs` |
@@ -114,13 +164,13 @@ Le point d'entrée pour chaque question.
 | `~/.local/share/DaVinciResolve/Added LUTs` | les tables de couleurs que l'utilisateur avait ajoutées, à la désinstallation ; elles ne servent qu'à une réinstallation. À une mise à jour, seulement celle dont la nouvelle version a déjà le nom | le même |
 | `~/.local/state/pixodrome/` | choix à reprendre (`resume.json`), noyau Fedora choisi par défaut (`fedora-kernel`), copies des journaux | session de l'utilisateur |
 
-Installés par le RPM : les scripts de `system/` et les deux programmes root dans `/usr/libexec/pixodrome/`, le catalogue et les clés dans `/usr/share/pixodrome/`.
+Installés par le paquet `pixodrome` : les scripts de `system/` et les deux programmes root dans `/usr/libexec/pixodrome/`, le catalogue et les clés dans `/usr/share/pixodrome/`. Le paquet `pixodrome-converter` n'installe que sa commande, dans `/usr/bin`, et ses licences.
 
 ## Ce qui change ensemble
 
 ### Une modification ou un reste
 
-1. L'en-tête de `modifications.toml` explique chaque champ. Modèle d'un Flatpak décoché au départ : `refine` ; d'un logiciel : `steam`, `obs-studio` pour un Flatpak et ses greffons, ou `epic-games` s'il ne touche qu'au dossier personnel et qu'il faut télécharger son fichier, ou `davinci-resolve` si ce fichier contient aussi une licence et qu'il faut des paquets, avec `category = "software"`, que le plan montre à part, et ses champs de désinstallation, obligatoires. Garder une ligne `desktops` si l'application ne sert qu'à GNOME ou à KDE : sans elle, elle est proposée partout, même dans un autre bureau ou sans bureau.
+1. L'en-tête de `modifications.toml` explique chaque champ. Modèle d'un Flatpak décoché au départ : `refine` ; d'un logiciel : `steam`, `obs-studio` pour un Flatpak et ses greffons, ou `epic-games` s'il ne touche qu'au dossier personnel et qu'il faut télécharger son fichier, ou `davinci-resolve` si ce fichier contient aussi une licence et qu'il faut des paquets, ou `pixodrome-converter` s'il en accompagne un autre, avec `category = "software"`, que le plan montre à part, et ses champs de désinstallation, obligatoires. Garder une ligne `desktops` si l'application ne sert qu'à GNOME ou à KDE : sans elle, elle est proposée partout, même dans un autre bureau ou sans bureau.
 2. Vérifier que le paquet existe sur chaque Fedora : `dnf repoquery … < /dev/null` (sans quoi DNF peut attendre une réponse sans fin), ou `flatpak remote-info flathub ID`.
 3. Ajouter un cas à `crates/engine/tests/real_catalogue.rs` si la modification dépend de la machine ou d'une autre.
 4. Pour un logiciel : son cas dans `each_software_is_uninstalled_only_once_installed_and_closed` (`crates/engine/tests/real_catalogue.rs`) et dans `each_software_says_where_the_data_of_the_user_are`, juste après, et dans `tests/containers/uninstall.sh`, qui l'installe, le désinstalle, et compare les paquets et les données. Un fichier ou un dossier que les commandes de désinstallation effacent elles-mêmes va dans `uninstall_erases`. Un effet que l'utilisateur ne devinerait pas va dans `uninstall_notices`.
@@ -189,11 +239,37 @@ Un nouveau code : sa variante, avant `Other`, puis sa phrase dans `crates/cli/sr
 - Son nom est `pixodrome-…` ou finit par `.install`, sinon `shellcheck` l'oublie.
 - `PIXODROME_ROOT` y désigne la fausse racine des tests. Son essai est dans `tests/*.sh`, que `tools/check.sh` lance d'office.
 - Ses premières lignes disent son rôle, sinon `tools/check.sh` échoue.
-- Il entre seul dans le RPM ; un programme nouveau qu'il appelle demande un `Requires:` dans `packaging/pixodrome.spec`. Essai du paquet : `tests/containers/package.sh`. Le catalogue l'appelle par `/usr/libexec/pixodrome/NOM`.
+- Il entre seul dans le paquet `pixodrome` ; un programme nouveau qu'il appelle demande un `Requires:` dans la première partie de `packaging/pixodrome.spec`. Essai du paquet : `tests/containers/package.sh`. Le catalogue l'appelle par `/usr/libexec/pixodrome/NOM`.
+
+### Un format du convertisseur
+
+- Une entrée dans la table de `crates/converter-engine/src/formats.rs` : son nom, ses codecs, son conteneur, ce qu'il accepte (taille, images par seconde), ce qu'il perd (HDR, transparence), et comment calculer sa taille. Un calcul nouveau s'ajoute à `ImageSize`, au même endroit ; si la taille dépend de ce que montre la vidéo, c'est `Varies`, et les bits par pixel de son encodeur vont dans `crates/converter-engine/src/encoder.rs`.
+- La mémoire de son encodeur : une ligne dans `cost`, de `encoder.rs`, sinon il passe pour DNxHR, et comment lui dire son nombre de tâches : `at_once`, au même endroit. À mesurer en 1080p et en 4K, avec une tâche, puis de plus en plus jusqu'à ce que la durée ne baisse plus ([mesures](../documentations/recherche-convertisseur.md#mémoire)) :
+  - la mémoire la plus haute et la durée, par `/usr/bin/time -f '%M %e'`, sur au moins 100 images, 180 si l'encodeur regarde loin devant lui. Toujours dans une limite : `systemd-run --user --scope -p MemoryMax=6G -p MemorySwapMax=0` ;
+  - la qualité avec une tâche et avec le plus possible, aussi quand un débit maximal freine l'encodeur : elle doit rester la même.
+- Une carte graphique intégrée prend sa mémoire dans celle de l'ordinateur : son encodeur se mesure de même, mais `time` ne voit pas cette part ; comparer `MemAvailable` avant et pendant.
+- Les cartes graphiques qui l'écrivent : `card`, dans `formats.rs`, puis leurs réglages dans `setting` et `of_card`, de `encoder.rs`, choisis en comparant la carte au processeur par VMAF ([mesures](../documentations/recherche-convertisseur.md#carte-graphique)), et une ligne dans `tests/containers/converter-card-inside.sh`. Le pilote ne dit pas si l'image est juste : la comparer, sur plusieurs tailles et dans le vrai conteneur du fichier. `None` si aucune ne doit l'écrire.
+- **Pour que l'utilisateur puisse le choisir** : avant le montage, dans `BEFORE_EDITING`, au même endroit ; après, une ligne dans `crates/converter-engine/src/other_formats.rs`. À quoi il sert, ou les appareils qu'il vise, et seulement ce qu'une source confirme : `purpose`, dans `crates/converter/src/choices.rs`.
+- Le nom de ses encodeurs, tel que l'utilisateur le connaît : `codec`, dans `crates/converter/src/text.rs`. Son code, dans [convertisseur-json.md](convertisseur-json.md).
+- Une nouvelle version de DaVinci Resolve lit autre chose : `crates/converter-engine/src/resolve.rs`, après la mesure notée dans [`recherche-logiciels.md`](../documentations/recherche-logiciels.md#davinci-resolve).
+- Les encodeurs qu'il demande, dans la liste `CODECS` de `crates/converter/tests/harness/mod.rs`, et un test dans `crates/converter/tests/`.
+- Une ligne dans `tests/containers/converter-formats.sh`, pour le vrai `ffmpeg`.
+- Le format et son usage : [`recherche-convertisseur.md`](../documentations/recherche-convertisseur.md).
+
+### Un usage d'une vidéo
+
+- Une ligne dans la table `USES` de `crates/converter-engine/src/uses.rs` : code, nom anglais (il va dans le nom du fichier et à l'écran), format, qualité, plus grande image, débit, son, limite de taille avec le jour où elle a été lue, et si une carte graphique le convertit au départ. Corriger un usage ne touche que cette table.
+- Son code dans l'aide de la commande (`USAGE`, `crates/converter/src/arguments.rs`) et dans [convertisseur-json.md](convertisseur-json.md#usages).
+- Une ligne dans `uses`, de `tests/containers/converter-formats.sh`.
+- Ses réglages et leur source, avec la date : [`recherche-convertisseur.md`](../documentations/recherche-convertisseur.md#après-le-montage-par-usage).
 
 ### Une nouvelle interface
 
-- Son crate dans `members` de `Cargo.toml` ; ses programmes dans `%build`, `%install` et `%files` de `packaging/pixodrome.spec` ([ADR 0001](adr/0001-moteur-commun-deux-interfaces-natives.md) pour les paquets).
+Celle de Pixodrome et celle du convertisseur suivent les mêmes étapes, chacune dans son paquet ([ADR 0001](adr/0001-moteur-commun-deux-interfaces-natives.md)).
+
+- Son crate dans `members` de `Cargo.toml`.
+- Son paquet dans `packaging/pixodrome.spec`, sur le modèle de `pixodrome-converter` : `%package` et `%description` ; dans `%build`, son programme et un appel à `licences` ; `%install` ; `%files`. C'est l'interface qui demande le programme qu'elle ouvre, jamais l'inverse.
+- Les scripts d'essai cherchent le paquet principal par `pixodrome-[0-9]*.rpm`, pour ne pas prendre les autres. Essai d'un paquet à part : `tests/containers/converter-package.sh` ; `serve_packages`, dans `tests/containers/common.sh`, fait des paquets construits un dépôt du conteneur.
 - Ses bibliothèques de compilation dans `BuildRequires`, et partout où le projet est compilé : `packaging/build-rpm.sh`, `.github/workflows/checks.yml`.
 - Les phrases et les styles de `crates/cli` sont privés : décider dans la spec où va ce qui est partagé.
 
@@ -220,6 +296,7 @@ Une version est retirée à sa fin de vie officielle (décision du mainteneur, 2
     À la fin, la liste des cas en échec, comme `7:1934:3` (graine, machine, choix). `PIXODROME_SEEDS=7:1934:3` n'en refait qu'un, en moins d'une seconde une fois compilé ; `PIXODROME_SEEDS=7`, toute la graine. `usual:…` est un cas du tirage de `tools/check.sh`. Chercher qui a tort, le code ou le modèle du test, avant de changer l'un ou l'autre, puis ajouter un test fixe, qui ne dépend d'aucune graine.
   - Chaque nuit, GitHub essaie 40 graines neuves (`.github/workflows/random-machines.yml`). Après un échec, il reprend les mêmes jusqu'à ce qu'elles réussissent (`tools/next-seeds.sh`). Le journal nomme chaque cas : `gh run view NUMERO --log-failed | grep 'This was the case'`. Le rejouer ici, sur le commit de cette nuit-là si `main` a changé depuis : une modification du test ou du catalogue peut donner d'autres machines à la même graine.
 - Application et commande : `crates/application/tests/` et `crates/cli/tests/`, avec `fake_computer`, qui simule aussi les commandes. `crates/cli/tests/harness` lance `apply` de bout en bout avec le vrai assistant.
+- Convertisseur : `crates/converter/tests/`, la commande entière, avec `tests/fake-ffmpeg` à la place de `ffmpeg` et de `ffprobe`. Il décrit la vidéo voulue, note ce qui lui est demandé, et échoue sur commande. Après chaque lancement, `harness` vérifie que les fichiers déjà là sont intacts et qu'aucun fichier provisoire ne reste. Un arrêt ou un blocage s'essaie dans `stopping.rs` : le test attend un fichier que le faux `ffmpeg` écrit, puis agit ; un faux `ffmpeg` qui va se bloquer écrit son numéro dans le fichier `PIXODROME_CONVERTER_BLOCKED`, et lui seul n'est attendu qu'une demi-seconde : un ordinateur lent ne change rien. L'ordinateur est faux lui aussi : `harness` fixe sa mémoire, ses processeurs et la place libre (`PIXODROME_CONVERTER_COMPUTER`, le dossier de ses fichiers système, `PIXODROME_CONVERTER_PROCESSORS` et `PIXODROME_CONVERTER_FREE_SPACE`). Ses cartes graphiques aussi, avec ce que leur pilote accepte : `Bench::card`, dans `card.rs`. Le vrai `ffmpeg` : `tests/containers/converter.sh`, chaque nuit ; une vraie carte graphique : `tests/containers/converter-card.sh`, à la main ; le vrai DaVinci Resolve : `tools/resolve.sh import`, à la main.
 - Un script de `system/` : `tests/*.sh`.
 - Vraies commandes : `tests/containers/README.md`. Vraie session et vrai démarrage : `tests/vm/`.
 - Le vrai DaVinci Resolve, installé par Pixodrome puis ouvert et piloté dans un conteneur : `tools/resolve.sh`, [mode d'emploi](../tools/resolve/README.md). À la main seulement : il faut son fichier, que le dépôt ne peut pas contenir.

@@ -127,11 +127,15 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 
 | | Lu | Pas lu |
 |---|---|---|
-| Image | DNxHR LB, SQ, HQ, HQX et 444 (`.mov` ; HQ aussi en `.mxf`), ProRes 422 HQ et 4444, CineForm, FFV1, AV1 en 8 et 10 bits, APV, VP8, VP9, MPEG-2, MPEG-4, MJPEG, PNG | H.264, H.265, H.266 ; DNxHR en `.mkv` |
+| Image | DNxHR LB, SQ, HQ, HQX et 444 (`.mov` ; HQ aussi en `.mxf`), ProRes 422 HQ et 4444, CineForm, FFV1 (sauf ci-dessous), AV1 en 8 et 10 bits, APV, VP8, VP9, MPEG-2, MPEG-4, MJPEG, PNG | H.264, H.265, H.266 ; DNxHR en `.mkv` |
 | Son | PCM 16, 24 et 32 bits, ALAC, MP3, FLAC en `.mkv` | AAC, AC-3, E-AC-3, Opus, Vorbis |
 
 - **Un son que Resolve ne lit pas est muet, sans aucune erreur.** Pour l'AAC et l'AC-3, il affiche même leur nom.
-- En `.mp4`, il n'exporte qu'en « YUV 422 10-bit » (APV) : aucun MP4 courant sans le [convertisseur](recherche-convertisseur.md).
+- **La 21.2.2 gratuite ne lit toujours ni H.264, ni H.265, ni AAC** (conteneur Fedora 45, un PC AMD, 01/01/2027, à la souris) : une vidéo H.264 ou H.265 avec du son AAC, en `.mp4`, n'entre pas dans le montage, et un DNxHR avec du son AAC y entre muet (−91 dB). Le même DNxHR avec du PCM est lu et exporté. La [liste officielle de la 21.1](https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_21_Supported_Codec_List.pdf) (septembre 2026, page « Rocky Linux ») dit pareil : H.264 et H.265 pour Studio seulement, AAC pour personne.
+- **Les fichiers du convertisseur sont lus**, image et son : DNxHR HQ et PCM en `.mov`, avec une ou deux pistes son, à 30 images par seconde, faits à partir de H.264 et de H.265 avec du son AAC (`tools/resolve.sh import`, 21.0.4, conteneurs Fedora 44 et 45, un PC AMD, 01/01/2027). Le même jour, sur Fedora 45 : chaque format d'« avant le montage », DNxHR HQX en HDR (HLG), PCM 24 bits en `.mkv`, et DNxHR copié d'un `.mkv`.
+- **La transparence d'un ProRes 4444 est gardée** : seul dans un montage, ce qui est transparent devient noir.
+- **Un FFV1 n'est pas toujours lu** : « Media Offline » avec de la transparence (`yuva…`, `gbrap12le`) ou en `yuv420p16le`. Lus : `yuv420p`, `yuv422p` et `yuv444p` jusqu'à 12 bits selon les cas essayés, gris, RVB de 8 à 16 bits, `bgra` et `gbrap16le`. Le convertisseur évite les premiers, et convertit une telle vidéo (21.0.4, conteneur Fedora 45, 01/01/2027).
+- En `.mp4`, il n'exporte qu'en « YUV 422 10-bit » (APV) : aucun MP4 courant sans le [convertisseur](recherche-convertisseur.md), que le catalogue installe avec Resolve s'il y a un dépôt de Pixodrome.
 - [P] La [liste officielle de la 21.1](https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_21_Supported_Codec_List.pdf) réserve H.264 et H.265 à Studio, et l'AV1 aux cartes NVIDIA. L'AV1 est pourtant lu ici avec une carte AMD.
 
 **Deux puces graphiques** (mesuré, 21.0.4, conteneur Fedora 45, un PC AMD à deux puces, 31/12/2026)
@@ -317,7 +321,7 @@ Aucun n'efface les données du logiciel dans le dossier personnel [D].
 
 Seulement pour des fonctions futures. Ce qui manque à celles qui existent est dans [`reste-a-verifier.md`](reste-a-verifier.md).
 
-- [ ] Convertisseur : ce qui manque est dans [`recherche-convertisseur.md`](recherche-convertisseur.md#à-vérifier-avant-ou-pendant-la-spec).
+- [ ] Convertisseur : ce qui manque est dans [`recherche-convertisseur.md`](recherche-convertisseur.md#reste-à-vérifier).
 - [ ] OBS : la caméra virtuelle avec le module d'Universal Blue, puis avec celui d'un noyau CachyOS.
 - [ ] Module d'Universal Blue sans verrou du noyau : que fait DNF de ce paquet quand il retire l'ancien noyau ?
 - [ ] EAC v2 accepte-t-il un démarrage avec `v4l2loopback` signé par Universal Blue ?

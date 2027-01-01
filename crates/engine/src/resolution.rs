@@ -73,12 +73,6 @@ impl<'a> Selection<'a> {
         self.0.iter().map(|selected| selected.modification)
     }
 
-    /// The software of this selection that brings this modification with it.
-    pub(crate) fn software_behind<'m>(&self, modification: &'m Modification) -> Option<&'m str> {
-        let software = modification.selected_with.as_deref();
-        software.filter(|id| self.contains(id))
-    }
-
     pub(crate) fn has_rival_of(&self, modification: &Modification) -> bool {
         self.rivals(modification).next().is_some()
     }
@@ -419,7 +413,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         for modification in on_their_own() {
             if modification.choice.is_none()
                 && (self.is_preselected(modification)
-                    || selection.software_behind(modification).is_some()
+                    || self.software_behind(modification, &selection).is_some()
                     || self.comes_back(modification))
                 && let Some(extended) =
                     self.select_by_itself(&selection, modification, &self.choices.refused)
@@ -435,6 +429,20 @@ impl<'a, 'i> Resolution<'a, 'i> {
         modification.mode != Mode::Optional
             || modification.default
             || cachyos::is_installed(modification, self.analysis)
+    }
+
+    /// The software of this selection that brings this one with it. What only accompanies software
+    /// comes with its installation, not with its update: the user may have removed it since.
+    pub(crate) fn software_behind<'m>(
+        &self,
+        modification: &'m Modification,
+        selection: &Selection<'a>,
+    ) -> Option<&'m str> {
+        let software = modification.comes_with()?;
+        let mut selected = selection.modifications();
+        let found = selected.find(|m| m.id == software)?;
+        let is_update = modification.accompanies.is_some() && self.analysis.is_applied(found);
+        (!is_update).then_some(software)
     }
 
     /// Whether this installed software lost its module, or the signature of it: another kernel starts
@@ -457,14 +465,14 @@ impl<'a, 'i> Resolution<'a, 'i> {
 
     /// Whether it only completes software that neither comes nor is there: the plan does not name it.
     fn completes_nothing(&self, modification: &Modification, selection: &Selection<'a>) -> bool {
-        let Some(software) = &modification.selected_with else {
+        let Some(software) = modification.comes_with() else {
             return false;
         };
         let mut modifications = self.catalogue.modifications.iter();
         let is_applied = |m: &Modification| self.analysis.is_applied(m);
         !selection.contains(software)
             && !is_applied(modification)
-            && !modifications.any(|m| m.id == *software && is_applied(m))
+            && !modifications.any(|m| m.id == software && is_applied(m))
     }
 
     /// The selection with this modification, that nobody asked for, and what it
@@ -802,7 +810,7 @@ impl<'a, 'i> Resolution<'a, 'i> {
         let undone = self.undone_before_restart(modification);
         let comes_by_itself = self.is_preselected(modification)
             || modification.choice.is_some()
-            || selection.software_behind(modification).is_some()
+            || self.software_behind(modification, selection).is_some()
             || self.comes_back(modification);
         if comes_by_itself && !added && !undone.is_empty() {
             reasons.push(ExcludedReason::UndoesBeforeRestart { undone });

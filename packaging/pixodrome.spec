@@ -1,8 +1,13 @@
-# Local package, built by packaging/build-rpm.sh. The build downloads the crates of
+# Local packages, built by packaging/build-rpm.sh: pixodrome, and pixodrome-converter, which
+# works without it. The build downloads the crates of
 # Cargo.lock, which cargo checks against their checksums.
 #
 # To add a file: one line in %%install, and one in %%files if it is outside the
 # directories already listed there. rpmbuild refuses a file that %%files forgets.
+#
+# To add a package, such as an interface of Pixodrome or of the converter: its %%package and its
+# %%description after those of the converter, its program and its "licences" in %%build, its
+# %%files at the end. An interface requires what it opens, never the other way round.
 
 # The binary is stripped, and no separate debugging package is made.
 %global debug_package %{nil}
@@ -14,7 +19,7 @@ Version:        0.1.0
 Release:        %{?snapshot}%{!?snapshot:1}
 Summary:        Prepares Fedora for gaming, multimedia and content creation
 
-# Pixodrome itself, then the crates linked into the program.
+# Pixodrome itself, then the crates linked into the programs. The converter has the same ones.
 License:        AGPL-3.0-or-later AND MIT AND (MIT OR Apache-2.0) AND (Unlicense OR MIT) AND (Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT)
 URL:            https://github.com/Chevek/pixodrome
 Source0:        pixodrome.tar.gz
@@ -60,30 +65,53 @@ Pixodrome analyses the computer, then shows the modifications that prepare Fedor
 for gaming, multimedia and content creation, with their exact commands, and
 applies them.
 
+%package -n pixodrome-converter
+Summary:        Converts videos for DaVinci Resolve
+# It needs ffmpeg and ffprobe. By this name, they are those of RPM Fusion only, and DNF brings them
+# if that repository is there. Otherwise the package installs without them, and the command says what
+# to install. "Requires", or the path /usr/bin/ffmpeg, would bring the ones of Fedora: they cannot
+# read H.265, and are in the way of the others (tried on Fedora 44 and 45, 01/01/2027).
+Recommends:     ffmpeg
+# setpriv, with which ffmpeg runs apart from the terminal. Every Fedora that is not a container has it.
+Recommends:     util-linux
+
+%description -n pixodrome-converter
+Pixodrome Converter makes, from a video, a file that the free version of DaVinci
+Resolve reads on Linux. It never changes the original video, and works without
+Pixodrome. It needs the ffmpeg of RPM Fusion.
+
 %prep
 %autosetup -n pixodrome
 grep -qx 'version = "%{version}"' Cargo.toml
 
 %build
 export CARGO_HOME="$PWD/.cargo-home"
-cargo build --locked --release --package pixodrome-cli --package pixodrome-application
+cargo build --locked --release --package pixodrome-cli --package pixodrome-application --package pixodrome-converter
 
 # The licences of the crates ask for their text to come with the program.
-cargo tree --locked --package pixodrome-cli --package pixodrome-application --edges normal --prefix none --format '{p}' |
-    grep -v -e '^pixodrome-' -e '^$' | cut -d ' ' -f 1,2 | sort -u |
-    while read -r name version; do
-        crate="$name-${version#v}"
-        mkdir -p "dependencies/$crate"
-        find .cargo-home/registry/src/*/"$crate" -maxdepth 1 -type f \
-            \( -iname 'licen[cs]e*' -o -iname 'copying*' -o -iname 'unlicense*' -o -iname 'notice*' \) \
-            -exec install -p -m 644 -t "dependencies/$crate" {} +
-        # Fails if there is none.
-        rmdir "dependencies/$crate" 2> /dev/null && { echo "no licence text in $crate" >&2; exit 1; }
-        :
-    done
+#   licences PACKAGE CRATE...     those that these crates of ours use, in licences/PACKAGE/dependencies
+licences() {
+    local into="licences/$1/dependencies" ours=()
+    shift
+    for crate; do ours+=(--package "$crate"); done
+    cargo tree --locked "${ours[@]}" --edges normal --prefix none --format '{p}' |
+        grep -v -e '^pixodrome-' -e '^$' | cut -d ' ' -f 1,2 | sort -u |
+        while read -r name version; do
+            crate="$name-${version#v}"
+            mkdir -p "$into/$crate"
+            find .cargo-home/registry/src/*/"$crate" -maxdepth 1 -type f \
+                \( -iname 'licen[cs]e*' -o -iname 'copying*' -o -iname 'unlicense*' -o -iname 'notice*' \) \
+                -exec install -p -m 644 -t "$into/$crate" {} +
+            # Fails if there is none.
+            rmdir "$into/$crate" 2> /dev/null && { echo "no licence text in $crate" >&2; exit 1; }
+            :
+        done
+}
+licences pixodrome pixodrome-cli pixodrome-application
+licences pixodrome-converter pixodrome-converter
 
 %install
-install -D -p -m 755 -t %{buildroot}%{_bindir} target/release/pixodrome-cli
+install -D -p -m 755 -t %{buildroot}%{_bindir} target/release/{pixodrome-cli,pixodrome-converter}
 install -D -p -m 644 -t %{buildroot}%{_datadir}/pixodrome modifications.toml
 install -D -p -m 644 -t %{buildroot}%{_datadir}/pixodrome/keys system/keys/*
 # Every script of system/, without its directories.
@@ -103,7 +131,7 @@ if [ "$1" -eq 0 ]; then
 fi
 
 %files
-%license LICENSE CREDITS dependencies
+%license LICENSE CREDITS licences/pixodrome/dependencies
 %{_bindir}/pixodrome-cli
 %{_datadir}/pixodrome/
 %{_libexecdir}/pixodrome/
@@ -114,3 +142,7 @@ fi
 # makes it silent with pixodrome-cli apply --forget.
 %{_sysconfdir}/profile.d/pixodrome.sh
 %dir %attr(0700, root, root) %{_localstatedir}/log/pixodrome
+
+%files -n pixodrome-converter
+%license LICENSE licences/pixodrome-converter/dependencies
+%{_bindir}/pixodrome-converter

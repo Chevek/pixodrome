@@ -35,4 +35,4 @@ pub use restart::{
     restarting_desktop,
 };
 pub use resume::{Changes, LeftOut, Resumed};
-pub use uninstall::{Kept, UninstallRequest, Uninstallation, uninstall};
+pub use uninstall::{Kept, Leaving, UninstallRequest, Uninstallation, uninstall};

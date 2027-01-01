@@ -12,8 +12,8 @@ use fake_machine::{
 };
 use pixodrome_engine::{
     ActionKind, Analysis, Answer, Catalogue, ChoiceError, Choices, DRIVER_MODULE_CHECK,
-    DRIVER_MODULE_KERNELS, DRIVER_SIGNATURE_CHECK, Detection, EXPECTED_RESTART, ExcludedReason,
-    FORMER_KEY_KERNELS_CHECK, FORMER_LOCAL_KEY, FORMER_PERSONAL_KEY, FedoraDefault,
+    DRIVER_MODULE_KERNELS, DRIVER_SIGNATURE_CHECK, Detection, Disposition, EXPECTED_RESTART,
+    ExcludedReason, FORMER_KEY_KERNELS_CHECK, FORMER_LOCAL_KEY, FORMER_PERSONAL_KEY, FedoraDefault,
     KERNEL_IN_USE_CHECK, KernelRefusal, LOCAL_KEY, LeftInPlaceReason, LeftoverOutcome,
     LeftoverRole, Machine, Modification, Objection, Obstacle, OlderKernelPossible, Plan,
     REBUILD_DRIVER, RefusedKernels, RetainedReason, Role, SecureBootEffect, SecureBootState,
@@ -122,13 +122,14 @@ fn each_software_is_uninstalled_only_once_installed_and_closed() {
     let catalogue = catalogue();
     let software = catalogue.modifications.iter().filter(|m| m.is_software());
     let software: Vec<_> = software.map(|m| m.id.as_str()).collect();
-    // Each of the second, the third and the fifth has its file of tests.
+    // Each of the second, the third and the sixth has its file of tests.
     assert_eq!(
         software,
         [
             "steam",
             "epic-games",
             "davinci-resolve",
+            "pixodrome-converter",
             "obs-studio",
             "obs-virtual-camera",
             "openrgb",
@@ -165,6 +166,12 @@ fn each_software_is_uninstalled_only_once_installed_and_closed() {
             "rpm -q fastfetch",
             "pgrep -x fastfetch",
             &["fastfetch"],
+        ),
+        (
+            "pixodrome-converter",
+            "rpm -q pixodrome-converter",
+            "pgrep -x pixodrome-conve",
+            &["pixodrome-converter"],
         ),
     ] {
         let found = |installed, open| {
@@ -221,7 +228,8 @@ fn each_software_says_where_the_data_of_the_user_are() {
                 "~/fastfetch",
                 "~/.local/share/fastfetch",
             ],
-            "obs-virtual-camera" => &[],
+            // The videos that it converts are wherever the user has them: its notice says it.
+            "obs-virtual-camera" | "pixodrome-converter" => &[],
             // The others are where the folders of the user are: `tests/davinci-resolve.sh`.
             "davinci-resolve" => &[
                 "~/DaVinci Resolve Media",
@@ -3485,6 +3493,11 @@ impl Entry {
         self.flag("needs_module")
     }
 
+    /// The software that brings it, whether it needs it or not.
+    fn comes_with(&self) -> Option<&str> {
+        self.text("selected_with").or(self.text("accompanies"))
+    }
+
     /// Optional, and not to retain unless the user asks for it.
     fn only_on_request(&self) -> bool {
         self.text("mode") == Some("optional")
@@ -3808,6 +3821,12 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
     facts.extend([("tpm2", tpm2), ("iommu", iommu), ("btrfs", btrfs)]);
     // It changes no choice, only a warning: see `default_kernel.rs`.
     facts.insert("default-kernel-followed", Some(true));
+    // Apart, so that the other draws stay the same.
+    let repository = Random(random.0.rotate_left(48)).one_in(2);
+    if repository {
+        machine = machine.pixodrome_repository();
+    }
+    facts.insert("pixodrome-repository", Some(repository));
 
     let mut done = BTreeSet::new();
     let mut known_to_root = BTreeSet::new();
@@ -3837,7 +3856,7 @@ fn simulate(random: &mut Random, catalogue: &[Entry], leftovers: &[Entry]) -> Si
             continue;
         };
         // What comes with other software too: the other draws stay the same.
-        let (random, apart) = match entry.text("selected_with") {
+        let (random, apart) = match entry.comes_with() {
             Some(_) => (&mut with_software, None),
             None => (&mut *random, Some(&mut apart)),
         };
@@ -4566,7 +4585,12 @@ fn violations(
             && one.text("role").is_none()
             && dependents.peek().is_some()
             && dependents.all(|other| !is_retained(&other.id));
-        after_driver || is_only_for_later || lists.iter().any(needs)
+        // It was not asked for: that software brings it.
+        let accompanies = one.text("accompanies").is_some_and(|software| {
+            let waits = waiting.iter().any(|w| w == software);
+            waits && !added(&one.id) && !simulated.applied.contains(software)
+        });
+        after_driver || is_only_for_later || accompanies || lists.iter().any(needs)
     };
     for one in &after_key {
         let is_first = first.iter().any(|first| first.id == one.id);
@@ -4741,7 +4765,13 @@ fn violations(
             let kept = id == MOK && (simulated.done.contains(MOK) || completes)
                 || id == FEDORA && !refused_kernels.is_empty()
                 || simulated.lost_its_module(one)
-                || one.text("selected_with").is_some_and(is_retained);
+                || one.text("selected_with").is_some_and(is_retained)
+                // With the installation of this software, not with its update. Already there, it is only
+                // told, even if this software waits.
+                || one.text("accompanies").is_some_and(|software| {
+                    let is_told = is_planned(software) && !plan.retained[index].to_run();
+                    (is_retained(software) || is_told) && !simulated.applied.contains(software)
+                });
             let asked =
                 kept || added(id) || !choices.added.is_empty() && planned.iter().any(|o| needs(o));
             check(asked, id, "retained although nobody asked for it");
@@ -4771,7 +4801,7 @@ fn violations(
         let shown = plan.excluded.iter().filter(|e| e.modification.id == id);
         let shown = shown.count() + usize::from(is_retained(id));
         // What completes other software goes unsaid without it.
-        let completes_nothing = one.text("selected_with").is_some_and(|software| {
+        let completes_nothing = one.comes_with().is_some_and(|software| {
             !is_retained(software)
                 && !simulated.applied.contains(software)
                 && !simulated.applied.contains(id)
@@ -6427,8 +6457,8 @@ fn reports_the_leftovers_and_nothing_on_a_new_machine() {
             ("extra-firmware", &reported),
         ]
     );
-    // The leftovers change nothing else, except the driver of RPM Fusion, and the OBS Studio that
-    // counts as installed: its virtual camera is then proposed.
+    // The leftovers change nothing else, except the driver of RPM Fusion, and what counts as installed:
+    // what comes with OBS Studio or DaVinci Resolve is then proposed.
     let without_driver = with_rpm_fusion_answer(&catalogue, prepared, 1);
     let plan = plan_with(&catalogue, &without_driver, &[], &[]);
     assert_eq!(plan.leftovers.len(), found.len() - 1);
@@ -6437,9 +6467,11 @@ fn reports_the_leftovers_and_nothing_on_a_new_machine() {
         let excluded = plan.excluded.iter().map(|e| e.modification.id.clone());
         retained.chain(excluded).collect()
     };
-    let mut leftovers = catalogue.leftovers.iter();
-    let own = leftovers.find(|l| l.id == "obs-studio-user").unwrap();
-    let new = machine(RADEON_RX_7900, V3_FLAGS, false).command(own.check.trim(), 0, "");
+    let leftovers = catalogue.leftovers.iter();
+    let counted = leftovers.filter(|l| matches!(l.disposition, Disposition::CountsAs(_)));
+    let new = counted.fold(machine(RADEON_RX_7900, V3_FLAGS, false), |new, own| {
+        new.command(own.check.trim(), 0, "")
+    });
     assert_eq!(ids(&plan), ids(&plan_with(&catalogue, &new, &[], &[])));
 }
 

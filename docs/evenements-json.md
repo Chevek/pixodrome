@@ -193,7 +193,7 @@ Les codes de `outcome`, dans `step-finished` et dans `report`.
 | `file-not-given` | pas lancée : il lui faut un [fichier à télécharger](#fichier-à-télécharger), que l'utilisateur n'a pas donné. Pour une mise à jour, la version en place reste, et ce qui en dépend est appliqué. Ni un échec, ni une réussite. Seul `session::apply` le donne |
 | `license-not-accepted` | pas lancée : l'utilisateur a donné le fichier, mais n'a pas accepté la [licence](#licence-à-accepter) qui s'y trouve. Ni un échec, ni une réussite. Seul `session::apply` le donne |
 | `license-not-shown` (`reason`) | pas lancée : la licence n'a pas pu être montrée, donc personne n'a pu l'accepter. `reason.code` : `no-space`, avec `needed` et `free`, en octets ; `not-prepared`, le fichier n'a pas pu être préparé ; `unreadable`, sa licence manque, est vide ou n'est pas un texte. Seul `session::apply` le donne |
-| `not-needed` (`left_out`) | pas lancée : elle ne vient que [sur demande](../GLOSSARY.md), et tout ce qui la requiert est laissé de côté. `left_out` nomme les logiciels en cause : fichier non donné, licence non acceptée ou non montrée. Root ne l'a pas reçue. Ni un échec, ni une réussite. Seul `session::apply` le donne |
+| `not-needed` (`left_out`) | pas lancée : elle ne vient que [sur demande](../GLOSSARY.md), et tout ce qui la requiert est laissé de côté ; ou elle accompagne un logiciel laissé de côté (`accompanies`), et l'utilisateur ne l'a pas ajoutée. `left_out` nomme les logiciels en cause : fichier non donné, licence non acceptée ou non montrée. Root ne l'a pas reçue. Ni un échec, ni une réussite. Seul `session::apply` le donne |
 | `not-started` | l'application s'est arrêtée avant, sur demande ou après l'échec d'une indispensable |
 
 Un échec n'arrête que ce qui en dépend, et celui d'une modification indispensable arrête tout. Quand une modification requise parmi plusieurs suffit, celle qui vient d'échouer ne compte pas, même si une ancienne version reste installée (décision du mainteneur, 25/12/2026).
@@ -280,13 +280,13 @@ L'utilisateur désinstalle un **logiciel** (`GLOSSARY.md`) par une action à par
 
 | Appel | Ce qu'il donne |
 |---|---|
-| `flow::uninstall(machine, catalogue, id)` | `Uninstallation` : `software`, `uninstall` (ses commandes et les paquets qui partent), `kept`, ce qui reste, et `data`, où sont les données de l'utilisateur, et `notices`, ce qu'il doit savoir de plus. Dure quelques secondes au plus : une taille trop longue à calculer est inconnue. Ou les raisons du refus, avec les codes de [Refus](#refus), avant toute question et tout mot de passe |
+| `flow::uninstall(machine, catalogue, id)` | `Uninstallation` : `software`, la liste de ce qui part, le logiciel nommé d'abord, puis ceux qui l'accompagnent (`accompanies`) et sont là, chacun avec `uninstall` (ses commandes et les paquets qui partent), `kept`, ce qui reste, et `data`, où sont les données de l'utilisateur, et `notices`, ce qu'il doit savoir de plus. Dure quelques secondes au plus : une taille trop longue à calculer est inconnue. Ou les raisons du refus, avec les codes de [Refus](#refus), avant toute question et tout mot de passe |
 | `Uninstallation::request(answers)` | la demande, si `Answers::uninstall` vaut `true`. Sinon `None` : la touche Entrée, une fenêtre fermée ou une absence de réponse ne désinstallent rien |
 | `UninstallRequest::send(…)` | lance l'assistant s'il y a quelque chose à faire en root, donne chaque événement, puis une fin (`Ending`), comme `session::apply` |
 
-**La demande est jugée de nouveau**, par l'assistant, ou par `UninstallRequest::send` s'il n'a rien à faire : une interface qui se trompe, ou un logiciel ouvert entre-temps, ne change rien. Un autre paquet qui a besoin du logiciel se voit plus tard, quand DNF calcule la transaction : elle est bloquée (`failed`, `unexpected-removal`), et `packages` le nomme.
+**La demande est jugée de nouveau**, par l'assistant pour ce qu'il retire, et avant lui par `UninstallRequest::send` pour ce que la session retire seule : une interface qui se trompe, ou un logiciel ouvert entre-temps, ne change rien. Un autre paquet qui a besoin du logiciel se voit plus tard, quand DNF calcule la transaction : elle est bloquée (`failed`, `unexpected-removal`), et `packages` le nomme.
 
-**Le déroulement** est celui d'une application : `started`, puis pour chaque logiciel `step-started`, des `output` et `transaction`, `step-finished`, puis `report`. Des commandes de session (`uninstall_user_commands`) suivent celles de root, ou sont seules : comme pour [une application](#commandes-de-session), sans mot de passe dans le second cas, et une mise à jour programmée n'empêche alors rien. Il n'y a jamais de `mok-code` ni de `waiting-for-build`. Aucune mise à jour ne vient avant, aucun redémarrage n'est proposé après.
+**Le déroulement** est celui d'une application : `started`, puis pour chaque logiciel `step-started`, des `output` et `transaction`, `step-finished`, puis `report`. Des commandes de session (`uninstall_user_commands`) suivent celles de root, ou sont seules : comme pour [une application](#commandes-de-session), sans mot de passe dans le second cas, et une mise à jour programmée n'empêche alors rien. Il n'y a jamais de `mok-code` ni de `waiting-for-build`. Aucune mise à jour ne vient avant, aucun redémarrage n'est proposé après. Si plusieurs logiciels partent, root passe en premier : sans mot de passe, aucun ne part. Ensuite, l'échec de l'un n'arrête pas l'autre.
 
 ### Le document de `pixodrome-cli uninstall ID --json`
 
@@ -296,7 +296,7 @@ Un seul objet, écrit à la fin. Sans `--yes`, rien n'est demandé et rien n'est
 |---|---|
 | `format` | 1. Augmente dans les mêmes cas que celui des événements |
 | `result` | voir le tableau suivant |
-| `software` | `null` si rien n'est à proposer. Sinon `id`, `title`, `summary` (ce que font les commandes), `commands` (en root) et `user_commands` (dans la session), l'un des deux pouvant valoir `null`, `removes` (les paquets qui partent s'ils sont là) et `kept` : `data`, les fichiers et réglages de l'utilisateur ; `libraries`, les autres paquets venus avec lui, même si rien n'en a plus besoin. `data`, tableau suivant. Et `notices`, des phrases en anglais, à montrer avant la question puis au bilan : ce que l'utilisateur ne devinerait pas, comme des raccourcis qui ne marcheront plus. Seulement celles qui concernent cet ordinateur |
+| `software` | `null` si rien n'est à proposer. Sinon `id`, `title`, `summary` (ce que font les commandes), `commands` (en root) et `user_commands` (dans la session), l'un des deux pouvant valoir `null`, `removes` (les paquets qui partent s'ils sont là), `with`, les logiciels qui partent avec lui, avec les mêmes champs jusqu'ici, et `kept` : `data`, les fichiers et réglages de l'utilisateur ; `libraries`, les autres paquets venus avec lui, même si rien n'en a plus besoin. `data`, tableau suivant. Et `notices`, des phrases en anglais, à montrer avant la question puis au bilan : ce que l'utilisateur ne devinerait pas, comme des raccourcis qui ne marcheront plus. Seulement celles qui concernent cet ordinateur |
 | `reasons` | avec `refused` seulement : les codes de [Refus](#refus) |
 | `report` | avec `finished` seulement : le `report` des événements |
 | `detail` | avec `not-launched` seulement : le message du système |
@@ -313,7 +313,7 @@ Un seul objet, écrit à la fin. Sans `--yes`, rien n'est demandé et rien n'est
 |---|---|---|
 | `to-confirm` | possible, mais sans `--yes` : rien n'a changé | 7 |
 | `refused` | refusé, avant le mot de passe ou par l'assistant : rien n'a changé | 7, ou 2 si l'identifiant est inconnu ou n'est pas celui d'un logiciel |
-| `finished` | l'assistant a donné son bilan : lire `outcome` | 0 si le logiciel est parti, sinon 8 |
+| `finished` | l'assistant a donné son bilan : lire `outcome` | 0 si tout est parti, sinon 8 |
 | `dismissed`, `not-authorised`, `not-launched` | [pas de mot de passe, ou pas d'assistant](#lancer-lassistant) : rien n'a changé | 7 |
 | `interrupted` | l'assistant s'est arrêté sans bilan : le résultat est inconnu | 8 |
 | `unsupported-machine`, `invalid-catalogue` | comme pour [le plan](plan-json.md), avec `errors`, et sans `software` | 3, 5 |

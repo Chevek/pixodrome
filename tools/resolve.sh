@@ -17,6 +17,8 @@
 #   tools/resolve.sh do 45 STEP...          clicks and types in it, then takes a picture
 #   tools/resolve.sh formats 45 [v|a]       which formats it reads and writes (21.0 at most);
 #                                           v: only the images, a: only the sounds
+#   tools/resolve.sh import 45 FILE...      whether it reads the image and the sound of these files, of a
+#                                           few seconds each (21.0 at most)
 #   tools/resolve.sh titles 45              a title in each language of Pixodrome (21.0 at most)
 #   tools/resolve.sh remove 45              deletes the container
 #
@@ -26,7 +28,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-usage() { sed -n '6,26s/^# \{0,3\}//p' "$0" >&2; exit 2; }
+usage() { sed -n '6,28s/^# \{0,3\}//p' "$0" >&2; exit 2; }
 [[ $# -ge 2 && $2 =~ ^[0-9]+$ ]] || usage
 action="$1" fedora="$2" name="pixodrome-resolve-$2" results="target/resolve/$2"
 shift 2
@@ -93,7 +95,7 @@ case "$action" in
             --security-opt label=disable --shm-size 2g --pids-limit=-1 "${devices[@]}" \
             -v "$PWD/tools/resolve:/tool:ro" "$image" \
             bash -c 'until [[ -e /ready ]]; do sleep 0.1; done; exec /sbin/init' > /dev/null
-        podman cp "$work"/rpm/pixodrome-*.x86_64.rpm "$name:/root/pixodrome.rpm"
+        podman cp "$work"/rpm/pixodrome-[0-9]*.x86_64.rpm "$name:/root/pixodrome.rpm"
         as_root computer
         give "$1"
         install
@@ -104,6 +106,20 @@ case "$action" in
     update) [[ $# -ge 1 && -f $1 ]] || usage; fresh; trap collect EXIT; give "$1"; limit=600 inside update "${@:2}" ;;
     libraries) podman start "$name" > /dev/null; inside libraries ;;
     open | export | reinstall | formats | titles) fresh; trap collect EXIT; inside "$action" "$@" ;;
+    import)
+        [[ $# -ge 1 ]] || usage
+        for file; do [[ -f $file ]] || { echo "No such file: $file" >&2; exit 2; }; done
+        fresh
+        trap collect EXIT
+        podman exec --user 1000 "$name" bash -c 'rm -rf /tmp/clips; mkdir /tmp/clips'
+        # A number: files of several folders can have the same name.
+        number=0
+        for file; do
+            number=$((number + 1))
+            podman cp "$file" "$name:/tmp/clips/$number ${file##*/}"
+        done
+        inside given
+        ;;
     do) [[ $# -ge 1 ]] || usage; trap collect EXIT; inside steps "$@" ;;
     remove) podman rm --force --time 0 "$name" ;;
     *) usage ;;

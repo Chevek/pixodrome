@@ -39,7 +39,7 @@ _En anglais_: on demand (`on_demand`)
 _Avoid_: automatique, cachée
 
 **Logiciel**:
-Modification optionnelle qui installe une application choisie par l'utilisateur, comme un magasin de jeux ou un outil de création. Elle dépend des usages, donc n'est jamais cochée au départ. Un outil méconnu dont le projet a besoin, comme ProtonPlus ou Flatseal, n'en est pas un : il vient d'office ou coché. Une seule exception : un logiciel qui en complète un autre, comme la caméra virtuelle d'OBS Studio, est coché avec lui (`selected_with`). Le plan la montre dans un groupe à part. Pixodrome l'installe et la désinstalle. Il la met à jour si rien d'autre ne le fait, seulement quand l'utilisateur l'ajoute au plan.
+Modification optionnelle qui installe une application choisie par l'utilisateur, comme un magasin de jeux ou un outil de création. Elle dépend des usages, donc n'est jamais cochée au départ. Un outil méconnu dont le projet a besoin, comme ProtonPlus ou Flatseal, n'en est pas un : il vient d'office ou coché. Une seule exception : un logiciel qui en complète un autre, comme la caméra virtuelle d'OBS Studio, ou qui l'accompagne sans en avoir besoin, comme le **convertisseur**, est coché avec lui (`selected_with`, `accompanies`). Le plan la montre dans un groupe à part. Pixodrome l'installe et la désinstalle. Il la met à jour si rien d'autre ne le fait, seulement quand l'utilisateur l'ajoute au plan.
 _En anglais_: software (`category = "software"`)
 _Avoid_: application, app, programme, paquet
 
@@ -74,7 +74,7 @@ _En anglais_: converter (`pixodrome-converter`)
 _Avoid_: encodeur, transcodeur
 
 **Usage d'une vidéo**:
-Ce que l'utilisateur veut faire d'une vidéo après le montage, comme la mettre sur YouTube ou la lire sur une télé. Le **convertisseur** en déduit le format et la taille. Plusieurs à la fois donnent un fichier chacune.
+Ce que l'utilisateur veut faire d'une vidéo après le montage, comme la mettre sur YouTube ou la lire sur une télé. Le **convertisseur** en déduit le format et la taille. Plusieurs à la fois donnent un fichier chacun, ou un seul pour ceux qui ont besoin du même.
 _En anglais_: use
 _Avoid_: destination, préréglage, profil
 

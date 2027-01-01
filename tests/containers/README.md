@@ -18,8 +18,11 @@ Pour une vraie session, un vrai démarrage ou Secure Boot : [`tests/vm/README.md
 | Module NVIDIA de Terra compilé avant le redémarrage (`system/pixodrome-module-build`) | `nvidia-update.sh [44\|45] [CAS]`, plusieurs minutes par cas |
 | Vraie montée de version : dépôts, paquets gardés, plan d'après | `release-upgrade.sh [44] [CAS]`, une minute et demie à quatre minutes par cas |
 | Extensions GNOME, avec GNOME Shell sans écran | `gnome-extensions.sh` |
-| Désinstallation d'un logiciel du vrai catalogue : ce qui part, ce qui reste, données de l'utilisateur comprises, les refus ; OBS Studio et ses greffons, dont un qui échoue, puis celui de Fedora, en paquet et en Flatpak ; lanceur d'Epic Games, sa réparation et ses liens, avec une fausse AppImage ; DaVinci Resolve, sa licence, sa réparation, un reste de copie interrompue, sa mise à jour, l'absence de micro dite par le plan, avec le vrai service de son, la copie de ses projets, ses projets et les tables de couleurs ajoutées, avec un faux fichier | `uninstall.sh`, deux minutes par version |
+| Désinstallation d'un logiciel du vrai catalogue : ce qui part, ce qui reste, données de l'utilisateur comprises, les refus ; OBS Studio et ses greffons, dont un qui échoue, puis celui de Fedora, en paquet et en Flatpak ; lanceur d'Epic Games, sa réparation et ses liens, avec une fausse AppImage ; DaVinci Resolve, sa licence, sa réparation, un reste de copie interrompue, sa mise à jour, l'absence de micro dite par le plan, avec le vrai service de son, la copie de ses projets, ses projets et les tables de couleurs ajoutées, avec un faux fichier ; le convertisseur, qui vient avec lui depuis un dépôt local, ou sans dépôt, ou introuvable, et part seul ou avec lui | `uninstall.sh`, trois minutes par version ; `--only-resolve`, DaVinci Resolve et le convertisseur seuls, moins de deux minutes |
 | Paquet RPM : installation, mise à jour, retrait | `package.sh` |
+| Convertisseur, avec le vrai `ffmpeg` de RPM Fusion : chaque nouveau fichier est relu | `converter.sh`, 1 à 2 minutes par version |
+| Convertisseur avec la carte graphique AMD ou Intel de ce PC, chaque image comparée : **à la main seulement**, [mode d'emploi](#convertir-avec-la-vraie-carte-graphique) | `converter-card.sh`, une minute une fois le conteneur prêt |
+| Paquet du convertisseur : installé sans Pixodrome depuis un dépôt local, le `ffmpeg` que DNF apporte ou non, ce que la commande dit sans lui, une conversion sans root, retrait | `converter-package.sh`, moins d'une minute |
 
 Sans version, un script essaie les deux. Pour `release-upgrade.sh`, la version est celle de départ : il va de chaque version acceptée à la suivante, si elle l'est aussi, et trouve les versions dans `SUPPORTED_FEDORA`. `leftovers.sh`, `nvidia-update.sh` et `release-upgrade.sh` prennent aussi des noms de cas ; `--list` les montre sans rien lancer.
 
@@ -85,8 +88,8 @@ Les essais évitent de refaire ce qui donnerait le même résultat. Aucune étap
 | Liste des modules d'un noyau (`depmod`) | un module, `kmod` ou sa configuration change ; jamais partagée si un module a été compilé ici |
 | Paquets et images de démarrage moins compressés, sans recherche de fichiers en double dans les en-têtes de CachyOS | sans objet : même contenu |
 | Réponses du registre du pilote signé (`leftovers.sh`, `refusals.sh`) | à chaque conteneur ; un échec n'est jamais gardé |
-| Paquet RPM de Pixodrome, un seul pour tous les scripts | un fichier du dépôt, ses droits ou l'image qui le construit change ; `sccache` ne garde que la compilation |
-| Fedora avec les paquets dont un essai a besoin (`prepare_image` ; pas pour `package.sh`, qui essaie leur installation) | chaque jour, ou si ces paquets ou l'image de Fedora changent. L'essai relance la même commande DNF |
+| Paquets RPM de Pixodrome et du convertisseur, construits une seule fois pour tous les scripts | un fichier du dépôt, ses droits ou l'image qui le construit change ; `sccache` ne garde que la compilation |
+| Fedora avec les paquets dont un essai a besoin (`prepare_image` ; pas pour `package.sh` ni `converter-package.sh`, qui essaient leur installation) | chaque jour, ou si ces paquets ou l'image de Fedora changent. L'essai relance la même commande DNF |
 | Début d'un cas de `leftovers.sh` : outils, menu de démarrage, premier noyau de Fedora (`beginnings`) | chaque jour, si ses commandes ou les listes des dépôts changent, ou dès qu'un cas échoue |
 | Image de base de `leftovers.sh` | chaque jour, ou si sa recette ou l'image de Fedora change |
 | Listes des dépôts de `leftovers.sh` | après 3 heures, ou dès qu'un cas échoue |
@@ -137,8 +140,49 @@ Une commande qui retire ou remplace un paquet le déclare dans `removes`, d'apr�
 
 Une fonction `case_…` dans le script, son nom dans `all_cases`, et une ligne sans version dans `.github/workflows/containers.yml`. Il prépare l'ordinateur, puis appelle `upgrade`, qui s'arrête en `FAIL` si DNF refuse et en `NOT TRIED` si un dépôt ne répond pas. Avec une carte NVIDIA, `start_nvidia` prépare l'ordinateur, `apply_from_network` distingue de même une panne pendant les commandes du catalogue, et `prepare_performance` et `prepare_protected_games` donnent les deux ordinateurs entiers. La montée remplace les faux outils (`uname`, `mokutil`, `skopeo`) : `upgrade` les remet. Les conteneurs, le plan et les commandes du catalogue sont ceux de `leftovers/container.sh` ; le lancement des cas, partagé aussi, est dans `leftovers/runs.sh`.
 
+## Ajouter un format ou un usage à `converter.sh`
+
+Une ligne dans `conversions`, de `converter-formats.sh` : la vidéo de départ, les codecs attendus (l'image, puis chaque piste son, avec les noms de `ffprobe`), et les options données au convertisseur. Une autre vidéo de départ se fabrique dans `originals`, au même endroit.
+
+```sh
+convert phone.mp4 "dnxhd pcm_s16le" before-editing
+```
+
+Un usage, après le montage : une ligne dans `uses`, avec la vidéo, les usages demandés ensemble, puis chaque fichier attendu, par la fin de son nom et son contenu. Aucun autre fichier n'est accepté.
+
+```sh
+share vertical.mov tiktok-instagram,tv "TikTok and Instagram, TV.mp4: h264 aac 720 1280"
+```
+
+Un format choisi à la main : à la place des usages, les options entières, comme `"--format h266"` ou `"--for copy --format av1"`. Avant le montage : `convert … before-editing --format ffv1`.
+
+- `least=0.85` devant la ligne accepte une image moins ressemblante que 0,95 : pour un vieux format, plus petit que l'original.
+- Le nombre d'images est compté dans chaque fichier d'après le montage : un encodeur peut perdre les dernières sans erreur.
+- `like=AUTRE_VIDÉO` devant la ligne compare l'image à une autre vidéo : pour du HDR perdu, celle qui montre la même image en SDR.
+- Chaque ligne de `conversions` doit produire un seul fichier. Il est refusé si un codec n'est pas celui attendu, si sa durée s'écarte de plus de 0,1 s, si son image ressemble à moins de 0,95 à l'original, ou si une piste son est muette.
+- **Écart accepté entre la taille annoncée et la taille réelle : 3 %**, arrondi de l'affichage compris. Pour un format dont la taille ne se calcule pas exactement : `gap=30 convert …`.
+- Quatre conversions tournent ensemble, dans 3 Go de mémoire (sans limite sur GitHub) : rester sous la 4K, qui en demande 3,5 pour une seule. Des vidéos de 2 secondes suffisent, et gardent l'essai à une minute.
+- Ce qu'une ligne ne dit pas a sa fonction, lancée après les conversions : `phone` (10 bits, HDR, image droite et régulière), `again` (une vidéo déjà lue n'est pas convertie), `title` (la transparence d'un ProRes 4444), `full_disk` (un disque de 8 Mo se remplit en route), `long_video` (dix minutes sous la limite de Discord et de WhatsApp, la même lue deux fois, et une vidéo déjà dessous, copiée).
+- À la fin, l'essai abîme lui-même un fichier pour prouver qu'il voit un son muet, une autre image et une vidéo coupée.
+- `converter.sh --keep DOSSIER` garde les nouveaux fichiers, pour les donner au vrai DaVinci Resolve : [`tools/resolve/README.md`](../../tools/resolve/README.md#contrôler-les-vidéos-converties).
+
+## Convertir avec la vraie carte graphique
+
+GitHub n'a pas de carte graphique : ce script se lance à la main, après un changement de `cards.rs`, de `of_card` ou des encodeurs d'une carte, et pour une nouvelle version de Mesa. L'écran emploie la même carte : ne rien lui demander d'autre pendant ce temps.
+
+```sh
+tests/containers/converter-card.sh                 # Mesa de Terra : la carte doit écrire H.264 et H.265
+tests/containers/converter-card.sh --mesa fedora   # celui de Fedora : le processeur, sans message d'erreur
+journalctl -k --since -10min | grep -iE 'amdgpu|i915|xe '   # rien ne doit s'afficher
+```
+
+- Chaque ligne dit qui a converti, et la ressemblance de la pire image, de 0 à 1. `FAIL` : image fausse, mauvaise taille, images perdues, HDR perdu, ou en-tête de fichier qu'un autre lecteur ne comprendrait pas.
+- `--mesa none` ne demande rien de précis, seulement des images justes : pour une carte Intel.
+- `--in CONTENEUR` emploie un conteneur déjà prêt : si un dépôt ne répond pas, ou tant que les clés de Terra empêchent d'installer son Mesa ([nº 261](https://github.com/Chevek/pixodrome/issues/261)).
+- **Carte NVIDIA** : aucun conteneur d'ici ne la voit. Sur le PC, avec `pixodrome-converter` et le `ffmpeg` de RPM Fusion installés, lancer `tests/containers/converter-card-inside.sh --card h264,h265` en simple utilisateur. Il n'écrit que dans un dossier de `/var/tmp`, qu'il supprime.
+
 ## Paquet RPM local
 
-`packaging/build-rpm.sh [DOSSIER]` le construit avec les versions de `Cargo.lock`, dans un conteneur Fedora 44, et le met dans `target/rpm/`. Il contient aussi les changements non validés dans git. Une image avec les outils reste sur la machine (`localhost/pixodrome-rpm-builder:44`). Pour ajouter un fichier au paquet : `packaging/pixodrome.spec` ; ceux de `system/` et `system/keys/` y entrent seuls.
+`packaging/build-rpm.sh [DOSSIER]` construit `pixodrome` et `pixodrome-converter` avec les versions de `Cargo.lock`, dans un conteneur Fedora 44, et les met dans `target/rpm/`. Ils contiennent aussi les changements non validés dans git. Une image avec les outils reste sur la machine (`localhost/pixodrome-rpm-builder:44`). Pour ajouter un fichier à un paquet, ou un paquet : `packaging/pixodrome.spec` ; ceux de `system/` et `system/keys/` entrent seuls dans `pixodrome`. Pour installer par son nom, comme depuis un vrai dépôt : `serve_packages` (`common.sh`).
 
 Un `target/` par copie du dépôt : si deux copies le partagent, cargo peut juger à jour un programme compilé depuis l'autre, et l'essai porte sur le mauvais code (vu le 30/12/2026).

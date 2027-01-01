@@ -208,6 +208,9 @@ pub struct Modification {
     pub default: bool,
     /// Software that brings this one with it, unless the user refuses it.
     pub selected_with: Option<String>,
+    /// The same, but it installs without this software, which has no commands for root: it cannot
+    /// require it. Uninstalling this software uninstalls this one too.
+    pub accompanies: Option<String>,
     /// The group of which only one modification can be retained.
     pub choice: Option<String>,
     /// Applied only if a retained modification requires it.
@@ -342,6 +345,21 @@ impl Modification {
     /// Whether it installs an application that the user chooses: the interfaces show it apart.
     pub fn is_software(&self) -> bool {
         self.category.as_deref() == Some(SOFTWARE)
+    }
+
+    /// The software that brings this one with it, unless the user refuses it.
+    pub(crate) fn comes_with(&self) -> Option<&str> {
+        let accompanied = self.accompanies.as_deref();
+        self.selected_with.as_deref().or(accompanied)
+    }
+
+    fn can_accompany(&self, other: &Self) -> bool {
+        let needed = [&self.requires, &self.requires_any, &self.requires_if_nvidia];
+        self.is_software()
+            && other.is_software()
+            && self.id != other.id
+            && self.selected_with.is_none()
+            && !needed.iter().any(|ids| ids.contains(&other.id))
     }
 
     /// Whether it installs a CachyOS kernel, that no key of the firmware has signed: Secure Boot
@@ -544,6 +562,10 @@ pub enum Rule {
     SelectedWithoutNeed {
         id: String,
     },
+    /// Only software accompanies other software, and only if it does not need it.
+    AccompaniesWrongly {
+        id: String,
+    },
     /// The rules about the module are only for software: a driver has its role.
     ModuleOutsideSoftware,
     /// Pixodrome uninstalls each software that it installs.
@@ -680,6 +702,11 @@ impl fmt::Display for Rule {
                 f,
                 "`selected_with` names {id}, but only software comes with other software, that \
                  its `requires` must name too"
+            ),
+            Self::AccompaniesWrongly { id } => write!(
+                f,
+                "`accompanies` names {id}, but only software accompanies other software, and \
+                 without needing it: otherwise, `selected_with` and `requires` name it"
             ),
             Self::ModuleOutsideSoftware => {
                 write!(
@@ -873,6 +900,7 @@ fn read_modification(index: usize, table: Table, violations: &mut Vec<Violation>
         category,
         default: fields.optional("default").unwrap_or_default(),
         selected_with: fields.optional("selected_with"),
+        accompanies: fields.optional("accompanies"),
         choice: fields.optional("choice"),
         on_demand: fields.optional("on_demand").unwrap_or_default(),
         desktops: fields.list("desktops"),
@@ -1294,6 +1322,19 @@ fn check_references(modifications: &[Modification], violations: &mut Vec<Violati
                 } else {
                     Rule::UnknownReference { field, id }
                 });
+            }
+        }
+        if let Some(id) = &modification.accompanies {
+            let id = id.clone();
+            match modifications.iter().find(|other| other.id == id) {
+                None => refuse(Rule::UnknownReference {
+                    field: "accompanies".into(),
+                    id,
+                }),
+                Some(other) if !modification.can_accompany(other) => {
+                    refuse(Rule::AccompaniesWrongly { id });
+                }
+                Some(_) => {}
             }
         }
         for id in &modification.conflicts {

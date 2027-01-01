@@ -371,6 +371,7 @@ fn says_the_uninstallation_without_root_in_json() {
                 "commands": null,
                 "removes": [],
                 "user_commands": "remove launcher",
+                "with": [],
                 "kept": ["data"],
                 "notices": [],
                 "data": [],

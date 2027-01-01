@@ -311,6 +311,7 @@ fn says_the_same_in_json() {
             "commands": "remove game",
             "removes": ["game", "game-menu"],
             "user_commands": null,
+            "with": [],
             "kept": ["data", "libraries"],
             "notices": [],
             "data": [],

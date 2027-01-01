@@ -235,14 +235,10 @@ close() {
     exit 1
 }
 
-# How close the image is to the test pattern, from 0 to 1, and the volume: -91 dB is silence.
-measure() {
-    local like volume
-    like="$(ffmpeg -i "$1" -f lavfi -i "testsrc2=s=1280x720:r=$2:d=$3" -lavfi \
-        '[0:v]scale=640:360,format=yuv420p[a];[1:v]scale=640:360,format=yuv420p[b];[a][b]ssim' -f null - 2>&1 | grep -oP 'All:\K[0-9.]+' || true)"
-    volume="$(ffmpeg -i "$1" -af volumedetect -vn -f null - 2>&1 | grep -oP 'mean_volume: \K[-0-9.]+' || true)"
-    echo "${like:-0} ${volume:--91}"
-}
+# shellcheck source=tools/resolve/measure.sh
+. /tool/measure.sh
+# The image of every clip that the trials make: pattern IMAGES_PER_SECOND SECONDS, for measure.
+pattern() { reference=(-f lavfi -i "testsrc2=s=1280x720:r=$1:d=$2"); }
 
 # In the project that was just opened: a clip, whose frame rate becomes its own, and a timeline with it.
 edit() {
@@ -254,7 +250,7 @@ edit() {
 }
 # Exports the timeline that is open under this name, and measures the result.
 render() {
-    local size="" last like volume file="$HOME/Videos/$1.mov"
+    local size="" last like volume reference file="$HOME/Videos/$1.mov"
     # The Deliver page: name, folder, queue, render.
     steps c:1316,1062 s:3 d:225,168 k:ctrl+a "t:$1" k:Tab c:225,197 k:ctrl+a "t:$HOME/Videos" k:Tab s:1 \
         c:342,1006 s:4 p:queue c:1836,518
@@ -265,7 +261,8 @@ render() {
     done
     picture "$1"
     [[ -n $size ]] || { echo "FAILED  no exported file after 25 s"; exit 1; }
-    read -r like volume <<< "$(measure "$file" 25 4)"
+    pattern 25 4
+    read -r like volume <<< "$(measure "$file" "${reference[@]}")"
     echo "Exported: $((size / 1000000)) MB, image $like, sound $volume dB"
     awk -v l="$like" -v v="$volume" 'BEGIN { exit !(l > 0.9 && v > -60) }' || { echo "FAILED  wrong image or no sound"; exit 1; }
 }
@@ -409,12 +406,16 @@ run_script() {
 
 # One line of the result of the formats: what was in the clip, and what is left once exported.
 verdict() {
-    local kind name codec sound state file like=- volume=- said="not read"
+    local kind name codec sound state file reference like=- volume=- said="not read"
     IFS='|' read -r kind name codec sound state <<< "$1"
     file="$HOME/Videos/${name//./_}.mov"
     if [[ $kind == READ && -s $file ]]; then
-        read -r like volume <<< "$(measure "$file" 24 1)"
+        if [[ -n ${given:-} ]]; then reference=(-i "/tmp/clips/$name"); else pattern 24 1; fi
+        read -r like volume <<< "$(measure "$file" "${reference[@]}")"
         said="$(awk -v l="$like" -v v="$volume" 'BEGIN { print (l > 0.9 ? "image" : "no image") ", " (v > -60 ? "sound" : "silent") }')"
+        # Nothing to read, which is not the fault of Resolve.
+        [[ -z ${given:-} || -n $(ffprobe -v error -select_streams a -show_entries stream=index -of csv=p=0 "/tmp/clips/$name") ]] ||
+            said="${said/silent/no track}"
     fi
     printf '%-20s %-15s image %-9s sound %-6s %s\n' "$name" "$said" "$like" "$volume" "[$codec / $sound] $state"
 }
@@ -426,10 +427,23 @@ formats() {
     clips=$!
     run_script formats.lua
     grep '^WRITES' "$results/script.txt" | sort > "$results/writes.txt"
-    export -f verdict measure
+    verdicts
+    echo "What it writes: writes.txt"
+}
+verdicts() {
+    export -f verdict measure pattern
     # shellcheck disable=SC2016  # each bash reads its own line
     grep '^READ' "$results/script.txt" | tr '\n' '\0' | xargs -0 -P 8 -I '{}' bash -c 'verdict "$1"' _ '{}' | sort | tee "$results/formats.txt"
-    echo "What it writes: writes.txt"
+}
+# The files that tools/resolve.sh import put in /tmp/clips: Resolve has to read the image and the
+# sound of each one.
+given() {
+    export given=yes
+    run_script formats.lua
+    verdicts
+    [[ $(grep -cE '(^|[^o]) image, (sound|no track) ' "$results/formats.txt") == $(find /tmp/clips -type f | wc -l) ]] ||
+        { echo "FAILED  not all is read"; exit 1; }
+    echo "ok      the image and the sound of each file are read"
 }
 
 titles() {
@@ -440,7 +454,7 @@ titles() {
 }
 
 case "$1" in
-    computer | system | remember | plan | apply | tools | session | steps | open | libraries | formats | titles) "$@" ;;
+    computer | system | remember | plan | apply | tools | session | steps | open | libraries | formats | given | titles) "$@" ;;
     export) export_trial "${@:2}" ;;
     reinstall) reinstall "${@:2}" ;;
     update) update "${@:2}" ;;

@@ -444,6 +444,9 @@ effect = "la clé locale signe ce noyau, même si Secure Boot est inactif"
 [detection.removable-mok]
 text = "la clé locale, ou celle qu'akmods avait avant, est enrôlée, ou peut-être"
 effect = "l'utilisateur peut demander sa suppression, pour les jeux protégés"
+[detection.pixodrome-repository]
+text = "DNF utilise un dépôt de Pixodrome"
+effect = "rien ici : il sert au convertisseur de vidéos"
 
 # ──────────────────────────── Modifications ─────────────────────────
 
@@ -590,6 +593,7 @@ choice = "groupe dont une seule peut être retenue : les pilotes NVIDIA"
 on_demand = "ne vient que si une autre en a besoin"
 needs_module = "logiciel qui ne sert à rien sans un module du noyau, que Secure Boot peut refuser"
 selected_with = "vient d'office avec ce logiciel, sauf refus"
+accompanies = "vient et part avec ce logiciel, sans en avoir besoin pour s'installer"
 needed_to_start = "si elle échoue, aucun redémarrage n'est proposé"
 takes_effect = "effet au redémarrage, ou à la prochaine session"
 guided = "ce que seul l'utilisateur peut faire : confirmer une clé à l'écran MOK, ou télécharger un fichier"
