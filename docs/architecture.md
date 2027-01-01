@@ -48,6 +48,7 @@ des vidéos ─> crates/converter-engine : décrire, décider, produire, rendre 
 | Après le montage : les usages, et tout ce qui dépend de chacun | `crates/converter-engine/src/uses.rs`, une table |
 | Après le montage : ce qu'une vidéo devient pour chaque usage, sa taille sans l'agrandir, un seul fichier pour deux usages identiques | `crates/converter-engine/src/after_editing.rs` |
 | La qualité demandée à une image, et la taille estimée qui en vient | `crates/converter-engine/src/quality.rs` |
+| Tenir sous la limite d'un service : définition, débit, son, résultat mauvais, vidéo trop longue, fichier à refaire plus petit | `crates/converter-engine/src/size_limit.rs` ; les limites et leur date, `crates/converter-engine/src/uses.rs` |
 | L'encodeur employé, ce que chacun appelle « bonne qualité », combien de fils il lance | `crates/converter-engine/src/encoder.rs` |
 | La définition, les couleurs, et le HDR perdu sans délaver l'image | `crates/converter-engine/src/filters.rs` |
 | Ce qui sera produit pour une vidéo, et un dossier protégé | `crates/converter-engine/src/decide.rs` |
@@ -57,13 +58,13 @@ des vidéos ─> crates/converter-engine : décrire, décider, produire, rendre 
 | Nom du nouveau fichier, numéro, nom provisoire, jamais d'écrasement | `crates/converter-engine/src/files.rs` |
 | `ffmpeg` : où il est, ses codecs | `crates/converter-engine/src/tools.rs` |
 | `ffmpeg` : ses arguments | `crates/converter-engine/src/arguments.rs` |
-| `ffmpeg` : la cause d'un échec, une vidéo convertie en partie | `crates/converter-engine/src/produce.rs` |
+| `ffmpeg` : la cause d'un échec, une vidéo convertie en partie, un fichier refait une fois | `crates/converter-engine/src/produce.rs` |
 | `ffmpeg` en cours : son avancement, sa fin, et s'il est bloqué | `crates/converter-engine/src/follow.rs` |
 | Arrêter : `ffmpeg` ; Ctrl+C et la fermeture du terminal | `crates/converter-engine/src/stop.rs` ; `crates/converter/src/signals.rs` |
 | Refus et échecs, des faits | `crates/converter-engine/src/report.rs` ; leurs phrases, `crates/converter/src/text.rs` ; leurs codes, `crates/converter/src/json.rs` et [convertisseur-json.md](convertisseur-json.md) |
 | Ce que la commande montre, dans l'ordre | `View` dans `crates/converter/src/convert.rs` ; pour une personne, `crates/converter/src/sentences.rs` ; pour un programme, `crates/converter/src/json.rs` |
 | Après le montage : ce qui est dit avant la question, et les avertissements | `crates/converter/src/after_editing.rs` |
-| Options de la commande ; codes de sortie | `crates/converter/src/arguments.rs` ; `Exit` dans `crates/converter/src/main.rs` |
+| Options de la commande ; codes de sortie | `crates/converter/src/arguments.rs`, et `crates/converter/src/limits.rs` pour `--limit` ; `Exit` dans `crates/converter/src/main.rs` |
 
 ## Où chercher
 
@@ -244,7 +245,7 @@ Un nouveau code : sa variante, avant `Other`, puis sa phrase dans `crates/cli/sr
 
 ### Un usage d'une vidéo
 
-- Une ligne dans la table `USES` de `crates/converter-engine/src/uses.rs` : code, nom anglais (il va dans le nom du fichier et à l'écran), format, qualité, plus grande image, débit, son. Corriger un usage ne touche que cette table.
+- Une ligne dans la table `USES` de `crates/converter-engine/src/uses.rs` : code, nom anglais (il va dans le nom du fichier et à l'écran), format, qualité, plus grande image, débit, son, limite de taille avec le jour où elle a été lue. Corriger un usage ne touche que cette table.
 - Son code dans l'aide de la commande (`USAGE`, `crates/converter/src/arguments.rs`) et dans [convertisseur-json.md](convertisseur-json.md#usages).
 - Une ligne dans `uses`, de `tests/containers/converter-formats.sh`.
 - Ses réglages et leur source, avec la date : [`recherche-convertisseur.md`](../documentations/recherche-convertisseur.md#après-le-montage-par-usage).

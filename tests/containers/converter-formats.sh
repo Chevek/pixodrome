@@ -210,8 +210,18 @@ long_video() {
             echo "FAIL ten minutes for $name:$wrong"
         fi
     done
+    # Already under a limit that would spoil its image: it is copied.
+    mkdir "$folder/again"
+    if pixodrome-converter after-editing --yes --for discord --limit discord=25MB --folder "$folder/again" \
+        "$folder/long - Discord.mp4" > ~/long.output 2>&1 && grep -q 'Image: H.264, copied' ~/long.output &&
+        [[ $(image_of "$folder"/again/*) == "$(image_of "$folder/long - Discord.mp4")" ]]; then
+        echo "ok   a video already under the limit keeps its image"
+    else
+        echo "FAIL a video already under the limit: $(< ~/long.output)"
+    fi
     rm -r ~/long.mov "$folder"
 }
+image_of() { ffmpeg -nostdin -v error -i "$1" -map 0:v -c copy -f md5 -; }
 
 # What the codecs do not say of the video of a phone: HDR in 10 bits, upright, regular.
 phone() {
