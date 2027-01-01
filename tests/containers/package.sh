@@ -146,10 +146,10 @@ sed -i 's/^Release: .*/Release: 0/' "$work/older/packaging/pixodrome.spec"
 echo "# older" >> "$work/older/modifications.toml"
 printf '#!/usr/bin/bash\n' > "$work/older/system/pixodrome-older"
 "$work/older/packaging/build-rpm.sh" "$work/older-rpm"
-older_rpm="$(echo "$work"/older-rpm/pixodrome-*.x86_64.rpm)"
+older_rpm="$(echo "$work"/older-rpm/pixodrome-[0-9]*.x86_64.rpm)"
 
 # The same package for both: it must not depend on the version it was built on.
 "$here/packaging/build-rpm.sh" "$work/rpm"
-rpm="$(echo "$work"/rpm/pixodrome-*.x86_64.rpm)"
+rpm="$(echo "$work"/rpm/pixodrome-[0-9]*.x86_64.rpm)"
 try_versions "${versions[@]}"
 echo "ok   everything, $(date +%F)"

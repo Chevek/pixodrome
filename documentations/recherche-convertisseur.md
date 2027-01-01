@@ -81,6 +81,20 @@ Laissés de côté : MPEG-2, MPEG-4 et VP9, lus mais sans avantage.
 | GStreamer 1.28.10 | ses encodeurs matériels ont le rang 0 : il prend le processeur |
 | [HandBrake](https://handbrake.fr/docs/en/latest/technical/video-vcn.html) | demande `amf-amdgpu-pro`, pilote propriétaire, avec une carte AMD |
 
+### Comment le paquet demande `ffmpeg`
+
+`Recommends: ffmpeg`, par son nom : seul le paquet de RPM Fusion le porte ; celui de Fedora, `ffmpeg-free`, fournit `/usr/bin/ffmpeg` mais pas ce nom. Essayé en conteneur, Fedora 44 et 45, le 01/01/2027, avec de vraies installations ou `dnf install --assumeno` :
+
+| Déjà là | `Recommends: ffmpeg` | `Requires:` ou `Recommends: /usr/bin/ffmpeg` |
+|---|---|---|
+| rien | le paquet seul ; la commande dit quoi installer | `ffmpeg-free` et plus de 300 paquets |
+| le dépôt de RPM Fusion | son `ffmpeg` | son `ffmpeg` |
+| `ffmpeg-free` et ce dépôt | rien ne change | rien ne change |
+| le `ffmpeg` de RPM Fusion | rien ne change | rien ne change |
+
+- **Un `ffmpeg` venu avec le convertisseur repart avec lui.** DNF le note « Weak Dependency », et `dnf install ffmpeg`, qui le trouve déjà là, n'y change rien. Installé avant, ou par `dnf swap`, il est noté « User » et reste. Pour le garder : `dnf mark user ffmpeg` ([`fedora.md`](fedora.md#retirer-un-paquet-sans-en-emporter-dautre)).
+- **Une mise à jour du convertisseur ne l'apporte pas** s'il manquait : ajouter le dépôt de RPM Fusion après coup ne suffit pas, il faut `dnf install ffmpeg` (essayé avec un paquet factice).
+
 ## À vérifier avant ou pendant la spec
 
 - [ ] Les époques et appareils marqués [M], et les réglages de TikTok et d'Instagram sur une page officielle.

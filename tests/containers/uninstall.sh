@@ -601,5 +601,5 @@ try_version() {
 }
 
 "$here/packaging/build-rpm.sh" "$work/rpm"
-rpm="$(echo "$work"/rpm/pixodrome-*.x86_64.rpm)"
+rpm="$(echo "$work"/rpm/pixodrome-[0-9]*.x86_64.rpm)"
 try_versions "${versions[@]}"
