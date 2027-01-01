@@ -122,9 +122,9 @@
 # afterwards   { explanation = "…", line = "…" } : une ligne que l'utilisateur colle lui-même
 #              ailleurs, et ce qu'elle fait, en anglais. Montrées après le bilan si elle est là
 # notice_once_there  { says = "…", check = "…" } : ce qui l'empêche de bien marcher sur cet
-#              ordinateur, et qu'elle n'explique pas elle-même. Mêmes règles qu'applied_notices. Le plan
-#              le dit si elle est là, même installée sans Pixodrome, et le bilan si cette application
-#              vient de la faire
+#              ordinateur, et qu'elle n'explique pas elle-même. Mêmes règles qu'applied_notices, mais ce que
+#              check écrit ne nomme rien de privé : le plan en JSON le reprend. Le plan le dit si elle
+#              est là, même installée sans Pixodrome, et le bilan si cette application vient de la faire
 # applied_notices  ce que l'utilisateur ne devinerait pas, dit après le bilan si cette application
 #              vient de la faire : { says = "une phrase, en anglais" }. Avec check, mêmes règles que
 #              check, elle n'est dite que s'il réussit, et {} y prend la dernière ligne qu'il écrit
@@ -1413,7 +1413,7 @@ user_commands = '''
 /usr/libexec/pixodrome/pixodrome-davinci-resolve install "${PREPARED_FOLDER:-}"
 '''
 # Resolve attend alors un micro sans fin, et n'affiche rien. Une sortie son ne suffit pas.
-notice_once_there = { says = "No microphone or other sound input is active on this computer. Without one, DaVinci Resolve never finishes an export, and shows no error. Before you export, plug in a microphone, a headset that has one or a webcam, and check that it is an input on the Sound page of the settings of your desktop. You do not have to record anything. If an export was already waiting, it then ends, but its sound may be wrong: export again.", check = '''
+notice_once_there = { says = "No microphone or other sound input is active on this computer. Without one, DaVinci Resolve never finishes an export, and shows no error. Before you export, plug in a microphone, a headset that has one or a webcam, or turn on the one that you have: it must be an input on the Sound page of the settings of your desktop. You do not have to record anything. If an export was already waiting, it then ends, but its sound may be wrong: export again.", check = '''
 /usr/libexec/pixodrome/pixodrome-davinci-resolve no-sound-input
 ''' }
 # La langue des textes, comme gettext la choisit : KDE la met dans LANGUAGE. LC_ALL ne dit rien,

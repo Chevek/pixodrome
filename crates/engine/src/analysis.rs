@@ -60,7 +60,7 @@ pub struct Analysis {
     pub(crate) eac_entry_blocked_by: Vec<ContraryOption>,
     states: States,
     /// What [`Modification::notice_once_there`] says here, by identifier.
-    notices: BTreeMap<String, String>,
+    notices_once_there: BTreeMap<String, String>,
     /// Whether the personal key of an older Pixodrome signed all the CachyOS kernels that are there.
     /// Found out on the spot, never from what the interface says: root follows it too.
     pub(crate) former_key_signs_kernels: Answer,
@@ -132,7 +132,7 @@ impl Analysis {
     /// machine is refused before the catalogue is read.
     pub fn check_states(&mut self, machine: &dyn Machine, catalogue: &Catalogue) {
         self.states = check_states(machine, catalogue, self);
-        self.notices = self.find_notices(machine, catalogue);
+        self.notices_once_there = self.find_notices_once_there(machine, catalogue);
         self.kept_kernel = kept_kernel(machine);
         self.unfinished_driver = unfinished_driver(machine);
         let run = |script: &str, limit| machine.run(script, limit);
@@ -149,7 +149,7 @@ impl Analysis {
     }
 
     /// Only for what is there, whoever installed it.
-    fn find_notices(
+    fn find_notices_once_there(
         &self,
         machine: &dyn Machine,
         catalogue: &Catalogue,
@@ -203,7 +203,7 @@ impl Analysis {
     }
 
     pub(crate) fn notice_once_there(&self, modification: &Modification) -> Option<String> {
-        self.notices.get(&modification.id).cloned()
+        self.notices_once_there.get(&modification.id).cloned()
     }
 
     /// Whether some of its parts are missing since something changed: see
@@ -320,7 +320,7 @@ fn analyse_with(
         end_of_life,
         eac_entry_blocked_by: blocking_options(machine),
         states: States::default(),
-        notices: BTreeMap::new(),
+        notices_once_there: BTreeMap::new(),
         missing_module: None,
         kept_kernel: None,
         unfinished_driver: None,

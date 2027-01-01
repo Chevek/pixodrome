@@ -279,7 +279,7 @@ impl<'a> Entry<'a> {
         ];
         for notice in notices.into_iter().flatten() {
             let warning = styles.paint(Style::Warning, "Warning");
-            writeln!(output, "   {warning}: {notice}")?;
+            writeln!(output, "   {warning}: {}", printable(notice))?;
         }
         let needs_file = matches!(modification.guided, Some(GuidedStep::DownloadedFile(_)));
         if needs_file && self.is_incomplete {

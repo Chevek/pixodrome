@@ -232,6 +232,21 @@ fn the_plan_says_what_prevents_software_that_is_there_from_working() {
     }
 }
 
+/// What a check prints may hold anything.
+#[test]
+fn the_plan_shows_what_the_check_found_without_its_control_characters() {
+    let notice = r#"notice_once_there = { says = "Wrong: {}.", check = "check export" }"#;
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED_CATALOGUE, &format!("{CATALOGUE}{notice}\n"))
+        .printing_command("missing parts of studio", "")
+        .command("check studio", 0, "")
+        .printing_command("check export", "\u{1b}[31mred\n");
+    let computer = FakeComputer::new(machine);
+    let (_, plan, _) = run_command(None, &computer, &["plan"], "");
+    assert!(plan.contains("   Warning: Wrong: "), "{plan}");
+    assert!(!plan.contains('\u{1b}'), "{plan:?}");
+}
+
 /// The user reads the report last: the plan may be far above, and said nothing before it was there.
 #[test]
 fn the_report_says_what_prevents_what_was_just_installed_from_working() {

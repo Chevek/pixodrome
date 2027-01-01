@@ -10,8 +10,8 @@ use crate::{
     Uninstall,
 };
 
-/// What an application or an uninstallation changes elsewhere, or leaves, and that the user would not
-/// guess.
+/// What the user would not guess: what an application or an uninstallation changes elsewhere, or
+/// leaves, or what prevents a modification that is there from working.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Notice {
