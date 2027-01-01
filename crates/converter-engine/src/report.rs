@@ -1,0 +1,69 @@
+//! What became of a video: why nothing can start, or how the production of a file ended.
+//! Only facts: each interface makes its sentences.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use crate::tools::Program;
+
+/// Why nothing starts. Nothing was written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    ToolMissing(Program),
+    /// It does not answer as expected. In its own words.
+    ToolFailed {
+        program: Program,
+        detail: String,
+    },
+    FileMissing,
+    /// A folder, or something else than a file.
+    NotAFile,
+    /// In the words of the system.
+    FileUnreadable {
+        detail: String,
+    },
+    /// Something else than a video, or a damaged one. In the words of `ffprobe`, if it is the
+    /// one that refused it.
+    NotAVideo {
+        detail: Option<String>,
+    },
+    /// This `ffmpeg` cannot read this codec, named as `ffprobe` does.
+    CannotRead {
+        codec: String,
+    },
+    /// This `ffmpeg` cannot write with this encoder.
+    CannotWrite {
+        encoder: &'static str,
+    },
+    FolderMissing(PathBuf),
+    FolderNotWritable(PathBuf),
+    /// In bytes.
+    NotEnoughSpace {
+        folder: PathBuf,
+        needed: u64,
+        free: u64,
+    },
+}
+
+/// How the production of a file ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Outcome {
+    /// Where the file is: under another number than decided if this name was taken since.
+    Done {
+        file: PathBuf,
+        size: u64,
+        /// How much of the video it contains, if that is clearly not the whole: `ffmpeg`
+        /// reports no failure for a download that stopped halfway.
+        only: Option<Duration>,
+    },
+    Failed(Failure),
+}
+
+/// Nothing is left of what was written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Failure {
+    /// In the words of `ffmpeg`.
+    Converter { detail: String },
+    /// The new file could not be created, or finished. In the words of the system.
+    File { detail: String },
+}

@@ -139,6 +139,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "pixodrome-converter"
+version = "0.1.0"
+dependencies = [
+ "pixodrome-converter-engine",
+ "serde_json",
+]
+
+[[package]]
+name = "pixodrome-converter-engine"
+version = "0.1.0"
+dependencies = [
+ "rustix",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "pixodrome-engine"
 version = "0.1.0"
 dependencies = [

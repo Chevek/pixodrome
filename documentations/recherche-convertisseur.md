@@ -53,6 +53,7 @@ Laissés de côté : MPEG-2, MPEG-4 et VP9, lus mais sans avantage.
 ## Tailles et durées
 
 - 1080p à 30 images par seconde : DNxHR LB 339 Mo par minute, SQ 1 091, HQ 1 651. En 4K, environ quatre fois plus [D].
+- **La taille d'un DNxHR se calcule** : chaque image a la même, qui ne dépend que de la définition. HQ et HQX : 28 672 octets pour 255 blocs de 16 × 16 pixels, SQ : 18 944, LB : 5 888, arrondis à 4 096 octets près, 8 192 au moins (`dnxhddata.c` de FFmpeg). Annoncé et obtenu, avec un son PCM en 16 bits : 110 Mo pour 4 s en 1080p, 219 Mo pour 2 s en 4K (9.0.3, Fedora 45, 01/01/2027).
 - Sur un processeur puissant, 10 s de vidéo 1080p : H.264 4,5 s, H.265 10,7 s, AV1 3,6 s. H.266 : 12,3 s pour 3 s de vidéo.
 
 ## Piloter `ffmpeg`
@@ -60,6 +61,13 @@ Laissés de côté : MPEG-2, MPEG-4 et VP9, lus mais sans avantage.
 - Le `ffmpeg` de Fedora (`ffmpeg-free`) n'a pas de décodeur H.265 : il faut celui de RPM Fusion, que le catalogue installe.
 - **Le pilotage est écrit par nous** (décision du mainteneur, 31/12/2026) : `ffmpeg -nostats -progress pipe:1` donne l'avancement dans un format prévu pour les programmes, `ffprobe -of json` décrit une vidéo.
 - **`ffmpeg` ne choisit jamais la carte graphique pour écrire** : sans rien préciser, un `.mp4` passe par `libx264`, donc par le processeur. Nommer seulement l'encodeur de la carte échoue, et laisse un fichier vide. Avec VA-API, il faut l'appareil, puis le transfert de l'image : `-vaapi_device /dev/dri/renderD128 … -vf format=nv12,hwupload -c:v h264_vaapi`. Le numéro de l'appareil change d'un PC à l'autre. Pour lire, `-hwaccel auto` cherche seul.
+- **Savoir si un codec est lu** : `ffmpeg -codecs`, une ligne par codec, avec `D` s'il est lu et `E` s'il est écrit. Avec `ffmpeg-free`, le H.265 n'a pas de `D`, mais il a un `E` : seules les cartes graphiques l'écrivent, sans que `ffmpeg` dise si l'une est là (9.0.3, conteneur Fedora 45, 01/01/2027).
+- **Installer celui de RPM Fusion** : `dnf install ffmpeg --allowerasing`, une fois son dépôt ajouté, remplace aussi `ffmpeg-free` (vérifié en conteneur, Fedora 44 et 45, avec et sans `ffmpeg-free`, 01/01/2027).
+- **Un nom de fichier** se donne avec `file:` devant : sinon `-a.mp4` est pris pour une option et `a:b.mp4` pour une adresse.
+- **Un enregistrement interrompu en `.mkv`**, comme ceux d'OBS Studio, n'a pas de durée : `ffprobe -count_packets` compte ses images, sans les décoder (9.0.3, Fedora 45, 01/01/2027).
+- **Une vidéo téléchargée à moitié ne fait pas échouer `ffmpeg`** : il convertit ce qu'il peut et rend 0. Seul l'avancement, plus court que la durée annoncée, le montre. Le convertisseur garde alors le fichier, mais prévient (9.0.3, Fedora 45, 01/01/2027).
+- **La cause d'un échec** est la première ligne qui ne parle pas de l'original ; les suivantes n'en sont que les conséquences.
+- **DNxHR refuse moins de 256 × 120 pixels.**
 - **Ce que la carte AMD sait écrire dépend de Mesa** : celui de Fedora n'écrit que l'AV1 ; celui de Terra, que le catalogue installe (`amd-codecs`), écrit aussi H.264 et H.265.
 - Réglages prévus : NVENC pour NVIDIA, VA-API pour AMD et Intel. Seul AMD a été essayé. La carte n'est proposée qu'après avoir vraiment écrit une seconde de vidéo.
 

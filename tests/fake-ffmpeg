@@ -1,0 +1,100 @@
+#!/usr/bin/bash
+# Stands in for ffmpeg, or for ffprobe when it is called so, in the tests of the converter
+# (crates/converter/tests/harness). It is as strict as the real ones on what the converter
+# relies on.
+#
+# A video of these tests is a file that contains its own description, as ffprobe gives it.
+#
+# The directory FAKE_FFMPEG contains what the test wants, and what was asked:
+#   codecs       the answer to "ffmpeg -codecs"
+#   fails/WORD   ffmpeg fails halfway with this message if WORD is one of its arguments;
+#                fails/always, whatever they are
+#   during       commands of bash that ffmpeg runs halfway; $output is the file it writes, and
+#                $seconds, which they can change, how much of the video it converts
+#   requests/N   each request in order: the program, then its arguments, each ended by \0
+set -euo pipefail
+PATH=/usr/bin
+program="$(basename "$0")"
+requests=("$FAKE_FFMPEG"/requests/*)
+[[ -e ${requests[0]} ]] || requests=()
+printf '%s\0' "$program" "$@" > "$FAKE_FFMPEG/requests/$(printf '%04d' "${#requests[@]}")"
+
+fail() { printf '%s\n' "$1" >&2; exit "${2:-1}"; }
+
+# The path behind an argument, read as the real ones do: an option, a protocol or a file.
+path_of() {
+    case "$1" in
+        file:*) printf '%s' "${1#file:}" ;;
+        -*) fail "Unrecognized option '${1#-}'." 8 ;;
+        *:*) fail "$1: Protocol not found" 8 ;;
+        *) printf '%s' "$1" ;;
+    esac
+}
+
+has() {
+    local wanted="$1" argument
+    shift
+    for argument; do [[ $argument != "$wanted" ]] || return 0; done
+    return 1
+}
+
+read_description() {
+    local file
+    file="$(path_of "$1")"
+    [[ -e $file ]] || fail "$1: No such file or directory"
+    [[ $(head -c 1 -- "$file") == "{" ]] || fail "$1: Invalid data found when processing input"
+    description="$(< "$file")"
+}
+
+if [[ $program == ffprobe ]]; then
+    read_description "${!#}"
+    # The real one only counts when it is asked to, as it then reads the whole file.
+    has -count_packets "$@" || description="$(sed '/"nb_read_packets"/d' <<< "$description")"
+    printf '%s\n' "$description"
+    exit
+fi
+
+if has -codecs "$@"; then
+    cat "$FAKE_FFMPEG/codecs"
+    exit
+fi
+
+input="" progress="" previous=""
+for argument; do
+    case "$previous" in
+        -i) input="$argument" ;;
+        -progress) progress="$argument" ;;
+    esac
+    previous="$argument"
+done
+output="$(path_of "${!#}")"
+read_description "$input"
+if [[ -e $output ]] && ! has -y "$@"; then
+    fail "File '$output' already exists. Exiting."
+fi
+# A message for humans, that nobody must take for the progress.
+echo "[h264 @ 0x55d0] frame=    1 fps=0.0 q=0.0 size=1KiB time=99:00:00.00 bitrate=N/A speed=99x" >&2
+
+# Twice as fast as the video plays. ffmpeg knows nothing yet in its first report.
+seconds="$(sed -n 's/^ *"duration": "\([0-9]*\).*/\1/p' <<< "$description" | head -n 1)"
+if [[ -z $seconds ]]; then
+    images="$(sed -n 's/^ *"nb_read_packets": "\([0-9]*\).*/\1/p' <<< "$description" | head -n 1)"
+    seconds=$((images / 30))
+fi
+report() {
+    [[ $progress != pipe:1 ]] || printf 'frame=1\nout_time_us=%s\nspeed=%s\nprogress=%s\n' "$@"
+}
+report N/A N/A continue
+echo "half of the video" > "$output"
+report "$((seconds * 500000))" " 2.0x" continue
+# shellcheck source=/dev/null
+[[ ! -e $FAKE_FFMPEG/during ]] || . "$FAKE_FFMPEG/during"
+for rule in "$FAKE_FFMPEG"/fails/*; do
+    [[ -e $rule ]] || continue
+    word="$(basename "$rule")"
+    if [[ $word == always ]] || has "$word" "$@"; then
+        fail "$(< "$rule")"
+    fi
+done
+echo "the whole video" > "$output"
+report "$((seconds * 1000000))" " 2.0x" end
