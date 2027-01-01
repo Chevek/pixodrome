@@ -17,9 +17,10 @@ const ENOUGH: f64 = 0.75;
 /// What an image can be reduced to: its smaller side, from the best.
 const SIDES: [u64; 6] = [1080, 720, 540, 480, 360, 240];
 
-/// The smallest image that is not bad once it fills a screen. Provisional, until the
-/// maintainer has looked at real results (ticket 255): only this number decides the warning.
-const SMALLEST_GOOD_SIDE: u64 = 540;
+/// With fewer bits in a second, the image is bad once it fills a screen, whatever its shape: what
+/// the maintainer saw on real results. An image with few pixels needs fewer, for each of them.
+const GOOD: f64 = 750_000.0;
+const GOOD_FOR_EACH_PIXEL: f64 = 1.1;
 
 /// How many times the bits of the original suffice, as its codec can be a better one.
 const MORE_THAN_ORIGINAL: f64 = 2.0;
@@ -85,7 +86,7 @@ impl Unlimited<'_> {
         if room.bits_per_second >= self.most_bits_per_second as f64 {
             return Ok(None);
         }
-        let good = self.needed(SMALLEST_GOOD_SIDE);
+        let good = self.good();
         let good_up_to = || self.longest(limit, good);
         let smallest = self.reduced(SIDES[SIDES.len() - 1]);
         if room.bits_per_second < pixels(smallest) * LEAST {
@@ -122,10 +123,19 @@ impl Unlimited<'_> {
         }
     }
 
-    /// The bits of each second for a good image, once its smaller side is at most this.
+    /// The bits of each second below which the image is bad: only this decides the warning.
+    fn good(&self) -> f64 {
+        self.at_most_original(GOOD.min(pixels(self.size) * GOOD_FOR_EACH_PIXEL))
+    }
+
+    /// The bits of each second without which an image whose smaller side is at most this would
+    /// look better with fewer pixels.
     fn needed(&self, side: u64) -> f64 {
-        let usual = pixels(self.reduced(side)) * ENOUGH;
-        // An original that is already small proves that it does not need so many.
+        self.at_most_original(pixels(self.reduced(side)) * ENOUGH)
+    }
+
+    /// An original that is already small proves that it does not need so many.
+    fn at_most_original(&self, usual: f64) -> f64 {
         let original = self.original_bits_per_second.unwrap_or(f64::INFINITY);
         usual.min(original * MORE_THAN_ORIGINAL)
     }

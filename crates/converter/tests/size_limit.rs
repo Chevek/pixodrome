@@ -138,6 +138,25 @@ fn a_bad_result_is_said_before_the_question_with_a_reasonable_duration() {
     }
 }
 
+/// The film that the maintainer judged, in a wide image: ticket 255.
+#[test]
+fn the_warning_agrees_with_what_was_seen() {
+    for (service, minutes, bad) in [
+        ("discord", 1, false),
+        ("discord", 6, true),
+        ("discord", 10, true),
+        ("whatsapp", 1, false),
+        ("whatsapp", 3, false),
+        ("whatsapp", 6, false),
+        ("whatsapp", 10, true),
+    ] {
+        let film = montage(minutes * 60).with("/streams/0/height", 800);
+        let bench = bench(&format!("seen-{service}-{minutes}"), film);
+        let (_, before) = convert(&bench, &["--for", service]);
+        assert_eq!(before.contains("Warning"), bad, "{minutes} min: {before}");
+    }
+}
+
 #[test]
 fn what_cannot_be_under_the_limit_is_refused_before_the_start() {
     let bench = bench("impossible", montage(4 * 3600));
@@ -157,7 +176,7 @@ fn what_cannot_be_under_the_limit_is_refused_before_the_start() {
 
 #[test]
 fn the_limit_is_shown_with_its_date_and_can_be_changed() {
-    let bench = bench("changed", montage(600));
+    let bench = bench("changed", montage(300));
     let (_, before) = convert(&bench, &["--for", "discord,whatsapp"]);
     says(
         &before,
@@ -167,7 +186,7 @@ fn the_limit_is_shown_with_its_date_and_can_be_changed() {
             "--limit discord=SIZE\n",
         ],
     );
-    let usual = largest(&bench.conversions()[1], 600.0);
+    let usual = largest(&bench.conversions()[1], 300.0);
 
     // 1 MB is a million bytes, and 1 MiB is 1024 × 1024 bytes: each means what it says.
     for (given, bytes, said) in [
@@ -177,13 +196,13 @@ fn the_limit_is_shown_with_its_date_and_can_be_changed() {
         ("0.5GB", 500_000_000.0, "500 MB"),
     ] {
         let given = format!("discord={given}");
-        let bench = self::bench("changed-to", montage(600));
+        let bench = self::bench("changed-to", montage(300));
         let (run, before) = convert(&bench, &["--for", "discord", "--limit", &given]);
         says(
             &before,
             &[&format!("Limit of Discord: {said}, as you asked\n")],
         );
-        let largest = largest(&bench.conversions()[0], 600.0);
+        let largest = largest(&bench.conversions()[0], 300.0);
         assert!(
             largest < bytes && largest > usual * 2.0,
             "{given}: {largest}"

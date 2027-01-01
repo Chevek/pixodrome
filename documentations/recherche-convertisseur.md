@@ -116,8 +116,8 @@ Ressemblance à l'original, de 0 à 100 ([VMAF](https://github.com/Netflix/vmaf)
 Film : extraits de [Tears of Steel](https://mango.blender.org/) ; dessin animé : de [Big Buck Bunny](https://peach.blender.org/), à 60 images par seconde. Les autres sont fabriquées avec `ffmpeg`. Les deux dernières, des dessins très fins qui bougent sans cesse, ne ressemblent à aucun montage.
 
 - **Un pixel a besoin d'environ 0,75 bit par seconde**, quel que soit le nombre d'images : en dessous, une image plus petite est meilleure, même agrandie. 1080p demande donc 1,6 Mb/s, 720p 0,7, 540p 0,4. Entre 0,7 et 0,8, la perte moyenne face au meilleur choix est la plus faible : 4 points. Une image presque fixe y perd le plus.
-- **« Mauvais » : moins que ce que demande 540p**, environ 390 kb/s. C'est là que la vidéo du milieu du tableau passe sous 60. **Seuil provisoire**, jusqu'à ce que le mainteneur ait regardé de vrais résultats (ticket nº 255) : un seul nombre, `SMALLEST_GOOD_SIDE`.
-- Une vidéo en 1080p reste donc bonne jusqu'à 5 minutes pour Discord, et 18 pour WhatsApp.
+- **« Mauvais » : moins de 750 kb/s pour l'image**, quelle que soit sa forme, ou 1,1 bit par pixel pour une petite image (`GOOD`). C'est ce que le mainteneur a vu : [tableau](#ce-que-le-mainteneur-a-vu). Un seul film, en 2,4:1 : à revoir si une autre vidéo dit le contraire.
+- Une vidéo en 1080p reste donc bonne jusqu'à 3 minutes environ pour Discord, et 9 pour WhatsApp.
 - **Refusé** sous 0,4 bit par pixel en 240p, 41 kb/s : à sa plus basse qualité, x264 en écrit encore 25 à 38 pour une image agitée, et 63 pour la pire du tableau.
 - **Le son** prend un huitième du total, entre 64 et 192 kb/s. Le conteneur ajoute 18 octets par image et 14 par morceau de son, soit 10 kb/s à 30 images par seconde.
 - **x264 obéit au débit maximal** : aucun fichier n'a dépassé la limite, même du bruit pur ou des carrés au hasard. Refaire un fichier n'a donc été essayé qu'avec un faux `ffmpeg`.
@@ -135,7 +135,25 @@ Le convertisseur lui-même, sur 40 secondes sans son, avec une limite réduite e
 | dessin animé, 40 s d'affilée | 91 | 75 | 66 | 50 |
 | dessin animé, action | 70 | 48 | 38 | 25 |
 
-Chaque fichier faisait de 79 à 96 % de la limite, sauf la mire presque fixe, plus petite. Le film est averti dès 5 minutes, les autres à 10.
+Chaque fichier faisait de 79 à 96 % de la limite, sauf la mire presque fixe, plus petite. Tous sont avertis à 5 et à 10 minutes.
+
+#### Ce que le mainteneur a vu
+
+Le 01/01/2027, des extraits de Tears of Steel en 1920 × 800, convertis par le programme. VMAF sur une image sur six, moyenne puis 5 % d'images les plus abîmées :
+
+| Service, durée | Débit de l'image | VMAF | Avis |
+|---|---|---|---|
+| WhatsApp, 3 min | 2 167 kb/s | 98, 89 | bon |
+| WhatsApp, 6 min | 1 204 kb/s | 92, 65 | bon |
+| Discord, 3 min | 744 kb/s | 87, 53 | hésite |
+| WhatsApp, 10 min | 715 kb/s | 80, 41 | mauvais |
+| Discord, 6 min | 358 kb/s | 76, 42 | mauvais |
+| Discord, 10 min | 185 kb/s | 55, 23 | mauvais |
+| Discord, 10 min, lu deux fois | 190 kb/s | 54, 35 | bien plus beau qu'en une lecture |
+
+- **Les pires moments comptent plus que la moyenne** : deux lectures ne la changent pas, et la différence se voit.
+- **WhatsApp, 10 min, en deux lectures** donnerait 81 et 67 au lieu de 80 et 41 (`ffmpeg` seul, réglages proches, pas encore regardé).
+- **Carte ou processeur, pour YouTube** : aucune différence vue, même quand tout bouge (carte AMD).
 
 ### Lire la vidéo deux fois
 
@@ -155,7 +173,7 @@ Ressemblance VMAF moyenne, puis celle des 5 % d'images les plus abîmées, sur 6
 | 40 s calmes, puis 20 s agitées | 450 kb/s, 540p | 80, 67 | 82, **73** |
 | mire presque fixe | 450 kb/s, 540p | 85, 85 | 86, 86 |
 
-- **La moyenne ne change guère ; les pires moments gagnent de 6 à 33 points**, sauf dans une vidéo sans moment difficile, comme la mire. Le seuil « mauvais », qui parle de la moyenne, ne change donc pas.
+- **La moyenne ne change guère ; les pires moments gagnent de 6 à 33 points**, sauf dans une vidéo sans moment difficile, comme la mire. Le seuil « mauvais » ne dépend pas de `--read-twice` : lu deux fois, un fichier annoncé mauvais peut être meilleur que prévu.
 - **Durée** : la première lecture prend de 0,6 à 1 fois le temps de la seconde, car elle décode les mêmes images ; l'avancement la compte pour 0,8. Pour une minute de DNxHR en 1920 × 800, réduite en 480p : 4,3 s au lieu de 2,7.
 - **Ce que la première lecture écrit** prend 2,5 à 8 Mo par minute, soit jusqu'à 0,0051 octet par pixel de chaque image (0,006 compté) : trop pour `/tmp`, qui est en mémoire. C'est donc dans un dossier provisoire à côté du nouveau fichier, compté dans la place demandée et toujours supprimé.
 - **Le nombre de fils ne change pas le résultat** : avec 1, 4, 8 ou 16, la moyenne varie de 0,5 point au plus, et la taille de 0,5 %. La plus grande différence est celle des pires moments du dessin animé, de 45 à 49.
@@ -374,7 +392,7 @@ Mesuré le 01/01/2027, `ffmpeg` 9.0.3, Fedora 45, sur de courtes vidéos fabriqu
 
 - [ ] Un vrai appareil pour chaque « autre format », surtout le son MP2 d'un `.mpg` sur un lecteur DVD, et l'AV1 10 bits sur une télé.
 - [ ] Les limites de WhatsApp et de Discord, qui changent souvent : lues le 01/01/2027, date que la commande affiche (`size_limit`, `crates/converter-engine/src/uses.rs`).
-- [ ] Le seuil d'un résultat « mauvais » : [provisoire](#tenir-sous-une-limite).
+- [ ] Le seuil d'un résultat « mauvais », sur une autre vidéo que [le film regardé](#ce-que-le-mainteneur-a-vu).
 - [ ] Un fichier pour WhatsApp, envoyé depuis un téléphone Android ; un H.265 sur un iPhone ; une clé USB sur une vraie télé, en HDR aussi.
 - [ ] Écrire avec une carte NVIDIA (NVENC) et une carte Intel (VA-API) : [quoi lancer](reste-a-verifier.md#vraie-carte-nvidia).
 - [ ] Une vraie vidéo de téléphone, irrégulière et tournée, dans Resolve : image droite, et son synchronisé jusqu'à la fin. Fait seulement avec `ffmpeg`, sur une vidéo fabriquée.
