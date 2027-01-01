@@ -374,3 +374,16 @@ fn an_image_too_small_for_the_format_is_refused_before_the_question() {
     let copied = sized(clip().image("prores", MOV), 160, 90);
     convert("small-copied", copied, &[]);
 }
+
+/// Each thread of ffmpeg takes memory: a 4K video asked for 8 GB on a computer with 32 of them.
+#[test]
+fn the_memory_is_bounded_whatever_the_processor() {
+    let (_, request) = convert("need-memory", clip(), &[]);
+    let original = request.iter().position(|word| word == "-i").unwrap();
+    for (part, what) in [
+        (&request[..original], "reading"),
+        (&request[original..], "writing"),
+    ] {
+        assert!(asks(part, &["-threads", "4"]), "{what}: {request:?}");
+    }
+}

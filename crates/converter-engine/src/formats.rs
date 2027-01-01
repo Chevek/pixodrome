@@ -95,7 +95,8 @@ pub static H265_10_BIT: Format = Format {
             "-tag:v",
             "hvc1",
             "-x265-params",
-            "log-level=error",
+            // Not more images at once: see `crate::encoder::threads`.
+            "log-level=error:frame-threads=3",
         ],
         deep: true,
         smallest: (16, 16),

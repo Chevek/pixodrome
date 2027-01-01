@@ -1,5 +1,7 @@
-//! Which encoder writes an image after editing, and how each one is asked for a quality. Only
-//! those of the processor for now.
+//! Which encoder writes an image after editing, how each one is asked for a quality, and how
+//! much of the computer it takes. Only those of the processor for now.
+
+use std::thread;
 
 use crate::Format;
 use crate::quality::{Goal, Level};
@@ -7,6 +9,26 @@ use crate::quality::{Goal, Level};
 /// The encoder that writes this format.
 pub(crate) fn choose(format: &Format) -> &'static str {
     format.image.encoder
+}
+
+/// Each thread keeps whole images in memory: without a limit, a 4K video asks for more than a
+/// computer with 8 GB has, if its processor has many cores
+/// (documentations/recherche-convertisseur.md, "Mémoire"). Reading is never what takes time.
+pub(crate) const THREADS_TO_READ: &str = "4";
+
+/// For the same reason, how many threads write the image. None if this encoder is reasonable
+/// by itself.
+pub(crate) fn threads(encoder: &str) -> Option<usize> {
+    match encoder {
+        // More of them are not faster.
+        "dnxhd" => Some(4),
+        "libx264" => {
+            let cores = thread::available_parallelism().map_or(4, usize::from);
+            // What it takes by itself, until it would be too much.
+            Some((cores * 3 / 2).clamp(1, 16))
+        }
+        _ => None,
+    }
 }
 
 /// The same quality has another number for each encoder, and another size: in bits for each

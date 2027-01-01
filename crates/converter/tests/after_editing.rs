@@ -356,3 +356,22 @@ fn a_wrong_use_is_explained() {
         says(&run.errors, &[expected]);
     }
 }
+
+/// Each thread of ffmpeg takes memory: 4K needs more than 4 GB without a limit.
+#[test]
+fn the_memory_is_bounded_whatever_the_processor() {
+    let bench = bench("after-memory", hdr_4k());
+    let (_, requests) = convert(&bench, "youtube,tv");
+    for request in &requests {
+        let original = request.iter().position(|word| word == "-i").unwrap();
+        assert!(asks(&request[..original], &["-threads", "4"]), "{request:?}");
+    }
+    let [youtube, tv] = &requests[..] else {
+        panic!("two conversions");
+    };
+    let original = youtube.iter().position(|word| word == "-i").unwrap();
+    let threads = option(&youtube[original..], "-threads").unwrap();
+    assert!((1..=16).contains(&threads.parse().unwrap()), "{threads}");
+    let of_x265 = option(tv, "-x265-params").unwrap();
+    assert!(of_x265.contains("frame-threads=3"), "{of_x265}");
+}

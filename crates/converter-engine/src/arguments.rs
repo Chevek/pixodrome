@@ -8,6 +8,7 @@ use crate::{Container, Output, Video, encoder, filters};
 /// The name of the new file comes after these arguments.
 pub(crate) fn of(video: &Video, output: &Output) -> Vec<OsString> {
     let mut arguments = Vec::<OsString>::new();
+    arguments.extend(["-threads", encoder::THREADS_TO_READ].map(Into::into));
     if output.image.is_none() {
         // Some containers, such as .mpg, do not say when each image is shown: a copy would show
         // them out of order.
@@ -32,6 +33,9 @@ pub(crate) fn of(video: &Video, output: &Output) -> Vec<OsString> {
         }
         Some(new) => {
             add(&["-c:v", new.encoder]);
+            if let Some(threads) = encoder::threads(new.encoder) {
+                add(&["-threads", &threads.to_string()]);
+            }
             add(new.format.image.options);
             add(new.options);
             for word in new.goal.iter().flat_map(|goal| encoder::arguments(new.encoder, *goal)) {
