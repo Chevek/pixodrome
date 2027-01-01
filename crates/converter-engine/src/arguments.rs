@@ -87,6 +87,13 @@ pub(crate) fn of(video: &Video, output: &Output, tasks: Tasks) -> Vec<OsString> 
         // All in use, as an editor expects.
         add(&["-disposition:a", "default"]);
     }
+    if output.uses.iter().any(|one| !one.keeps_details) {
+        // ffmpeg would copy where and when it was filmed, which the user may not want to share.
+        add(&["-map_metadata", "-1"]);
+    } else if let Some(filmed) = &video.filmed {
+        // The only one that ffmpeg leaves out unless it is asked.
+        add(&["-metadata", &format!("creation_time={filmed}")]);
+    }
     add(&["-f", output.container.name()]);
     arguments
 }

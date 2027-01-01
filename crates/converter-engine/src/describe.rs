@@ -23,6 +23,8 @@ pub struct Video {
     /// In the order of the file. Empty for a silent video.
     pub sounds: Vec<Sound>,
     pub subtitles: bool,
+    /// When it was filmed, as the file says it.
+    pub(crate) filmed: Option<String>,
 }
 
 /// What holds the image and the sounds together. `ffprobe` has one name for `.mov` and `.mp4`,
@@ -187,6 +189,7 @@ pub fn describe(path: &Path, tools: &Tools) -> Result<Video, Refusal> {
         image: stream.image(regular, &answer.format).ok_or(not_a_video)?,
         sounds: answer.streams.iter().filter_map(Stream::sound).collect(),
         subtitles: answer.streams.iter().any(|stream| stream.is("subtitle")),
+        filmed: answer.format.tags.creation_time,
     })
 }
 
@@ -300,6 +303,14 @@ struct About {
     format_name: Option<String>,
     duration: Option<String>,
     bit_rate: Option<String>,
+    #[serde(default)]
+    tags: FileTags,
+}
+
+#[derive(Deserialize, Default)]
+struct FileTags {
+    #[serde(alias = "CREATION_TIME")]
+    creation_time: Option<String>,
 }
 
 #[derive(Deserialize)]

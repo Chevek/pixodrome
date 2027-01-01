@@ -361,3 +361,16 @@ fn a_wrong_use_is_explained() {
         says(&run.errors, &[expected]);
     }
 }
+
+#[test]
+fn only_a_copy_says_where_and_when_the_video_was_filmed() {
+    let tags = serde_json::json!({ "creation_time": "2026-08-15T09:30:00.000000Z" });
+    let bench = bench("where", montage().with("/format/tags", tags));
+    let (_, conversions) = convert(&bench, "youtube,share-anywhere,website,copy");
+    let leaves_out = |request: &Vec<OsString>| asks(request, &["-map_metadata", "-1"]);
+    let kept: Vec<_> = conversions.iter().map(leaves_out).collect();
+    assert_eq!(kept, [true, true, true, false]);
+    let dated = |request: &Vec<OsString>| request.iter().any(|word| word == "-metadata");
+    let dated: Vec<_> = conversions.iter().map(dated).collect();
+    assert_eq!(dated, [false, false, false, true]);
+}

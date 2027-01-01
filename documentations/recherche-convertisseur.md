@@ -272,6 +272,9 @@ Mesuré le 01/01/2027, `ffmpeg` 9.0.3, Fedora 45, sur de courtes vidéos fabriqu
 - **HDR** : en DNxHR HQX, PQ, HLG et BT.2020 sont gardés, ainsi que les luminances de l'écran d'origine, sans option.
 - **Les couleurs d'un téléphone ou d'une vieille vidéo** (BT.601) changent sans rien dire : un DNxHR annonce toujours BT.709, et un rouge `be2f20` devenait `ca3c1c`. `scale=out_color_matrix=bt709` les garde (`bc2d1e`).
 - **Copier une image peut la mettre dans le désordre** : un `.mpg` ou un `.avi` ne dit pas quand montrer chaque image. `-fflags +genpts` suffit, sauf pour du MPEG-4 en `.avi`, qui peut contenir deux images en une : il est donc converti.
+- **Ce que la vidéo dit d'elle-même** (décision du mainteneur, 01/01/2027) : tout ce que `ffmpeg` recopie est gardé avant le montage et pour « garder une copie ». Pour les autres usages, `-map_metadata -1` retire tout, car `ffmpeg` recopie sans rien demander le titre, le code temporel et la position d'un téléphone, qui partaient ainsi dans le fichier pour YouTube. La langue du son part aussi.
+- **La date de tournage** (`creation_time`) est la seule que `ffmpeg` ne recopie pas sans qu'on la demande. Sans elle, Resolve montre dans « Date Created » la date du fichier, donc celle de la conversion.
+- **Resolve 21.0.4 gratuit ne lit que la date et le code temporel** (conteneur Fedora 45, 01/01/2027, `GetClipProperty` et `GetMetadata`) : ni titre, auteur, commentaire, description, mots-clés, marque, modèle, lieu, bobine, scène, nom ou langue d'une piste son, même écrits comme le fait un iPhone (`-movflags use_metadata_tags`).
 - **La seconde piste son des iPhone récents** (`apple_apac`) est connue de `ffmpeg`, mais pas décodée.
 
 **Outils écartés**

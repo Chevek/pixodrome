@@ -351,6 +351,28 @@ format=gray,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-" -f nul
     fi
 }
 
+# When and where it was filmed is kept before editing and in a copy for the user, and never shared.
+filmed() {
+    local folder=~/new/filmed date=2026-08-15T09:30:00.000000Z found all
+    mkdir "$folder"
+    make ~/filmed.mp4 -f lavfi -i testsrc2=s=320x240:r=30:d=2 -c:v libx264 -pix_fmt yuv420p \
+        -timecode 10:20:30:00 \
+        -metadata "creation_time=$date" -metadata location=+48.8584+002.2945/
+    pixodrome-converter before-editing --yes --folder "$folder" ~/filmed.mp4 > ~/filmed.output 2>&1 || true
+    pixodrome-converter after-editing --yes --for youtube,website,copy --folder "$folder" ~/filmed.mp4 >> ~/filmed.output 2>&1 || true
+    found="$(for file in "$folder"/*; do
+        echo "${file##* - }=$(probe format_tags=creation_time,location "$file" | xargs)" \
+            "$(probe stream_tags=timecode "$file" | sort -u)"
+    done | xargs)"
+    all="$date +48.8584+002.2945/ 10:20:30:00"
+    if [[ $found == "Copy.mp4=$all DaVinci Resolve.mov=$all Website.webm= YouTube.mp4=" ]]; then
+        echo "ok   filmed.mp4: when and where are kept before editing and in a copy, and never shared"
+    else
+        echo "FAIL filmed.mp4: $found"$'\n'"$(< ~/filmed.output)"
+    fi
+    rm -r ~/filmed.mp4 "$folder"
+}
+
 # DaVinci Resolve already reads what was made: there is nothing more to make.
 again() {
     mkdir ~/again
@@ -388,6 +410,7 @@ wait
     done
     phone
     title
+    filmed
     again
     full_disk
     long_video

@@ -358,3 +358,21 @@ fn a_wrong_command_shows_how_to_use_it() {
         assert!(run.output.contains("Usage: "));
     }
 }
+
+#[test]
+fn keeps_what_the_video_says_of_itself() {
+    let filmed = "2026-08-15T09:30:00.000000Z";
+    let tags = serde_json::json!({ "creation_time": filmed, "location": "+48.8584+002.2945/" });
+    let bench = Bench::new("filmed")
+        .video("clip.mp4", Video::h264_aac(60).with("/format/tags", tags))
+        .video("undated.mp4", Video::h264_aac(60));
+    bench.run(&["before-editing", "--yes", "clip.mp4", "undated.mp4"], "");
+
+    let conversions = bench.conversions();
+    let date = ["-metadata", &format!("creation_time={filmed}")];
+    assert!(asks(&conversions[0], &date), "{conversions:?}");
+    assert!(!conversions[1].iter().any(|word| word == "-metadata"));
+    for conversion in &conversions {
+        assert!(!conversion.iter().any(|word| word == "-map_metadata"));
+    }
+}

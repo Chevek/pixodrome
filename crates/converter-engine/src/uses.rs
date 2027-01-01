@@ -29,6 +29,8 @@ pub struct Use {
     /// A faster video loses one image out of two.
     pub(crate) most_images_per_second: Option<u32>,
     pub(crate) sound: SoundWish,
+    /// Whether the file says all that the video says of itself, such as where it was filmed.
+    pub(crate) keeps_details: bool,
 }
 
 /// The largest file that a service accepts.
@@ -104,6 +106,7 @@ pub(crate) const ANYWHERE: Use = Use {
     screen: None,
     most_images_per_second: Some(60),
     sound: STEREO,
+    keeps_details: false,
 };
 
 /// What almost everything plays: for a user who does not choose.
@@ -134,6 +137,7 @@ pub static USES: [&Use; 8] = [
             kilobits: 384,
             ..STEREO
         },
+        keeps_details: false,
     },
     &Use {
         code: "tiktok-instagram",
@@ -204,5 +208,7 @@ pub static USES: [&Use; 8] = [
             most_channels: 6,
             only_first: false,
         },
+        // Only for the user.
+        keeps_details: true,
     },
 ];
