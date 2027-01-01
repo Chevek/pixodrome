@@ -4,8 +4,8 @@
 
 use std::io::{self, BufRead, Write};
 
-use pixodrome_application::flow::{RestartReason, is_remote_session};
-use pixodrome_application::{GivenFiles, background};
+use pixodrome_application::flow::{RestartReason, is_remote_session, may_start_without_driver};
+use pixodrome_application::{GivenFiles, Report, background};
 use pixodrome_engine::{
     Analysis, Answer, Catalogue, Choices, Detection, KernelRefusal, Obstacle, Precautions,
     SecureBootState, Warning, lost_with_secure_boot, precautions, refused_kernels,
@@ -15,6 +15,7 @@ use crate::apply::{
     Situation, counted, finish, is_yes, propose_restart, read_answer, run_application,
     write_driver_build, write_numbered,
 };
+use crate::background_build::write_not_built;
 use crate::commands::Display;
 use crate::firmware::{ChangeSteps, Turn, write_change_steps};
 use crate::remote;
@@ -90,6 +91,12 @@ pub fn prepare(
 ) -> io::Result<Exit> {
     if let Some(build) = background::now(situation.machine) {
         write_driver_build(output, situation.styles, &build)?;
+        writeln!(output, "Nothing was changed.")?;
+        return Ok(Exit::NothingApplied);
+    }
+    let not_built = may_start_without_driver(situation.machine, situation.plan, &Report::default());
+    if !not_built.is_empty() {
+        write_not_built(situation.styles, &not_built, output)?;
         writeln!(output, "Nothing was changed.")?;
         return Ok(Exit::NothingApplied);
     }
@@ -181,6 +188,13 @@ pub fn prepare(
             told = true;
             if !report.is_complete() {
                 let why = "what must come before is not done, as the report says. Once it is \
+                           solved, run pixodrome-cli apply again and answer c again.";
+                write_not_on(situation, output, why)?;
+                return finish(situation, Some(report), code, session, output);
+            }
+            // The end then says which one, and proposes no restart.
+            if !may_start_without_driver(situation.machine, situation.plan, report).is_empty() {
+                let why = "the next start may be on a kernel without the NVIDIA driver. Once it is \
                            solved, run pixodrome-cli apply again and answer c again.";
                 write_not_on(situation, output, why)?;
                 return finish(situation, Some(report), code, session, output);

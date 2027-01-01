@@ -8,6 +8,7 @@ use harness::fake_computer::fake_machine::{
 };
 use harness::fake_computer::{Build, Execution, FakeComputer};
 use harness::{run_apply, run_command};
+use pixodrome_application::flow::DEFAULT_HAS_MODULE;
 use pixodrome_application::session::Restart;
 use pixodrome_cli::Exit;
 use pixodrome_engine::{
@@ -575,6 +576,63 @@ fn a_refused_or_failed_precaution_closes_the_way_to_the_firmware() {
     for computer in computers {
         assert_eq!(computer.restarts(), []);
     }
+}
+
+const NEW: &str = "7.4.0-300.fc45.x86_64";
+const NOT_BUILT: &str = "\nDo not restart yet: the NVIDIA driver could not be built for this version of the \
+                         Linux kernel, the core of the system: 7.4.0-300.fc45.x86_64.";
+
+/// The firmware settings end with a restart too. For systemd, this build is a success.
+#[test]
+fn a_kernel_left_without_its_driver_closes_the_way_to_the_firmware() {
+    for secure_boot in [false, true] {
+        let failed = computer(secure_boot).having_silently_failed_to_build_for(&[NEW]);
+        let (exit, output) = apply(&failed, &[], "c\ny\ny\n");
+        assert_eq!(exit, Exit::NothingApplied);
+        assert!(output.contains(NOT_BUILT), "{output}");
+        assert!(output.ends_with("\nNothing was changed.\n"), "{output}");
+        assert!(!output.contains("firmware settings?"), "{output}");
+        assert_eq!(failed.executed(), [""; 0]);
+        assert_eq!(failed.restarts(), []);
+
+        // Something repaired it since.
+        let repaired = failed.without_module_for(&[]);
+        let (_, output) = apply(&repaired, &[], "c\ny\ny\n");
+        assert!(output.contains(FIRMWARE_QUESTION), "{output}");
+    }
+}
+
+/// What came before Secure Boot may be what leaves a kernel without its driver.
+#[test]
+fn a_build_that_fails_during_the_precautions_closes_the_way_to_the_firmware() {
+    let computer = |default_has_module: i32| {
+        let followed =
+            |machine: FakeMachine| off(machine).file("/etc/default/grub", "GRUB_DEFAULT=saved\n");
+        let computer = computer_with(followed, KERNEL)
+            .having_silently_failed_to_build_for(&[NEW])
+            .when_run(
+                "set fedora-default",
+                Execution::succeeds()
+                    .changing("check fedora-default", 0)
+                    .changing(DEFAULT_HAS_MODULE, default_has_module),
+            );
+        computer.machine.change_command(DEFAULT_HAS_MODULE, 0, "");
+        computer
+    };
+    let broken = computer(1);
+    let (exit, output) = apply(&broken, &[], "c\ny\ny\n");
+    assert_eq!(exit, Exit::Success);
+    let (_, end) = output.split_once(AGREE).unwrap();
+    assert!(end.contains(NOT_ON), "{end}");
+    assert_eq!(end.matches(NOT_BUILT).count(), 1, "{end}");
+    assert!(!end.contains("To turn Secure Boot on:"), "{end}");
+    assert_eq!(broken.restarts(), []);
+
+    // A kernel that has the driver still starts by default.
+    let safe = computer(0);
+    let (_, output) = apply(&safe, &[], "c\ny\ny\n");
+    assert!(output.contains(FIRMWARE_QUESTION), "{output}");
+    assert_eq!(safe.restarts(), [Restart::FirmwareSettings]);
 }
 
 #[test]

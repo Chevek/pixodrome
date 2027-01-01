@@ -72,7 +72,8 @@ pub enum Remaining {
     DriverBuild(DriverBuild),
     /// The NVIDIA driver could not be built for these installed kernels, one of which may start
     /// next, although systemd calls it a success: not to restart, unless the user can choose another
-    /// kernel in the startup menu. Only if a restart would be proposed otherwise.
+    /// kernel in the startup menu. Only if a restart would be proposed otherwise, or once the computer
+    /// is prepared for Secure Boot.
     DriverNotBuilt { kernels: Vec<String> },
     /// The next start needs these, and they did not succeed: not to restart, and to apply them
     /// again. Refusing them changes nothing to that.
@@ -165,9 +166,12 @@ impl End {
         };
         let report = report.as_ref();
         let mut steps = NextSteps::new(plan, report);
-        let not_built = match steps.restart {
-            Some(_) => may_start_without_driver(machine, plan, report),
-            None => Vec::new(),
+        // The user would turn Secure Boot on next, which restarts too.
+        let goes_to_firmware = before_secure_boot && report.is_complete();
+        let not_built = if steps.restart.is_some() || goes_to_firmware {
+            may_start_without_driver(machine, plan, report)
+        } else {
+            Vec::new()
         };
         if !not_built.is_empty() {
             steps.restart = None;

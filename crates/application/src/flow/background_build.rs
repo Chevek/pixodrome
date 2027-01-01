@@ -203,8 +203,10 @@ fn not_built(machine: &dyn Machine, explained: &[String]) -> Vec<String> {
     kernels
 }
 
-/// The same at the end of an application, if the next start may be on one of them.
-pub(super) fn may_start_without_driver(
+/// The same, if the next start may be on one of them: no restart is then to be proposed, at the end
+/// of an application or to change Secure Boot. Without an application, its report is empty. Needs no
+/// root.
+pub fn may_start_without_driver(
     machine: &dyn Machine,
     plan: &Plan,
     report: &Report,
