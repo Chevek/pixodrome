@@ -25,7 +25,7 @@ pub trait View {
 
 pub fn convert(
     videos: &[PathBuf],
-    request: Request,
+    request: &Request,
     agreed: bool,
     input: &mut dyn BufRead,
     view: &mut dyn View,

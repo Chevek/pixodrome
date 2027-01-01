@@ -3,6 +3,8 @@
 use std::path::Path;
 use std::time::Duration;
 
+use crate::after_editing;
+
 use pixodrome_converter_engine::{
     Batch, Disk, Failure, Format, ImageReason, Output, Overall, Plan, Quality, Refusal, Sound,
     Video, Wanted,
@@ -16,6 +18,9 @@ Without Pixodrome, run these two commands:
     sudo dnf install \"https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm\"
     sudo dnf install ffmpeg --allowerasing
 ";
+
+pub const BECOMES_REGULAR: &str =
+    "Irregular images become regular, to stay in step with the sound.\n";
 
 /// A text from outside as the terminal can show it: it can contain codes that would act on
 /// the terminal, even in the name of a file.
@@ -65,7 +70,7 @@ fn clock(time: Duration) -> String {
 }
 
 /// The names that people know, for those of `ffmpeg`.
-fn codec(name: &str) -> String {
+pub fn codec(name: &str) -> String {
     match name {
         "aac" => "AAC",
         "ac3" => "AC-3",
@@ -79,19 +84,19 @@ fn codec(name: &str) -> String {
         "eac3" => "E-AC-3",
         "ffv1" => "FFV1",
         "flac" => "FLAC",
-        "h264" => "H.264",
-        "hevc" => "H.265",
+        "h264" | "libx264" => "H.264",
+        "hevc" | "libx265" => "H.265",
         "mjpeg" => "Motion JPEG",
         "mp2" => "MP2",
         "mp3" => "MP3",
         "mpeg2video" => "MPEG-2",
         "mpeg4" => "MPEG-4",
-        "opus" => "Opus",
+        "opus" | "libopus" => "Opus",
         "png" => "PNG",
         "prores" => "ProRes",
         "vorbis" => "Vorbis",
         "vp8" => "VP8",
-        "vp9" => "VP9",
+        "vp9" | "libvpx-vp9" => "VP9",
         "vvc" => "H.266",
         other if other.starts_with("pcm_") => "PCM",
         other => return plain(other),
@@ -99,11 +104,14 @@ fn codec(name: &str) -> String {
     .into()
 }
 
-fn format_name(format: &Format) -> &'static str {
+pub fn format_name(format: &Format) -> &'static str {
     match format.code {
         "dnxhr-hq" => "DNxHR HQ",
         "dnxhr-hqx" => "DNxHR HQX",
         "dnxhr-sq" => "DNxHR SQ",
+        "h264" => "H.264",
+        "h265-10-bit" => "H.265",
+        "vp9" => "VP9",
         other => other,
     }
 }
@@ -114,9 +122,12 @@ pub fn already_read(video: &Path) -> String {
 }
 
 /// What will be made, before the question.
-pub fn decision(plan: &Plan, wanted: Wanted) -> String {
+pub fn decision(plan: &Plan, wanted: &Wanted) -> String {
     let Plan { video, decision } = plan;
-    let Wanted::BeforeEditing(quality) = wanted;
+    let quality = match wanted {
+        Wanted::BeforeEditing(quality) => *quality,
+        Wanted::AfterEditing(_) => return after_editing::decision(plan),
+    };
     if decision.outputs.is_empty() {
         return already_read(&video.path) + &left_out(plan);
     }
@@ -178,20 +189,20 @@ pub fn title(position: usize, count: usize, video: &Path) -> String {
 /// What becomes of the image and of each sound, and why.
 fn contents(video: &Video, output: &Output) -> String {
     let codec_of_image = codec(&video.image.codec);
-    let mut text = match output.image {
+    let mut text = match &output.image {
         None => format!("Image: {codec_of_image}, copied as it is\n"),
-        Some((format, reason)) => {
-            let why = match reason {
-                ImageReason::Codec | ImageReason::OldFile => "which DaVinci Resolve reads",
-                ImageReason::Irregular => "because its images are irregular",
-                ImageReason::Turned => "to be upright",
+        Some(new) => {
+            let why = match new.reason {
+                Some(ImageReason::Irregular) => "because its images are irregular",
+                Some(ImageReason::Turned) => "to be upright",
+                _ => "which DaVinci Resolve reads",
             };
-            let format = format_name(format);
+            let format = format_name(new.format);
             format!("Image: {codec_of_image} converted to {format}, {why}\n")
         }
     };
     if video.image.irregular {
-        text += "Irregular images become regular, to stay in step with the sound.\n";
+        text += BECOMES_REGULAR;
     }
     for kept in &output.sounds {
         let label = sound_label(video, &kept.sound);
@@ -220,14 +231,14 @@ fn contents(video: &Video, output: &Output) -> String {
 }
 
 /// With its number if there are several.
-fn sound_label(video: &Video, sound: &Sound) -> String {
+pub fn sound_label(video: &Video, sound: &Sound) -> String {
     match video.sounds.len() {
         1 => "Sound".into(),
         _ => format!("Sound {}", video.number_of(sound)),
     }
 }
 
-fn left_out(plan: &Plan) -> String {
+pub fn left_out(plan: &Plan) -> String {
     let sounds = plan.decision.left_out.iter().map(|sound| {
         let (label, codec) = (sound_label(&plan.video, sound), codec(&sound.codec));
         format!("{label}: left out, as this ffmpeg cannot read {codec}\n")
@@ -251,10 +262,10 @@ fn sizes(video: &Video, quality: Quality, output: &Output) -> String {
     }
     text += "\n";
     if quality == Quality::Lighter && output.other_size.is_none() {
-        let why = match output.image {
+        let why = match &output.image {
             None => "the image is copied".to_owned(),
-            Some((format, _)) => {
-                let (bits, format) = (video.image.bits, format_name(format));
+            Some(new) => {
+                let (bits, format) = (video.image.bits, format_name(new.format));
                 format!("the colors of a {bits}-bit video need {format}")
             }
         };
@@ -407,6 +418,10 @@ pub fn failure(video: &Path, failure: &Failure) -> String {
         }
         Failure::File { detail } => {
             format!("the new file could not be written: {}", plain(detail))
+        }
+        Failure::DiskFull => "the disk is full".into(),
+        Failure::TooLargeForDisk => {
+            "the new file is over 4 GB, which its disk, in FAT32, does not accept".into()
         }
     };
     format!(

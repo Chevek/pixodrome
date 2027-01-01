@@ -3,7 +3,7 @@
 use std::ffi::OsString;
 
 use crate::tools::file_argument;
-use crate::{Output, Video};
+use crate::{Container, Output, Video, encoder, filters};
 
 /// The name of the new file comes after these arguments.
 pub(crate) fn of(video: &Video, output: &Output) -> Vec<OsString> {
@@ -22,7 +22,7 @@ pub(crate) fn of(video: &Video, output: &Output) -> Vec<OsString> {
     for index in std::iter::once(video.image.index).chain(sounds) {
         add(&["-map", &format!("0:{index}")]);
     }
-    match output.image {
+    match &output.image {
         None => {
             add(&["-c:v", "copy"]);
             if video.image.codec == "mpeg4" {
@@ -30,22 +30,17 @@ pub(crate) fn of(video: &Video, output: &Output) -> Vec<OsString> {
                 add(&["-tag:v", "mp4v"]);
             }
         }
-        Some((format, _)) => {
-            add(&["-c:v", format.image.encoder]);
-            add(format.image.options);
+        Some(new) => {
+            add(&["-c:v", new.encoder]);
+            add(new.format.image.options);
+            add(new.options);
+            for word in new.goal.iter().flat_map(|goal| encoder::arguments(new.encoder, *goal)) {
+                add(&[&word]);
+            }
             // ffmpeg repeats an image where one is missing, and turns the image by itself.
-            add(&[
-                "-fps_mode",
-                "cfr",
-                "-r",
-                &video.image.per_second.to_string(),
-            ]);
-            if let Some("smpte170m" | "bt470bg" | "fcc" | "smpte240m" | "gbr") =
-                video.image.colours.as_deref()
-            {
-                // DNxHR always announces BT.709 for what is not HDR: without this, a red would
-                // become orange.
-                add(&["-vf", "scale=out_color_matrix=bt709"]);
+            add(&["-fps_mode", "cfr", "-r", &new.per_second.to_string()]);
+            if let Some(filters) = filters::of(&video.image, new) {
+                add(&["-vf", &filters]);
             }
         }
     }
@@ -56,8 +51,22 @@ pub(crate) fn of(video: &Video, output: &Output) -> Vec<OsString> {
             let filter = "aresample=async=1:first_pts=0";
             add(&[&format!("-filter:a:{number}"), filter]);
         }
+        if let Some(wish) = kept.wish {
+            let kilobits = format!("{}k", wish.kilobits);
+            add(&[&format!("-b:a:{number}"), &kilobits]);
+            // All the services accept it.
+            add(&[&format!("-ar:a:{number}"), "48000"]);
+            if kept.channels() < kept.sound.channels {
+                let channels = kept.channels().to_string();
+                add(&[&format!("-ac:a:{number}"), &channels]);
+            }
+        }
     }
-    if !output.sounds.is_empty() {
+    if output.container == Container::Mp4 {
+        // It can be played before the end of its download.
+        add(&["-movflags", "+faststart"]);
+    }
+    if !output.sounds.is_empty() && output.uses.is_empty() {
         // All in use, as an editor expects.
         add(&["-disposition:a", "default"]);
     }

@@ -11,7 +11,10 @@ use crate::disks::{self, Disk};
 use crate::files::{folder_of, is_left_over, same_path};
 use crate::produce::produce;
 use crate::tools::Codecs;
-use crate::{Decision, Outcome, Output, Progress, Refusal, Request, Stop, Tools, Video, Wanted};
+use crate::{
+    Decision, Outcome, Output, Progress, Refusal, RefusedUses, Request, Stop, Tools, Video, Wanted,
+    encoder,
+};
 
 /// What is decided for some videos. Nothing is written yet.
 #[derive(Debug)]
@@ -94,10 +97,10 @@ pub enum Completion {
 }
 
 /// Refused as a whole only if nothing can be converted, whatever the video.
-pub fn prepare(videos: &[PathBuf], request: Request, tools: &Tools) -> Result<Batch, Refusal> {
+pub fn prepare(videos: &[PathBuf], request: &Request, tools: &Tools) -> Result<Batch, Refusal> {
     let codecs = tools.codecs()?;
     let mut batch = Batch {
-        wanted: request.wanted,
+        wanted: request.wanted.clone(),
         videos: Vec::new(),
         disks: Vec::new(),
         left_over: Vec::new(),
@@ -126,16 +129,20 @@ pub fn prepare(videos: &[PathBuf], request: Request, tools: &Tools) -> Result<Ba
 
 fn plan(
     path: &Path,
-    request: Request,
+    request: &Request,
     tools: &Tools,
     codecs: &Codecs,
     disks: &mut Vec<Disk>,
 ) -> Result<Plan, Refusal> {
     let video = describe(path, tools)?;
-    let decision = decide(&video, request, codecs)?;
-    if let Some(output) = decision.outputs.first() {
-        let sizes: Vec<_> = decision.outputs.iter().map(|output| output.size).collect();
-        disks::add(disks, folder_of(&output.file), &sizes)?;
+    let mut decision = decide(&video, request, codecs)?;
+    for output in std::mem::take(&mut decision.outputs) {
+        match disks::add(disks, folder_of(&output.file), output.size) {
+            Ok(()) => decision.outputs.push(output),
+            // Nothing else was asked of this video.
+            Err(refusal) if output.uses.is_empty() => return Err(refusal),
+            Err(refusal) => RefusedUses::add(&mut decision.refused, &output.uses, refusal),
+        }
     }
     Ok(Plan { video, decision })
 }
@@ -222,12 +229,12 @@ impl Planned {
 impl Plan {
     /// The video is already as wanted: it counts as a success, without a new file.
     pub fn is_already_read(&self) -> bool {
-        self.decision.outputs.is_empty()
+        self.decision.outputs.is_empty() && self.decision.refused.is_empty()
     }
 
     /// No new file has them.
     pub fn leaves_subtitles_out(&self) -> bool {
-        self.video.subtitles && !self.is_already_read()
+        self.video.subtitles && !self.decision.outputs.is_empty()
     }
 
     fn work(&self) -> f64 {
@@ -239,16 +246,15 @@ impl Plan {
 impl Video {
     /// In pixels.
     fn work(&self, output: &Output) -> f64 {
-        match output.image {
-            Some(_) => self.pixels(),
-            None => self.pixels() / COPY_IS_FASTER,
-        }
-    }
-
-    fn pixels(&self) -> f64 {
-        let image = &self.image;
-        let pixels = image.width as f64 * image.height as f64;
-        pixels * image.per_second.per_second() * self.duration.as_secs_f64()
+        let per_second = match &output.image {
+            Some(new) => new.pixels_per_second() * encoder::slowness(new.encoder),
+            None => {
+                let image = &self.image;
+                let pixels = image.width as f64 * image.height as f64;
+                pixels * image.per_second.per_second() / COPY_IS_FASTER
+            }
+        };
+        per_second * self.duration.as_secs_f64()
     }
 }
 
@@ -297,6 +303,8 @@ impl Reported<'_> {
     /// Whether all that was asked for this video is there.
     pub fn is_whole(&self) -> bool {
         let whole = |outcome: &Outcome| matches!(outcome, Outcome::Done { only: None, .. });
-        self.planned.plan.is_ok() && self.outcomes.iter().all(whole)
+        let plan = self.planned.plan.as_ref();
+        plan.is_ok_and(|plan| plan.decision.refused.is_empty())
+            && self.outcomes.iter().all(whole)
     }
 }

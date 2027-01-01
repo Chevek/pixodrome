@@ -159,14 +159,16 @@ fn decided_file(video: &Video, output: &Output) -> Value {
         "size": output.size,
         "other_size": output.other_size,
     });
-    if let Some((_, reason)) = output.image {
-        file["image_reason"] = match reason {
-            ImageReason::Codec => "codec",
-            ImageReason::Irregular => "irregular",
-            ImageReason::Turned => "turned",
-            ImageReason::OldFile => "old-file",
+    if let Some(new) = &output.image {
+        if let Some(reason) = new.reason {
+            file["image_reason"] = match reason {
+                ImageReason::Codec => "codec",
+                ImageReason::Irregular => "irregular",
+                ImageReason::Turned => "turned",
+                ImageReason::OldFile => "old-file",
+            }
+            .into();
         }
-        .into();
         file["made_regular"] = video.image.irregular.into();
     }
     file
@@ -189,7 +191,7 @@ fn left_out(plan: &Plan) -> Value {
 
 /// That of the image.
 fn format(output: &Output) -> &'static str {
-    output.image.map_or(COPIED, |(format, _)| format.code)
+    output.image.as_ref().map_or(COPIED, |new| new.format.code)
 }
 
 fn result(output: &Output, outcome: &Outcome) -> Value {
@@ -219,6 +221,8 @@ fn result(output: &Output, outcome: &Outcome) -> Value {
                 Failure::ConverterBlocked { after } => {
                     json!({ "code": "converter-blocked", "seconds": seconds(*after) })
                 }
+                Failure::DiskFull => json!({ "code": "disk-full" }),
+                Failure::TooLargeForDisk => json!({ "code": "too-large-for-disk" }),
                 Failure::File { detail } => json!({ "code": "file-not-written", "detail": detail }),
             };
             json!({ "format": format, "outcome": "failed", "reason": reason })

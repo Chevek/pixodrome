@@ -26,7 +26,7 @@ impl View for Sentences<'_> {
     fn decided(&mut self, batch: &Batch) -> io::Result<()> {
         for planned in &batch.videos {
             if let Ok(plan) = &planned.plan {
-                write!(self.output, "{}", text::decision(plan, batch.wanted))?;
+                write!(self.output, "{}", text::decision(plan, &batch.wanted))?;
                 if batch.videos.len() > 1 {
                     writeln!(self.output)?;
                 }

@@ -1,9 +1,11 @@
 //! What a video needs before it is edited: a file that DaVinci Resolve reads, made by
 //! converting as little as possible.
 
-use crate::describe::{Container, Image, Sound};
-use crate::formats::{DNXHR_HQ, DNXHR_HQX, DNXHR_SQ, PCM};
+use crate::decide::NewImage;
+use crate::describe::{Container, Sound};
+use crate::formats::{DNXHR_HQ, DNXHR_HQX, DNXHR_SQ, PCM, pcm_bytes};
 use crate::tools::Codecs;
+use crate::uses::SoundWish;
 use crate::{Format, Refusal, Video, resolve};
 
 /// How good the image is when it has to be converted.
@@ -34,6 +36,24 @@ pub struct KeptSound {
     pub sound: Sound,
     /// What converts it. None if it is copied.
     pub encoder: Option<&'static str>,
+    /// What a use asks for. None before editing.
+    pub(crate) wish: Option<&'static SoundWish>,
+}
+
+impl KeptSound {
+    /// How many channels it has in the new file.
+    pub fn channels(&self) -> u64 {
+        let most = self.wish.map_or(u64::MAX, |wish| wish.most_channels);
+        self.sound.channels.min(most)
+    }
+
+    /// Its size in bytes if it is converted.
+    pub(crate) fn bytes(&self, seconds: f64) -> u64 {
+        match self.wish {
+            Some(wish) => (wish.kilobits as f64 * 125.0 * seconds).ceil() as u64,
+            None => pcm_bytes(&self.sound, seconds),
+        }
+    }
 }
 
 /// What is done with what a video contains.
@@ -42,7 +62,7 @@ pub(crate) struct Plan {
     /// Whether DaVinci Resolve already reads all that can be kept.
     pub already_read: bool,
     /// None if the image is copied.
-    pub image: Option<(&'static Format, ImageReason)>,
+    pub image: Option<NewImage>,
     pub sounds: Vec<KeptSound>,
     pub left_out: Vec<Sound>,
     pub container: Container,
@@ -57,13 +77,13 @@ pub(crate) fn plan(video: &Video, quality: Quality, codecs: &Codecs) -> Result<P
         image if image.codec == "mpeg4" && video.container.is_none() => Some(ImageReason::OldFile),
         _ => None,
     };
-    let image = reason.map(|reason| (format(video, quality), reason));
-    if let Some((format, _)) = image {
-        check_size(&video.image, format)?;
-        check(&video.image.codec, format.image.encoder, codecs)?;
+    let image = reason.map(|reason| NewImage::before_editing(video, format(video, quality), reason));
+    if let Some(NewImage { format, .. }) = &image {
+        format.check(video.image.upright())?;
+        codecs.check(&video.image.codec, format.image.encoder)?;
     }
-    let container = match image {
-        Some((format, _)) => format.container,
+    let container = match &image {
+        Some(new) => new.format.container,
         None => containers[0],
     };
 
@@ -87,9 +107,13 @@ pub(crate) fn plan(video: &Video, quality: Quality, codecs: &Codecs) -> Result<P
         let copied = already_read || resolve::reads_sound(&sound.codec, container);
         let encoder = (!copied).then(|| PCM.encoder_for(&sound));
         if let Some(encoder) = encoder {
-            check(&sound.codec, encoder, codecs)?;
+            codecs.check(&sound.codec, encoder)?;
         }
-        sounds.push(KeptSound { sound, encoder });
+        sounds.push(KeptSound {
+            sound,
+            encoder,
+            wish: None,
+        });
     }
     Ok(Plan {
         already_read,
@@ -109,37 +133,11 @@ fn format(video: &Video, quality: Quality) -> &'static Format {
     }
 }
 
-/// Whatever the `ffmpeg`.
-fn check_size(image: &Image, format: &'static Format) -> Result<(), Refusal> {
-    let (width, height) = image.upright();
-    let (least_width, least_height) = format.image.smallest;
-    if width < least_width || height < least_height {
-        return Err(Refusal::ImageTooSmall {
-            format,
-            size: (width, height),
-            smallest: format.image.smallest,
-        });
-    }
-    Ok(())
-}
-
-/// Whether this `ffmpeg` can convert one to the other.
-fn check(codec: &str, encoder: &'static str, codecs: &Codecs) -> Result<(), Refusal> {
-    if !codecs.can_read(codec) {
-        let codec = codec.to_owned();
-        return Err(Refusal::CannotRead { codec });
-    }
-    if !codecs.can_write(encoder) {
-        return Err(Refusal::CannotWrite { encoder });
-    }
-    Ok(())
-}
-
 /// Estimated, in bytes.
 pub(crate) fn size(video: &Video, plan: &Plan) -> u64 {
     let seconds = video.duration.as_secs_f64();
-    let image = match plan.image {
-        Some((format, _)) => format.image.size.bytes(&video.image, seconds),
+    let image = match &plan.image {
+        Some(new) => new.bytes(video),
         // With the sounds that are copied too, which are small.
         None => video.size,
     };
@@ -147,13 +145,13 @@ pub(crate) fn size(video: &Video, plan: &Plan) -> u64 {
     sounds
         // A copied sound is at most as big.
         .filter(|kept| plan.image.is_some() || kept.encoder.is_some())
-        .map(|kept| PCM.size.bytes(&kept.sound, seconds))
+        .map(|kept| kept.bytes(seconds))
         .fold(image, u64::saturating_add)
 }
 
 /// The size with the other quality. None if it would change nothing.
 pub(crate) fn other_size(video: &Video, plan: &Plan, quality: Quality) -> Option<u64> {
-    let (chosen, reason) = plan.image?;
+    let chosen = plan.image.as_ref()?;
     let other = format(
         video,
         match quality {
@@ -162,8 +160,11 @@ pub(crate) fn other_size(video: &Video, plan: &Plan, quality: Quality) -> Option
         },
     );
     let plan = Plan {
-        image: Some((other, reason)),
+        image: Some(NewImage {
+            format: other,
+            ..chosen.clone()
+        }),
         ..plan.clone()
     };
-    (other != chosen).then(|| size(video, &plan))
+    (other != chosen.format).then(|| size(video, &plan))
 }
