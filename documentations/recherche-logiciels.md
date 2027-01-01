@@ -132,7 +132,7 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 
 - **Un son que Resolve ne lit pas est muet, sans aucune erreur.** Pour l'AAC et l'AC-3, il affiche même leur nom.
 - **Les fichiers du convertisseur sont lus**, image et son : DNxHR HQ et PCM en `.mov`, avec une ou deux pistes son, à 30 images par seconde, faits à partir de H.264 et de H.265 avec du son AAC (`tools/resolve.sh import`, 21.0.4, conteneurs Fedora 44 et 45, un PC AMD, 01/01/2027).
-- En `.mp4`, il n'exporte qu'en « YUV 422 10-bit » (APV) : aucun MP4 courant sans le [convertisseur](recherche-convertisseur.md), que le catalogue installe avec Resolve dès qu'un dépôt a son paquet.
+- En `.mp4`, il n'exporte qu'en « YUV 422 10-bit » (APV) : aucun MP4 courant sans le [convertisseur](recherche-convertisseur.md), que le catalogue installe avec Resolve s'il y a un dépôt de Pixodrome.
 - [P] La [liste officielle de la 21.1](https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_21_Supported_Codec_List.pdf) réserve H.264 et H.265 à Studio, et l'AV1 aux cartes NVIDIA. L'AV1 est pourtant lu ici avec une carte AMD.
 
 **Deux puces graphiques** (mesuré, 21.0.4, conteneur Fedora 45, un PC AMD à deux puces, 31/12/2026)
