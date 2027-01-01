@@ -370,6 +370,10 @@ fn only_a_copy_says_where_and_when_the_video_was_filmed() {
     let leaves_out = |request: &Vec<OsString>| asks(request, &["-map_metadata", "-1"]);
     let kept: Vec<_> = conversions.iter().map(leaves_out).collect();
     assert_eq!(kept, [true, true, true, false]);
+    // The names of the chapters can say as much, and their times remain without them.
+    let no_chapters = |request: &Vec<OsString>| asks(request, &["-map_chapters", "-1"]);
+    let chapters: Vec<_> = conversions.iter().map(no_chapters).collect();
+    assert_eq!(chapters, kept);
     let dated = |request: &Vec<OsString>| request.iter().any(|word| word == "-metadata");
     let dated: Vec<_> = conversions.iter().map(dated).collect();
     assert_eq!(dated, [false, false, false, true]);

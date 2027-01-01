@@ -371,6 +371,33 @@ filmed() {
         echo "FAIL filmed.mp4: $found"$'\n'"$(< ~/filmed.output)"
     fi
     rm -r ~/filmed.mp4 "$folder"
+    iphone
+}
+# The same for the names that an iPhone gives, and for chapters. The date is in two places: the usual
+# one, which DaVinci Resolve reads, and the one of an iPhone.
+iphone() {
+    local folder=~/new/iphone date=2026-08-15T09:30:00.000000Z name=com.apple.quicktime names found all
+    mkdir "$folder"
+    printf ';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1\nSTART=%s\nEND=%s\ntitle=%s\n' 0 1 Home > ~/chapters
+    make ~/iphone.mov -f lavfi -i testsrc2=s=320x240:r=30:d=2 -i ~/chapters -map 0 -map_metadata 1 -c:v libx264 -pix_fmt yuv420p \
+        -movflags use_metadata_tags -metadata "creation_time=$date" -metadata "$name.make=Apple" -metadata "$name.model=iPhone 17" \
+        -metadata "$name.location.ISO6709=+48.8584+002.2945/" -metadata "$name.creationdate=2026-08-15T11:30:00+0200"
+    pixodrome-converter before-editing --yes --folder "$folder" ~/iphone.mov > ~/iphone.output 2>&1 || true
+    pixodrome-converter after-editing --yes --for youtube,website,copy --folder "$folder" ~/iphone.mov >> ~/iphone.output 2>&1 || true
+    # Of a file that it made itself, too.
+    pixodrome-converter after-editing --yes --for copy --folder "$folder" "$folder/iphone - DaVinci Resolve.mov" >> ~/iphone.output 2>&1 || true
+    names="creation_time,$name.make,$name.model,$name.location.ISO6709,$name.creationdate"
+    found="$(for file in "$folder"/*; do
+        echo "${file##* - }=$(ffprobe -v error -show_chapters -show_entries "format_tags=$names:chapter_tags=title" -of json "$file" |
+            grep -oE '"(creation_time|com\.[^"]*|title)": "[^";]*' | sed 's/.*: "//' | LC_ALL=C sort | xargs)"
+    done | xargs)"
+    all="+48.8584+002.2945/ 2026-08-15T09:30:00.000000Z 2026-08-15T11:30:00+0200 Apple Home iPhone 17"
+    if [[ $found == "Copy.mp4=$all Copy.mp4=$all DaVinci Resolve.mov=$all Website.webm= YouTube.mp4=" ]]; then
+        echo "ok   iphone.mov: the same for the names of an iPhone, and for the chapters"
+    else
+        echo "FAIL iphone.mov: $found"$'\n'"$(< ~/iphone.output)"
+    fi
+    rm -r ~/iphone.mov ~/chapters "$folder"
 }
 
 # What a camera wrote in the image itself is not shared, even if this image is copied. That of a camera
