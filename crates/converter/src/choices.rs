@@ -123,8 +123,11 @@ fn for_a_person(choices: &Choices, all: bool) -> String {
             "Not shown, as this ffmpeg cannot make them: {missing}. To see them and why:\n\
              pixodrome-converter list --all\n"
         );
-    } else if let Some(refusal) = refusals(choices).next() {
-        text += &format!("\n{}", text::advice(refusal));
+    } else if let Some(advice) = refusals(choices)
+        .map(text::advice)
+        .find(|advice| !advice.is_empty())
+    {
+        text += &format!("\n{advice}");
     }
     text
 }
@@ -149,7 +152,7 @@ fn line(choice: &Choice, before_editing: bool, usual: bool) -> String {
     if choice.very_slow {
         words += " Very slow to make.";
     }
-    if let Some(Refusal::CannotWrite { encoder }) = &choice.refusal {
+    if let Some(Refusal::CannotWrite { encoder, .. }) = &choice.refusal {
         words += &format!(
             " Not available: this ffmpeg cannot write {}.",
             text::codec(encoder)

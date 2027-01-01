@@ -44,7 +44,7 @@ pub fn choices(tools: &Tools) -> Result<Choices, Refusal> {
             name,
             container: formats[0].container,
             very_slow: encoders().any(encoder::is_very_slow),
-            refusal: missing.map(|encoder| Refusal::CannotWrite { encoder }),
+            refusal: missing.map(|encoder| codecs.cannot_write(encoder)),
         }
     };
     let of_use = |usage: &'static Use| {

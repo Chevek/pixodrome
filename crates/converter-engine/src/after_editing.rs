@@ -27,11 +27,8 @@ pub(crate) fn plan(
     limits: &[(&'static Use, u64)],
     codecs: &Codecs,
 ) -> Result<Plan, Refusal> {
-    let cannot_read = |codec: &str| Refusal::CannotRead {
-        codec: codec.to_owned(),
-    };
     if !codecs.can_read(&video.image.codec) {
-        return Err(cannot_read(&video.image.codec));
+        return Err(codecs.cannot_read(&video.image.codec));
     }
     let (sounds, left_out): (Vec<_>, Vec<_>) = video
         .sounds
@@ -39,7 +36,7 @@ pub(crate) fn plan(
         .cloned()
         .partition(|sound| codecs.can_read(&sound.codec));
     if let (true, Some(sound)) = (sounds.is_empty(), left_out.first()) {
-        return Err(cannot_read(&sound.codec));
+        return Err(codecs.cannot_read(&sound.codec));
     }
     let mut plan = Plan {
         files: Vec::new(),
@@ -91,6 +88,7 @@ fn recipe(
         kept.push(KeptSound {
             sound: sound.clone(),
             encoder: Some(format.sound.encoder),
+            unread: false,
             wish: Some(usage.sound),
         });
     }

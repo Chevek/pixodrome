@@ -38,6 +38,9 @@ pub struct KeptSound {
     pub sound: Sound,
     /// What converts it. None if it is copied.
     pub encoder: Option<&'static str>,
+    /// Before editing, whether DaVinci Resolve would not read a copy of it in the new file: it would
+    /// be silent, without any error.
+    pub unread: bool,
     /// What a use asks for. None before editing.
     pub(crate) wish: Option<SoundWish>,
 }
@@ -110,16 +113,15 @@ pub(crate) fn plan(
             || codecs.can_read(&sound.codec)
     });
     if let (true, Some(sound)) = (known.is_empty(), left_out.first()) {
-        return Err(Refusal::CannotRead {
-            codec: sound.codec.clone(),
-        });
+        return Err(codecs.cannot_read(&sound.codec));
     }
     let already_read = image.is_none() && here.is_some() && known.iter().all(read_here);
     let mut sounds = Vec::new();
     for sound in known {
         // A format that is chosen goes with PCM.
+        let read = already_read || resolve::reads_sound(&sound.codec, container);
         let as_wanted = chosen.is_none() || sound.codec.starts_with("pcm_");
-        let copied = already_read || as_wanted && resolve::reads_sound(&sound.codec, container);
+        let copied = already_read || as_wanted && read;
         let encoder = (!copied).then(|| PCM.encoder_for(&sound));
         if let Some(encoder) = encoder {
             codecs.check(&sound.codec, encoder)?;
@@ -127,6 +129,7 @@ pub(crate) fn plan(
         sounds.push(KeptSound {
             sound,
             encoder,
+            unread: !read,
             wish: None,
         });
     }

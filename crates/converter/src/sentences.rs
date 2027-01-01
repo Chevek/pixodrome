@@ -152,7 +152,13 @@ impl View for Sentences<'_> {
             let whole = report.videos.iter().filter(|video| video.is_whole());
             let (converted, already_read): (Vec<_>, Vec<_>) =
                 whole.partition(|video| !video.outcomes.is_empty());
-            let count = text::count(converted.len(), already_read.len(), report.videos.len());
+            let in_part = report.videos.iter().filter(|video| video.is_in_part());
+            let count = text::count(
+                converted.len(),
+                in_part.count(),
+                already_read.len(),
+                report.videos.len(),
+            );
             let _ = write!(self.output, "{count}");
         }
     }

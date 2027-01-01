@@ -282,7 +282,8 @@ impl Bench {
     /// `ffmpeg` does not know this codec: it can neither read nor write it.
     pub fn without_codec(self, codec: &str) -> Self {
         let line = format!(" {codec} ");
-        let left: Vec<_> = CODECS.lines().filter(|l| !l.contains(&line)).collect();
+        let known = fs::read_to_string(self.root.join("ffmpeg/codecs")).unwrap();
+        let left: Vec<_> = known.lines().filter(|l| !l.contains(&line)).collect();
         self.codecs(&left.join("\n"));
         self
     }

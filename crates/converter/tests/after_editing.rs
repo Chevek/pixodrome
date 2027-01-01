@@ -309,7 +309,9 @@ fn a_full_disk_on_the_way_is_said_clearly() {
 
 #[test]
 fn a_use_that_cannot_be_made_does_not_refuse_the_others() {
-    let bench = bench("after-refused", montage()).without_codec("vp9");
+    let bench = bench("after-refused", montage())
+        .without_codec("vp9")
+        .without_codec("hevc");
     let (run, _) = convert(&bench, "youtube,website");
     assert_eq!((run.exit, run.new_files.len()), (3, 1), "{}", run.output);
     let why = "a.mov cannot be converted for Website: this ffmpeg cannot write VP9.\n";
@@ -337,6 +339,21 @@ fn several_videos_each_have_their_uses() {
             "2 of 2 videos converted.\n",
         ],
     );
+}
+
+/// A video that has some of its files is not one without any.
+#[test]
+fn videos_converted_in_part_are_counted_apart() {
+    let bench = bench("after-part", montage())
+        .video("b.mov", montage())
+        .without_codec("vp9");
+    let run = bench.run(
+        &["after-editing", "--for", "tv,website", "a.mov", "b.mov"],
+        "y\n",
+    );
+    assert_eq!((run.exit, run.new_files.len()), (3, 2), "{}", run.errors);
+    let count = "0 of 2 videos wholly converted, 2 in part.\n";
+    says(&run.output, &[count]);
 }
 
 #[test]

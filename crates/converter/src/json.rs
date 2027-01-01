@@ -375,9 +375,15 @@ pub fn reason(refusal: &Refusal) -> Value {
         Refusal::NotAVideo {
             detail: Some(detail),
         } => json!({ "code": "not-a-video", "detail": detail }),
-        Refusal::CannotRead { codec } => json!({ "code": "cannot-read", "codec": codec }),
-        Refusal::CannotWrite { encoder } => {
-            json!({ "code": "cannot-write", "encoder": encoder })
+        Refusal::CannotRead {
+            codec,
+            rpm_fusion_can,
+        } => json!({ "code": "cannot-read", "codec": codec, "rpm_fusion_can": rpm_fusion_can }),
+        Refusal::CannotWrite {
+            encoder,
+            rpm_fusion_can,
+        } => {
+            json!({ "code": "cannot-write", "encoder": encoder, "rpm_fusion_can": rpm_fusion_can })
         }
         Refusal::ImageTooSmall {
             format,

@@ -59,6 +59,15 @@ fn what_this_ffmpeg_cannot_make_is_hidden_and_explained_on_demand() {
             "sudo dnf install ffmpeg",
         ],
     );
+    // The one of RPM Fusion would not do better than itself.
+    let whole = Bench::new("list-whole").without_codec("vvc");
+    let run = whole.run(&["list", "--all"], "");
+    says(
+        &run.output,
+        &["Not available: this ffmpeg cannot write H.266.\n"],
+    );
+    assert!(!run.output.contains("install"), "{}", run.output);
+    assert!(!run.output.ends_with("\n\n"), "{}", run.output);
 }
 
 #[test]
@@ -90,7 +99,7 @@ fn gives_the_same_to_a_program() {
     }
     assert_eq!(
         list("other_formats")[6]["reason"],
-        serde_json::json!({ "code": "cannot-write", "encoder": "libvvenc" })
+        serde_json::json!({ "code": "cannot-write", "encoder": "libvvenc", "rpm_fusion_can": false })
     );
     assert_eq!(list("before_editing")[5]["extension"], "mkv");
 }

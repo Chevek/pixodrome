@@ -359,7 +359,7 @@ fn says_what_each_file_is_for() {
     );
     let refused = json!([{
         "uses": ["website"],
-        "reason": { "code": "cannot-write", "encoder": "libvpx-vp9" },
+        "reason": { "code": "cannot-write", "encoder": "libvpx-vp9", "rpm_fusion_can": false },
     }]);
     assert_eq!(video["refused_uses"], refused);
 

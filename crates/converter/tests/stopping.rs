@@ -110,7 +110,7 @@ fn a_blocked_ffmpeg_is_a_failure() {
     let run = bench.run(&["before-editing", "--yes", "a.mp4"], "");
     assert_eq!(run.exit, 1);
     assert_eq!(run.new_files, [] as [PathBuf; 0]);
-    let why = "a.mp4 was not converted: ffmpeg did nothing for 1 s";
+    let why = "a.mp4 was not converted: ffmpeg did nothing for 1 s, and was given up\n";
     assert!(run.errors.contains(why), "{}", run.errors);
     let child = fs::read_to_string(bench.path("../child")).unwrap();
     ended(&child);

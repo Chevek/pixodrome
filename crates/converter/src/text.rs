@@ -156,7 +156,13 @@ pub fn decision(plan: &Plan, wanted: &Wanted) -> String {
         Wanted::AfterEditing(_) => return after_editing::decision(plan),
     };
     if decision.outputs.is_empty() {
-        return already_read(&video.path) + &left_out(plan);
+        let silent = decision.left_out.iter().map(|sound| {
+            let (label, codec) = (sound_label(video, sound), codec(&sound.codec));
+            format!(
+                "{label}: silent in DaVinci Resolve, and this ffmpeg cannot read {codec} either\n"
+            )
+        });
+        return already_read(&video.path) + &silent.collect::<String>();
     }
     let mut text = format!("Video: {}\n", name(&video.path));
     for output in &decision.outputs {
@@ -277,7 +283,7 @@ fn contents(video: &Video, output: &Output) -> String {
             }
         };
     }
-    if output.sounds.iter().any(|kept| kept.encoder.is_some()) {
+    if output.sounds.iter().any(|kept| kept.unread) {
         text += "Without this, DaVinci Resolve could be silent, and would show no error.\n";
     } else if output.image.is_none() {
         text += "Nothing is converted: DaVinci Resolve reads this in another kind of file.\n";
@@ -293,7 +299,11 @@ pub fn sound_label(video: &Video, sound: &Sound) -> String {
     }
 }
 
+/// What no new file has. Empty if there is none.
 pub fn left_out(plan: &Plan) -> String {
+    if plan.decision.outputs.is_empty() {
+        return String::new();
+    }
     let sounds = plan.decision.left_out.iter().map(|sound| {
         let (label, codec) = (sound_label(&plan.video, sound), codec(&sound.codec));
         format!("{label}: left out, as this ffmpeg cannot read {codec}\n")
@@ -402,11 +412,11 @@ pub fn refusal(video: &Path, uses: &[&Use], refusal: &Refusal) -> String {
             "{video} is not a video, or it is damaged: {}\n",
             plain(detail)
         ),
-        Refusal::CannotRead { codec: read } => format!(
+        Refusal::CannotRead { codec: read, .. } => format!(
             "{video} cannot be converted{uses}: this ffmpeg cannot read {}.\n",
             codec(read)
         ),
-        Refusal::CannotWrite { encoder } => format!(
+        Refusal::CannotWrite { encoder, .. } => format!(
             "{video} cannot be converted{uses}: this ffmpeg cannot write {}.\n",
             codec(encoder)
         ),
@@ -462,8 +472,14 @@ pub fn advice(refusal: &Refusal) -> &'static str {
         }
         Refusal::ToolMissing(_)
         | Refusal::ToolFailed { .. }
-        | Refusal::CannotRead { .. }
-        | Refusal::CannotWrite { .. } => INSTALL_FFMPEG,
+        | Refusal::CannotRead {
+            rpm_fusion_can: true,
+            ..
+        }
+        | Refusal::CannotWrite {
+            rpm_fusion_can: true,
+            ..
+        } => INSTALL_FFMPEG,
         Refusal::WidthNotAccepted { .. } => "Choose another format with --format FORMAT.\n",
         Refusal::FolderNotWritable(_) => "Choose another folder with --folder DIR.\n",
         Refusal::TooLargeForDisk { .. } => {
@@ -509,12 +525,16 @@ pub fn stopped(video: &Path, uses: &[&Use]) -> String {
 }
 
 /// The end of the report of several videos.
-pub fn count(converted: usize, already_read: usize, all: usize) -> String {
+pub fn count(converted: usize, in_part: usize, already_read: usize, all: usize) -> String {
+    let converted = match in_part {
+        0 => format!("{converted} of {all} videos converted"),
+        part => format!("{converted} of {all} videos wholly converted, {part} in part"),
+    };
     let already_read = match already_read {
         0 => String::new(),
         count => format!(", {count} already read by DaVinci Resolve"),
     };
-    format!("{converted} of {all} videos converted{already_read}.\n")
+    format!("{converted}{already_read}.\n")
 }
 
 /// The new file does not contain the whole video.
@@ -566,15 +586,13 @@ fn why(failure: &Failure) -> String {
         Failure::Ffmpeg { detail } => format!("ffmpeg stopped: {}", plain(detail)),
         Failure::FfmpegBlocked { after } => {
             format!(
-                "ffmpeg did nothing for {}, and was stopped",
+                "ffmpeg did nothing for {}, and was given up",
                 duration(*after)
             )
         }
-        Failure::OutOfMemory => {
-            "the system stopped ffmpeg, most likely because the memory ran out.\n\
+        Failure::OutOfMemory => "ffmpeg ended, most likely because the memory ran out.\n\
              Close other software, such as a web browser, and try again"
-                .into()
-        }
+            .into(),
         Failure::File { detail } => {
             format!("the new file could not be written: {}", plain(detail))
         }

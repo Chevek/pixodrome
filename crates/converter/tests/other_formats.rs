@@ -92,6 +92,9 @@ fn each_format_before_editing_is_made_even_if_the_video_is_already_read() {
         assert_eq!(run.new_files, [bench.path(file)]);
         let image = format!("Image: ProRes converted to {name}, as you chose\n");
         says(&run.output, &[&image, "Sound 2: MP3 converted to PCM\n"]);
+        // DaVinci Resolve reads an MP3 in a .mov, but not in a .mkv.
+        let silent = run.output.contains("could be silent");
+        assert_eq!(silent, extension == "mkv", "{code}: {}", run.output);
         assert!(asks(&requests[0], words), "{words:?} in {requests:?}");
         assert!(asks(&requests[0], &["-c:a:1", "pcm_s16le"]), "{requests:?}");
     }

@@ -473,6 +473,12 @@ impl Reported<'_> {
         let plan = self.planned.plan.as_ref();
         plan.is_ok_and(|plan| plan.decision.refused.is_empty()) && self.outcomes.iter().all(whole)
     }
+
+    /// Whether only some of it is.
+    pub fn is_in_part(&self) -> bool {
+        let done = |outcome: &Outcome| matches!(outcome, Outcome::Done { .. });
+        !self.is_whole() && self.outcomes.iter().any(done)
+    }
 }
 
 #[cfg(test)]

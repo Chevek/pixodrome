@@ -340,7 +340,10 @@ fn a_sound_that_ffmpeg_cannot_read_is_left_out_and_named() {
 
     let read = clip().image("prores", MOV).sounds(&["mp3", "apple_apac"]);
     let run = already_read("unknown-sound-read", read, &[]);
-    assert!(run.output.contains("APAC"), "{}", run.output);
+    // Nothing is made, so nothing is left out of it.
+    let silent = "Sound 2: silent in DaVinci Resolve, and this ffmpeg cannot read APAC either\n";
+    assert!(run.output.contains(silent), "{}", run.output);
+    assert!(!run.output.contains("left out"), "{}", run.output);
 
     // Without any sound left, the new file would be silent.
     let bench = Bench::new("only-unknown-sound").video("clip.mp4", clip().sounds(&["apple_apac"]));

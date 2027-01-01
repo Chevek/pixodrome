@@ -105,6 +105,21 @@ pub(crate) fn detail(errors: &[u8], status: &impl ToString) -> String {
         .map_or_else(|| status.to_string(), str::to_owned)
 }
 
+/// What `ffmpeg -codecs` names, but that even the one of RPM Fusion does not read (9.0.3). Only
+/// what a video can contain.
+const READ_BY_NO_FFMPEG: [&str; 9] = [
+    "ac4",
+    "apple_apac",
+    "avs2",
+    "avs3",
+    "dnxuc",
+    "jpegxs",
+    "lcevc",
+    "mpegh_3d_audio",
+    // What `ffprobe` has no name for.
+    "unknown",
+];
+
 /// What an `ffmpeg` can read and write.
 #[derive(Debug, Clone, Default)]
 pub struct Codecs {
@@ -150,12 +165,30 @@ impl Codecs {
     /// Whether this `ffmpeg` can convert one to the other.
     pub fn check(&self, codec: &str, encoder: &'static str) -> Result<(), Refusal> {
         if !self.can_read(codec) {
-            let codec = codec.to_owned();
-            return Err(Refusal::CannotRead { codec });
+            return Err(self.cannot_read(codec));
         }
         if !self.can_write(encoder) {
-            return Err(Refusal::CannotWrite { encoder });
+            return Err(self.cannot_write(encoder));
         }
         Ok(())
+    }
+
+    pub fn cannot_read(&self, codec: &str) -> Refusal {
+        Refusal::CannotRead {
+            codec: codec.to_owned(),
+            rpm_fusion_can: self.are_reduced() && !READ_BY_NO_FFMPEG.contains(&codec),
+        }
+    }
+
+    pub fn cannot_write(&self, encoder: &'static str) -> Refusal {
+        Refusal::CannotWrite {
+            encoder,
+            rpm_fusion_can: self.are_reduced(),
+        }
+    }
+
+    /// As those of Fedora, which the ones of RPM Fusion complete.
+    fn are_reduced(&self) -> bool {
+        !self.can_read("hevc") || !self.can_write("libx264")
     }
 }

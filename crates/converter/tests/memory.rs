@@ -221,8 +221,7 @@ fn a_video_that_the_memory_stops_is_said_and_the_next_ones_go_on() {
     assert_eq!(run.exit, 3);
     assert_eq!(run.new_files, [bench.path("b - YouTube.mp4")]);
     let said = [
-        "a.mov was not converted for YouTube: the system stopped ffmpeg",
-        "the memory ran out",
+        "a.mov was not converted for YouTube: ffmpeg ended, most likely because the memory ran out",
         "Close",
     ];
     for said in said {
@@ -242,7 +241,8 @@ fn an_ffmpeg_that_is_refused_memory_is_the_same_failure() {
     let bench = bench("refused").ffmpeg_fails("always", message);
     let run = bench.run(&[&YOUTUBE[..], &["a.mov"]].concat(), "");
     assert_eq!(run.exit, 1);
-    assert!(run.errors.contains("the memory ran out"), "{}", run.errors);
+    let said = "ffmpeg ended, most likely because the memory ran out";
+    assert!(run.errors.contains(said), "{}", run.errors);
 }
 
 /// The manager of the session puts `ffmpeg` in a group of its own: if the memory runs out, it

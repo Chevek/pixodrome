@@ -231,19 +231,19 @@ fn says_what_to_install_when_a_tool_or_a_codec_is_missing() {
         ),
         (
             "no-aac",
-            |bench| bench.without_codec("aac"),
+            |bench| bench.without_codec("hevc").without_codec("aac"),
             clip(),
             "cannot read AAC",
         ),
         (
             "no-dnxhd",
-            |bench| bench.without_codec("dnxhd"),
+            |bench| bench.without_codec("hevc").without_codec("dnxhd"),
             clip(),
             "cannot write DNxHR",
         ),
         (
             "no-pcm",
-            |bench| bench.without_codec("pcm_s16le"),
+            |bench| bench.without_codec("hevc").without_codec("pcm_s16le"),
             clip(),
             "cannot write PCM",
         ),
@@ -252,6 +252,39 @@ fn says_what_to_install_when_a_tool_or_a_codec_is_missing() {
         let run = bench.run(&["before-editing", "clip.mp4"], "y\n");
         let install = "sudo dnf install ffmpeg --allowerasing";
         refused(&bench, &run, &[expected, "RPM Fusion", install]);
+    }
+}
+
+/// The one of RPM Fusion is already there, or would not do better.
+#[test]
+fn another_ffmpeg_is_not_advised_in_vain() {
+    let clip = |codec: &str| Video::h264_aac(60).sounds(&[codec]);
+    for (name, bench, video, expected) in [
+        (
+            "whole",
+            Bench::new("whole-ffmpeg"),
+            clip("ac4"),
+            "cannot read ac4",
+        ),
+        (
+            "fedora",
+            Bench::new("fedora-apac").without_codec("hevc"),
+            clip("apple_apac"),
+            "cannot read APAC",
+        ),
+        (
+            "odd",
+            Bench::new("whole-without-dnxhd").without_codec("dnxhd"),
+            clip("aac"),
+            "cannot write DNxHR",
+        ),
+    ] {
+        let run = bench
+            .video("clip.mp4", video)
+            .run(&["before-editing", "clip.mp4"], "");
+        assert_eq!(run.exit, 1);
+        assert!(run.errors.contains(expected), "{name}: {}", run.errors);
+        assert!(!run.errors.contains("install"), "{name}: {}", run.errors);
     }
 }
 

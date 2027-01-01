@@ -31,10 +31,14 @@ pub enum Refusal {
     /// This `ffmpeg` cannot read this codec, named as `ffprobe` does.
     CannotRead {
         codec: String,
+        /// Whether the one of RPM Fusion is another one, which can.
+        rpm_fusion_can: bool,
     },
     /// This `ffmpeg` cannot write with this encoder.
     CannotWrite {
         encoder: &'static str,
+        /// The same.
+        rpm_fusion_can: bool,
     },
     /// The format to write does not accept so small an image. Each is a width, then a height.
     ImageTooSmall {
@@ -88,7 +92,8 @@ pub enum Outcome {
 pub enum Failure {
     /// In the words of `ffmpeg`.
     Ffmpeg { detail: String },
-    /// `ffmpeg` did nothing for this long, and was killed.
+    /// `ffmpeg` did nothing for this long, and nobody waits for it any more. It was killed, if the
+    /// system could do it.
     FfmpegBlocked { after: Duration },
     /// The system ended `ffmpeg`, as it does when the memory runs out, or refused to give it
     /// more.
