@@ -25,7 +25,7 @@ pub use crate::prepared::remove_left;
 pub use crate::saved_choices::{Awaited, SavedChoices};
 pub use background_build::{
     AfterFailedBuild, BuildBeforeRestart, BuildEnd, BuildInProgress, DEFAULT_HAS_MODULE,
-    FAILED_BUILDS, FailedBuild, UpdateRestart, WITHOUT_MODULE,
+    FAILED_BUILDS, FailedBuild, UpdateRestart, WITHOUT_MODULE, may_start_without_driver,
 };
 pub use before_updates::{CodeBeforeUpdates, UpdatesNext};
 pub use code::{CodeAdvice, LostCode};

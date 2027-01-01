@@ -135,7 +135,7 @@ fn write_failed(
     Ok(after)
 }
 
-/// At the end of an application, whose restart is then not proposed.
+/// At the end of an application or before a change of Secure Boot: no restart is then proposed.
 pub fn write_not_built(
     styles: Styles,
     kernels: &[String],

@@ -372,6 +372,22 @@ END
     not_shown "$changed"
     expect "on a system that is up to date, no restart is proposed after a failure" '
         refute test -e /var/tmp/restarts; refute test -e /change; nothing_waits'
+    # The settings of the firmware end with a restart too.
+    local state turn
+    for state in 0 1; do
+        prepare 'mkdir -p /sys/firmware/efi/efivars; cd /sys/firmware/efi/efivars
+            global=8be4df61-93ca-11d2-aa0d-00e098032b8c
+            printf "\6\0\0\0\00'"$state"'" > "SecureBoot-$global"; printf "\6\0\0\0\0" > "SetupMode-$global"'
+        if [[ $state == 0 ]]; then turn="Keep Secure Boot off, or turn it on?"; else turn="Keep Secure Boot on, or turn it off?"; fi
+        apply 7 $'c\ny\ny'
+        shown "$turn"
+        shown "Do not restart yet: $not_built, the core of the system: $new."
+        shown "Nothing was changed."
+        not_shown "firmware settings?"
+    done
+    prepare 'rm -r /sys/firmware/efi'
+    expect "nor is Secure Boot changed then, although systemd does not remember this failure" '
+        refute test -e /var/tmp/restarts; refute test -e /change'
     # As the user is told to do. For systemd, nothing failed. This change waits for a restart.
     local catalogue=/usr/share/pixodrome/modifications.toml
     prepare "sed -i 's|^commands = .touch /change.|takes_effect = \"restart\"\n&|' $catalogue; grep takes_effect $catalogue"
@@ -503,6 +519,7 @@ start_container() {
     podman run --detach --volume "$work/journal:/var/log/journal:Z" --systemd=always "${capabilities[@]}" \
         --volume "$work/osrelease:/proc/sys/kernel/osrelease:ro,z" \
         --label "pixodrome-run=$$" --volume "$run/cpuinfo:/proc/cpuinfo:ro,z" \
+        --security-opt unmask=/sys/firmware --tmpfs /sys/firmware:rw,notmpcopyup \
         --tmpfs /sys/bus/pci/devices:rw,notmpcopyup "${faster[@]}" --name "$container" "$1" \
         bash -c 'until [[ -e /ready ]]; do sleep 0.1; done; exec /sbin/init' >> "$work/log" 2>&1 ||
         fail "the container cannot start"
