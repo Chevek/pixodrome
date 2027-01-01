@@ -3,8 +3,8 @@
 use pixodrome_converter_engine::{Limit, Output, Plan, Use, Video};
 
 use crate::text::{
-    BECOMES_REGULAR, SIZE_VARIES, at_most, codec, left_out, name, names, place, size, sound_label,
-    worker,
+    BECOMES_REGULAR, SIZE_VARIES, at_most, codec, kept_sound, left_out, name, names, place, size,
+    sound_label, worker,
 };
 
 /// Measured: documentations/recherche-convertisseur.md, "Tailles et durées".
@@ -76,12 +76,7 @@ fn contents(video: &Video, output: &Output) -> String {
         text += BECOMES_REGULAR;
     }
     for kept in &output.sounds {
-        let label = sound_label(video, &kept.sound);
-        let before = codec(&kept.sound.codec);
-        text += &match kept.encoder {
-            None => format!("{label}: {before}, copied as it is"),
-            Some(encoder) => format!("{label}: {before} converted to {}", codec(encoder)),
-        };
+        text += &kept_sound(video, kept);
         if kept.channels() < kept.sound.channels {
             text += match kept.channels() {
                 2 => ", in stereo",

@@ -110,27 +110,34 @@ pub(crate) struct Unfinished {
     finished: bool,
 }
 
+/// What `create` makes under the first name that nothing has, with this at its end.
+fn create_free<T>(
+    name: &Name,
+    end: &str,
+    create: impl Fn(&Path) -> io::Result<T>,
+) -> io::Result<(PathBuf, T)> {
+    for path in name.candidates() {
+        let mut path = path.into_os_string();
+        path.push(end);
+        let path = PathBuf::from(path);
+        match create(&path) {
+            // Of another conversion, or of one that a power cut ended: not ours to overwrite.
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            created => return created.map(|created| (path, created)),
+        }
+    }
+    unreachable!("the numbers do not end")
+}
+
 impl Unfinished {
     pub fn create(name: &Name) -> io::Result<Self> {
-        for path in name.candidates() {
-            let mut path = path.into_os_string();
-            path.push(UNFINISHED);
-            let path = PathBuf::from(path);
-            match File::create_new(&path) {
-                // Another conversion, or one that a power cut ended: not ours to overwrite.
-                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-                Err(error) => return Err(error),
-                Ok(file) => {
-                    let _ = file.try_lock();
-                    return Ok(Self {
-                        path,
-                        file,
-                        finished: false,
-                    });
-                }
-            }
-        }
-        unreachable!("the numbers do not end")
+        let (path, file) = create_free(name, UNFINISHED, |path| File::create_new(path))?;
+        let _ = file.try_lock();
+        Ok(Self {
+            path,
+            file,
+            finished: false,
+        })
     }
 
     pub fn path(&self) -> &Path {
@@ -183,25 +190,13 @@ pub(crate) struct UnfinishedFolder {
 
 impl UnfinishedFolder {
     pub fn create(name: &Name) -> io::Result<Self> {
-        for path in name.candidates() {
-            let mut path = path.into_os_string();
-            path.push(NOTES);
-            path.push(UNFINISHED);
-            let path = PathBuf::from(path);
-            match fs::create_dir(&path) {
-                // Not ours.
-                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-                Err(error) => return Err(error),
-                Ok(()) => {
-                    let lock = File::open(&path).ok();
-                    if let Some(folder) = &lock {
-                        let _ = folder.try_lock();
-                    }
-                    return Ok(Self { path, _lock: lock });
-                }
-            }
+        let end = format!("{NOTES}{UNFINISHED}");
+        let (path, ()) = create_free(name, &end, |path| fs::create_dir(path))?;
+        let lock = File::open(&path).ok();
+        if let Some(folder) = &lock {
+            let _ = folder.try_lock();
         }
-        unreachable!("the numbers do not end")
+        Ok(Self { path, _lock: lock })
     }
 
     pub fn path(&self) -> &Path {

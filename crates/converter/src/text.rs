@@ -6,8 +6,8 @@ use std::time::Duration;
 use crate::after_editing;
 
 use pixodrome_converter_engine::{
-    Batch, Card, Disk, Failure, ImageReason, Maker, Output, Overall, Plan, Quality, Reading,
-    Refusal, Sound, Use, Video, Wanted, WrongRequest,
+    Batch, Card, Disk, Failure, ImageReason, KeptSound, Maker, Output, Overall, Plan, Quality,
+    Reading, Refusal, Sound, Use, Video, Wanted, WrongRequest,
 };
 
 const INSTALL_FFMPEG: &str = "\
@@ -266,22 +266,7 @@ fn contents(video: &Video, output: &Output) -> String {
         text += BECOMES_REGULAR;
     }
     for kept in &output.sounds {
-        let label = sound_label(video, &kept.sound);
-        let codec_of_sound = codec(&kept.sound.codec);
-        text += &match kept.encoder {
-            None => format!("{label}: {codec_of_sound}, copied as it is\n"),
-            Some(encoder) => {
-                let another = if codec(encoder) == codec_of_sound {
-                    "another "
-                } else {
-                    ""
-                };
-                format!(
-                    "{label}: {codec_of_sound} converted to {another}{}\n",
-                    codec(encoder)
-                )
-            }
-        };
+        text += &format!("{}\n", kept_sound(video, kept));
     }
     if output.sounds.iter().any(|kept| kept.unread) {
         text += "Without this, DaVinci Resolve could be silent, and would show no error.\n";
@@ -289,6 +274,16 @@ fn contents(video: &Video, output: &Output) -> String {
         text += "Nothing is converted: DaVinci Resolve reads this in another kind of file.\n";
     }
     text
+}
+
+/// What becomes of a sound, without the end of the line.
+pub fn kept_sound(video: &Video, kept: &KeptSound) -> String {
+    let (label, before) = (sound_label(video, &kept.sound), codec(&kept.sound.codec));
+    match kept.encoder.map(codec) {
+        None => format!("{label}: {before}, copied as it is"),
+        Some(after) if after == before => format!("{label}: {before} converted to another {after}"),
+        Some(after) => format!("{label}: {before} converted to {after}"),
+    }
 }
 
 /// With its number if there are several.
