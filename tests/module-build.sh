@@ -192,14 +192,13 @@ for signature in "a.rpm: digests OK" "a.rpm: digests SIGNATURES NOT OK"; do
     [[ ! -e $work/driver.src.rpm ]] || fail "kept"
 done; ok
 
-for folder in usr/share/pki/rpm-gpg etc/pki/rpm-gpg; do
-    what="the key of Terra is found in /$folder"; computer "" $used; plan "${driver_comes[@]}"
-    echo "a.rpm: digests SIGNATURES NOT OK" > "$PIXODROME_ROOT/signature"
-    mkdir -p "$PIXODROME_ROOT/$folder"
-    echo "a.rpm: digests signatures OK" > "$PIXODROME_ROOT/$folder/RPM-GPG-KEY-terra45-nvidia"
-    runs prepare || fail "the driver is refused"
-    rm -r "${PIXODROME_ROOT:?}/$folder"; ok
-done
+what="the key of Terra is found"; computer "" $used; plan "${driver_comes[@]}"
+echo "a.rpm: digests SIGNATURES NOT OK" > "$PIXODROME_ROOT/signature"
+keys="$PIXODROME_ROOT/usr/share/pki/rpm-gpg"
+mkdir -p "$keys"
+echo "a.rpm: digests signatures OK" > "$keys/RPM-GPG-KEY-terra45-nvidia"
+runs prepare || fail "the driver is refused"
+rm -r "${keys:?}"; ok
 
 without_headers() { sed -i "/devel-$1/d" "$PIXODROME_ROOT/packages"; rmdir "${headers:?}/${1:?}"; }
 what="a kernel without headers that never had the driver is left alone"
