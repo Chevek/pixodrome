@@ -1,5 +1,6 @@
 #!/usr/bin/bash
-# Builds the local RPM from the files of this directory, committed or not.
+# Builds the local RPMs, Pixodrome and its converter, from the files of this directory, committed or
+# not.
 #
 #   packaging/build-rpm.sh [OUTPUT_DIRECTORY]     default: target/rpm
 #

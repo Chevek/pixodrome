@@ -21,6 +21,7 @@ Pour une vraie session, un vrai démarrage ou Secure Boot : [`tests/vm/README.md
 | Désinstallation d'un logiciel du vrai catalogue : ce qui part, ce qui reste, données de l'utilisateur comprises, les refus ; OBS Studio et ses greffons, dont un qui échoue, puis celui de Fedora, en paquet et en Flatpak ; lanceur d'Epic Games, sa réparation et ses liens, avec une fausse AppImage ; DaVinci Resolve, sa licence, sa réparation, un reste de copie interrompue, sa mise à jour, l'absence de micro dite par le plan, avec le vrai service de son, la copie de ses projets, ses projets et les tables de couleurs ajoutées, avec un faux fichier | `uninstall.sh`, deux minutes par version |
 | Paquet RPM : installation, mise à jour, retrait | `package.sh` |
 | Convertisseur, avec le vrai `ffmpeg` de RPM Fusion : chaque nouveau fichier est relu | `converter.sh`, 20 à 60 secondes par version |
+| Paquet du convertisseur : installé sans Pixodrome depuis un dépôt local, le `ffmpeg` que DNF apporte ou non, ce que la commande dit sans lui, une conversion sans root, retrait | `converter-package.sh`, moins d'une minute |
 
 Sans version, un script essaie les deux. Pour `release-upgrade.sh`, la version est celle de départ : il va de chaque version acceptée à la suivante, si elle l'est aussi, et trouve les versions dans `SUPPORTED_FEDORA`. `leftovers.sh`, `nvidia-update.sh` et `release-upgrade.sh` prennent aussi des noms de cas ; `--list` les montre sans rien lancer.
 
@@ -86,8 +87,8 @@ Les essais évitent de refaire ce qui donnerait le même résultat. Aucune étap
 | Liste des modules d'un noyau (`depmod`) | un module, `kmod` ou sa configuration change ; jamais partagée si un module a été compilé ici |
 | Paquets et images de démarrage moins compressés, sans recherche de fichiers en double dans les en-têtes de CachyOS | sans objet : même contenu |
 | Réponses du registre du pilote signé (`leftovers.sh`, `refusals.sh`) | à chaque conteneur ; un échec n'est jamais gardé |
-| Paquet RPM de Pixodrome, un seul pour tous les scripts | un fichier du dépôt, ses droits ou l'image qui le construit change ; `sccache` ne garde que la compilation |
-| Fedora avec les paquets dont un essai a besoin (`prepare_image` ; pas pour `package.sh`, qui essaie leur installation) | chaque jour, ou si ces paquets ou l'image de Fedora changent. L'essai relance la même commande DNF |
+| Paquets RPM de Pixodrome et du convertisseur, construits une seule fois pour tous les scripts | un fichier du dépôt, ses droits ou l'image qui le construit change ; `sccache` ne garde que la compilation |
+| Fedora avec les paquets dont un essai a besoin (`prepare_image` ; pas pour `package.sh` ni `converter-package.sh`, qui essaient leur installation) | chaque jour, ou si ces paquets ou l'image de Fedora changent. L'essai relance la même commande DNF |
 | Début d'un cas de `leftovers.sh` : outils, menu de démarrage, premier noyau de Fedora (`beginnings`) | chaque jour, si ses commandes ou les listes des dépôts changent, ou dès qu'un cas échoue |
 | Image de base de `leftovers.sh` | chaque jour, ou si sa recette ou l'image de Fedora change |
 | Listes des dépôts de `leftovers.sh` | après 3 heures, ou dès qu'un cas échoue |
@@ -154,6 +155,6 @@ convert phone.mp4 "dnxhd pcm_s16le" before-editing
 
 ## Paquet RPM local
 
-`packaging/build-rpm.sh [DOSSIER]` le construit avec les versions de `Cargo.lock`, dans un conteneur Fedora 44, et le met dans `target/rpm/`. Il contient aussi les changements non validés dans git. Une image avec les outils reste sur la machine (`localhost/pixodrome-rpm-builder:44`). Pour ajouter un fichier au paquet : `packaging/pixodrome.spec` ; ceux de `system/` et `system/keys/` y entrent seuls.
+`packaging/build-rpm.sh [DOSSIER]` construit `pixodrome` et `pixodrome-converter` avec les versions de `Cargo.lock`, dans un conteneur Fedora 44, et les met dans `target/rpm/`. Ils contiennent aussi les changements non validés dans git. Une image avec les outils reste sur la machine (`localhost/pixodrome-rpm-builder:44`). Pour ajouter un fichier à un paquet, ou un paquet : `packaging/pixodrome.spec` ; ceux de `system/` et `system/keys/` entrent seuls dans `pixodrome`. Pour installer par son nom, comme depuis un vrai dépôt : `serve_packages` (`common.sh`).
 
 Un `target/` par copie du dépôt : si deux copies le partagent, cargo peut juger à jour un programme compilé depuis l'autre, et l'essai porte sur le mauvais code (vu le 30/12/2026).

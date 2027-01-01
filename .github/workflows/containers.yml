@@ -22,7 +22,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        trial: [apply, converter, dnf-actions, gnome-extensions, package, refusals, restart, stop, uninstall, update]
+        trial: [apply, converter, converter-package, dnf-actions, gnome-extensions, package, refusals, restart, stop, uninstall, update]
         fedora: [44, 45]
         case: [""]
         include:

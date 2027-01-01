@@ -95,7 +95,7 @@ case "$action" in
             --security-opt label=disable --shm-size 2g --pids-limit=-1 "${devices[@]}" \
             -v "$PWD/tools/resolve:/tool:ro" "$image" \
             bash -c 'until [[ -e /ready ]]; do sleep 0.1; done; exec /sbin/init' > /dev/null
-        podman cp "$work"/rpm/pixodrome-*.x86_64.rpm "$name:/root/pixodrome.rpm"
+        podman cp "$work"/rpm/pixodrome-[0-9]*.x86_64.rpm "$name:/root/pixodrome.rpm"
         as_root computer
         give "$1"
         install

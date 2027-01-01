@@ -174,9 +174,22 @@ prepare_image() {
 }
 # All the images of a day take about 40 GB, half of them for nvidia-update.sh.
 has_room_for_images() { (($(free_disk "$(podman info --format '{{.Store.GraphRoot}}')") >= 20)); }
-# What the package of Pixodrome needs, for these commands.
+# What the package of Pixodrome needs, for these commands. Not the other packages of the same file,
+# which come after it.
 # shellcheck disable=SC2154
-requirements() { sed -n 's/^Requires: *//p' "$here/packaging/pixodrome.spec" | xargs; }
+requirements() { sed -n -e '/^%package /q' -e 's/^Requires: *//p' "$here/packaging/pixodrome.spec" | xargs; }
+
+# Makes the packages of a directory, such as the one of packaging/build-rpm.sh, a repository of the
+# container: "dnf install NAME" then finds them, as in a real one. To call again after a change.
+# shellcheck disable=SC2154
+serve_packages() {
+    { podman exec "$container" bash -euo pipefail -c 'rm -rf /srv/packages
+            dnf install -y createrepo_c' &&
+        podman cp "$1/." "$container:/srv/packages" &&
+        podman exec "$container" bash -euo pipefail -c 'createrepo_c --quiet /srv/packages
+            printf "[local-packages]\nname=Local packages\nbaseurl=file:///srv/packages\ngpgcheck=0\nmetadata_expire=0\n" \
+                > /etc/yum.repos.d/local-packages.repo'; } >> "$work/log" 2>&1
+}
 
 # Runs try_version for these versions side by side, each in a subshell with its own $container and
 # its own copy of the files of $work. It ends the script if one fails.
