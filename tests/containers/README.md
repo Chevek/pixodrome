@@ -139,7 +139,7 @@ Une commande qui retire ou remplace un paquet le déclare dans `removes`, d'apr�
 
 Une fonction `case_…` dans le script, son nom dans `all_cases`, et une ligne sans version dans `.github/workflows/containers.yml`. Il prépare l'ordinateur, puis appelle `upgrade`, qui s'arrête en `FAIL` si DNF refuse et en `NOT TRIED` si un dépôt ne répond pas. Avec une carte NVIDIA, `start_nvidia` prépare l'ordinateur, `apply_from_network` distingue de même une panne pendant les commandes du catalogue, et `prepare_performance` et `prepare_protected_games` donnent les deux ordinateurs entiers. La montée remplace les faux outils (`uname`, `mokutil`, `skopeo`) : `upgrade` les remet. Les conteneurs, le plan et les commandes du catalogue sont ceux de `leftovers/container.sh` ; le lancement des cas, partagé aussi, est dans `leftovers/runs.sh`.
 
-## Ajouter un format à `converter.sh`
+## Ajouter un format ou un usage à `converter.sh`
 
 Une ligne dans `conversions`, de `converter-formats.sh` : la vidéo de départ, les codecs attendus (l'image, puis chaque piste son, avec les noms de `ffprobe`), et les options données au convertisseur. Une autre vidéo de départ se fabrique dans `originals`, au même endroit.
 
@@ -147,10 +147,17 @@ Une ligne dans `conversions`, de `converter-formats.sh` : la vidéo de départ, 
 convert phone.mp4 "dnxhd pcm_s16le" before-editing
 ```
 
-- Chaque ligne doit produire un seul fichier. Il est refusé si un codec n'est pas celui attendu, si sa durée s'écarte de plus de 0,1 s, si son image ressemble à moins de 0,95 à l'original, ou si une piste son est muette.
+Un usage, après le montage : une ligne dans `uses`, avec la vidéo, les usages demandés ensemble, puis chaque fichier attendu, par la fin de son nom et son contenu. Aucun autre fichier n'est accepté.
+
+```sh
+share vertical.mov tiktok-instagram,tv "TikTok and Instagram, TV.mp4: h264 aac 720 1280"
+```
+
+- `like=AUTRE_VIDÉO` devant la ligne compare l'image à une autre vidéo : pour du HDR perdu, celle qui montre la même image en SDR.
+- Chaque ligne de `conversions` doit produire un seul fichier. Il est refusé si un codec n'est pas celui attendu, si sa durée s'écarte de plus de 0,1 s, si son image ressemble à moins de 0,95 à l'original, ou si une piste son est muette.
 - **Écart accepté entre la taille annoncée et la taille réelle : 3 %**, arrondi de l'affichage compris. Pour un format dont la taille ne se calcule pas exactement : `gap=30 convert …`.
-- Quatre conversions tournent ensemble. Des vidéos de 2 secondes suffisent, et gardent l'essai à une minute.
-- Ce qu'une ligne ne dit pas a sa fonction, lancée après les conversions : `phone` (10 bits, HDR, image droite et régulière), `again` (une vidéo déjà lue n'est pas convertie).
+- Quatre conversions tournent ensemble, dans 3 Go de mémoire (sans limite sur GitHub) : rester sous la 4K, qui en demande 3,5 pour une seule. Des vidéos de 2 secondes suffisent, et gardent l'essai à une minute.
+- Ce qu'une ligne ne dit pas a sa fonction, lancée après les conversions : `phone` (10 bits, HDR, image droite et régulière), `again` (une vidéo déjà lue n'est pas convertie), `full_disk` (un disque de 8 Mo se remplit en route).
 - À la fin, l'essai abîme lui-même un fichier pour prouver qu'il voit un son muet, une autre image et une vidéo coupée.
 - `converter.sh --keep DOSSIER` garde les nouveaux fichiers, pour les donner au vrai DaVinci Resolve : [`tools/resolve/README.md`](../../tools/resolve/README.md#contrôler-les-vidéos-converties).
 

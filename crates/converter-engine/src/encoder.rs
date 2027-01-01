@@ -39,7 +39,7 @@ fn setting(encoder: &str, level: Level) -> (&'static str, f64) {
         ("libx265", Level::Good) => ("21", 0.18),
         ("libx265", Level::High) => ("18", 0.30),
         ("libvpx-vp9", Level::Good) => ("31", 0.14),
-        ("libvpx-vp9", Level::High) => ("24", 0.25),
+        ("libvpx-vp9", Level::High) => ("24", 0.35),
         (_, Level::Good) => ("20", 0.20),
         (_, Level::High) => ("18", 0.33),
     }
