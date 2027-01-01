@@ -318,7 +318,9 @@ try_epic_games() {
     for text in "The Easy Anti-Cheat service stays on this computer" "The shortcuts that the launcher made"; do
         said_twice "$text"
     done
-    twice "games, perhaps with those of other launchers, 4.0 KiB: /home/alice/Games"
+    # A directory takes no space on Btrfs, but 4 KiB on ext4.
+    size="$(podman exec "$container" du --summarize --block-size=1K /home/alice/Games | cut -f 1)"
+    twice "games, perhaps with those of other launchers, $size.0 KiB: /home/alice/Games"
     after="$(home)"
     same_home "$(sort <<< "$before"$'\n'/home/alice/Mine.AppImage)" "$after" || fail "something of it stays, or something else left"
     inside '[[ ! -e /home/alice/.local/share/pixodrome ]]
