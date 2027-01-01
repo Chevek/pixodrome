@@ -359,6 +359,34 @@ fn a_wrong_command_shows_how_to_use_it() {
     }
 }
 
+/// `ffmpeg` only keeps the names that an iPhone gives if it is asked to. A file that it wrote so says
+/// its date twice.
+#[test]
+fn keeps_the_place_and_the_model_that_an_iphone_writes() {
+    let tags = serde_json::json!({
+        "creation_time": "2026-08-15T09:30:00.000000Z;2026-08-15T09:30:00.000000Z",
+        "com.apple.quicktime.location.ISO6709": "+48.8584+002.2945/",
+        "com.apple.quicktime.model": "iPhone 17",
+    });
+    let bench = Bench::new("iphone").video("a.mov", Video::h264_aac(60).with("/format/tags", tags));
+    bench.run(&["before-editing", "--yes", "a.mov"], "");
+    bench.run(
+        &["after-editing", "--yes", "--for", "copy,youtube", "a.mov"],
+        "",
+    );
+    let conversions = bench.conversions();
+    let [edited, shared, copy] = &conversions[..] else {
+        panic!("{conversions:?}");
+    };
+    assert!(asks(edited, &["-movflags", "+use_metadata_tags"]));
+    assert!(asks(copy, &["-movflags", "+faststart+use_metadata_tags"]));
+    assert!(asks(shared, &["-movflags", "+faststart"]), "{shared:?}");
+    for kept in [edited, copy] {
+        let date = ["-metadata", "creation_time=2026-08-15T09:30:00.000000Z"];
+        assert!(asks(kept, &date), "{kept:?}");
+    }
+}
+
 #[test]
 fn keeps_what_the_video_says_of_itself() {
     let filmed = "2026-08-15T09:30:00.000000Z";
@@ -374,5 +402,7 @@ fn keeps_what_the_video_says_of_itself() {
     assert!(!conversions[1].iter().any(|word| word == "-metadata"));
     for conversion in &conversions {
         assert!(!conversion.iter().any(|word| word == "-map_metadata"));
+        // Only for an iPhone: the other names would leave the place where players look for them.
+        assert!(!conversion.iter().any(|word| word == "-movflags"));
     }
 }

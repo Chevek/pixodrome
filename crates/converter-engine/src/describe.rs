@@ -1,5 +1,6 @@
 //! What a video contains, as `ffprobe` describes it.
 
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
@@ -25,6 +26,8 @@ pub struct Video {
     pub subtitles: bool,
     /// When it was filmed, as the file says it.
     pub(crate) filmed: Option<String>,
+    /// Whether it says the rest with the names of Apple, which `ffmpeg` drops unless it is asked.
+    pub(crate) names_of_apple: bool,
 }
 
 /// What holds the image and the sounds together. `ffprobe` has one name for `.mov` and `.mp4`,
@@ -204,7 +207,8 @@ pub fn describe(path: &Path, tools: &Tools) -> Result<Video, Refusal> {
         image: stream.image(regular, &answer.format).ok_or(not_a_video)?,
         sounds: answer.streams.iter().filter_map(Stream::sound).collect(),
         subtitles: answer.streams.iter().any(|stream| stream.is("subtitle")),
-        filmed: answer.format.tags.creation_time,
+        filmed: answer.format.tag("creation_time").map(str::to_owned),
+        names_of_apple: answer.format.has_names_of_apple(),
     })
 }
 
@@ -338,13 +342,22 @@ struct About {
     duration: Option<String>,
     bit_rate: Option<String>,
     #[serde(default)]
-    tags: FileTags,
+    tags: BTreeMap<String, String>,
 }
 
-#[derive(Deserialize, Default)]
-struct FileTags {
-    #[serde(alias = "CREATION_TIME")]
-    creation_time: Option<String>,
+impl About {
+    /// Some containers write its name in capitals.
+    fn tag(&self, name: &str) -> Option<&str> {
+        let mut tags = self.tags.iter();
+        let (_, value) = tags.find(|(known, _)| known.eq_ignore_ascii_case(name))?;
+        // ffprobe joins those that the file says in two places.
+        value.split(';').next()
+    }
+
+    fn has_names_of_apple(&self) -> bool {
+        let mut names = self.tags.keys().map(|name| name.to_ascii_lowercase());
+        names.any(|name| name.starts_with("com.apple.quicktime."))
+    }
 }
 
 #[derive(Deserialize)]

@@ -77,9 +77,18 @@ pub(crate) fn of(video: &Video, output: &Output, tasks: Tasks) -> Vec<OsString> 
             }
         }
     }
+    let mut flags = String::new();
     if output.container == Container::Mp4 {
         // It can be played before the end of its download.
-        add(&["-movflags", "+faststart"]);
+        flags += "+faststart";
+    }
+    let has_names = matches!(output.container, Container::Mp4 | Container::Mov);
+    if has_names && video.names_of_apple && output.keeps_details() {
+        // Only then: a title or a place under its usual name would become unknown to most players.
+        flags += "+use_metadata_tags";
+    }
+    if !flags.is_empty() {
+        add(&["-movflags", &flags]);
     }
     if !output.sounds.is_empty() && output.uses.is_empty() {
         // All in use, as an editor expects.
