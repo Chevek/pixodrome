@@ -214,15 +214,18 @@ is_kept() {
 start_computer() {
     # systemd takes over once everything is installed.
     wait_for_memory "Fedora $version" || fail "the memory is short"
-    # The commands of the catalogue upgrade the group core, that this image lacks.
-    prepare_image "$version" "dnf upgrade -y --refresh; dnf install -y --setopt=install_weak_deps=False @core
+    # The commands of the catalogue upgrade the group core, that the image of Fedora lacks.
+    local core="dnf install -y --setopt=install_weak_deps=False @core"
+    prepare_image "$version" "dnf upgrade -y --refresh; $core
         dnf install -y $(requirements) systemd dbus-daemon rpm-build" ||
         fail "the image cannot be prepared"
     podman run --detach --rm --systemd=always --name "$container" "$image" \
         bash -c 'until [[ -e /ready ]]; do sleep 0.1; done; exec /sbin/init' >> "$work/log" 2>&1 ||
         fail "the container cannot start"
     podman cp "$rpm" "$container:/root/pixodrome.rpm"
-    inside "dnf upgrade -y --refresh; dnf install -y /root/pixodrome.rpm systemd dbus-daemon rpm-build
+    # GitHub prepares no image.
+    inside "dnf upgrade -y --refresh; $core
+        dnf install -y /root/pixodrome.rpm systemd dbus-daemon rpm-build
         # It asks for more isolation than this container can give.
         ln -s /dev/null /etc/systemd/system/polkit.service
         useradd -G wheel alice
@@ -318,7 +321,9 @@ try_epic_games() {
     for text in "The Easy Anti-Cheat service stays on this computer" "The shortcuts that the launcher made"; do
         said_twice "$text"
     done
-    twice "games, perhaps with those of other launchers, 4.0 KiB: /home/alice/Games"
+    # A directory takes no space on Btrfs, but 4 KiB on ext4.
+    size="$(podman exec "$container" du --summarize --block-size=1K /home/alice/Games | cut -f 1)"
+    twice "games, perhaps with those of other launchers, $size.0 KiB: /home/alice/Games"
     after="$(home)"
     same_home "$(sort <<< "$before"$'\n'/home/alice/Mine.AppImage)" "$after" || fail "something of it stays, or something else left"
     inside '[[ ! -e /home/alice/.local/share/pixodrome ]]
@@ -632,9 +637,9 @@ try_version() {
     is_kept steam "steam is not installed" not-installed
     base="$(names)"
 
-    # By Pixodrome, one list.
-    helper terra steam openrgb fastfetch
-    [[ $(grep -o '"outcome":{"code":"applied"}}' "$work/output" | wc -l) -ge 4 ]] ||
+    # By Pixodrome, one list. Terra came with the converter.
+    helper steam openrgb fastfetch
+    [[ $(grep -o '"outcome":{"code":"applied"}}' "$work/output" | wc -l) -ge 3 ]] ||
         fail "the software is not installed"
     installed="$(names)"
     create_data
