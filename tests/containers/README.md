@@ -49,6 +49,7 @@ Sans version, un script essaie les deux. Pour `release-upgrade.sh`, la version e
 | Série actuelle, série 580, avec les noyaux de Fedora ; `/tmp` trop petit pour la seconde | `current-fedora`, `580xx-fedora` |
 | Les mêmes, avec un noyau CachyOS | `current-cachyos`, `580xx-cachyos-lts` |
 | Module qui ne se compile pas, noyau retenu | `current-held` |
+| Noyau mis à jour par DNF seul : attendre la compilation en arrière-plan, l'interrompre, puis des compilations en échec ; trois minutes une fois l'ordinateur prêt | `current-background` |
 
 | Montée de version | Cas de `release-upgrade.sh` | Durée |
 |---|---|---|

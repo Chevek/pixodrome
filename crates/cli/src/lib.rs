@@ -2,6 +2,7 @@
 //! in English. Every rule belongs to the engine and to the root helper.
 
 mod apply;
+mod background_build;
 mod bash;
 mod change;
 mod code_before_updates;

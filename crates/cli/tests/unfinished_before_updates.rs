@@ -5,7 +5,7 @@
 mod harness;
 
 use harness::fake_computer::fake_machine::FakeMachine;
-use harness::fake_computer::{Execution, FakeComputer, Other};
+use harness::fake_computer::{Build, Execution, FakeComputer, Other};
 use harness::run_apply;
 use pixodrome_application::session::Restart;
 use pixodrome_cli::Exit;
@@ -264,6 +264,19 @@ fn the_code_of_the_blue_screen_is_not_asked_for_before() {
     let (_, output) = apply(&computer, &["--refuse", "driver"], "y\ny\n");
     assert!(!output.contains(HAS_CODE), "{output}");
     assert_proposes_nothing(&computer, &output, &executed);
+}
+
+/// No restart comes before the repair: there is nothing to wait for yet.
+#[test]
+fn the_end_of_a_build_is_not_waited_for_before() {
+    let computer = unfinished()
+        .with_updates(updates())
+        .building_a_driver(Build::NeverEnds);
+    let (_, output) = apply(&computer, &[], "y\ny\n");
+    assert!(output.contains(CHANGES_FIRST), "{output}");
+    assert!(!output.contains("Wait for its end"), "{output}");
+    // The end of the application has its own rule.
+    assert_eq!(computer.restarts(), []);
 }
 
 /// Nothing waits for a restart: this start is the same as the last one.

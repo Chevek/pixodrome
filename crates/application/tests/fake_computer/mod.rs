@@ -23,6 +23,7 @@ use std::time::{Duration, SystemTime};
 
 use fake_machine::FakeMachine;
 use pixodrome_application::background::{BUILD_FAILED, BUILDING, BUILDING_ENDS};
+use pixodrome_application::flow::{FAILED_BUILDS, WITHOUT_MODULE};
 use pixodrome_application::mok::{MOK_DELETIONS, MOK_ENROLMENTS};
 use pixodrome_application::session::Helper;
 use pixodrome_application::transaction::{
@@ -389,7 +390,9 @@ impl FakeComputer {
                 .command(HAS_USER, 1, "")
                 .command(NEEDED, 1, "")
                 .command(BUILDING, 1, "")
-                .command(BUILD_FAILED, 1, ""),
+                .command(BUILD_FAILED, 1, "")
+                .printing_command(FAILED_BUILDS, "")
+                .printing_command(WITHOUT_MODULE, ""),
             executions: HashMap::new(),
             executed: Mutex::default(),
             mok_codes: Mutex::default(),
@@ -558,6 +561,21 @@ impl FakeComputer {
                 self.machine.failing_command(BUILDING_ENDS, error)
             }
         };
+        self
+    }
+
+    /// These installed kernels do not have the module of the NVIDIA driver, the newest first.
+    pub fn without_module_for(self, kernels: &[&str]) -> Self {
+        self.machine
+            .change_output(WITHOUT_MODULE, &kernels.join("\n"));
+        self
+    }
+
+    /// systemd remembers that the build of a driver failed for these kernels.
+    pub fn having_failed_to_build_for(self, kernels: &[&str]) -> Self {
+        self.machine.change_command(BUILD_FAILED, 0, "");
+        self.machine
+            .change_output(FAILED_BUILDS, &kernels.join("\n"));
         self
     }
 

@@ -44,7 +44,7 @@ pub enum DriverBuild {
 /// all is well.
 pub(crate) fn wait(machine: &dyn Machine, on_wait: &mut dyn FnMut()) -> Option<DriverBuild> {
     let code = |script, limit| machine.run(script, limit).ok().and_then(|o| o.code);
-    if code(BUILDING, QUESTION) != Some(1) {
+    if is_building(machine) {
         on_wait();
         if code(BUILDING_ENDS, BUILD) != Some(0) {
             return Some(DriverBuild::Unfinished);
@@ -55,9 +55,15 @@ pub(crate) fn wait(machine: &dyn Machine, on_wait: &mut dyn FnMut()) -> Option<D
 
 /// The same without waiting. Needs no root.
 pub fn now(machine: &dyn Machine) -> Option<DriverBuild> {
-    let code = |script| machine.run(script, QUESTION).ok().and_then(|o| o.code);
-    if code(BUILDING) != Some(1) {
+    if is_building(machine) {
         return Some(DriverBuild::Unfinished);
     }
-    (code(BUILD_FAILED) == Some(0)).then_some(DriverBuild::Failed)
+    let failed = machine.run(BUILD_FAILED, QUESTION).ok();
+    (failed.and_then(|o| o.code) == Some(0)).then_some(DriverBuild::Failed)
+}
+
+/// Also if nothing can tell.
+pub(crate) fn is_building(machine: &dyn Machine) -> bool {
+    let output = machine.run(BUILDING, QUESTION).ok();
+    output.and_then(|output| output.code) != Some(1)
 }

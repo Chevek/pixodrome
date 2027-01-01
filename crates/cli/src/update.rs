@@ -4,7 +4,7 @@
 use std::io::{self, BufRead, Write};
 
 use pixodrome_application::flow::{
-    CodeBeforeUpdates, RestartReason, UpdatesNext, still_needs_root,
+    CodeBeforeUpdates, RestartReason, UpdateRestart, UpdatesNext, still_needs_root,
 };
 use pixodrome_application::session::{Ending, LogCopy};
 use pixodrome_application::transaction::{RemovalCause, Removed, Transaction};
@@ -19,6 +19,7 @@ use crate::apply::{
     Situation, create_copy, is_yes, printable, read_answer, refusal, write_logs, write_progress,
     write_removed, write_session_not_left, write_transaction,
 };
+use crate::background_build::{self, AfterBuild};
 use crate::code_before_updates::{check, code_before_updates};
 use crate::flatpaks::{self, Flatpaks};
 use crate::follow::write_why;
@@ -68,6 +69,11 @@ pub fn come_first(
         Requirement::Met => return Ok(Before::GoesOn(Flatpaks::default())),
         Requirement::Ends(exit) => return Ok(Before::Ends(exit)),
         Requirement::UpdatesFirst => {}
+    }
+    let restart = UpdateRestart::ToInstall;
+    if background_build::check(situation, restart, confirmed, session, output)? == AfterBuild::Ends
+    {
+        return Ok(Before::Ends(Exit::NothingApplied));
     }
     let code = code_before_updates(situation);
     match check(situation, code.as_ref(), session, output)? {

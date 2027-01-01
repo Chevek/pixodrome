@@ -20,8 +20,10 @@
 # A case is a series of the driver, then the kernels: fedora alone, or with cachyos or
 # cachyos-lts. In current-held, the module does not build, for the new kernel, then for the
 # current one too: their headers are broken on purpose, since a real incompatibility ends
-# one day. In 580xx-fedora, /tmp is as small as on a computer with 6 GB of memory: the module is
-# built on the disk. There is no card here, only its line in the list of the devices: nothing says
+# one day. In current-background, the kernel is updated without Pixodrome, which waits for the
+# end of its module in the background, then finds the builds that failed. In 580xx-fedora, /tmp
+# is as small as on a computer with 6 GB of memory: the module is built on the disk. There is no
+# card here, only its line in the list of the devices: nothing says
 # that the modules load. The older driver is made of empty packages, except for its module,
 # which is a real one. The kernel in use is a fake answer of uname and of /proc.
 #
@@ -35,8 +37,8 @@ image=registry.fedoraproject.org/fedora
 all_versions=(44 45)
 # On 27/12/2026, the 580 series did not build for the newest kernel of CachyOS: only for its
 # LTS one.
-# The longest first, so that none runs alone at the end; the last two find the computers of the others.
-all_cases=(580xx-cachyos-lts current-cachyos current-held 580xx-fedora current-fedora)
+# The longest first, so that none runs alone at the end; the last three find the computers of the others.
+all_cases=(580xx-cachyos-lts current-cachyos current-held 580xx-fedora current-fedora current-background)
 
 ok() { echo "ok   Fedora $version, $name: $1"; }
 fail() {
@@ -300,10 +302,109 @@ END
         ls /var/cache/akmods/nvidia*/ | diff /root/built-before -; no_build'
 }
 
+# The user updates the kernel alone: akmods builds its module in the background, for the older
+# driver. Here, it only fails on purpose.
+build_in_background() {
+    local wait="Wait for its end, for 30 minutes at most?" first="Install the system updates first?"
+    local changed="has not restarted since these packages changed: kernel-core"
+    local not_built="the NVIDIA driver could not be built for this version of the Linux kernel"
+    # With ccache, it could end before anybody looks.
+    prepare '[[ ! -e /etc/ccache.conf ]] || echo "disable = true" >> /etc/ccache.conf
+        cat > /root/is-building <<"END"
+#!/usr/bin/bash
+[[ -n $(systemctl list-jobs --no-legend "akmods@*") ]] || pgrep -U 0 -x akmods
+END
+        cat > /root/build-again <<"END"
+#!/usr/bin/bash
+# As the hook of akmods does for a new kernel. Otherwise, it installs again the package that it kept.
+rm -f /var/cache/akmods/nvidia*/*"$(< /root/new)"*
+rpm -qa "kmod-nvidia*-$(< /root/new)*" | xargs --no-run-if-empty rpm -e
+systemctl restart --no-block "akmods@$(< /root/new).service"
+END
+        chmod +x /root/is-building /root/build-again
+        new="$(version_of kernel-core | tail -n 1)"; echo "${new#*:}.$(uname -m)" > /root/new
+        refute grep -xF "$(< /root/new)" <<< "$(kernels)"
+        dnf upgrade -y "kernel*"; kernels | grep -xF "$(< /root/new)"
+        # The plugin of kernel-install that does it is not used here.
+        for kernel in $(kernels); do cp "/lib/modules/$kernel/vmlinuz" "/boot/vmlinuz-$kernel"; done'
+    new="$(podman exec "$container" cat /root/new)"
+    expect "akmods builds the module of the new kernel in the background" '
+        /root/is-building; refute /usr/libexec/pixodrome/pixodrome-driver-module check "$(< /root/new)"'
+
+    expect "Ctrl+C ends the wait, not the build" '
+        runuser -u alice -- env HOME=/home/alice XDG_CURRENT_DESKTOP=GNOME pixodrome-cli apply \
+            > /root/output 2>&1 < <(echo y; exec sleep 900) &
+        for _ in {1..900}; do ! grep -q "^Waiting for the end of the build" /root/output || break; sleep 0.2; done
+        cat /root/output; pkill -INT -x pixodrome-cli
+        for _ in {1..50}; do pgrep -x pixodrome-cli > /dev/null || break; sleep 0.1; done
+        refute pgrep -x pixodrome-cli; /root/is-building
+        # What looked at the build for Pixodrome goes too.
+        sleep 11; refute pgrep -u alice -f akmods; nothing_waits'
+    apply 7 $'y\nn'
+    shown "Do not restart yet: the build of a driver for this computer"
+    shown "$wait"
+    shown "The build has ended."
+    shown "$first"
+    not_shown "$not_built"
+    expect "waits for the end of a real build, whose module is there" '
+        refute /root/is-building; /usr/libexec/pixodrome/pixodrome-driver-module check "$(< /root/new)"
+        [[ $(modinfo -k "$(< /root/new)" -F version nvidia) == '"$older"' ]]'
+
+    prepare 'echo "#error broken on purpose" >> /usr/src/kernels/"$(< /root/new)"/include/linux/module.h
+        /root/build-again'
+    apply 7 $'y\nn'
+    shown "$wait"
+    shown "$not_built, the core of the system: $new."
+    shown "$first"
+    expect "a build that failed is told, although systemd calls it a success" '
+        refute /root/is-building
+        systemctl show "akmods@$(< /root/new).service" --property=Result,ExecMainStatus | tee /root/result
+        grep -xF Result=success /root/result
+        refute /usr/libexec/pixodrome/pixodrome-driver-module check "$(< /root/new)"'
+
+    # Nothing else to install: only the restart is left to propose. akmods still installs its own package.
+    prepare 'dnf config-manager setopt "*.excludepkgs=*"; /root/build-again'
+    apply 7 $'y\ny'
+    shown "$wait"
+    shown "$not_built, the core of the system: $new."
+    shown "Run this command again: its new plan repairs the driver if it can."
+    not_shown "$first"
+    not_shown "$changed"
+    expect "on a system that is up to date, no restart is proposed after a failure" '
+        refute test -e /var/tmp/restarts; refute test -e /change; nothing_waits'
+    # Without its headers, the service itself fails, and systemd remembers it.
+    prepare 'sed -i "/broken on purpose/d" /usr/src/kernels/"$(< /root/new)"/include/linux/module.h
+        mv /usr/src/kernels/"$(< /root/new)" /root/headers; /root/build-again
+        for _ in {1..300}; do /root/is-building || break; sleep 0.2; done
+        systemctl is-failed "akmods@$(< /root/new).service"'
+    apply 7 n
+    not_shown "$wait"
+    shown "$not_built, the core of the system: $new. The display may not work with it. It is better not to restart for now."
+    shown "$changed"
+    not_shown "Restart now?"
+    shown "Apply 1 change to this computer?"
+    ok "a failure that systemd remembers prevents the restart, not the application"
+    prepare 'mv /root/headers /usr/src/kernels/"$(< /root/new)"; akmods --kernels "$(< /root/new)"
+        /usr/libexec/pixodrome/pixodrome-driver-module check "$(< /root/new)"
+        systemctl is-failed "akmods@$(< /root/new).service"'
+    apply 7 $'n\nn'
+    not_shown "$not_built"
+    shown "Restart now?"
+    ok "once something else repaired it, this failure no longer counts"
+
+    prepare '/root/build-again'
+    apply 7 $'y\ny'
+    shown "The build has ended."
+    shown "$changed"
+    shown "Restarting."
+    expect "once it succeeds, the restart is proposed" 'cat /var/tmp/restarts; refute test -e /change'
+}
+
 try() {
     prepare 'after_start
         ls /var/cache/akmods/nvidia*/ > /root/built-before'
     if [[ $name == current-held ]]; then hold_back; return; fi
+    if [[ $name == current-background ]]; then build_in_background; return; fi
     [[ $name != current-fedora ]] || leaves_nothing
     [[ $name != 580xx-fedora ]] || prepare 'mount -o remount,size=2850m /tmp; df -m /tmp'
     apply 7 $'y\ny'
@@ -435,7 +536,7 @@ start_computer() {
 run_task() {
     version="${1% *}" name="${1#* }" SECONDS=0
     flavour="${name#*-}"
-    [[ $name != current-held ]] || flavour=fedora
+    [[ $name != current-held && $name != current-background ]] || flavour=fedora
     suffix="" series=current
     if [[ $name == 580xx-* ]]; then suffix=-580xx series=580xx; fi
     work="$run/$version-$name" container="pixodrome-nvidia-$$-$version-$name"

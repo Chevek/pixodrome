@@ -57,6 +57,7 @@ Les autres questions. Vue d'ensemble : `docs/architecture.md`.
 | Question | Code | Tests |
 |---|---|---|
 | Quand les mises à jour sont-elles exigées ? | `crates/cli/src/requirement.rs`, `crates/application/src/updates.rs` | `crates/cli/tests/update.rs` |
+| Un pilote se compile encore, avant ces redémarrages | `crates/application/src/flow/background_build.rs`, `crates/cli/src/background_build.rs` | `crates/application/tests/flow/background_build.rs`, `crates/cli/tests/background_build.rs`, `tests/containers/nvidia-update.sh 44 current-background` |
 | Taille, place, connexion, batterie | `crates/application/src/update/conditions.rs`, `system/pixodrome-update-needs`, `system/pixodrome-dnf-plan` | `crates/cli/tests/update_conditions.rs` |
 | Déroulement en root, commandes DNF | `crates/application/src/update.rs`, `update/helper.rs`, `update/prepared.rs`, `update/answers.rs` | `crates/application/tests/update.rs`, `tests/containers/update.sh` |
 | Étape nécessaire au démarrage, à finir avant les mises à jour | `crates/application/src/flow/unfinished.rs`, `crates/cli/src/unfinished_before_updates.rs` | `crates/application/tests/flow/unfinished.rs`, `crates/cli/tests/unfinished_before_updates.rs`, `tests/containers/update.sh` |
@@ -81,6 +82,17 @@ L'exigence est tenue par l'interface, pas par l'assistant. Elle vaut avant toute
 | État inconnu | bloquer, donner la cause, proposer un nouvel essai. Moins de 24 heures après une réussite : continuer | code 10, ou continue dans ces 24 heures |
 
 Si DNF n'a finalement rien à préparer, malgré l'annonce, l'application continue. Celle que GNOME Software avait armée est alors déjà retirée, sans autre message [code]. `--yes` n'accepte que l'application : il ne lance donc jamais la mise à jour.
+
+### Si un pilote se compile encore
+
+Après un `sudo dnf upgrade` qui apporte un noyau ou un pilote NVIDIA, `akmods` compile le module en arrière-plan. Redémarrer trop tôt peut laisser sans affichage. Le parcours regarde donc avant chacun des trois redémarrages de ce tableau : mises à jour à installer, mise à jour déjà programmée, paquets changés depuis le démarrage (décision du mainteneur, 01/01/2027). La conduite dans chaque cas : [événements](../docs/evenements-json.md#un-pilote-se-compile-avant-les-mises-à-jour).
+
+- **Seul le module dit le résultat.** Après une compilation en échec, `akmods@NOYAU.service` affiche `Result=success` [conteneur, Fedora 44, 01/01/2027]. Pixodrome note donc, avant l'attente, le plus récent des noyaux installés sans leur module, et regarde après s'il l'a, entier (`pixodrome-driver-module check`).
+- **Un échec dont systemd garde la trace** ne compte que si le module de ce noyau manque encore. Un [noyau gardé](nvidia.md), que le plan explique déjà, ne compte pas.
+- **Un plan fait après l'échec continue**, sans proposer de redémarrer : il contient peut-être la réparation. Si l'échec survient pendant l'attente, le plan est trop ancien : dire de relancer.
+- L'attente se fait par tours de 10 secondes. Après `Ctrl+C`, la compilation continue, et ce qui la surveillait s'arrête en 10 secondes au plus [conteneur, Fedora 44, 01/01/2027].
+- La réparation du pilote n'attend rien ici : ses commandes attendent elles-mêmes `akmods`. La fin d'une application et le changement de Secure Boot gardent leur propre règle, plus stricte, et leur limite de 20 minutes (`crates/application/src/background.rs`).
+- **Limite** : sur un ordinateur dont un ancien noyau n'a jamais eu le module, une autre compilation, comme celle de la caméra d'OBS Studio, peut être dite en échec pour ce noyau. Relancer suffit [code].
 
 ## Savoir s'il y a des mises à jour, sans root
 

@@ -3,7 +3,7 @@
 
 use std::io::{self, Write};
 
-use pixodrome_application::flow::RestartReason;
+use pixodrome_application::flow::{RestartReason, UpdateRestart};
 use pixodrome_application::update::last::{LastResult, LastUpdate, last_update};
 use pixodrome_application::{
     SystemUpdates, UnknownUpdates, UpdateSearch, changed_since_start, system_updates,
@@ -11,6 +11,7 @@ use pixodrome_application::{
 use pixodrome_engine::Warning;
 
 use crate::apply::{Situation, printable};
+use crate::background_build::{self, AfterBuild};
 use crate::code_before_updates::code_before_updates;
 use crate::held_back::write_held_back;
 use crate::remote;
@@ -121,6 +122,8 @@ pub fn check(
                      was changed. Run this command without --yes: Pixodrome can install them. Or \
                      install them with {tool}."
                 )?;
+                let restart = UpdateRestart::ToInstall;
+                background_build::check(situation, restart, true, session, output)?;
                 let code = code_before_updates(situation);
                 remote::warn_of_own_restart(code.as_ref(), output, styles)?;
                 return Ok(Requirement::Ends(Exit::UpdatesFirst));
@@ -237,13 +240,20 @@ fn propose_restart(
         return Ok(Requirement::Met);
     }
     let styles = situation.styles;
+    let restart = UpdateRestart::ChangedPackages;
+    let after = background_build::check(situation, restart, confirmed, session, output)?;
+    let advice = match after {
+        AfterBuild::Restart => " It is better to restart before applying anything.",
+        AfterBuild::Ends if !confirmed => return Ok(Requirement::Ends(Exit::NothingApplied)),
+        AfterBuild::WithoutRestart | AfterBuild::Ends => "",
+    };
     writeln!(
         output,
-        "{}: this computer has not restarted since these packages changed: {}. It is better to restart before applying anything.",
+        "{}: this computer has not restarted since these packages changed: {}.{advice}",
         styles.paint(Style::Warning, "Warning"),
         printable(&changed.join(", "))
     )?;
-    if confirmed {
+    if confirmed || after != AfterBuild::Restart {
         return Ok(Requirement::Met);
     }
     let closing = restart::closing(situation.machine);

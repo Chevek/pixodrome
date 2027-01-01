@@ -6,6 +6,7 @@
 //! and codes, never sentences. What must be written for the user is written here, so that
 //! no interface forgets it.
 
+mod background_build;
 mod before_updates;
 mod code;
 mod downloaded_file;
@@ -22,6 +23,10 @@ mod uninstall;
 pub use crate::next_steps::{NextPass, NextPassStart};
 pub use crate::prepared::remove_left;
 pub use crate::saved_choices::{Awaited, SavedChoices};
+pub use background_build::{
+    AfterFailedBuild, BuildBeforeRestart, BuildEnd, BuildInProgress, FAILED_BUILDS, FailedBuild,
+    UpdateRestart, WITHOUT_MODULE,
+};
 pub use before_updates::{CodeBeforeUpdates, UpdatesNext};
 pub use code::{CodeAdvice, LostCode};
 pub use downloaded_file::{FileAnswer, FileQuestion, file_questions};

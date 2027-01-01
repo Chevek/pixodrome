@@ -1,0 +1,273 @@
+//! Before the restarts that the updates lead to, while the NVIDIA driver may not be ready.
+
+use std::io::{self, ErrorKind};
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime};
+
+use pixodrome_application::background::{BUILDING, BUILDING_ENDS};
+use pixodrome_application::flow::{
+    AfterFailedBuild, BuildBeforeRestart, BuildEnd, BuildInProgress, FailedBuild, UpdateRestart,
+    WITHOUT_MODULE, plan,
+};
+use pixodrome_engine::{
+    CommandOutput, INSTALLED_CATALOGUE, KEPT_KERNEL_CHECK, Machine, analyse, load_catalogue,
+};
+
+use crate::fake_computer::fake_machine::FakeMachine;
+use crate::fake_computer::{Build, FakeComputer, Other};
+use crate::support::{choices, ids, saved};
+
+const CATALOGUE: &str = r#"
+format = 1
+
+[[modification]]
+id = "performance"
+mode = "optional"
+default = true
+choice = "nvidia"
+title = "Performance"
+windows = "Driver"
+summary = "Installs a driver."
+takes_effect = "restart"
+needed_to_start = true
+check = "check performance"
+commands = "install performance"
+"#;
+
+/// The kernels of this computer: the driver was never built for the oldest one, and another one is
+/// in use.
+const NEW: &str = "7.4.0-300.fc45.x86_64";
+const OLD: &str = "7.1.2-300.fc45.x86_64";
+
+use UpdateRestart::{ChangedPackages, Scheduled, ToInstall};
+const RESTARTS: [UpdateRestart; 3] = [ToInstall, Scheduled, ChangedPackages];
+
+/// An NVIDIA card with its driver.
+fn computer() -> FakeComputer {
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .with_roles(CATALOGUE, &[("performance", "performance-driver")])
+        .pci(&[("0x10de", "0x2b85", "0x030000")])
+        .secure_boot(false, None)
+        .command("check performance", 0, "");
+    FakeComputer::new(machine).without_module_for(&[OLD])
+}
+
+/// A new kernel is there, and its module is being built.
+fn building(end: Build) -> FakeComputer {
+    let computer = computer().building_a_driver(end);
+    computer.without_module_for(&[NEW, OLD])
+}
+
+fn before(computer: &FakeComputer, restart: UpdateRestart) -> Option<BuildBeforeRestart> {
+    let machine = &computer.machine;
+    let catalogue = load_catalogue(&machine.read_file(INSTALLED_CATALOGUE).unwrap()).unwrap();
+    let mut analysis = analyse(machine).unwrap();
+    analysis.check_states(machine, &catalogue);
+    let planned = plan(machine, &catalogue, &analysis, choices(&[], &[])).unwrap();
+    BuildBeforeRestart::new(machine, &planned.plan, restart)
+}
+
+fn in_progress(computer: &FakeComputer, restart: UpdateRestart) -> BuildInProgress {
+    match before(computer, restart) {
+        Some(BuildBeforeRestart::InProgress(build)) => build,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn failed(kernels: &[&str], next: AfterFailedBuild) -> FailedBuild {
+    let kernels = ids(kernels);
+    FailedBuild { kernels, next }
+}
+
+#[test]
+fn nothing_is_said_without_a_build() {
+    for restart in RESTARTS {
+        assert_eq!(before(&computer(), restart), None);
+    }
+}
+
+#[test]
+fn a_build_that_succeeds_no_longer_prevents_the_restart() {
+    for restart in RESTARTS {
+        let computer = building(Build::Succeeds);
+        let mut build = in_progress(&computer, restart);
+        // The oldest kernel still does not have it.
+        let computer = computer.without_module_for(&[OLD]);
+        assert_eq!(build.wait(&computer.machine), Some(BuildEnd::Ready));
+    }
+}
+
+#[test]
+fn only_the_module_says_that_a_build_failed() {
+    for (restart, next) in [
+        (ToInstall, AfterFailedBuild::Restart),
+        (Scheduled, AfterFailedBuild::Restart),
+        (ChangedPackages, AfterFailedBuild::RunAgain),
+    ] {
+        // For systemd, the first one is a success.
+        for end in [Build::Succeeds, Build::Fails] {
+            let computer = building(end);
+            let end = in_progress(&computer, restart).wait(&computer.machine);
+            assert_eq!(end, Some(BuildEnd::Failed(failed(&[NEW], next))));
+        }
+    }
+}
+
+/// Without an NVIDIA driver, or when it is there already: another module is being built.
+#[test]
+fn a_build_that_no_kernel_lacks_only_has_to_end() {
+    for restart in RESTARTS {
+        let computer = building(Build::Succeeds).without_module_for(&[]);
+        let end = in_progress(&computer, restart).wait(&computer.machine);
+        assert_eq!(end, Some(BuildEnd::Ready));
+    }
+}
+
+/// Counts the time that the waits may take.
+struct Clock<'a> {
+    machine: &'a FakeMachine,
+    waited: Mutex<Duration>,
+}
+
+impl Machine for Clock<'_> {
+    fn read_file(&self, path: &str) -> io::Result<String> {
+        self.machine.read_file(path)
+    }
+
+    fn read_bytes(&self, path: &str) -> io::Result<Vec<u8>> {
+        self.machine.read_bytes(path)
+    }
+
+    fn list_dir(&self, path: &str) -> io::Result<Vec<String>> {
+        self.machine.list_dir(path)
+    }
+
+    fn env_var(&self, name: &str) -> Option<String> {
+        self.machine.env_var(name)
+    }
+
+    fn now(&self) -> SystemTime {
+        self.machine.now()
+    }
+
+    fn run(&self, script: &str, limit: Duration) -> io::Result<CommandOutput> {
+        if script == BUILDING_ENDS {
+            *self.waited.lock().unwrap() += limit;
+        }
+        self.machine.run(script, limit)
+    }
+}
+
+#[test]
+fn the_wait_ends_by_itself_after_30_minutes() {
+    for restart in RESTARTS {
+        let computer = building(Build::NeverEnds);
+        let clock = Clock {
+            machine: &computer.machine,
+            waited: Mutex::default(),
+        };
+        let mut build = in_progress(&computer, restart);
+        let end = loop {
+            // The interface is never held for long.
+            let before = *clock.waited.lock().unwrap();
+            let end = build.wait(&clock);
+            assert!(*clock.waited.lock().unwrap() - before <= Duration::from_secs(10));
+            if let Some(end) = end {
+                break end;
+            }
+        };
+        assert_eq!(end, BuildEnd::Unfinished);
+        assert_eq!(*clock.waited.lock().unwrap(), Duration::from_secs(30 * 60));
+    }
+}
+
+/// Refused, or interrupted after a while.
+#[test]
+fn a_wait_that_is_abandoned_changes_nothing() {
+    for restart in RESTARTS {
+        for turns in [0, 3] {
+            let computer = building(Build::NeverEnds).with_an_update_of(Other::Discover);
+            let mut build = in_progress(&computer, restart);
+            for _ in 0..turns {
+                assert_eq!(build.wait(&computer.machine), None);
+            }
+            drop(build);
+            assert!(computer.has_an_update_of(Other::Discover));
+            assert_eq!(computer.executed(), [""; 0]);
+            assert_eq!(computer.restarts(), []);
+            assert_eq!(saved(&computer), None);
+        }
+    }
+}
+
+#[test]
+fn not_to_know_is_never_taken_for_a_success() {
+    let unknown = |mut computer: FakeComputer, script, error| {
+        let machine = std::mem::take(&mut computer.machine);
+        computer.machine = machine.failing_command(script, error);
+        computer
+    };
+    // Whether something is being built.
+    let computer = unknown(building(Build::Succeeds), BUILDING, ErrorKind::TimedOut);
+    in_progress(&computer, ToInstall);
+    // When it ends.
+    let computer = unknown(
+        building(Build::Succeeds),
+        BUILDING_ENDS,
+        ErrorKind::NotFound,
+    );
+    let end = in_progress(&computer, ToInstall).wait(&computer.machine);
+    assert_eq!(end, Some(BuildEnd::Unfinished));
+
+    // Which kernels have the module, before the wait.
+    let computer = building(Build::Succeeds);
+    computer.machine.change_command(WITHOUT_MODULE, 126, "");
+    let mut build = in_progress(&computer, ToInstall);
+    let computer = computer.without_module_for(&[OLD]);
+    let end = build.wait(&computer.machine);
+    assert_eq!(end, Some(BuildEnd::Unfinished));
+    let computer = computer.without_module_for(&[]);
+    assert_eq!(build.wait(&computer.machine), Some(BuildEnd::Ready));
+    // Or after it.
+    let computer = building(Build::Succeeds);
+    let mut build = in_progress(&computer, ToInstall);
+    computer.machine.change_command(WITHOUT_MODULE, 126, "");
+    let end = build.wait(&computer.machine);
+    assert_eq!(end, Some(BuildEnd::Unfinished));
+}
+
+#[test]
+fn an_earlier_failure_only_counts_while_the_module_is_missing() {
+    for (restart, next) in [
+        (ToInstall, AfterFailedBuild::Restart),
+        (Scheduled, AfterFailedBuild::Restart),
+        (ChangedPackages, AfterFailedBuild::WithoutRestart),
+    ] {
+        let computer = computer().having_failed_to_build_for(&[NEW]);
+        // It was repaired since.
+        assert_eq!(before(&computer, restart), None);
+
+        let counts = Some(BuildBeforeRestart::Failed(failed(&[NEW], next)));
+        let computer = computer.without_module_for(&[NEW, OLD]);
+        assert_eq!(before(&computer, restart), counts);
+        // Nothing says that it was repaired.
+        computer.machine.change_command(WITHOUT_MODULE, 126, "");
+        assert_eq!(before(&computer, restart), counts);
+    }
+}
+
+#[test]
+fn a_kernel_that_the_plan_already_explains_is_not_a_new_failure() {
+    let kept = format!("7.3.1-300.fc45.x86_64 {NEW} 620.1\n");
+    for restart in RESTARTS {
+        let failed = computer().having_failed_to_build_for(&[NEW]);
+        let failed = failed.without_module_for(&[NEW, OLD]);
+        failed.machine.change_output(KEPT_KERNEL_CHECK, &kept);
+        assert_eq!(before(&failed, restart), None);
+
+        let building = building(Build::Fails);
+        building.machine.change_output(KEPT_KERNEL_CHECK, &kept);
+        let end = in_progress(&building, restart).wait(&building.machine);
+        assert_eq!(end, Some(BuildEnd::Ready));
+    }
+}
