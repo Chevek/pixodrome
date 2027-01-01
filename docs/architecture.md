@@ -228,8 +228,8 @@ Un nouveau code : sa variante, avant `Other`, puis sa phrase dans `crates/cli/sr
 
 ### Un format du convertisseur
 
-- Une entrée dans la table de `crates/converter-engine/src/formats.rs` : ses codecs, son conteneur, et comment calculer sa taille. Un calcul nouveau s'ajoute à `ImageSize` ou `SoundSize`, au même endroit.
-- Son nom et celui de ses codecs, tels que l'utilisateur les connaît : `format_name` et `codec` dans `crates/converter/src/text.rs`.
+- Une entrée dans la table de `crates/converter-engine/src/formats.rs` : ses codecs, son conteneur, la plus petite image qu'il accepte, et comment calculer sa taille. Un calcul nouveau s'ajoute à `ImageSize` ou `SoundSize`, au même endroit.
+- Son nom et celui de ses codecs, tels que l'utilisateur les connaît : `format_name` et `codec` dans `crates/converter/src/text.rs`. Son code, dans [convertisseur-json.md](convertisseur-json.md).
 - Une nouvelle version de DaVinci Resolve lit autre chose : `crates/converter-engine/src/resolve.rs`, après la mesure notée dans [`recherche-logiciels.md`](../documentations/recherche-logiciels.md#davinci-resolve).
 - Les encodeurs qu'il demande, dans la liste `CODECS` de `crates/converter/tests/harness/mod.rs`, et un test dans `crates/converter/tests/`.
 - Une ligne dans `tests/containers/converter-formats.sh`, pour le vrai `ffmpeg`.
