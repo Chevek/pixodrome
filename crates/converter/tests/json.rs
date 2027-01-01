@@ -295,3 +295,68 @@ fn a_video_already_read_is_a_whole_report() {
     assert_eq!(events.len(), 2, "{events:?}");
     assert_eq!(events[1]["completion"], "whole");
 }
+
+/// Two files of the same format, made from one video.
+#[test]
+fn says_what_each_file_is_for() {
+    let montage = Video::small(600)
+        .image("dnxhd", "mov")
+        .with("/streams/0/color_transfer", "arib-std-b67")
+        .sounds(&["pcm_s16le", "pcm_s16le"]);
+    let bench = Bench::new("json-uses")
+        .video("a.mov", montage)
+        .without_codec("vp9");
+    let uses = "share-anywhere,tv,whatsapp,website";
+    let options = ["after-editing", "--json", "--yes", "--for", uses, "a.mov"];
+    let run = bench.run(&options, "");
+    assert_eq!((run.exit, run.new_files.len()), (3, 2), "{}", run.output);
+    let events = events(&run);
+    let video = &events[0]["videos"][0];
+    let place = |name: &str| bench.path(name).to_str().unwrap().to_owned();
+    let shared = &video["files"][0];
+    assert_eq!(
+        shared,
+        &json!({
+            "uses": ["share-anywhere", "tv"],
+            "format": "h264",
+            "codec": "dnxhd",
+            "width": 320,
+            "height": 240,
+            "images_per_second": 30.0,
+            "made_regular": false,
+            "hdr_lost": true,
+            "sounds": [{ "number": 1, "codec": "pcm_s16le", "encoder": "aac", "channels": 2 }],
+            "sounds_not_taken": [2],
+            "size_limits": [],
+            "file": place("a - Share Anywhere, TV.mp4"),
+            "size": shared["size"],
+            "size_varies": true,
+            "other_size": null,
+        })
+    );
+    let whatsapp = &video["files"][1];
+    assert_eq!(
+        (&whatsapp["uses"], &whatsapp["format"], &whatsapp["size_limits"]),
+        (
+            &json!(["whatsapp"]),
+            &json!("h264"),
+            &json!([{ "use": "whatsapp", "size": 64_000_000, "respected": false }])
+        )
+    );
+    let refused = json!([{
+        "uses": ["website"],
+        "reason": { "code": "cannot-write", "encoder": "libvpx-vp9" },
+    }]);
+    assert_eq!(video["refused_uses"], refused);
+
+    let uses = |events: Vec<&Value>, pointer: &str| {
+        let uses = events.iter().map(|event| event.pointer(pointer).cloned());
+        uses.collect::<Option<Vec<_>>>().unwrap()
+    };
+    let each = [json!(["share-anywhere", "tv"]), json!(["whatsapp"])];
+    assert_eq!(uses(named(&events, "file-started"), "/uses"), each);
+    assert_eq!(uses(named(&events, "file-finished"), "/result/uses"), each);
+    let report = &events.last().unwrap()["videos"][0];
+    assert_eq!(report["files"][1]["uses"], each[1]);
+    assert_eq!(report["refused_uses"], refused);
+}

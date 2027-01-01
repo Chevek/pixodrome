@@ -72,8 +72,9 @@ read_description "$input"
 if [[ -e $output ]] && ! has -y "$@"; then
     fail "File '$output' already exists. Exiting."
 fi
-# A message for humans, that nobody must take for the progress.
-echo "[h264 @ 0x55d0] frame=    1 fps=0.0 q=0.0 size=1KiB time=99:00:00.00 bitrate=N/A speed=99x" >&2
+# A message for humans on the original, that nobody must take for the progress nor for a failure.
+codec="$(sed -n 's/^ *"codec_name": "\(.*\)".*/\1/p' <<< "$description" | head -n 1)"
+echo "[$codec @ 0x55d0] frame=    1 fps=0.0 q=0.0 size=1KiB time=99:00:00.00 bitrate=N/A speed=99x" >&2
 
 # Twice as fast as the video plays. ffmpeg knows nothing yet in its first report.
 seconds="$(sed -n 's/^ *"duration": "\([0-9]*\).*/\1/p' <<< "$description" | head -n 1)"

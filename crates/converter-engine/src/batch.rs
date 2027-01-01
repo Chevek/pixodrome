@@ -154,6 +154,11 @@ impl Batch {
         videos.filter(|video| !video.outputs().is_empty()).count()
     }
 
+    /// How many files there are to make.
+    pub fn files(&self) -> usize {
+        self.videos.iter().map(|video| video.outputs().len()).sum()
+    }
+
     /// The first disk where the space is missing. Nothing must start then.
     pub fn full_disk(&self) -> Option<&Disk> {
         self.disks.iter().find(|disk| !disk.is_large_enough())

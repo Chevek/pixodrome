@@ -81,6 +81,7 @@ fn run(command: &Command) -> io::Result<Exit> {
                     output: &mut output,
                     errors: &mut errors,
                     display: progress::Display::new(in_terminal),
+                    started: 0,
                 }
             };
             convert::convert(videos, &request, *agreed, &mut input, view)

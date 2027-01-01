@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use pixodrome_converter_engine::{
     Batch, Completion, Event, Failure, ImageReason, KeptSound, Outcome, Output, Plan, Planned,
-    Quality, Refusal, Report, Video, Wanted,
+    Quality, Refusal, Report, Use, Video, Wanted,
 };
 use serde_json::{Value, json};
 
@@ -59,6 +59,10 @@ impl View for Json<'_> {
         self.write(&json!({
             "event": "decided",
             "format": FORMAT,
+            "action": match batch.wanted {
+                Wanted::BeforeEditing(_) => "before-editing",
+                Wanted::AfterEditing(_) => "after-editing",
+            },
             "lighter": matches!(batch.wanted, Wanted::BeforeEditing(Quality::Lighter)),
             "videos": videos.collect::<Vec<_>>(),
             "disks": disks.collect::<Vec<_>>(),
@@ -88,12 +92,15 @@ impl View for Json<'_> {
 
     fn event(&mut self, batch: &Batch, event: &Event) {
         let _ = match event {
-            Event::Started { number, output } => self.write(&json!({
-                "event": "file-started",
-                "position": number + 1,
-                "video": given(&batch.videos[*number].path),
-                "file": place(&output.file),
-            })),
+            Event::Started { number, output } => self.write(&with_uses(
+                output,
+                json!({
+                    "event": "file-started",
+                    "position": number + 1,
+                    "video": given(&batch.videos[*number].path),
+                    "file": place(&output.file),
+                }),
+            )),
             Event::Progress { number, file, all } => self.write(&json!({
                 "event": "progress",
                 "position": number + 1,
@@ -138,18 +145,45 @@ fn video(planned: &Planned, files: impl FnOnce(&Plan) -> Vec<Value>) -> Value {
     let video = given(&planned.path);
     match &planned.plan {
         Ok(plan) if plan.is_already_read() => json!({ "video": video, "already_read": true }),
-        Ok(plan) => json!({ "video": video, "files": files(plan) }),
+        Ok(plan) => {
+            let mut about = json!({ "video": video, "files": files(plan) });
+            let refused = plan.decision.refused.iter();
+            let refused: Vec<_> = refused
+                .map(|each| json!({ "uses": codes(&each.uses), "reason": reason(&each.refusal) }))
+                .collect();
+            if !refused.is_empty() {
+                about["refused_uses"] = refused.into();
+            }
+            about
+        }
         Err(refusal) => json!({ "video": video, "skipped": reason(refusal) }),
     }
 }
 
+fn codes(uses: &[&Use]) -> Vec<&'static str> {
+    uses.iter().map(|usage| usage.code).collect()
+}
+
+/// After editing, what a file is for: a video can have several files of the same format.
+fn with_uses(output: &Output, mut about: Value) -> Value {
+    if !output.uses.is_empty() {
+        about["uses"] = codes(&output.uses).into();
+    }
+    about
+}
+
 fn decided_file(video: &Video, output: &Output) -> Value {
+    let after_editing = !output.uses.is_empty();
     let sound = |kept: &KeptSound| {
-        json!({
+        let mut about = json!({
             "number": video.number_of(&kept.sound),
             "codec": kept.sound.codec,
             "encoder": kept.encoder.unwrap_or(COPIED),
-        })
+        });
+        if after_editing {
+            about["channels"] = kept.channels().into();
+        }
+        about
     };
     let mut file = json!({
         "format": format(output),
@@ -170,8 +204,25 @@ fn decided_file(video: &Video, output: &Output) -> Value {
             .into();
         }
         file["made_regular"] = video.image.irregular.into();
+        if after_editing {
+            file["width"] = new.width.into();
+            file["height"] = new.height.into();
+            file["images_per_second"] = new.per_second.per_second().into();
+            file["hdr_lost"] = new.loses_hdr.into();
+        }
     }
-    file
+    if after_editing {
+        let others = output.other_sounds.iter();
+        let others: Vec<_> = others.map(|sound| video.number_of(sound)).collect();
+        file["sounds_not_taken"] = others.into();
+        file["size_varies"] = output.size_varies().into();
+        let limits = output.uses.iter().filter_map(|usage| {
+            let size = usage.size_limit?;
+            Some(json!({ "use": usage.code, "size": size, "respected": false }))
+        });
+        file["size_limits"] = limits.collect();
+    }
+    with_uses(output, file)
 }
 
 /// What the new files of this video do not have.
@@ -196,7 +247,7 @@ fn format(output: &Output) -> &'static str {
 
 fn result(output: &Output, outcome: &Outcome) -> Value {
     let format = format(output);
-    match outcome {
+    let about = match outcome {
         Outcome::Done {
             file,
             size,
@@ -228,7 +279,8 @@ fn result(output: &Output, outcome: &Outcome) -> Value {
             json!({ "format": format, "outcome": "failed", "reason": reason })
         }
         Outcome::Stopped => json!({ "format": format, "outcome": "stopped" }),
-    }
+    };
+    with_uses(output, about)
 }
 
 fn reason(refusal: &Refusal) -> Value {

@@ -85,7 +85,7 @@ impl Image {
     }
 
     /// The width and the height once it is upright.
-    pub(crate) fn upright(&self) -> (u64, u64) {
+    pub fn upright(&self) -> (u64, u64) {
         match self.sideways {
             true => (self.height, self.width),
             false => (self.width, self.height),
