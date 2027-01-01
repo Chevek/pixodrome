@@ -1,10 +1,9 @@
-//! `pixodrome-converter after-editing` with the graphics card: only if it has just proved that it
-//! writes the same image, and never at the price of a video.
+//! `pixodrome-converter after-editing` with the graphics card: only if its driver has just accepted
+//! this very image, and never at the price of a video.
 
 mod harness;
 
 use std::ffi::OsString;
-use std::fs;
 
 use harness::{AMD, Bench, Card, INTEL, NVIDIA, Run, SMALL_AMD, Video, asks};
 use serde_json::{Value, json};
@@ -70,7 +69,7 @@ fn events(run: &Run) -> Vec<Value> {
 }
 
 #[test]
-fn a_card_that_writes_the_right_image_converts_the_video() {
+fn a_card_whose_driver_accepts_converts_the_video() {
     let bench = bench("works").card(&AMD, &ALL);
     let run = convert(&bench, &[]);
     assert_eq!((run.exit, run.errors.as_str()), (0, ""));
@@ -83,13 +82,19 @@ fn a_card_that_writes_the_right_image_converts_the_video() {
     assert_eq!(encoder(request), "h264_vaapi");
     // What an old television reads at most, as with the processor.
     assert!(asks(request, &["-maxrate", "20000000"]), "{request:?}");
-    // It has just written a second of an image of this size.
-    let [trial] = &bench.trials()[..] else {
-        panic!("one trial");
+    // The real driver writes other headers than those that ffmpeg gives to the file by itself.
+    assert!(asks(request, &["-bsf:v", "extract_extradata"]));
+    // It was asked with the same settings, for one image of this size, which is not kept.
+    let [question] = &bench.questions()[..] else {
+        panic!("one question");
     };
-    assert_eq!(encoder(trial), "h264_vaapi");
-    let image = value(trial, "-i").unwrap();
-    says(&image, &["1920x1080", "duration=1"]);
+    assert_eq!(value(question, "-i").unwrap(), "color=size=1920x1080");
+    assert!(asks(question, &["-frames:v", "1"]));
+    assert!(asks(question, &["-f", "null", "-"]));
+    assert_eq!(value(question, "-vf").unwrap(), "format=nv12,hwupload");
+    for option in ["-c:v", "-qmin", "-maxrate"] {
+        assert_eq!(value(question, option), value(request, option), "{option}");
+    }
 }
 
 #[test]
@@ -107,7 +112,7 @@ fn the_uses_where_the_image_matters_more_than_the_time_stay_on_the_processor() {
             .video("a.mov", short)
             .card(&AMD, &ALL);
         assert_eq!(encoders(&bench, &["--for", usage]), [encoder]);
-        assert!(bench.trials().is_empty());
+        assert!(bench.questions().is_empty());
         // Unless the user chooses: nothing else changes, such as the limit.
         let by_card = encoder
             .replace("libx264", "h264_vaapi")
@@ -123,7 +128,7 @@ fn the_user_can_keep_the_processor() {
     let run = convert(&bench, &["--with", "processor"]);
     says(&run.output, &["Converted by the processor\n"]);
     assert_eq!(encoder(&bench.conversions()[0]), "libx264");
-    assert!(bench.trials().is_empty());
+    assert!(bench.questions().is_empty());
 }
 
 #[test]
@@ -143,22 +148,23 @@ fn a_card_still_obeys_the_limit_of_a_service() {
     assert_eq!(aim, by_processor);
 }
 
-/// What a card is asked, if the user wants it, or if it is the usual choice: never a video.
 #[test]
-fn a_card_that_writes_a_wrong_image_is_not_used_and_nobody_is_worried() {
-    for how in ["larger", "wrong", "short", "blocked"] {
-        let bench = bench(&format!("bad-{how}"))
-            .patience("0.5")
-            .card(&AMD, &[&format!("h264_vaapi {how}")]);
-        assert_eq!(encoders(&bench, &[]), ["libx264"], "{how}");
-        assert_eq!(bench.trials().len(), 1, "{how}");
-    }
+fn a_driver_that_never_answers_is_not_waited_for() {
+    let bench = bench("blocked")
+        .patience("0.5")
+        .card(&AMD, &["h264_vaapi blocked"]);
+    assert_eq!(encoders(&bench, &[]), ["libx264"]);
 }
 
 /// The driver of Fedora, without the patented formats: it only writes AV1.
 #[test]
 fn the_processor_writes_what_the_driver_of_the_card_does_not() {
-    let bench = bench("fedora").card(&AMD, &["av1_vaapi ok"]);
+    let small = montage()
+        .with("/streams/0/width", 1280)
+        .with("/streams/0/height", 720);
+    let bench = Bench::new("card-fedora")
+        .video("a.mov", small)
+        .card(&AMD, &["av1_vaapi ok"]);
     let formats = ["--format", "h264,h265,av1"];
     let found = encoders(&bench, &formats);
     assert_eq!(found, ["libx264", "libx265", "av1_vaapi"]);
@@ -220,7 +226,7 @@ fn the_most_powerful_card_that_works_is_used_whatever_its_number() {
         assert_eq!(device(&both), format!("renderD{}", big.device));
 
         let second = bench(&format!("second-{name}"))
-            .card(&big, &["h264_vaapi wrong"])
+            .card(&big, &["av1_vaapi ok"])
             .card(&small, &ALL);
         convert(&second, &[]);
         assert_eq!(device(&second), format!("renderD{}", small.device));
@@ -232,36 +238,9 @@ fn the_most_powerful_card_that_works_is_used_whatever_its_number() {
     assert_eq!(device(&laptop), "nvidia");
 }
 
+/// The same question is asked once, but again at the next launch: the driver can change.
 #[test]
-fn what_a_card_writes_is_remembered_until_it_or_its_driver_changes() {
-    let driver = "usr/lib64/dri-freeworld/radeonsi_drv_video.so";
-    let bench = bench("remembered")
-        .card(&AMD, &ALL)
-        .computer(driver, "26.3.3")
-        .computer("proc/sys/kernel/osrelease", "7.3.11\n");
-    let trials_of = |bench: &Bench, options: &[&str]| {
-        let before = bench.trials().len();
-        assert_eq!(encoders(bench, options), ["h264_vaapi"]);
-        bench.trials().len() - before
-    };
-    assert_eq!(trials_of(&bench, &[]), 1);
-    assert_eq!(trials_of(&bench, &[]), 0);
-    // Another driver.
-    let bench = bench.computer(driver, "26.3.4, a little longer");
-    assert_eq!(trials_of(&bench, &[]), 1);
-    assert_eq!(trials_of(&bench, &[]), 0);
-    let bench = bench.computer("proc/sys/kernel/osrelease", "7.4.0\n");
-    assert_eq!(trials_of(&bench, &[]), 1);
-    // Another card at the same place.
-    let uevent = "DRIVER=amdgpu\nPCI_CLASS=30000\nPCI_ID=1002:9999\n";
-    let bench = bench.computer("sys/bus/pci/devices/0000:03:00.0/uevent", uevent);
-    assert_eq!(trials_of(&bench, &[]), 1);
-    assert_eq!(trials_of(&bench, &[]), 0);
-}
-
-/// Another size is another trial: a real card writes some of them wrong.
-#[test]
-fn each_size_is_tried_once() {
+fn the_driver_is_asked_at_each_launch_for_each_size() {
     let small = montage()
         .with("/streams/0/width", 1280)
         .with("/streams/0/height", 720);
@@ -269,34 +248,39 @@ fn each_size_is_tried_once() {
         .video("b.mov", small)
         .video("c.mov", montage())
         .card(&AMD, &ALL);
-    let run = bench.run(&["after-editing", "--yes", "a.mov", "b.mov", "c.mov"], "");
-    assert_eq!(run.exit, 0, "{}", run.errors);
-    assert_eq!(bench.trials().len(), 2);
-}
-
-#[test]
-fn a_failed_trial_is_remembered_unless_the_user_insists() {
-    let bench = bench("insist").card(&AMD, &["h264_vaapi wrong"]);
-    for (options, trials) in [(&[][..], 1), (&[], 1), (&["--with", "card"], 2)] {
-        assert_eq!(encoders(&bench, options), ["libx264"]);
-        assert_eq!(bench.trials().len(), trials);
+    for questions in [2, 4] {
+        let run = bench.run(&["after-editing", "--yes", "a.mov", "b.mov", "c.mov"], "");
+        assert_eq!(run.exit, 0, "{}", run.errors);
+        assert_eq!(bench.questions().len(), questions);
     }
-    // It works now.
-    let bench = bench.card(&AMD, &ALL);
-    assert_eq!(encoders(&bench, &["--with", "card"]), ["h264_vaapi"]);
 }
 
+/// Measured on a real one: it adds black lines to the other sizes, and says nothing.
 #[test]
-fn nothing_depends_on_what_is_remembered() {
-    let bench = bench("cache").card(&AMD, &ALL);
-    // Damaged, then impossible to write.
-    let folder = bench.path("../cache/pixodrome-converter");
-    fs::create_dir_all(&folder).unwrap();
-    fs::write(folder.join("cards.json"), "{ \"state\"").unwrap();
-    assert_eq!(encoders(&bench, &[]), ["h264_vaapi"]);
-    fs::remove_dir_all(bench.path("../cache")).unwrap();
-    fs::write(bench.path("../cache"), "not a folder").unwrap();
-    assert_eq!(encoders(&bench, &[]), ["h264_vaapi"]);
+fn a_card_of_amd_writes_av1_only_in_whole_blocks() {
+    for (width, height, by_card) in [
+        (1920, 1080, false),
+        (720, 1280, false),
+        (1280, 720, true),
+        (3840, 2160, true),
+    ] {
+        let video = montage()
+            .with("/streams/0/width", width)
+            .with("/streams/0/height", height);
+        for (card, writes, encoder) in [
+            (&AMD, "av1_vaapi ok", "av1_vaapi"),
+            (&NVIDIA, "av1_nvenc ok", "av1_nvenc"),
+        ] {
+            let bench = Bench::new(&format!("card-av1-{encoder}-{width}"))
+                .video("a.mov", video.clone())
+                .card(card, &[writes]);
+            let expected = match by_card || card.driver == "nvidia" {
+                true => encoder,
+                false => "libsvtav1",
+            };
+            assert_eq!(encoders(&bench, &["--format", "av1"]), [expected]);
+        }
+    }
 }
 
 #[test]
@@ -385,10 +369,6 @@ fn the_processor_starts_again_when_the_card_fails_on_the_way() {
         report,
         &["The processor converted it, as the graphics card failed: Failed to sync surface\n"],
     );
-    // What was remembered of it is forgotten.
-    assert_eq!(bench.trials().len(), 1);
-    convert(&bench, &[]);
-    assert_eq!(bench.trials().len(), 2);
 }
 
 #[test]

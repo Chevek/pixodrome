@@ -12,15 +12,12 @@
 #   during       commands of bash that ffmpeg runs halfway; $output is the file it writes, and
 #                $seconds, which they can change, how much of the video it converts. They can
 #                set $bytes, the size of the finished file
-#   cards/CARD   what this graphics card can write: lines such as "h264_vaapi ok", an encoder, then
-#                how it writes. CARD is the name of its device, or "nvidia" for all those of NVIDIA.
-#                  ok        as asked
-#                  8-bit     with fewer bits per colour than asked, and without HDR
-#                  larger    a larger image, whose container says the right size
-#                  wrong     another image
-#                  short     without the last images
-#                  blocked   nothing, without any end
-#                  small     as asked, but up to 4096 pixels wide
+#   cards/CARD   what the driver of this graphics card accepts: lines such as "h264_vaapi ok", an
+#                encoder, then how. CARD is the name of its device, or "nvidia" for all those of NVIDIA.
+#                  ok        all
+#                  8-bit     not with more bits per colour
+#                  small     not over 4096 pixels wide
+#                  blocked   it never answers
 #   requests/N   each request in order: the program, then its arguments, each ended by \0
 set -euo pipefail
 PATH=/usr/bin
@@ -82,53 +79,29 @@ for argument; do
     esac
     previous="$argument"
 done
-# The two images of a comparison, the file first: a line for each image, as the real filter writes them.
-if has -lavfi "$@"; then
-    for ((number = 1; number < $#; number++)); do
-        [[ ${!number} != -i ]] || { number=$((number + 1)); read_description "${!number}"; break; }
-    done
-    how="$(sed -n 's/^ *"how": "\(.*\)".*/\1/p' <<< "$description")"
-    [[ $how != larger ]] || fail "[Parsed_ssim_0 @ 0x55d0] Width and height of input videos must be same." 234
-    images=30 like=0.98
-    [[ $how != short ]] || images=28
-    [[ $how != wrong ]] || like=0.41
-    for ((number = 1; number <= images; number++)); do
-        echo "n:$number Y:0.981234 U:$like V:0.991234 All:0.98 (17.4)"
-    done
-    exit
-fi
-
-# A card writes only what its driver knows, from images that were sent to it.
-how=ok
+# A card writes only what its driver accepts, from images that were sent to it.
 if [[ $encoder == *_vaapi || $encoder == *_nvenc ]]; then
-    [[ $encoder == *_vaapi ]] || device=nvidia
+    if [[ $encoder == *_nvenc ]]; then
+        device=nvidia
+        # Otherwise, the real one can take the slowest card.
+        [[ ${CUDA_DEVICE_ORDER:-} == FASTEST_FIRST ]] || fail "[$encoder @ 0x55d0] not the fastest card"
+    fi
     [[ -n $device ]] || fail "[$encoder @ 0x55d0] A hardware device or frames reference is required" 234
     [[ $encoder != *_vaapi || $filters == *,hwupload ]] || fail "Impossible to convert between the formats" 218
     how="$(sed -n "s/^$encoder //p" "$FAKE_FFMPEG/cards/$device" 2> /dev/null || true)"
     [[ -n $how ]] || fail "[$encoder @ 0x55d0] No usable encoding entrypoint found for profile" 218
-    # The real driver writes other headers than those that ffmpeg puts in the file by itself.
-    [[ $encoder != *_vaapi ]] || has extract_extradata "$@" || how=wrong
+    [[ $how != 8-bit || $filters != *p010* ]] || fail "[$encoder @ 0x55d0] No usable encoding profile found." 218
+    # Only the question about a card draws its image, whose size is then here.
+    if [[ $input == color=size=* ]]; then
+        size="${input#color=size=}"
+        [[ $how != small || ${size%x*} -le 4096 ]] \
+            || fail "[$encoder @ 0x55d0] Hardware does not support encoding at size $size" 234
+        [[ $how != blocked ]] || { sleep 60 & wait; }
+        exit
+    fi
 fi
 
 output="$(path_of "${!#}")"
-# The trial of a card: images that ffmpeg draws itself.
-if [[ $input == testsrc2=* ]]; then
-    [[ $how != blocked ]] || { sleep 60 & wait; }
-    size="$(sed 's/.*size=\([0-9x]*\).*/\1/' <<< "$input")" pixels=yuv420p colours=""
-    [[ $how != small || ${size%x*} -le 4096 ]] || fail "[$encoder @ 0x55d0] Hardware does not support encoding at size $size" 234
-    if [[ $filters == *p010* && $how != 8-bit ]]; then
-        pixels=yuv420p10le
-        [[ $filters != *smpte2084* ]] || colours='"color_space": "bt2020nc", "color_primaries": "bt2020", "color_transfer": "smpte2084",'
-    fi
-    cat > "$output" << END
-{
-  "how": "$how",
-  "streams": [{ "index": 0, "codec_type": "video", "codec_name": "${encoder%_*}", "pix_fmt": "$pixels", $colours
-    "width": ${size%x*}, "height": ${size#*x}, "r_frame_rate": "30/1", "avg_frame_rate": "30/1" }],
-  "format": { "format_name": "mov,mp4,m4a,3gp,3g2,mj2", "duration": "1.000000" } }
-END
-    exit
-fi
 read_description "$input"
 if [[ -e $output ]] && ! has -y "$@"; then
     fail "File '$output' already exists. Exiting."

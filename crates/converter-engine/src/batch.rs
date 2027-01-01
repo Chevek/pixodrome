@@ -5,7 +5,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{fs, mem};
 
-use crate::card_trial;
 use crate::cards::{Cards, Preference};
 use crate::decide::decide;
 use crate::describe::describe;
@@ -314,7 +313,6 @@ impl Job<'_> {
                 };
                 match failure {
                     Failure::Converter { .. } | Failure::ConverterBlocked { .. } => {
-                        card_trial::forget(self.tools);
                         *broken = Some(failure.clone());
                     }
                     Failure::OverLimit { .. } => {}

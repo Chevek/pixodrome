@@ -1,15 +1,22 @@
 //! The graphics cards of this computer that could write a video, and which one does: the most
-//! powerful of those that have proved it (`card_trial.rs`).
+//! powerful of those whose driver accepts it. What they answer, and why they are asked each time:
+//! documentations/recherche-convertisseur.md, "Carte graphique".
 
+use std::collections::BTreeMap;
+use std::io;
 use std::path::Path;
 use std::process::Command;
+use std::time::Duration;
 use std::{cmp, fs};
 
-use crate::card_trial::Trials;
 use crate::decide::NewImage;
+use crate::follow::{self, End, Reports};
 use crate::formats::CardFormat;
-use crate::tools::Codecs;
-use crate::{Computer, Tools};
+use crate::tools::{Codecs, Program};
+use crate::{Computer, Stop, Tools, arguments};
+
+/// A driver that does not answer for so long is blocked. The usual answer takes 0.2 s.
+const PATIENCE: Duration = Duration::from_secs(20);
 
 /// Who made a card: each driver is asked in its own way.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -83,6 +90,13 @@ impl Card {
         format!("format={pixels}{sent}")
     }
 
+    /// In AV1, cards of AMD accept any size, but add black lines to what is not made of whole
+    /// blocks of 64 × 16 pixels: 1920 × 1080 becomes 1920 × 1082. Nothing says it.
+    fn writes_this_size(&self, new: &NewImage) -> bool {
+        let whole = new.width.is_multiple_of(64) && new.height.is_multiple_of(16);
+        whole || (self.maker, new.encoder) != (Maker::Amd, "av1_vaapi")
+    }
+
     pub(crate) fn prepare(&self, command: &mut Command) {
         if self.maker == Maker::Nvidia {
             // `ffmpeg` takes the first one that knows the format.
@@ -98,31 +112,30 @@ struct Found {
     dedicated: bool,
     /// In bytes, if the system says it.
     memory: u64,
-    /// Its exact model.
-    model: String,
 }
 
-/// The cards, and what is known of each one.
+/// The cards, and what each driver answered during this launch.
 pub(crate) struct Cards<'a> {
+    tools: &'a Tools,
     codecs: &'a Codecs,
     preference: Preference,
     /// The most powerful first.
     cards: Vec<Card>,
-    trials: Trials<'a>,
+    /// For what was asked: several videos often need the same.
+    answers: BTreeMap<Vec<String>, bool>,
 }
 
 impl<'a> Cards<'a> {
     pub fn find(tools: &'a Tools, codecs: &'a Codecs, preference: Preference) -> Self {
-        let found = match preference {
-            Preference::Processor => Vec::new(),
-            _ => find(&tools.computer),
-        };
-        let models = found.iter().map(|found| &found.model[..]).collect();
         Self {
+            tools,
             codecs,
             preference,
-            trials: Trials::open(tools, models, preference == Preference::Card),
-            cards: found.into_iter().map(|found| found.card).collect(),
+            cards: match preference {
+                Preference::Processor => Vec::new(),
+                _ => find(&tools.computer),
+            },
+            answers: BTreeMap::new(),
         }
     }
 
@@ -139,14 +152,15 @@ impl<'a> Cards<'a> {
             return false;
         }
         if let Some(format) = &new.format.image.card {
-            for card in &self.cards {
+            for card in &self.cards.clone() {
                 let encoder = card.maker.encoder(format);
                 let by_card = NewImage {
                     encoder,
                     card: Some(card.clone()),
                     ..new.clone()
                 };
-                if self.codecs.can_write(encoder) && self.trials.passes(&by_card) {
+                let possible = self.codecs.can_write(encoder) && card.writes_this_size(&by_card);
+                if possible && self.accepts(card, &by_card) {
                     *new = by_card;
                     return false;
                 }
@@ -154,10 +168,54 @@ impl<'a> Cards<'a> {
         }
         self.preference == Preference::Card
     }
+
+    /// Asks the driver, by opening its encoder for one image as the conversion will.
+    fn accepts(&mut self, card: &Card, new: &NewImage) -> bool {
+        let question = question(card, new);
+        if let Some(answer) = self.answers.get(&question) {
+            return *answer;
+        }
+        let answer = ask(card, &question, self.tools);
+        self.answers.insert(question, answer);
+        answer
+    }
+}
+
+/// The arguments of `ffmpeg`.
+fn question(card: &Card, new: &NewImage) -> Vec<String> {
+    let source = format!("color=size={}x{}", new.width, new.height);
+    let filter = card.last_filter(new.format.image.deep);
+    let mut words = card.arguments();
+    let mut add = |more: &[&str]| words.extend(more.iter().map(|word| (*word).to_owned()));
+    add(&["-f", "lavfi", "-i", &source, "-frames:v", "1"]);
+    for word in arguments::encoder(new, 1) {
+        add(&[&word]);
+    }
+    add(&["-vf", &filter, "-f", "null", "-"]);
+    words
+}
+
+fn ask(card: &Card, question: &[String], tools: &Tools) -> bool {
+    let mut command = tools.command(Program::Ffmpeg);
+    card.prepare(&mut command);
+    command.args(["-v", "error", "-nostdin", "-nostats"]);
+    command.args(["-progress", "pipe:1"]).args(question);
+    let mut ignore = |_| ();
+    let end = follow::run(
+        &mut command,
+        |_| (),
+        Path::new("/dev/null"),
+        tools.patience.min(PATIENCE),
+        &Stop::default(),
+        &mut Reports::new(Duration::from_secs(1), &mut ignore),
+        // Its reason interests nobody: the processor does it.
+        |mut errors| drop(io::copy(&mut errors, &mut io::sink())),
+    );
+    matches!(end, Ok(End::Exited { status, .. }) if status.success())
 }
 
 /// From the most powerful to the least.
-fn find(computer: &Computer) -> Vec<Found> {
+fn find(computer: &Computer) -> Vec<Card> {
     let folder = computer.path("sys/bus/pci/devices");
     let devices = fs::read_dir(folder).into_iter().flatten().flatten();
     let mut found: Vec<_> = devices
@@ -177,7 +235,7 @@ fn find(computer: &Computer) -> Vec<Found> {
             .then_with(|| address(a).cmp(&address(b)))
     });
     found.dedup_by(|a, b| (a.card.maker, b.card.maker) == (Maker::Nvidia, Maker::Nvidia));
-    found
+    found.into_iter().map(|found| found.card).collect()
 }
 
 /// None if it is not a graphics card, or if its driver writes no video.
@@ -210,12 +268,6 @@ fn read(computer: &Computer, folder: &Path) -> Option<Found> {
             Maker::Intel => address != "0000:00:02.0",
         },
         memory: memory.unwrap_or(0),
-        model: format!(
-            "{address} {} {} {}",
-            value("DRIVER=")?,
-            value("PCI_ID=").unwrap_or_default(),
-            value("PCI_SUBSYS_ID=").unwrap_or_default()
-        ),
         card: Card {
             device: device.filter(|_| maker != Maker::Nvidia),
             maker,

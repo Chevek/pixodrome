@@ -130,6 +130,9 @@ fn run(
     let mut command = tools.command(Program::Ffmpeg);
     // The encoder of AV1 would describe itself where the errors are read.
     command.env("SVT_LOG", "1");
+    if let Some(card) = output.image.as_ref().and_then(|new| new.card.as_ref()) {
+        card.prepare(&mut command);
+    }
     // "-y": the unfinished file is already there, to keep its name.
     command.args(["-v", "error", "-nostdin", "-nostats", "-y"]);
     command.args(["-progress", "pipe:1"]);

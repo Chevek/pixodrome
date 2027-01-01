@@ -54,6 +54,7 @@ Codecs:
 ";
 
 /// The description of a video, as `ffprobe` gives it.
+#[derive(Clone)]
 pub struct Video(Value);
 
 impl Video {
@@ -406,7 +407,6 @@ impl Bench {
             .env_clear()
             .env("PATH", self.root.join("bin"))
             .env("FAKE_FFMPEG", self.root.join("ffmpeg"))
-            .env("XDG_CACHE_HOME", self.root.join("cache"))
             .env(COMPUTER, self.root.join("computer"))
             .env(PROCESSORS, self.processors.to_string())
             .envs(self.patience.map(|seconds| (PATIENCE, seconds)))
@@ -449,11 +449,10 @@ impl Bench {
         requests
     }
 
-    /// The same for each trial of a graphics card, without the comparisons that follow.
-    pub fn trials(&self) -> Vec<Vec<OsString>> {
+    /// The same for each question to the driver of a graphics card.
+    pub fn questions(&self) -> Vec<Vec<OsString>> {
         let mut requests = self.requests();
         requests.retain(|words| words.iter().any(|word| word == "lavfi"));
-        requests.retain(|words| !words.iter().any(|word| word == "-lavfi"));
         requests
     }
 

@@ -11,7 +11,7 @@ use std::time::Duration;
 use rustix::fs::{Access, access};
 
 use crate::protection::Protection;
-use crate::{Computer, Refusal, card_trial};
+use crate::{Computer, Refusal};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Program {
@@ -38,8 +38,6 @@ pub struct Tools {
     /// Its memory and its processors decide how fast a conversion goes.
     pub computer: Computer,
     pub(crate) protection: Protection,
-    /// Where what the graphics cards can write is kept between two launches, if it can be.
-    pub(crate) answers_of_cards: Option<PathBuf>,
 }
 
 impl Tools {
@@ -52,12 +50,7 @@ impl Tools {
             patience: Duration::from_secs(5 * 60),
             computer: Computer::this(),
             protection: Protection::find(),
-            answers_of_cards: card_trial::place(),
         })
-    }
-
-    pub(crate) fn ffmpeg(&self) -> &Path {
-        &self.ffmpeg
     }
 
     /// Which codecs this `ffmpeg` has: the one of Fedora leaves out some of them.

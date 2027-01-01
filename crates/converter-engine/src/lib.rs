@@ -18,7 +18,6 @@ mod after_editing;
 mod arguments;
 mod batch;
 mod before_editing;
-mod card_trial;
 mod cards;
 mod choices;
 mod computer;

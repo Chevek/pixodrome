@@ -63,6 +63,9 @@ pub(crate) fn cost(new: &NewImage) -> Cost {
         "cfhd" => cost(0.0, 47.0, 22.0, |processors| processors.min(4)),
         "ffv1" => cost(0.0, 60.0, 0.0, |processors| processors.min(8)),
         "liboapv" => cost(0.0, 25.0, 0.0, |processors| processors.min(16)),
+        // The images wait here before the graphics card takes them. Those of NVIDIA are not
+        // measured.
+        _ if new.card.is_some() => cost(35.0, 24.0, 0.0, |_| 1),
         "mpeg2video" | "libxvid" => cost(0.0, 36.0, 1.0, |processors| processors.min(4)),
         // DNxHR.
         _ if format.deep => cost(0.0, 44.0, 38.0, |processors| processors.min(4)),
@@ -100,20 +103,22 @@ fn setting(encoder: &str, level: Level) -> (&'static str, f64) {
         ("libsvtav1", Level::Good) => ("26", 0.15),
         ("libsvtav1", Level::High) => ("18", 0.24),
         ("libvvenc", _) => ("25", 0.13),
-        ("h264_vaapi", Level::Good) => ("20", 0.40),
-        ("h264_vaapi", Level::High) => ("18", 0.59),
-        ("hevc_vaapi", Level::Good) => ("24", 0.30),
-        ("hevc_vaapi", Level::High) => ("22", 0.46),
+        // The graphics cards: the size of the processor, and what they add on the same videos
+        // (the same document, "Carte graphique").
+        ("h264_vaapi", Level::Good) => ("20", 0.25),
+        ("h264_vaapi", Level::High) => ("18", 0.40),
+        ("hevc_vaapi", Level::Good) => ("24", 0.22),
+        ("hevc_vaapi", Level::High) => ("22", 0.42),
         // It counts up to 255, but ffmpeg accepts 69 at most.
-        ("av1_vaapi", Level::Good) => ("69", 0.32),
-        ("av1_vaapi", Level::High) => ("52", 0.45),
+        ("av1_vaapi", Level::Good) => ("69", 0.18),
+        ("av1_vaapi", Level::High) => ("52", 0.28),
         // Not measured yet: documentations/reste-a-verifier.md.
-        ("h264_nvenc", Level::Good) => ("22", 0.40),
-        ("h264_nvenc", Level::High) => ("19", 0.59),
-        ("hevc_nvenc", Level::Good) => ("24", 0.30),
-        ("hevc_nvenc", Level::High) => ("21", 0.46),
-        ("av1_nvenc", Level::Good) => ("30", 0.32),
-        ("av1_nvenc", Level::High) => ("25", 0.45),
+        ("h264_nvenc", Level::Good) => ("22", 0.25),
+        ("h264_nvenc", Level::High) => ("19", 0.40),
+        ("hevc_nvenc", Level::Good) => ("24", 0.22),
+        ("hevc_nvenc", Level::High) => ("21", 0.42),
+        ("av1_nvenc", Level::Good) => ("30", 0.18),
+        ("av1_nvenc", Level::High) => ("25", 0.28),
         // They aim at a size: always the most that is asked.
         ("mpeg2video" | "libxvid", _) => ("", f64::INFINITY),
         (_, Level::Good) => ("20", 0.20),
