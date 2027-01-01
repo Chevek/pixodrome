@@ -3,12 +3,13 @@
 
 use std::io::{self, Write};
 
-use pixodrome_application::flow::{RestartReason, UpdatesNext};
+use pixodrome_application::flow::{RestartReason, UpdateRestart, UpdatesNext};
 use pixodrome_application::update::last::waits_for_restart;
 use pixodrome_application::update::scheduled::{Scheduled, scheduled};
 use pixodrome_engine::Machine;
 
 use crate::apply::Situation;
+use crate::background_build::{self, AfterBuild};
 use crate::code_before_updates::{check, code_before_updates};
 use crate::remote;
 use crate::requirement::Requirement;
@@ -126,14 +127,23 @@ pub fn comes_first(
          Pixodrome leaves it as it is.",
         styles.paint(Style::Warning, "Warning")
     )?;
+    let restart = UpdateRestart::Scheduled;
+    let after = background_build::check(situation, restart, confirmed, session, output)?;
     let code = code_before_updates(situation);
     if confirmed {
+        let restart = match after {
+            AfterBuild::Ends => "Once the build has ended, restart",
+            AfterBuild::Restart | AfterBuild::WithoutRestart => "Restart",
+        };
         writeln!(
             output,
-            "Nothing was changed. Restart this computer, then run this command again."
+            "Nothing was changed. {restart} this computer, then run this command again."
         )?;
         remote::warn_of_own_restart(code.as_ref(), output, styles)?;
         return Ok(Requirement::Ends(Exit::UpdatesFirst));
+    }
+    if after == AfterBuild::Ends {
+        return Ok(Requirement::Ends(Exit::NothingApplied));
     }
     // DNF refuses it then, without an error at the start.
     let unless = match waiting {
