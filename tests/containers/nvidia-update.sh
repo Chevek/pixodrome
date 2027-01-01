@@ -372,6 +372,13 @@ END
     not_shown "$changed"
     expect "on a system that is up to date, no restart is proposed after a failure" '
         refute test -e /var/tmp/restarts; refute test -e /change; nothing_waits'
+    # As the user is told to do. For systemd, nothing failed.
+    apply 7 n
+    not_shown "$wait"
+    shown "$not_built, the core of the system: $new. The display may not work with it. It is better not to restart for now."
+    shown "$changed"
+    not_shown "Restart now?"
+    ok "this failure is still told once the build has ended, although systemd does not remember it"
     # Without its headers, the service itself fails, and systemd remembers it.
     prepare 'sed -i "/broken on purpose/d" /usr/src/kernels/"$(< /root/new)"/include/linux/module.h
         mv /usr/src/kernels/"$(< /root/new)" /root/headers; /root/build-again

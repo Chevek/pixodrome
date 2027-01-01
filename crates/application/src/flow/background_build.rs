@@ -26,12 +26,22 @@ for file in /boot/vmlinuz-*; do
 done | "$tool" order
 "#;
 
-/// The kernels whose build failed, as systemd remembers it until the next start, even if something
-/// built their module since. `akmods` often succeeds without having built anything: never a proof
-/// that all is well.
+/// The kernels whose build failed since this computer started, even if something built their module
+/// since. systemd often calls a build that failed a success, as `akmods` does: then only its logs
+/// tell, which survive a restart. It also believes that a module cut short is finished.
 pub const FAILED_BUILDS: &str = r#"
-systemctl list-units --plain --no-legend --state=failed 'akmods@*' 2> /dev/null |
-    sed -n 's/^akmods@\(.*\)\.service .*/\1/p'
+tool=/usr/libexec/pixodrome/pixodrome-driver-module
+{
+    systemctl list-units --plain --no-legend --state=failed 'akmods@*' 2> /dev/null |
+        sed -n 's/^akmods@\(.*\)\.service .*/\1/p'
+    started="$(systemctl show --property=UnitsLoadStartTimestamp --timestamp=unix --value)"
+    [[ $started == @* ]] || started=@0
+    failures="$("$tool" failures)"
+    find /var/cache/akmods -path '*/nvidia*/*-for-*.log' -newermt "$started" 2> /dev/null |
+        sed 's/.*-for-//; s/\.log$//; s/\.failed$//' | while read -r kernel; do
+            if grep -qxF -- "$kernel" <<< "$failures" || "$tool" cut-short "$kernel"; then echo "$kernel"; fi
+        done
+} | sort -u
 "#;
 
 const QUESTION: Duration = Duration::from_secs(60);
