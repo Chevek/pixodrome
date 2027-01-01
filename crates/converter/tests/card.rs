@@ -384,7 +384,7 @@ fn a_program_learns_that_the_card_failed() {
     let bench = broken_on_the_way("way-json");
     let run = bench.run(&["after-editing", "--yes", "--json", "a.mov"], "");
     let events = events(&run);
-    let failed = json!({ "code": "converter-failed", "detail": "Failed to sync surface" });
+    let failed = json!({ "code": "ffmpeg-failed", "detail": "Failed to sync surface" });
     let of = |kind: &str| events.iter().find(|event| event["event"] == kind).unwrap();
     assert_eq!(
         *of("card-failed"),

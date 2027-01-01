@@ -312,7 +312,7 @@ impl Job<'_> {
                     return outcome;
                 };
                 match failure {
-                    Failure::Converter { .. } | Failure::ConverterBlocked { .. } => {
+                    Failure::Ffmpeg { .. } | Failure::FfmpegBlocked { .. } => {
                         *broken = Some(failure.clone());
                     }
                     Failure::OverLimit { .. } => {}

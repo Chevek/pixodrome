@@ -520,7 +520,7 @@ pub const CARD_FAILED: &str = "The graphics card failed: the processor starts th
 /// After a file that is there all the same.
 pub fn card_failed(failure: &Failure) -> String {
     let why = match failure {
-        Failure::Converter { detail } => plain(detail),
+        Failure::Ffmpeg { detail } => plain(detail),
         other => why(other),
     };
     format!("The processor converted it, as the graphics card failed: {why}\n")
@@ -537,8 +537,8 @@ pub fn failure(video: &Path, uses: &[&Use], failure: &Failure) -> String {
 
 fn why(failure: &Failure) -> String {
     match failure {
-        Failure::Converter { detail } => format!("ffmpeg stopped: {}", plain(detail)),
-        Failure::ConverterBlocked { after } => {
+        Failure::Ffmpeg { detail } => format!("ffmpeg stopped: {}", plain(detail)),
+        Failure::FfmpegBlocked { after } => {
             format!(
                 "ffmpeg did nothing for {}, and was stopped",
                 duration(*after)

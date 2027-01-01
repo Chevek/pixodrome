@@ -9,7 +9,7 @@ use crate::quality::Goal;
 use crate::size_limit::{Unlimited, reduced};
 use crate::tools::Codecs;
 use crate::uses::{USES, Use};
-use crate::{Container, Refusal, Video, encoder, size_limit};
+use crate::{Container, Refusal, Video, size_limit};
 
 /// What is made of a video.
 pub(crate) struct Plan {
@@ -78,7 +78,7 @@ fn recipe(
     };
     let format = wish.format;
     format.check(size)?;
-    let encoder = encoder::choose(format);
+    let encoder = format.image.encoder;
     codecs.check(&image.codec, encoder)?;
     let taken = if usage.sound.only_first {
         1

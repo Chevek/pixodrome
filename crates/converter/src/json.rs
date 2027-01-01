@@ -342,11 +342,11 @@ fn result(output: &Output, outcome: &Outcome) -> Value {
 
 fn reason_of_failure(failure: &Failure) -> Value {
     match failure {
-        Failure::Converter { detail } => {
-            json!({ "code": "converter-failed", "detail": detail })
+        Failure::Ffmpeg { detail } => {
+            json!({ "code": "ffmpeg-failed", "detail": detail })
         }
-        Failure::ConverterBlocked { after } => {
-            json!({ "code": "converter-blocked", "seconds": seconds(*after) })
+        Failure::FfmpegBlocked { after } => {
+            json!({ "code": "ffmpeg-blocked", "seconds": seconds(*after) })
         }
         Failure::OutOfMemory => json!({ "code": "out-of-memory" }),
         Failure::DiskFull => json!({ "code": "disk-full" }),

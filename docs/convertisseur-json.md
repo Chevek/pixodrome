@@ -157,9 +157,9 @@ Après le montage, aussi :
 
 | `code` de `reason`, dans `failed` | Autres champs | Sens |
 |---|---|---|
-| `converter-failed` | `detail` | `ffmpeg` a échoué |
+| `ffmpeg-failed` | `detail` | `ffmpeg` a échoué |
 | `out-of-memory` | | le système a arrêté `ffmpeg`, sans doute faute de mémoire, ou lui en a refusé. Les vidéos suivantes continuent |
-| `converter-blocked` | `seconds` | `ffmpeg` n'a rien fait pendant ce temps, cinq minutes, et a été arrêté |
+| `ffmpeg-blocked` | `seconds` | `ffmpeg` n'a rien fait pendant ce temps, cinq minutes, et a été arrêté |
 | `file-not-written` | `detail` | le fichier n'a pas pu être créé ou terminé |
 | `disk-full` | | le disque s'est rempli en route : le fichier est plus gros qu'estimé, ou autre chose y a été écrit |
 | `over-limit` | `size`, `limit` | le fichier dépasse encore la limite du service, même refait |

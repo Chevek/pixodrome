@@ -223,7 +223,7 @@ impl Output {
         let mut same = self.clone();
         let image = same.image.as_mut()?;
         image.card.take()?;
-        image.encoder = encoder::choose(image.format);
+        image.encoder = image.format.image.encoder;
         Some(same)
     }
 

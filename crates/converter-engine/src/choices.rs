@@ -34,7 +34,7 @@ pub struct Choice {
 pub fn choices(tools: &Tools) -> Result<Choices, Refusal> {
     let codecs = tools.codecs()?;
     let choice = |code, name, formats: &[&'static Format]| {
-        let encoders = || formats.iter().map(|format| encoder::choose(format));
+        let encoders = || formats.iter().map(|format| format.image.encoder);
         let sounds = formats.iter().map(|format| format.sound.encoder);
         let missing = encoders()
             .chain(sounds)

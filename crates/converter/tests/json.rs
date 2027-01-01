@@ -105,7 +105,7 @@ fn gives_the_decision_the_progress_and_the_report() {
     let failed = json!({
         "format": "dnxhr-hq",
         "outcome": "failed",
-        "reason": { "code": "converter-failed", "detail": "No such luck" },
+        "reason": { "code": "ffmpeg-failed", "detail": "No such luck" },
     });
     let finished = named(&events, "file-finished");
     assert_eq!(finished[0]["result"], done);

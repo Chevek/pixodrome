@@ -3,12 +3,7 @@
 //! `cards.rs`.
 
 use crate::quality::{Goal, Level};
-use crate::{Card, Format, Maker, NewImage};
-
-/// The encoder of the processor that writes this format.
-pub(crate) fn choose(format: &Format) -> &'static str {
-    format.image.encoder
-}
+use crate::{Card, Maker, NewImage};
 
 /// The memory that reading a video or writing an image takes, and how many tasks at once make
 /// it faster. To measure for each encoder in 1080p and in 4K, with one task and with many, until

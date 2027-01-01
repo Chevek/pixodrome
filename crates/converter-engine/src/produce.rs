@@ -124,7 +124,7 @@ fn run(
     stop: &Stop,
     watch: &mut dyn FnMut(Progress),
 ) -> Result<Option<Duration>, Failure> {
-    let failed = |detail| Failure::Converter { detail };
+    let failed = |detail| Failure::Ffmpeg { detail };
     let by_card = output.is_by_card();
     let (tasks, memory) = tasks::choose(video, output, &tools.computer);
     let mut command = tools.command(Program::Ffmpeg);
@@ -156,7 +156,7 @@ fn run(
         errors,
     ) {
         Err(error) => Err(failed(error.to_string())),
-        Ok(End::Blocked) => Err(Failure::ConverterBlocked { after: patience }),
+        Ok(End::Blocked) => Err(Failure::FfmpegBlocked { after: patience }),
         Ok(End::Exited { status, .. }) if status.success() => Ok(reports.converted),
         // A stop and a block, which use the same signal, are already known.
         Ok(End::Exited { status, .. }) if status.signal() == Some(Signal::KILL.as_raw()) => {

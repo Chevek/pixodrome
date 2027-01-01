@@ -87,9 +87,9 @@ pub enum Outcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failure {
     /// In the words of `ffmpeg`.
-    Converter { detail: String },
+    Ffmpeg { detail: String },
     /// `ffmpeg` did nothing for this long, and was killed.
-    ConverterBlocked { after: Duration },
+    FfmpegBlocked { after: Duration },
     /// The system ended `ffmpeg`, as it does when the memory runs out, or refused to give it
     /// more.
     OutOfMemory,

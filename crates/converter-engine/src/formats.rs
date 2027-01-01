@@ -40,8 +40,6 @@ pub(crate) struct ImageFormat {
 /// How the graphics cards write a format.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct CardFormat {
-    /// As `ffprobe` names it.
-    pub codec: &'static str,
     /// The encoder of those of AMD and of Intel.
     pub vaapi: &'static str,
     /// The one of those of NVIDIA.
@@ -255,7 +253,6 @@ pub static H264: Format = Format {
         encoder: "libx264",
         options: &["-pix_fmt", "yuv420p"],
         card: Some(CardFormat {
-            codec: "h264",
             vaapi: "h264_vaapi",
             nvenc: "h264_nvenc",
             options: &[],
@@ -318,7 +315,6 @@ pub static H265_10_BIT: Format = Format {
 };
 
 const H265_BY_CARD: CardFormat = CardFormat {
-    codec: "hevc",
     vaapi: "hevc_vaapi",
     nvenc: "hevc_nvenc",
     options: &["-tag:v", "hvc1"],
@@ -335,7 +331,6 @@ const AV1_10_BIT: Format = Format {
         encoder: "libsvtav1",
         options: &["-preset", "8", "-pix_fmt", "yuv420p10le"],
         card: Some(CardFormat {
-            codec: "av1",
             vaapi: "av1_vaapi",
             nvenc: "av1_nvenc",
             options: &[],
