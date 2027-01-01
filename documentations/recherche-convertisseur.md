@@ -54,6 +54,7 @@ Laissés de côté : MPEG-2, MPEG-4 et VP9, lus mais sans avantage.
 
 - 1080p à 30 images par seconde : DNxHR LB 339 Mo par minute, SQ 1 091, HQ 1 651. En 4K, environ quatre fois plus [D].
 - **La taille d'un DNxHR se calcule** : chaque image a la même, qui ne dépend que de la définition. HQ et HQX : 28 672 octets pour 255 blocs de 16 × 16 pixels, SQ : 18 944, LB : 5 888, arrondis à 4 096 octets près, 8 192 au moins (`dnxhddata.c` de FFmpeg). Annoncé et obtenu, avec un son PCM en 16 bits : 110 Mo pour 4 s en 1080p, 219 Mo pour 2 s en 4K (9.0.3, Fedora 45, 01/01/2027).
+- L'essai de nuit refuse plus de 3 % d'écart entre la taille annoncée et la taille réelle. Obtenu en DNxHR HQ : 2 %, dû à l'arrondi de l'affichage, 25 Mo pour 24,5 (Fedora 44 et 45, 01/01/2027).
 - Sur un processeur puissant, 10 s de vidéo 1080p : H.264 4,5 s, H.265 10,7 s, AV1 3,6 s. H.266 : 12,3 s pour 3 s de vidéo.
 
 ## Piloter `ffmpeg`

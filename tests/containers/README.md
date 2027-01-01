@@ -20,6 +20,7 @@ Pour une vraie session, un vrai démarrage ou Secure Boot : [`tests/vm/README.md
 | Extensions GNOME, avec GNOME Shell sans écran | `gnome-extensions.sh` |
 | Désinstallation d'un logiciel du vrai catalogue : ce qui part, ce qui reste, données de l'utilisateur comprises, les refus ; OBS Studio et ses greffons, dont un qui échoue, puis celui de Fedora, en paquet et en Flatpak ; lanceur d'Epic Games, sa réparation et ses liens, avec une fausse AppImage ; DaVinci Resolve, sa licence, sa réparation, un reste de copie interrompue, sa mise à jour, l'absence de micro dite par le plan, avec le vrai service de son, la copie de ses projets, ses projets et les tables de couleurs ajoutées, avec un faux fichier | `uninstall.sh`, deux minutes par version |
 | Paquet RPM : installation, mise à jour, retrait | `package.sh` |
+| Convertisseur, avec le vrai `ffmpeg` de RPM Fusion : chaque nouveau fichier est relu | `converter.sh`, 20 à 60 secondes par version |
 | Paquet du convertisseur : installé sans Pixodrome depuis un dépôt local, le `ffmpeg` que DNF apporte ou non, ce que la commande dit sans lui, une conversion sans root, retrait | `converter-package.sh`, moins d'une minute |
 
 Sans version, un script essaie les deux. Pour `release-upgrade.sh`, la version est celle de départ : il va de chaque version acceptée à la suivante, si elle l'est aussi, et trouve les versions dans `SUPPORTED_FEDORA`. `leftovers.sh`, `nvidia-update.sh` et `release-upgrade.sh` prennent aussi des noms de cas ; `--list` les montre sans rien lancer.
@@ -137,6 +138,20 @@ Une commande qui retire ou remplace un paquet le déclare dans `removes`, d'apr�
 ## Ajouter un cas à `release-upgrade.sh`
 
 Une fonction `case_…` dans le script, son nom dans `all_cases`, et une ligne sans version dans `.github/workflows/containers.yml`. Il prépare l'ordinateur, puis appelle `upgrade`, qui s'arrête en `FAIL` si DNF refuse et en `NOT TRIED` si un dépôt ne répond pas. Avec une carte NVIDIA, `start_nvidia` prépare l'ordinateur, `apply_from_network` distingue de même une panne pendant les commandes du catalogue, et `prepare_performance` et `prepare_protected_games` donnent les deux ordinateurs entiers. La montée remplace les faux outils (`uname`, `mokutil`, `skopeo`) : `upgrade` les remet. Les conteneurs, le plan et les commandes du catalogue sont ceux de `leftovers/container.sh` ; le lancement des cas, partagé aussi, est dans `leftovers/runs.sh`.
+
+## Ajouter un format à `converter.sh`
+
+Une ligne dans `conversions`, de `converter-formats.sh` : la vidéo de départ, les codecs attendus (l'image, puis chaque piste son, avec les noms de `ffprobe`), et les options données au convertisseur. Une autre vidéo de départ se fabrique dans `originals`, au même endroit.
+
+```sh
+convert phone.mp4 "dnxhd pcm_s16le" before-editing
+```
+
+- Chaque ligne doit produire un seul fichier. Il est refusé si un codec n'est pas celui attendu, si sa durée s'écarte de plus de 0,1 s, si son image ressemble à moins de 0,95 à l'original, ou si une piste son est muette.
+- **Écart accepté entre la taille annoncée et la taille réelle : 3 %**, arrondi de l'affichage compris. Pour un format dont la taille ne se calcule pas exactement : `gap=30 convert …`.
+- Quatre conversions tournent ensemble. Des vidéos de 2 secondes suffisent, et gardent l'essai à une minute.
+- À la fin, l'essai abîme lui-même un fichier pour prouver qu'il voit un son muet, une autre image et une vidéo coupée.
+- `converter.sh --keep DOSSIER` garde les nouveaux fichiers, pour les donner au vrai DaVinci Resolve : [`tools/resolve/README.md`](../../tools/resolve/README.md#contrôler-les-vidéos-converties).
 
 ## Paquet RPM local
 
