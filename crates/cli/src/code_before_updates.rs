@@ -4,11 +4,12 @@
 use std::io::{self, Write};
 
 use pixodrome_application::flow::{Answers, CodeAdvice, CodeBeforeUpdates, UpdatesNext};
-use pixodrome_application::update::scheduled::{Scheduled, scheduled};
+use pixodrome_application::update::scheduled::scheduled;
 
 use crate::Session;
 use crate::apply::{Situation, confirm_code, write_code_advice, write_code_not_noted};
 use crate::remote;
+use crate::scheduled::how_to_cancel;
 use crate::style::Style;
 
 /// `None` if nothing waits for that screen. The rest of this file and `remote.rs` take it.
@@ -70,12 +71,7 @@ pub fn check(
             styles.paint(Style::Action, "This time, your changes come first")
         )?,
         UpdatesNext::CancelScheduled => {
-            let how = match scheduled(machine) {
-                Some(Scheduled::Updates | Scheduled::FedoraUpgrade) => {
-                    "To cancel it: sudo dnf offline clean"
-                }
-                _ => "To cancel it, use the tool that scheduled it.",
-            };
+            let how = how_to_cancel(scheduled(machine));
             writeln!(
                 output,
                 "\nNot restarted. {}: cancel the scheduled update, then run this command again \
