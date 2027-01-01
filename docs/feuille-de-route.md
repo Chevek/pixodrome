@@ -2,7 +2,7 @@
 
 Ce qui reste à faire, et ce que le mainteneur a déjà décidé pour chaque étape. À lire avant toute spec et toute nouvelle étape. Ce qui existe est décrit ailleurs : [carte du code](architecture.md), [ADR](adr/), `documentations/`.
 
-**Étape en cours : la 5, l'infrastructure des logiciels**, spécifiée dans le [ticket nº 214](https://github.com/Chevek/pixodrome/issues/214). Il en reste, pour le convertisseur de DaVinci Resolve ([nº 233](https://github.com/Chevek/pixodrome/issues/233)), écrit, l'essai avec de vraies vidéos ([nº 255](https://github.com/Chevek/pixodrome/issues/255)). **Prochaine étape à spécifier : la 6.** Les étapes 1 à 4, la tranche 1 du [parcours commun](#parcours-commun-aux-interfaces) et le lot 1 de la montée de version de Fedora sont faits.
+**Étape en cours : la 5, l'infrastructure des logiciels**, spécifiée dans le [ticket nº 214](https://github.com/Chevek/pixodrome/issues/214). Il en reste, pour le convertisseur de DaVinci Resolve ([nº 233](https://github.com/Chevek/pixodrome/issues/233)), écrit, l'essai avec de vraies vidéos ([nº 255](https://github.com/Chevek/pixodrome/issues/255)). **Étape suivante : la 6**, qui commence par la tranche 2 du [parcours commun](#parcours-commun-aux-interfaces), spécifiée dans le [ticket nº 269](https://github.com/Chevek/pixodrome/issues/269) ; le reste est à spécifier. Les étapes 1 à 4, la tranche 1 du [parcours commun](#parcours-commun-aux-interfaces) et le lot 1 de la montée de version de Fedora sont faits.
 
 ## Tenir ce document à jour
 
@@ -21,7 +21,7 @@ Décidé par le mainteneur le 27/12/2026.
 | 3. Mise à jour préalable et relance | Fait, [ticket nº 89](https://github.com/Chevek/pixodrome/issues/89), sauf l'ouverture automatique, reportée à l'étape 7 |
 | 4. Moteur ouvert aux autres bureaux, à la console et à SSH | Fait, [ticket nº 200](https://github.com/Chevek/pixodrome/issues/200) ; décisions dans les ADR [0001](adr/0001-moteur-commun-deux-interfaces-natives.md) et [0002](adr/0002-assistant-root-par-identifiants.md) |
 | 5. Infrastructure des logiciels | Fait, [ticket nº 214](https://github.com/Chevek/pixodrome/issues/214) ; DaVinci Resolve est écrit, [nº 232](https://github.com/Chevek/pixodrome/issues/232), et essayé sur un vrai PC ; son convertisseur est écrit, [nº 233](https://github.com/Chevek/pixodrome/issues/233) ; reste à l'essayer avec de vraies vidéos, [nº 255](https://github.com/Chevek/pixodrome/issues/255) |
-| 6. Noyau OGC, et mises à jour hors dépôts | À spécifier |
+| 6. Noyau OGC, et mises à jour hors dépôts | Tranche 2 du parcours commun spécifiée, [ticket nº 269](https://github.com/Chevek/pixodrome/issues/269) ; le reste est à spécifier |
 | 7. Interfaces : TUI, puis GNOME, puis KDE | À spécifier, après les étapes 4 à 6 dans cet ordre |
 | 8. Première liste de logiciels, traductions, distribution | À spécifier |
 
@@ -57,7 +57,7 @@ Spec : [ticket nº 135](https://github.com/Chevek/pixodrome/issues/135). Décisi
 Un module commun, le **parcours** (`GLOSSARY.md`), dit l'ordre des questions et ce qui bloque la suite, pour toutes les interfaces. Il a déjà la fin, les choix retenus et le redémarrage. Le reste n'est encore écrit que dans `crates/cli/src/`, mêlé à l'affichage : [ADR 0012](adr/0012-un-parcours-commun-que-chaque-interface-mene.md).
 
 - **Tranche 1, avant l'étape 4** (la fin, les choix retenus, le redémarrage) : fait, [ticket nº 186](https://github.com/Chevek/pixodrome/issues/186).
-- **Tranche 2, premiers tickets de la première spec de l'étape 6 qui touche aux mises à jour** : les mises à jour d'abord, l'enchaînement depuis « Appliquer » (écrit deux fois aujourd'hui, dans `apply.rs` et `change.rs`), la question sur Secure Boot, et le refus d'un redémarrage dangereux hors de la fin (`RestartRequest::new` ne vérifie rien).
+- **Tranche 2, avant le reste de l'étape 6** (les préalables, les redémarrages hors de la fin, le changement de Secure Boot) : spécifiée le 01/01/2027, avec les décisions du mainteneur, dans le [ticket nº 269](https://github.com/Chevek/pixodrome/issues/269).
 
 Décisions du mainteneur, 31/12/2026, valables aussi pour la tranche 2 :
 
@@ -87,7 +87,7 @@ Spec : [ticket nº 214](https://github.com/Chevek/pixodrome/issues/214), avec le
 
 **La caméra virtuelle d'OBS** (décisions du mainteneur, 31/12/2026) vient aussi ici, avec le module d'Universal Blue : avec « Protected Games », avec le noyau OGC, et avec le noyau Fedora quand Secure Boot est actif sans clé locale. Sa clé est alors à confirmer une fois à l'écran MOK. Le noyau n'est pas verrouillé pour elle : après une mise à jour du noyau, elle peut manquer jusqu'à ce que Pixodrome installe le nouveau module. La notification quotidienne l'annonce, comme les mises à jour des logiciels.
 
-La première spec qui touche aux mises à jour commence par la tranche 2 du [parcours commun](#parcours-commun-aux-interfaces).
+La tranche 2 du [parcours commun](#parcours-commun-aux-interfaces) passe d'abord : [ticket nº 269](https://github.com/Chevek/pixodrome/issues/269).
 
 Quatre réorganisations du code proposées, pas encore décidées ([raisons et preuves](../documentations/recherche-architecture.md)) : toute la décision derrière `decide`, avant cette étape ; un seul endroit qui reconnaît un noyau, au début ; l'image d'Universal Blue à part du pilote, au premier ticket du noyau OGC ; connaître l'ordinateur sans calculer un plan, avec les notifications.
 

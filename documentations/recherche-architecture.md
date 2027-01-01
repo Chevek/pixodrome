@@ -6,7 +6,7 @@ Revue du 30/12/2026, par lecture seule du code, sans essai. **Ce sont des propos
 
 | Proposition | Conseil | Quand |
 |---|---|---|
-| 1. Un parcours commun aux interfaces | décidée | [spec nº 186](https://github.com/Chevek/pixodrome/issues/186), puis tranche 2 à l'étape 6 |
+| 1. Un parcours commun aux interfaces | décidée | [spec nº 186](https://github.com/Chevek/pixodrome/issues/186), puis tranche 2, [spec nº 269](https://github.com/Chevek/pixodrome/issues/269) |
 | [2. Toute la décision derrière `decide`](#2-toute-la-décision-derrière-decide) | fort | avant l'étape 6, possible dès maintenant |
 | [3. Un seul endroit qui reconnaît un noyau](#3-un-seul-endroit-qui-reconnaît-un-noyau) | fort | début de l'étape 6 |
 | [4. L'image d'Universal Blue à part du pilote](#4-limage-duniversal-blue-à-part-du-pilote) | à étudier | premier ticket du noyau OGC, étape 6 |

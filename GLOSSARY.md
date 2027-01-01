@@ -378,6 +378,11 @@ Tout ce qu'une interface montre et demande, de l'ouverture de Pixodrome au retou
 _En anglais_: flow
 _Avoid_: assistant, workflow, scénario
 
+**Préalables**:
+Partie du **parcours** qui va de « Appliquer » à la première commande : tout ce qui doit être réglé avant que l'**application** commence. La **mise à jour préalable** en est un, comme la question sur un **fichier à télécharger**, ou l'accord de l'utilisateur sur la liste finale.
+_En anglais_: preliminaries
+_Avoid_: prérequis, préparation, vérifications
+
 **Fin**:
 Partie du **parcours** qui suit une application, ou un plan sans rien à appliquer : ce qui reste, puis le redémarrage à proposer. Sans rapport avec la **fin de vie** de Fedora.
 _En anglais_: end
