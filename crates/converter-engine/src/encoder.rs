@@ -1,10 +1,11 @@
 //! Which encoder writes an image after editing, how each one is asked for a quality, and how
-//! much of the computer it takes. Only those of the processor for now.
+//! much of the computer it takes. Whether a graphics card does it instead of the processor:
+//! `cards.rs`.
 
 use crate::quality::{Goal, Level};
-use crate::{Format, NewImage};
+use crate::{Card, Format, Maker, NewImage};
 
-/// The encoder that writes this format.
+/// The encoder of the processor that writes this format.
 pub(crate) fn choose(format: &Format) -> &'static str {
     format.image.encoder
 }
@@ -70,9 +71,13 @@ pub(crate) fn cost(new: &NewImage) -> Cost {
 }
 
 /// The arguments of `ffmpeg` that make this encoder run this many tasks at once. Those of an
-/// encoder that has its own options, whole: the last ones replace the others.
-pub(crate) fn at_once(encoder: &str, tasks: usize) -> [String; 2] {
-    let (option, value) = match encoder {
+/// encoder that has its own options, whole: the last ones replace the others. Nothing for a
+/// graphics card, which decides by itself.
+pub(crate) fn at_once(new: &NewImage, tasks: usize) -> Vec<String> {
+    if new.card.is_some() {
+        return Vec::new();
+    }
+    let (option, value) = match new.encoder {
         "libx265" => (
             "-x265-params",
             format!("log-level=error:frame-threads={tasks}"),
@@ -80,7 +85,7 @@ pub(crate) fn at_once(encoder: &str, tasks: usize) -> [String; 2] {
         "libsvtav1" => ("-svtav1-params", format!("lp={tasks}")),
         _ => ("-threads", tasks.to_string()),
     };
-    [option.to_owned(), value]
+    vec![option.to_owned(), value]
 }
 
 /// The same quality has another number for each encoder, and another size: in bits for each
@@ -95,6 +100,20 @@ fn setting(encoder: &str, level: Level) -> (&'static str, f64) {
         ("libsvtav1", Level::Good) => ("26", 0.15),
         ("libsvtav1", Level::High) => ("18", 0.24),
         ("libvvenc", _) => ("25", 0.13),
+        ("h264_vaapi", Level::Good) => ("20", 0.40),
+        ("h264_vaapi", Level::High) => ("18", 0.59),
+        ("hevc_vaapi", Level::Good) => ("24", 0.30),
+        ("hevc_vaapi", Level::High) => ("22", 0.46),
+        // It counts up to 255, but ffmpeg accepts 69 at most.
+        ("av1_vaapi", Level::Good) => ("69", 0.32),
+        ("av1_vaapi", Level::High) => ("52", 0.45),
+        // Not measured yet: documentations/reste-a-verifier.md.
+        ("h264_nvenc", Level::Good) => ("22", 0.40),
+        ("h264_nvenc", Level::High) => ("19", 0.59),
+        ("hevc_nvenc", Level::Good) => ("24", 0.30),
+        ("hevc_nvenc", Level::High) => ("21", 0.46),
+        ("av1_nvenc", Level::Good) => ("30", 0.32),
+        ("av1_nvenc", Level::High) => ("25", 0.45),
         // They aim at a size: always the most that is asked.
         ("mpeg2video" | "libxvid", _) => ("", f64::INFINITY),
         (_, Level::Good) => ("20", 0.20),
@@ -109,6 +128,7 @@ pub(crate) fn bits_per_pixel(encoder: &str, level: Level) -> f64 {
 /// How many times longer than H.264, roughly: only for the progress of several files.
 pub(crate) fn slowness(encoder: &str) -> f64 {
     match encoder {
+        _ if encoder.ends_with("_vaapi") || encoder.ends_with("_nvenc") => 0.5,
         "libx265" | "libvpx-vp9" => 3.0,
         "libvvenc" => 6.0,
         _ => 1.0,
@@ -131,7 +151,8 @@ pub(crate) fn reader_of_transparency(codec: &str) -> Option<&'static str> {
 }
 
 /// The arguments of `ffmpeg` that ask it for this quality.
-pub(crate) fn arguments(encoder: &str, goal: Goal) -> Vec<String> {
+pub(crate) fn arguments(new: &NewImage, goal: Goal) -> Vec<String> {
+    let encoder = new.encoder;
     let (level, most) = match goal {
         Goal::Level {
             level,
@@ -141,6 +162,9 @@ pub(crate) fn arguments(encoder: &str, goal: Goal) -> Vec<String> {
             bits_per_second, ..
         } => return two_readings(bits_per_second),
     };
+    if let Some(card) = &new.card {
+        return of_card(card, setting(encoder, level).0, most);
+    }
     let quality = match encoder {
         "libvvenc" => "-qp",
         _ => "-crf",
@@ -164,6 +188,36 @@ pub(crate) fn arguments(encoder: &str, goal: Goal) -> Vec<String> {
         ("libxvid", _) => return ["-b:v", &most].map(str::to_owned).to_vec(),
         // Over two seconds.
         _ => words.extend(["-maxrate", &most, "-bufsize", &twice]),
+    }
+    words.into_iter().map(str::to_owned).collect()
+}
+
+/// The same for a graphics card: this quality, and never more than these bits per second.
+fn of_card(card: &Card, quality: &str, most: Option<u64>) -> Vec<String> {
+    let most = most.map(|most| (most.to_string(), (most * 2).to_string()));
+    let mut words = match (card.maker, &most) {
+        (Maker::Nvidia, _) => vec!["-preset", "p5", "-rc", "vbr", "-cq", quality, "-b:v", "0"],
+        // Its constant quality ignores any maximum. So it aims at the maximum, without ever a better
+        // quality than this one: a calm video stays small.
+        (_, Some((most, _))) => vec!["-rc_mode", "VBR", "-b:v", most, "-qmin", quality],
+        (_, None) => vec!["-rc_mode", "CQP", "-global_quality", quality],
+    };
+    if let Some((most, twice)) = &most {
+        words.extend(["-maxrate", most, "-bufsize", twice]);
+    }
+    match card.maker {
+        // Otherwise, a video could not start at the whole images that a use asks for.
+        Maker::Nvidia => words.extend(["-forced-idr", "1"]),
+        // For its driver, the slower of two ways, which looks better. It means something else for
+        // another one.
+        Maker::Amd => words.extend(["-compression_level", "5"]),
+        Maker::Intel => {}
+    }
+    if card.maker != Maker::Nvidia {
+        // ffmpeg writes the headers of the file before the driver does those of the images, and
+        // they can differ: the image is then unreadable, and nobody says it. So the file takes
+        // those of the driver.
+        words.extend(["-bsf:v", "extract_extradata"]);
     }
     words.into_iter().map(str::to_owned).collect()
 }

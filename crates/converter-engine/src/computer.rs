@@ -27,6 +27,11 @@ impl Computer {
         Self { root, processors }
     }
 
+    /// A file of the system, such as `proc/meminfo`.
+    pub(crate) fn path(&self, file: &str) -> PathBuf {
+        self.root.join(file)
+    }
+
     /// The memory that a conversion can take now, in bytes. A container, or a group of programs
     /// such as the session, can have less than the computer.
     pub(crate) fn free_memory(&self) -> u64 {

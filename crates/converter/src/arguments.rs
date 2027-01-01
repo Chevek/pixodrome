@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use pixodrome_converter_engine::formats::BEFORE_EDITING;
 use pixodrome_converter_engine::other_formats::OTHER_FORMATS;
 use pixodrome_converter_engine::uses::{DEFAULT, USES};
-use pixodrome_converter_engine::{Quality, Use, Wanted};
+use pixodrome_converter_engine::{Preference, Quality, Use, Wanted};
 
 use crate::{limits, text};
 
@@ -42,6 +42,10 @@ overwritten. Ctrl+C stops: the finished files stay.
                  read the video a first time to find its busiest moments, then
                  give them more room. They look clearly better, the rest about
                  the same, but it can take twice as long
+  --with processor | card
+                 after editing, who converts the image. Without it: the graphics
+                 card if it can, as it is much faster, but the processor for
+                 whatsapp, discord and copy, as its image is a little better
   --lighter      before editing, make smaller files, with a little less quality
   --folder DIR   put the new files there, instead of beside each original
   --yes          do not ask
@@ -68,6 +72,7 @@ pub enum Command {
         /// In bytes, instead of those of the services.
         limits: Vec<(&'static Use, u64)>,
         read_twice: bool,
+        preference: Preference,
         folder: Option<PathBuf>,
         /// Without the question.
         agreed: bool,
@@ -88,6 +93,7 @@ pub fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Command, St
     let (mut videos, mut folder, mut lighter, mut format) = (Vec::new(), None, false, None);
     let (mut agreed, mut json, mut uses) = (false, false, Vec::new());
     let (mut limits, mut read_twice) = (Vec::new(), false);
+    let mut preference = Preference::Automatic;
     while let Some(argument) = arguments.next() {
         match argument.to_str() {
             Some("--help") => return Ok(Command::Help),
@@ -119,6 +125,14 @@ pub fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Command, St
                 limits.extend(limits::read(&given)?);
             }
             Some("--read-twice") if !before_editing => read_twice = true,
+            Some("--with") if !before_editing => {
+                preference = match arguments.next().as_deref().and_then(OsStr::to_str) {
+                    Some("processor") => Preference::Processor,
+                    Some("card") => Preference::Card,
+                    _ => return Err("Say processor or card after --with.".into()),
+                };
+            }
+            Some("--with") => return Err("--with is only for after-editing.".into()),
             Some("--read-twice") => return Err("--read-twice is only for after-editing.".into()),
             Some("--limit") => return Err("--limit is only for after-editing.".into()),
             Some("--lighter") => return Err("--lighter is only for before-editing.".into()),
@@ -140,6 +154,11 @@ pub fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Command, St
     if lighter && format.is_some() {
         return Err("Choose --format or --lighter, not both.".into());
     }
+    if read_twice && preference == Preference::Card {
+        return Err(
+            "Only the processor reads a video twice: choose --read-twice or --with card.".into(),
+        );
+    }
     if uses.is_empty() {
         uses.push(DEFAULT);
     }
@@ -154,6 +173,7 @@ pub fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Command, St
         },
         limits,
         read_twice,
+        preference,
         folder,
         agreed,
         json,

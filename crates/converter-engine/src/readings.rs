@@ -10,7 +10,7 @@ use crate::decide::Recipe;
 use crate::files::UnfinishedFolder;
 use crate::quality::Goal;
 use crate::tasks::Tasks;
-use crate::{Output, Progress, Video, arguments};
+use crate::{NewImage, Output, Progress, Video, arguments};
 
 /// How long the first reading takes, when the second one takes 1: it writes no image, but
 /// decodes the same ones.
@@ -56,8 +56,8 @@ pub(crate) fn ask(recipe: &mut Recipe) {
 impl Output {
     /// Whether the video is read twice to make this file.
     pub fn is_read_twice(&self) -> bool {
-        let goal = self.image.as_ref().and_then(|new| new.goal);
-        matches!(goal, Some(Goal::TwoReadings { .. }))
+        let image = self.image.as_ref();
+        image.is_some_and(NewImage::is_from_two_readings)
     }
 
     /// How many times longer it takes than with one reading.

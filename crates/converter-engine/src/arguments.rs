@@ -4,7 +4,7 @@ use std::ffi::OsString;
 
 use crate::tasks::Tasks;
 use crate::tools::file_argument;
-use crate::{Container, Output, Video, encoder, filters};
+use crate::{Container, NewImage, Output, Video, encoder, filters};
 
 /// The name of the new file comes after these arguments.
 pub(crate) fn of(video: &Video, output: &Output, tasks: Tasks) -> Vec<OsString> {
@@ -16,6 +16,10 @@ pub(crate) fn of(video: &Video, output: &Output, tasks: Tasks) -> Vec<OsString> 
         arguments.extend(["-fflags", "+genpts"].map(Into::into));
     }
     let image = output.image.as_ref();
+    let card = image.and_then(|new| new.card.as_ref());
+    if let Some(card) = card {
+        arguments.extend(card.arguments().into_iter().map(Into::into));
+    }
     let kept = image.is_some_and(|new| video.image.transparent && !new.loses_transparency);
     if let Some(decoder) = encoder::reader_of_transparency(&video.image.codec).filter(|_| kept) {
         arguments.extend(["-c:v", decoder].map(Into::into));
@@ -38,25 +42,15 @@ pub(crate) fn of(video: &Video, output: &Output, tasks: Tasks) -> Vec<OsString> 
             }
         }
         Some(new) => {
-            add(&["-c:v", new.encoder]);
-            for word in encoder::at_once(new.encoder, tasks.write) {
-                add(&[&word]);
-            }
-            add(new.format.image.options);
-            if let Some(pixels) = &new.pixels {
-                add(&["-pix_fmt", pixels]);
-            }
-            add(new.options);
-            for word in new
-                .goal
-                .iter()
-                .flat_map(|goal| encoder::arguments(new.encoder, *goal))
-            {
+            for word in encoder(new, tasks.write) {
                 add(&[&word]);
             }
             // ffmpeg repeats an image where one is missing, and turns the image by itself.
             add(&["-fps_mode", "cfr", "-r", &new.per_second.to_string()]);
-            if let Some(filters) = filters::of(&video.image, new) {
+            let sent = card.map(|card| card.last_filter(new.format.image.deep));
+            let filters = filters::of(&video.image, new).into_iter().chain(sent);
+            let filters = filters.collect::<Vec<_>>().join(",");
+            if !filters.is_empty() {
                 add(&["-vf", &filters]);
             }
         }
@@ -89,4 +83,27 @@ pub(crate) fn of(video: &Video, output: &Output, tasks: Tasks) -> Vec<OsString> 
     }
     add(&["-f", output.container.name()]);
     arguments
+}
+
+/// Which encoder writes the image, and how.
+pub(crate) fn encoder(new: &NewImage, tasks: usize) -> Vec<String> {
+    let mut words = vec!["-c:v".to_owned(), new.encoder.to_owned()];
+    let mut add = |more: &[&str]| words.extend(more.iter().map(|word| (*word).to_owned()));
+    let format = &new.format.image;
+    for word in encoder::at_once(new, tasks) {
+        add(&[&word]);
+    }
+    add(match (&new.card, &format.card) {
+        (Some(_), Some(by_card)) => by_card.options,
+        _ => format.options,
+    });
+    if let Some(pixels) = &new.pixels {
+        add(&["-pix_fmt", pixels]);
+    }
+    add(new.options);
+    let goal = new.goal.iter();
+    for word in goal.flat_map(|goal| encoder::arguments(new, *goal)) {
+        add(&[&word]);
+    }
+    words
 }

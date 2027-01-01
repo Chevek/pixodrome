@@ -20,8 +20,10 @@ pub struct Format {
 pub(crate) struct ImageFormat {
     /// The one of the processor.
     pub encoder: &'static str,
-    /// The other arguments of `ffmpeg`.
+    /// The other arguments of `ffmpeg` for it.
     pub options: &'static [&'static str],
+    /// None if no graphics card is to write it.
+    pub card: Option<CardFormat>,
     /// Whether it keeps more than 8 bits per colour, without which HDR is lost.
     pub deep: bool,
     /// Whether it keeps what lets the image behind be seen.
@@ -33,6 +35,19 @@ pub(crate) struct ImageFormat {
     pub rates: Rates,
     pub colours: Colours,
     pub size: ImageSize,
+}
+
+/// How the graphics cards write a format.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct CardFormat {
+    /// As `ffprobe` names it.
+    pub codec: &'static str,
+    /// The encoder of those of AMD and of Intel.
+    pub vaapi: &'static str,
+    /// The one of those of NVIDIA.
+    pub nvenc: &'static str,
+    /// The other arguments of `ffmpeg` for all of them.
+    pub options: &'static [&'static str],
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -96,6 +111,7 @@ pub static BEFORE_EDITING: [&Format; 8] = [
 const USUAL: ImageFormat = ImageFormat {
     encoder: "",
     options: &[],
+    card: None,
     deep: false,
     transparent: false,
     smallest: (2, 2),
@@ -238,6 +254,12 @@ pub static H264: Format = Format {
     image: ImageFormat {
         encoder: "libx264",
         options: &["-pix_fmt", "yuv420p"],
+        card: Some(CardFormat {
+            codec: "h264",
+            vaapi: "h264_vaapi",
+            nvenc: "h264_nvenc",
+            options: &[],
+        }),
         ..USUAL
     },
     sound: AAC,
@@ -271,6 +293,7 @@ pub static H265: Format = Format {
     image: ImageFormat {
         encoder: "libx265",
         options: &["-pix_fmt", "yuv420p", "-tag:v", "hvc1"],
+        card: Some(H265_BY_CARD),
         smallest: (16, 16),
         ..USUAL
     },
@@ -286,11 +309,19 @@ pub static H265_10_BIT: Format = Format {
         encoder: "libx265",
         // The devices of Apple want this tag.
         options: &["-pix_fmt", "yuv420p10le", "-tag:v", "hvc1"],
+        card: Some(H265_BY_CARD),
         deep: true,
         smallest: (16, 16),
         ..USUAL
     },
     sound: AAC,
+};
+
+const H265_BY_CARD: CardFormat = CardFormat {
+    codec: "hevc",
+    vaapi: "hevc_vaapi",
+    nvenc: "hevc_nvenc",
+    options: &["-tag:v", "hvc1"],
 };
 
 /// Smaller than H.265, with 10 bits per colour.
@@ -303,6 +334,12 @@ const AV1_10_BIT: Format = Format {
     image: ImageFormat {
         encoder: "libsvtav1",
         options: &["-preset", "8", "-pix_fmt", "yuv420p10le"],
+        card: Some(CardFormat {
+            codec: "av1",
+            vaapi: "av1_vaapi",
+            nvenc: "av1_nvenc",
+            options: &[],
+        }),
         deep: true,
         smallest: (64, 64),
         ..USUAL
