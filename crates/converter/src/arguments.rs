@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use pixodrome_converter_engine::uses::{DEFAULT, USES};
 use pixodrome_converter_engine::{Quality, Use, Wanted};
 
-use crate::text;
+use crate::{limits, text};
 
 pub const USAGE: &str = "\
 Usage: pixodrome-converter before-editing [OPTION]... VIDEO...
@@ -26,6 +26,9 @@ overwritten. Ctrl+C stops: the finished files stay.
                  separate them with commas. Without it: share-anywhere
                      share-anywhere, youtube, tiktok-instagram, whatsapp,
                      discord, tv, website, copy
+  --limit USE=SIZE
+                 the largest file that this use accepts, for whatsapp and
+                 discord, such as discord=50MB with a subscription
   --lighter      before editing, make smaller files, with a little less quality
   --folder DIR   put the new files there, instead of beside each original
   --yes          do not ask
@@ -43,6 +46,8 @@ pub enum Command {
         /// At least one.
         videos: Vec<PathBuf>,
         wanted: Wanted,
+        /// In bytes, instead of those of the services.
+        limits: Vec<(&'static Use, u64)>,
         folder: Option<PathBuf>,
         /// Without the question.
         agreed: bool,
@@ -61,6 +66,7 @@ pub fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Command, St
     };
     let (mut videos, mut folder, mut quality) = (Vec::new(), None, Quality::High);
     let (mut agreed, mut json, mut uses) = (false, false, Vec::new());
+    let mut limits = Vec::new();
     while let Some(argument) = arguments.next() {
         match argument.to_str() {
             Some("--help") => return Ok(Command::Help),
@@ -73,6 +79,11 @@ pub fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Command, St
                 let given = arguments.next().ok_or("Say which use after --for.")?;
                 uses.extend(read_uses(&given)?);
             }
+            Some("--limit") if !before_editing => {
+                let given = arguments.next().ok_or("Say which limit after --limit.")?;
+                limits.extend(limits::read(&given)?);
+            }
+            Some("--limit") => return Err("--limit is only for after-editing.".into()),
             Some("--lighter") => return Err("--lighter is only for before-editing.".into()),
             Some("--for") => return Err("--for is only for after-editing.".into()),
             Some("--yes") => agreed = true,
@@ -92,12 +103,14 @@ pub fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Command, St
     if uses.is_empty() {
         uses.push(DEFAULT);
     }
+    limits::check(&limits, &uses)?;
     Ok(Command::Convert {
         videos,
         wanted: match before_editing {
             true => Wanted::BeforeEditing(quality),
             false => Wanted::AfterEditing(uses),
         },
+        limits,
         folder,
         agreed,
         json,
@@ -107,14 +120,15 @@ pub fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Command, St
 /// Separated by commas.
 fn read_uses(given: &OsStr) -> Result<Vec<&'static Use>, String> {
     let given = given.to_string_lossy();
-    let read = |code: &str| {
-        let code = code.trim();
-        let found = USES.into_iter().find(|usage| usage.code == code);
-        found.ok_or_else(|| {
-            let codes: Vec<_> = USES.iter().map(|usage| usage.code).collect();
-            let (unknown, codes) = (text::name(code.as_ref()), codes.join(", "));
-            format!("Unknown use: {unknown}. The uses are: {codes}.")
-        })
-    };
-    given.split(',').map(read).collect()
+    given.split(',').map(read_use).collect()
+}
+
+pub fn read_use(code: &str) -> Result<&'static Use, String> {
+    let code = code.trim();
+    let found = USES.into_iter().find(|usage| usage.code == code);
+    found.ok_or_else(|| {
+        let codes: Vec<_> = USES.iter().map(|usage| usage.code).collect();
+        let (unknown, codes) = (text::name(code.as_ref()), codes.join(", "));
+        format!("Unknown use: {unknown}. The uses are: {codes}.")
+    })
 }

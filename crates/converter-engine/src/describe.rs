@@ -44,10 +44,14 @@ pub struct Image {
     pub(crate) index: u32,
     /// As `ffprobe` names it, such as `h264`.
     pub codec: String,
+    /// The part of this codec that it employs, as `ffprobe` names it, such as `High`.
+    pub(crate) profile: Option<String>,
     pub width: u64,
     pub height: u64,
     /// For each colour of a pixel: 8 in most videos.
     pub bits: u32,
+    /// How many bits each second has, or those of the whole file, if `ffprobe` knows it.
+    pub(crate) bits_per_second: Option<f64>,
     /// The regular rate that suits it.
     pub per_second: Rate,
     /// Whether its images do not follow this rate, as those of a phone.
@@ -165,7 +169,7 @@ pub fn describe(path: &Path, tools: &Tools) -> Result<Video, Refusal> {
         size,
         container,
         duration,
-        image: stream.image(regular).ok_or(not_a_video)?,
+        image: stream.image(regular, &answer.format).ok_or(not_a_video)?,
         sounds: answer.streams.iter().filter_map(Stream::sound).collect(),
         subtitles: answer.streams.iter().any(|stream| stream.is("subtitle")),
     })
@@ -280,6 +284,7 @@ struct Packet {
 struct About {
     format_name: Option<String>,
     duration: Option<String>,
+    bit_rate: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -287,6 +292,7 @@ struct Stream {
     index: u32,
     codec_type: Option<String>,
     codec_name: Option<String>,
+    profile: Option<String>,
     width: Option<u64>,
     height: Option<u64>,
     pix_fmt: Option<String>,
@@ -295,6 +301,7 @@ struct Stream {
     color_transfer: Option<String>,
     avg_frame_rate: Option<String>,
     r_frame_rate: Option<String>,
+    bit_rate: Option<String>,
     channels: Option<u64>,
     sample_rate: Option<String>,
     /// 0 for a compressed sound, which gives the other if it knows it.
@@ -343,18 +350,22 @@ impl Stream {
         self.r_frame_rate.as_deref().and_then(Rate::read)
     }
 
-    fn image(&self, regular: Regular) -> Option<Image> {
+    fn image(&self, regular: Regular, file: &About) -> Option<Image> {
         let turned = |data: &SideData| data.rotation.is_some_and(|degrees| degrees != 0.0);
         let sideways = |data: &SideData| {
             let quarter = |degrees: f64| (degrees.rem_euclid(180.0) - 90.0).abs() < 1.0;
             data.rotation.is_some_and(quarter)
         };
+        // Some containers only say it for all that they contain.
+        let rate = self.bit_rate.as_deref().or(file.bit_rate.as_deref());
         Some(Image {
             index: self.index,
             codec: self.codec(),
+            profile: self.profile.clone(),
             width: self.width?,
             height: self.height?,
             bits: self.pix_fmt.as_deref().map_or(8, bits),
+            bits_per_second: rate.and_then(number),
             per_second: regular.rate,
             irregular: regular.irregular,
             turned: self.side_data_list.iter().any(turned),

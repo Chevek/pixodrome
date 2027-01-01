@@ -109,6 +109,20 @@ impl View for Json<'_> {
                 "all_share": share(all.share),
                 "all_seconds_left": all.left.map(seconds),
             })),
+            Event::Again {
+                number,
+                output,
+                size,
+                limit,
+            } => self.write(&with_uses(
+                output,
+                json!({
+                    "event": "file-again",
+                    "position": number + 1,
+                    "size": size,
+                    "limit": limit,
+                }),
+            )),
             Event::Finished {
                 number,
                 output,
@@ -216,11 +230,11 @@ fn decided_file(video: &Video, output: &Output) -> Value {
         let others: Vec<_> = others.map(|sound| video.number_of(sound)).collect();
         file["sounds_not_taken"] = others.into();
         file["size_varies"] = output.size_varies().into();
-        let limits = output.uses.iter().filter_map(|usage| {
-            let size = usage.size_limit?;
-            Some(json!({ "use": usage.code, "size": size, "respected": false }))
+        let limits = output.limits.iter().map(|(usage, limit)| {
+            json!({ "use": usage.code, "size": limit.bytes, "checked": limit.checked })
         });
         file["size_limits"] = limits.collect();
+        file["good_up_to_seconds"] = output.good_up_to.map(|good| good.as_secs()).into();
     }
     with_uses(output, file)
 }
@@ -274,6 +288,9 @@ fn result(output: &Output, outcome: &Outcome) -> Value {
                 }
                 Failure::DiskFull => json!({ "code": "disk-full" }),
                 Failure::TooLargeForDisk => json!({ "code": "too-large-for-disk" }),
+                Failure::OverLimit { size, limit } => {
+                    json!({ "code": "over-limit", "size": size, "limit": limit })
+                }
                 Failure::File { detail } => json!({ "code": "file-not-written", "detail": detail }),
             };
             json!({ "format": format, "outcome": "failed", "reason": reason })
@@ -331,6 +348,11 @@ fn reason(refusal: &Refusal) -> Value {
             "folder": place(folder),
             "size": size,
             "largest": largest,
+        }),
+        Refusal::TooLongForLimit { limit, good_up_to } => json!({
+            "code": "too-long-for-limit",
+            "limit": limit,
+            "good_up_to_seconds": good_up_to.as_secs(),
         }),
     }
 }

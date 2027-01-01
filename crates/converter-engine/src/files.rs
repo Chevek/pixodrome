@@ -135,12 +135,17 @@ impl Unfinished {
         &self.path
     }
 
+    /// In bytes, so far.
+    pub fn size(&self) -> io::Result<u64> {
+        Ok(self.file.metadata()?.len())
+    }
+
     /// Gives it the name that was decided, or another number if it is taken since. Its final
     /// name, and its size.
     pub fn finish(mut self, decided: &Path, name: &Name) -> io::Result<(PathBuf, u64)> {
         // Before its final name, which would otherwise be a lie after a power cut.
         self.file.sync_all()?;
-        let size = self.file.metadata()?.len();
+        let size = self.size()?;
         let mut file = decided.to_owned();
         loop {
             match rename_to_free(&self.path, &file) {

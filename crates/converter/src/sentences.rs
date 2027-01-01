@@ -87,6 +87,10 @@ impl View for Sentences<'_> {
                 self.display
                     .show(self.output, file, &all.unwrap_or_default());
             }
+            Event::Again { limit, .. } => {
+                self.display.end(self.output);
+                let _ = write!(self.output, "{}", text::again(*limit));
+            }
             Event::Finished { .. } => self.display.end(self.output),
         }
     }
