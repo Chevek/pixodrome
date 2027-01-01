@@ -36,6 +36,10 @@ pub enum Container {
     Mp4,
     /// Only written: `ffprobe` does not tell it from `Matroska`.
     Webm,
+    /// Only written.
+    Mpeg,
+    /// Only written.
+    Avi,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -48,6 +52,10 @@ pub struct Image {
     pub height: u64,
     /// For each colour of a pixel: 8 in most videos.
     pub bits: u32,
+    /// Whether parts of it let what is behind be seen.
+    pub transparent: bool,
+    /// For a whole pixel, without any compression.
+    pub(crate) bits_per_pixel: f64,
     /// The regular rate that suits it.
     pub per_second: Rate,
     /// Whether its images do not follow this rate, as those of a phone.
@@ -117,16 +125,21 @@ impl Container {
             Self::Mxf => "mxf",
             Self::Mp4 => "mp4",
             Self::Webm => "webm",
+            // The MPEG-2 one, as on a DVD: "mpeg" is older.
+            Self::Mpeg => "vob",
+            Self::Avi => "avi",
         }
     }
 
-    pub(crate) fn extension(self) -> &'static str {
+    pub fn extension(self) -> &'static str {
         match self {
             Self::Mov => "mov",
             Self::Matroska => "mkv",
             Self::Mxf => "mxf",
             Self::Mp4 => "mp4",
             Self::Webm => "webm",
+            Self::Mpeg => "mpg",
+            Self::Avi => "avi",
         }
     }
 }
@@ -304,6 +317,16 @@ struct Stream {
     disposition: Disposition,
     #[serde(default)]
     side_data_list: Vec<SideData>,
+    #[serde(default)]
+    tags: Tags,
+}
+
+#[derive(Deserialize, Default)]
+struct Tags {
+    /// `1` for a VP8 or VP9 image that has its transparency beside it, which its pixels do not
+    /// say.
+    #[serde(alias = "ALPHA_MODE")]
+    alpha_mode: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -349,12 +372,15 @@ impl Stream {
             let quarter = |degrees: f64| (degrees.rem_euclid(180.0) - 90.0).abs() < 1.0;
             data.rotation.is_some_and(quarter)
         };
+        let pixels = self.pix_fmt.as_deref().unwrap_or("yuv420p");
         Some(Image {
             index: self.index,
             codec: self.codec(),
             width: self.width?,
             height: self.height?,
-            bits: self.pix_fmt.as_deref().map_or(8, bits),
+            bits: bits(pixels),
+            transparent: has_transparency(pixels) || self.tags.alpha_mode.as_deref() == Some("1"),
+            bits_per_pixel: f64::from(bits(pixels)) * samples(pixels),
             per_second: regular.rate,
             irregular: regular.irregular,
             turned: self.side_data_list.iter().any(turned),
@@ -397,6 +423,29 @@ fn bits(pixels: &str) -> u32 {
         48 | 64 | 32 => 16,
         _ => 8,
     }
+}
+
+/// How many numbers a pixel has on average, from the name of the format of the pixels: some
+/// share those of their colours.
+fn samples(pixels: &str) -> f64 {
+    let has = |names: &[&str]| names.iter().any(|name| pixels.contains(name));
+    let colours = if has(&["420", "nv12", "nv21", "p010", "p012", "p016", "411", "410"]) {
+        1.5
+    } else if has(&["422", "nv16", "p210", "p212", "p216"]) {
+        2.0
+    } else if has(&["gray"]) {
+        1.0
+    } else {
+        3.0
+    };
+    colours + f64::from(u8::from(has_transparency(pixels)))
+}
+
+fn has_transparency(pixels: &str) -> bool {
+    let names = [
+        "yuva", "rgba", "bgra", "argb", "abgr", "gbrap", "ya8", "ya16",
+    ];
+    names.iter().any(|name| pixels.starts_with(name))
 }
 
 /// `ffprobe` can also say that it does not know.

@@ -3,6 +3,7 @@
 
 mod after_editing;
 mod arguments;
+mod choices;
 mod convert;
 mod json;
 mod progress;
@@ -59,6 +60,7 @@ fn run(command: &Command) -> io::Result<Exit> {
             output.write_all(USAGE.as_bytes())?;
             Ok(Exit::Success)
         }
+        Command::List { all, json } => choices::show(*all, *json, &mut output, &mut io::stderr()),
         Command::Convert {
             videos,
             wanted,

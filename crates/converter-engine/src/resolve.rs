@@ -25,6 +25,6 @@ pub(crate) fn reads_sound(codec: &str, container: Container) -> bool {
         ),
         Container::Matroska => matches!(codec, "flac" | "pcm_s16le" | "pcm_s24le"),
         Container::Mxf => codec == "pcm_s16le",
-        Container::Mp4 | Container::Webm => false,
+        Container::Mp4 | Container::Webm | Container::Mpeg | Container::Avi => false,
     }
 }

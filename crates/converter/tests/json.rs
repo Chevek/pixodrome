@@ -52,9 +52,11 @@ fn gives_the_decision_the_progress_and_the_report() {
             "codec": "h264",
             "image_reason": "codec",
             "made_regular": false,
+            "transparency_lost": false,
             "sounds": [{ "number": 1, "codec": "aac", "encoder": "pcm_s16le" }],
             "file": file,
             "size": size,
+            "size_varies": false,
             "other_size": 483_840_000_u64,
         })
     };
@@ -324,7 +326,9 @@ fn says_what_each_file_is_for() {
             "height": 240,
             "images_per_second": 30.0,
             "made_regular": false,
+            "transparency_lost": false,
             "hdr_lost": true,
+            "very_slow": false,
             "sounds": [{ "number": 1, "codec": "pcm_s16le", "encoder": "aac", "channels": 2 }],
             "sounds_not_taken": [2],
             "size_limits": [],

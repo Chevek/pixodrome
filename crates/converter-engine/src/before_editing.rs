@@ -28,6 +28,8 @@ pub enum ImageReason {
     /// An old file, such as an `.avi`, which can hold two images in one: a copy would show
     /// them out of order.
     OldFile,
+    /// The user chose this format, whether DaVinci Resolve reads the video or not.
+    Chosen,
 }
 
 /// A sound that the new file has.
@@ -68,17 +70,27 @@ pub(crate) struct Plan {
     pub container: Container,
 }
 
-pub(crate) fn plan(video: &Video, quality: Quality, codecs: &Codecs) -> Result<Plan, Refusal> {
+/// In this format if the user chose one: all is then converted. Otherwise, only what has to be.
+pub(crate) fn plan(
+    video: &Video,
+    quality: Quality,
+    chosen: Option<&'static Format>,
+    codecs: &Codecs,
+) -> Result<Plan, Refusal> {
     let containers = resolve::containers(&video.image);
     let reason = match &video.image {
+        _ if chosen.is_some() => Some(ImageReason::Chosen),
         _ if containers.is_empty() => Some(ImageReason::Codec),
         image if image.irregular => Some(ImageReason::Irregular),
         image if image.turned => Some(ImageReason::Turned),
         image if image.codec == "mpeg4" && video.container.is_none() => Some(ImageReason::OldFile),
         _ => None,
     };
-    let image =
-        reason.map(|reason| NewImage::before_editing(video, format(video, quality), reason));
+    let format = match chosen {
+        Some(format) => for_colours(video, format),
+        None => format(video, quality),
+    };
+    let image = reason.map(|reason| NewImage::before_editing(video, format, reason));
     if let Some(NewImage { format, .. }) = &image {
         format.check(video.image.upright())?;
         codecs.check(&video.image.codec, format.image.encoder)?;
@@ -105,7 +117,9 @@ pub(crate) fn plan(video: &Video, quality: Quality, codecs: &Codecs) -> Result<P
     let already_read = image.is_none() && here.is_some() && known.iter().all(read_here);
     let mut sounds = Vec::new();
     for sound in known {
-        let copied = already_read || resolve::reads_sound(&sound.codec, container);
+        // A format that is chosen goes with PCM.
+        let as_wanted = chosen.is_none() || sound.codec.starts_with("pcm_");
+        let copied = already_read || as_wanted && resolve::reads_sound(&sound.codec, container);
         let encoder = (!copied).then(|| PCM.encoder_for(&sound));
         if let Some(encoder) = encoder {
             codecs.check(&sound.codec, encoder)?;
@@ -125,12 +139,19 @@ pub(crate) fn plan(video: &Video, quality: Quality, codecs: &Codecs) -> Result<P
     })
 }
 
-/// Only HQX keeps more than 8 bits.
 fn format(video: &Video, quality: Quality) -> &'static Format {
-    match quality {
-        _ if video.image.bits > 8 => &DNXHR_HQX,
+    let format = match quality {
         Quality::High => &DNXHR_HQ,
         Quality::Lighter => &DNXHR_SQ,
+    };
+    for_colours(video, format)
+}
+
+/// Of the DNxHR ones, only HQX keeps more than 8 bits.
+fn for_colours(video: &Video, format: &'static Format) -> &'static Format {
+    match video.image.bits > 8 && !format.image.deep {
+        true => &DNXHR_HQX,
+        false => format,
     }
 }
 

@@ -3,6 +3,8 @@
 use crate::before_editing::KeptSound;
 use crate::decide::{NewImage, Recipe, RefusedUses};
 use crate::describe::Sound;
+use crate::formats::Rates;
+use crate::other_formats::OTHER_FORMATS;
 use crate::quality::Goal;
 use crate::tools::Codecs;
 use crate::uses::{USES, Use};
@@ -38,8 +40,9 @@ pub(crate) fn plan(video: &Video, uses: &[&'static Use], codecs: &Codecs) -> Res
         refused: Vec::new(),
         left_out,
     };
-    // In the order of the table, each once.
-    for usage in USES.into_iter().filter(|usage| uses.contains(usage)) {
+    // In the order of the tables, each once.
+    let all = USES.into_iter().chain(OTHER_FORMATS);
+    for usage in all.filter(|usage| uses.contains(usage)) {
         match recipe(video, &sounds, usage, codecs) {
             Ok(recipe) => match plan.files.iter_mut().find(|(_, same)| *same == recipe) {
                 Some((uses, _)) => uses.push(usage),
@@ -59,6 +62,7 @@ fn recipe(
 ) -> Result<Recipe, Refusal> {
     let image = &video.image;
     let size = fit(image.upright(), usage.largest);
+    let size = fit_screen(size, usage.screen);
     let above_1080p = fit(size, Some((1920, 1080))) != size;
     let wish = match &usage.above_1080p {
         Some(wish) if above_1080p => wish,
@@ -82,18 +86,22 @@ fn recipe(
             wish: Some(&usage.sound),
         });
     }
-    let per_second = image.per_second;
+    let per_second = match usage.most_images_per_second {
+        Some(most) => image.per_second.at_most(most),
+        None => image.per_second,
+    };
     Ok(Recipe {
         image: Some(NewImage {
             format,
             reason: None,
             width: size.0,
             height: size.1,
-            per_second: match usage.most_images_per_second {
-                Some(most) => per_second.at_most(most),
-                None => per_second,
+            per_second: match format.image.rates {
+                Rates::Any => per_second,
+                Rates::Usual => per_second.usual(),
             },
             loses_hdr: image.is_hdr() && !format.image.deep,
+            loses_transparency: image.transparent && !format.image.transparent,
             encoder,
             goal: Some(Goal::level(wish.level, wish.most_megabits, size.0 * size.1)),
             options: wish.options,
@@ -106,10 +114,18 @@ fn recipe(
 /// Reduced to fit, never enlarged, whichever side is the longer. These formats want even
 /// numbers.
 fn fit((width, height): (u64, u64), largest: Option<(u64, u64)>) -> (u64, u64) {
+    let turn = |(longer, shorter)| match width >= height {
+        true => (longer, shorter),
+        false => (shorter, longer),
+    };
+    fit_screen((width, height), largest.map(turn))
+}
+
+/// The same for a screen that does not turn: its width, then its height.
+fn fit_screen((width, height): (u64, u64), screen: Option<(u64, u64)>) -> (u64, u64) {
     let even = |side: u64, scale: f64| ((side as f64 * scale / 2.0).round() as u64 * 2).max(2);
-    let scale = largest.map_or(1.0, |(longer, shorter)| {
-        let (most, least) = (width.max(height), width.min(height));
-        (longer as f64 / most as f64).min(shorter as f64 / least as f64)
+    let scale = screen.map_or(1.0, |(widest, highest)| {
+        (widest as f64 / width as f64).min(highest as f64 / height as f64)
     });
     if scale >= 1.0 {
         return (width / 2 * 2, height / 2 * 2);

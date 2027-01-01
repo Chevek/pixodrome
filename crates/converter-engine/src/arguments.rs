@@ -14,6 +14,11 @@ pub(crate) fn of(video: &Video, output: &Output) -> Vec<OsString> {
         // them out of order.
         arguments.extend(["-fflags", "+genpts"].map(Into::into));
     }
+    let image = output.image.as_ref();
+    let kept = image.is_some_and(|new| video.image.transparent && !new.loses_transparency);
+    if let Some(decoder) = encoder::reader_of_transparency(&video.image.codec).filter(|_| kept) {
+        arguments.extend(["-c:v", decoder].map(Into::into));
+    }
     arguments.extend(["-i".into(), file_argument(&video.path)]);
     let mut add = |words: &[&str]| arguments.extend(words.iter().map(Into::into));
 

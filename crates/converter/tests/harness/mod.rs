@@ -36,6 +36,7 @@ Codecs:
  DEVI.S png                  PNG (Portable Network Graphics) image
  DEVIL. prores               Apple ProRes (iCodec Pro) (encoders: prores prores_aw prores_ks)
  DEV.L. vp8                  On2 VP8 (decoders: vp8 libvpx) (encoders: libvpx)
+ DEV.L. vvc                  H.266 / VVC (Versatile Video Coding) (encoders: libvvenc)
  DEV.L. vp9                  Google VP9 (decoders: vp9 libvpx-vp9) (encoders: libvpx-vp9)
  DEA.L. aac                  AAC (Advanced Audio Coding) (decoders: aac aac_fixed) (encoders: aac)
  DEA.L. ac3                  ATSC A/52A (AC-3) (decoders: ac3 ac3_fixed) (encoders: ac3 ac3_fixed)
@@ -43,6 +44,7 @@ Codecs:
  ..A.L. apple_apac           Apple Positional Audio Codec
  DEA.L. eac3                 ATSC A/52B (AC-3, E-AC-3)
  DEAI.S flac                 FLAC (Free Lossless Audio Codec)
+ DEA.L. mp2                  MP2 (MPEG audio layer 2) (decoders: mp2float mp2) (encoders: mp2 libtwolame)
  DEA.L. mp3                  MP3 (MPEG audio layer 3) (decoders: mp3float mp3) (encoders: libmp3lame)
  DEAIL. opus                 Opus (Opus Interactive Audio Codec) (decoders: opus libopus) (encoders: opus libopus)
  DEAI.S pcm_s16le            PCM signed 16-bit little-endian

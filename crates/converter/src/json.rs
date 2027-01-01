@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use crate::convert::View;
 
 /// Increased when a program that exists would no longer understand.
-const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 1;
 
 /// Instead of a format or of an encoder.
 const COPIED: &str = "copied";
@@ -32,8 +32,7 @@ impl Json<'_> {
 
 impl View for Json<'_> {
     fn refused(&mut self, _: &[PathBuf], refusal: &Refusal) -> io::Result<()> {
-        let reason = reason(refusal);
-        self.write(&json!({ "event": "refused", "format": FORMAT, "reason": reason }))
+        self.write(&refused(refusal))
     }
 
     fn decided(&mut self, batch: &Batch) -> io::Result<()> {
@@ -60,7 +59,7 @@ impl View for Json<'_> {
             "event": "decided",
             "format": FORMAT,
             "action": match batch.wanted {
-                Wanted::BeforeEditing(_) => "before-editing",
+                Wanted::BeforeEditing(_) | Wanted::BeforeEditingIn(_) => "before-editing",
                 Wanted::AfterEditing(_) => "after-editing",
             },
             "lighter": matches!(batch.wanted, Wanted::BeforeEditing(Quality::Lighter)),
@@ -141,6 +140,11 @@ impl View for Json<'_> {
     }
 }
 
+/// Nothing can start.
+pub fn refused(refusal: &Refusal) -> Value {
+    json!({ "event": "refused", "format": FORMAT, "reason": reason(refusal) })
+}
+
 fn video(planned: &Planned, files: impl FnOnce(&Plan) -> Vec<Value>) -> Value {
     let video = given(&planned.path);
     match &planned.plan {
@@ -200,22 +204,25 @@ fn decided_file(video: &Video, output: &Output) -> Value {
                 ImageReason::Irregular => "irregular",
                 ImageReason::Turned => "turned",
                 ImageReason::OldFile => "old-file",
+                ImageReason::Chosen => "chosen",
             }
             .into();
         }
         file["made_regular"] = video.image.irregular.into();
+        file["transparency_lost"] = new.loses_transparency.into();
         if after_editing {
             file["width"] = new.width.into();
             file["height"] = new.height.into();
             file["images_per_second"] = new.per_second.per_second().into();
             file["hdr_lost"] = new.loses_hdr.into();
+            file["very_slow"] = new.is_very_slow().into();
         }
     }
+    file["size_varies"] = output.size_varies().into();
     if after_editing {
         let others = output.other_sounds.iter();
         let others: Vec<_> = others.map(|sound| video.number_of(sound)).collect();
         file["sounds_not_taken"] = others.into();
-        file["size_varies"] = output.size_varies().into();
         let limits = output.uses.iter().filter_map(|usage| {
             let size = usage.size_limit?;
             Some(json!({ "use": usage.code, "size": size, "respected": false }))
@@ -283,7 +290,7 @@ fn result(output: &Output, outcome: &Outcome) -> Value {
     with_uses(output, about)
 }
 
-fn reason(refusal: &Refusal) -> Value {
+pub fn reason(refusal: &Refusal) -> Value {
     match refusal {
         Refusal::ToolMissing(program) => {
             json!({ "code": "tool-missing", "program": program.name() })
@@ -315,6 +322,16 @@ fn reason(refusal: &Refusal) -> Value {
             "height": height,
             "least_width": least_width,
             "least_height": least_height,
+        }),
+        Refusal::WidthNotAccepted {
+            format,
+            width,
+            step,
+        } => json!({
+            "code": "width-not-accepted",
+            "format": format.code,
+            "width": width,
+            "multiple_of": step,
         }),
         Refusal::FolderMissing(folder) => {
             json!({ "code": "folder-missing", "folder": place(folder) })
