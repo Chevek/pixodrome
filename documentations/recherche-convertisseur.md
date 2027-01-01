@@ -54,6 +54,7 @@ Laissés de côté : MPEG-2, MPEG-4 et VP9, lus mais sans avantage.
 
 - 1080p à 30 images par seconde : DNxHR LB 339 Mo par minute, SQ 1 091, HQ 1 651. En 4K, environ quatre fois plus [D].
 - **La taille d'un DNxHR se calcule** : chaque image a la même, qui ne dépend que de la définition. HQ et HQX : 28 672 octets pour 255 blocs de 16 × 16 pixels, SQ : 18 944, LB : 5 888, arrondis à 4 096 octets près, 8 192 au moins (`dnxhddata.c` de FFmpeg). Annoncé et obtenu, avec un son PCM en 16 bits : 110 Mo pour 4 s en 1080p, 219 Mo pour 2 s en 4K (9.0.3, Fedora 45, 01/01/2027).
+- L'essai de nuit refuse plus de 3 % d'écart entre la taille annoncée et la taille réelle. Obtenu en DNxHR HQ : 2 %, dû à l'arrondi de l'affichage, 25 Mo pour 24,5 (Fedora 44 et 45, 01/01/2027).
 - Sur un processeur puissant, 10 s de vidéo 1080p : H.264 4,5 s, H.265 10,7 s, AV1 3,6 s. H.266 : 12,3 s pour 3 s de vidéo.
 
 ## Piloter `ffmpeg`
@@ -80,6 +81,20 @@ Laissés de côté : MPEG-2, MPEG-4 et VP9, lus mais sans avantage.
 | [hwcodec](https://docs.rs/crate/hwcodec/0.1.0) | AV1 et VP9 seulement |
 | GStreamer 1.28.10 | ses encodeurs matériels ont le rang 0 : il prend le processeur |
 | [HandBrake](https://handbrake.fr/docs/en/latest/technical/video-vcn.html) | demande `amf-amdgpu-pro`, pilote propriétaire, avec une carte AMD |
+
+### Comment le paquet demande `ffmpeg`
+
+`Recommends: ffmpeg`, par son nom : seul le paquet de RPM Fusion le porte ; celui de Fedora, `ffmpeg-free`, fournit `/usr/bin/ffmpeg` mais pas ce nom. Essayé en conteneur, Fedora 44 et 45, le 01/01/2027, avec de vraies installations ou `dnf install --assumeno` :
+
+| Déjà là | `Recommends: ffmpeg` | `Requires:` ou `Recommends: /usr/bin/ffmpeg` |
+|---|---|---|
+| rien | le paquet seul ; la commande dit quoi installer | `ffmpeg-free` et plus de 300 paquets |
+| le dépôt de RPM Fusion | son `ffmpeg` | son `ffmpeg` |
+| `ffmpeg-free` et ce dépôt | rien ne change | rien ne change |
+| le `ffmpeg` de RPM Fusion | rien ne change | rien ne change |
+
+- **Un `ffmpeg` venu avec le convertisseur repart avec lui.** DNF le note « Weak Dependency », et `dnf install ffmpeg`, qui le trouve déjà là, n'y change rien. Installé avant, ou par `dnf swap`, il est noté « User » et reste. Pour le garder : `dnf mark user ffmpeg` ([`fedora.md`](fedora.md#retirer-un-paquet-sans-en-emporter-dautre)).
+- **Une mise à jour du convertisseur ne l'apporte pas** s'il manquait : ajouter le dépôt de RPM Fusion après coup ne suffit pas, il faut `dnf install ffmpeg` (essayé avec un paquet factice).
 
 ## À vérifier avant ou pendant la spec
 

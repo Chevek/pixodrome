@@ -366,7 +366,7 @@ remote() {
 pixodrome() {
     parse "${1:-}"
     local rpm="${2:-}"
-    [[ $rpm ]] || rpm="$(find "$here/target/rpm" -name 'pixodrome-*.rpm' -printf '%T@ %p\n' | sort -n | tail -n 1 | cut -d' ' -f2-)"
+    [[ $rpm ]] || rpm="$(find "$here/target/rpm" -name 'pixodrome-[0-9]*.rpm' -printf '%T@ %p\n' | sort -n | tail -n 1 | cut -d' ' -f2-)"
     [[ -r $rpm ]] || die "no RPM: first run packaging/build-rpm.sh"
     connect "root@$machine" "cat > /root/pixodrome.rpm" < "$rpm"
     connect "root@$machine" "dnf install -y /root/pixodrome.rpm && rpm -q pixodrome"

@@ -37,6 +37,7 @@ une vidéo ──> crates/converter-engine : décrire, décider, produire, rendr
 
 - **Le moteur** (`crates/converter-engine`) donne des faits et des codes ; les interfaces de l'étape 7 l'emploieront tel quel. Ses quatre temps sont en tête de `crates/converter-engine/src/lib.rs`. Décider n'écrit rien.
 - **La commande** (`crates/converter`) a les phrases, la question et l'avancement. Aucune règle n'y vit.
+- **Le paquet** `pixodrome-converter` est le second de `packaging/pixodrome.spec` : même construction et même version que `pixodrome`, mais aucun des deux ne demande l'autre. Il recommande `ffmpeg`, sans l'exiger : [pourquoi](../documentations/recherche-convertisseur.md#comment-le-paquet-demande-ffmpeg).
 
 | Question | Fichier |
 |---|---|
@@ -139,7 +140,7 @@ Le point d'entrée pour chaque question.
 | `~/.local/share/DaVinciResolve/Added LUTs` | les tables de couleurs que l'utilisateur avait ajoutées, à la désinstallation ; elles ne servent qu'à une réinstallation. À une mise à jour, seulement celle dont la nouvelle version a déjà le nom | le même |
 | `~/.local/state/pixodrome/` | choix à reprendre (`resume.json`), noyau Fedora choisi par défaut (`fedora-kernel`), copies des journaux | session de l'utilisateur |
 
-Installés par le RPM : les scripts de `system/` et les deux programmes root dans `/usr/libexec/pixodrome/`, le catalogue et les clés dans `/usr/share/pixodrome/`.
+Installés par le paquet `pixodrome` : les scripts de `system/` et les deux programmes root dans `/usr/libexec/pixodrome/`, le catalogue et les clés dans `/usr/share/pixodrome/`. Le paquet `pixodrome-converter` n'installe que sa commande, dans `/usr/bin`, et ses licences.
 
 ## Ce qui change ensemble
 
@@ -214,18 +215,23 @@ Un nouveau code : sa variante, avant `Other`, puis sa phrase dans `crates/cli/sr
 - Son nom est `pixodrome-…` ou finit par `.install`, sinon `shellcheck` l'oublie.
 - `PIXODROME_ROOT` y désigne la fausse racine des tests. Son essai est dans `tests/*.sh`, que `tools/check.sh` lance d'office.
 - Ses premières lignes disent son rôle, sinon `tools/check.sh` échoue.
-- Il entre seul dans le RPM ; un programme nouveau qu'il appelle demande un `Requires:` dans `packaging/pixodrome.spec`. Essai du paquet : `tests/containers/package.sh`. Le catalogue l'appelle par `/usr/libexec/pixodrome/NOM`.
+- Il entre seul dans le paquet `pixodrome` ; un programme nouveau qu'il appelle demande un `Requires:` dans la première partie de `packaging/pixodrome.spec`. Essai du paquet : `tests/containers/package.sh`. Le catalogue l'appelle par `/usr/libexec/pixodrome/NOM`.
 
 ### Un format du convertisseur
 
 - Une entrée dans la table de `crates/converter-engine/src/formats.rs` : ses codecs, son conteneur, et comment calculer sa taille. Un calcul nouveau s'ajoute à `ImageSize` ou `SoundSize`, au même endroit.
 - Le nom de ses codecs, tel que l'utilisateur les connaît : `codec` dans `crates/converter/src/text.rs`.
 - Les encodeurs qu'il demande, dans la liste `CODECS` de `crates/converter/tests/harness/mod.rs`, et un test dans `crates/converter/tests/`.
+- Une ligne dans `tests/containers/converter-formats.sh`, pour le vrai `ffmpeg`.
 - Le format et son usage : [`recherche-convertisseur.md`](../documentations/recherche-convertisseur.md).
 
 ### Une nouvelle interface
 
-- Son crate dans `members` de `Cargo.toml` ; ses programmes dans `%build`, `%install` et `%files` de `packaging/pixodrome.spec` ([ADR 0001](adr/0001-moteur-commun-deux-interfaces-natives.md) pour les paquets).
+Celle de Pixodrome et celle du convertisseur suivent les mêmes étapes, chacune dans son paquet ([ADR 0001](adr/0001-moteur-commun-deux-interfaces-natives.md)).
+
+- Son crate dans `members` de `Cargo.toml`.
+- Son paquet dans `packaging/pixodrome.spec`, sur le modèle de `pixodrome-converter` : `%package` et `%description` ; dans `%build`, son programme et un appel à `licences` ; `%install` ; `%files`. C'est l'interface qui demande le programme qu'elle ouvre, jamais l'inverse.
+- Les scripts d'essai cherchent le paquet principal par `pixodrome-[0-9]*.rpm`, pour ne pas prendre les autres. Essai d'un paquet à part : `tests/containers/converter-package.sh` ; `serve_packages`, dans `tests/containers/common.sh`, fait des paquets construits un dépôt du conteneur.
 - Ses bibliothèques de compilation dans `BuildRequires`, et partout où le projet est compilé : `packaging/build-rpm.sh`, `.github/workflows/checks.yml`.
 - Les phrases et les styles de `crates/cli` sont privés : décider dans la spec où va ce qui est partagé.
 
@@ -252,7 +258,7 @@ Une version est retirée à sa fin de vie officielle (décision du mainteneur, 2
     À la fin, la liste des cas en échec, comme `7:1934:3` (graine, machine, choix). `PIXODROME_SEEDS=7:1934:3` n'en refait qu'un, en moins d'une seconde une fois compilé ; `PIXODROME_SEEDS=7`, toute la graine. `usual:…` est un cas du tirage de `tools/check.sh`. Chercher qui a tort, le code ou le modèle du test, avant de changer l'un ou l'autre, puis ajouter un test fixe, qui ne dépend d'aucune graine.
   - Chaque nuit, GitHub essaie 40 graines neuves (`.github/workflows/random-machines.yml`). Après un échec, il reprend les mêmes jusqu'à ce qu'elles réussissent (`tools/next-seeds.sh`). Le journal nomme chaque cas : `gh run view NUMERO --log-failed | grep 'This was the case'`. Le rejouer ici, sur le commit de cette nuit-là si `main` a changé depuis : une modification du test ou du catalogue peut donner d'autres machines à la même graine.
 - Application et commande : `crates/application/tests/` et `crates/cli/tests/`, avec `fake_computer`, qui simule aussi les commandes. `crates/cli/tests/harness` lance `apply` de bout en bout avec le vrai assistant.
-- Convertisseur : `crates/converter/tests/`, la commande entière, avec `tests/fake-ffmpeg` à la place de `ffmpeg` et de `ffprobe`. Il décrit la vidéo voulue, note ce qui lui est demandé, et échoue sur commande. Après chaque lancement, `harness` vérifie que les fichiers déjà là sont intacts et qu'aucun fichier provisoire ne reste.
+- Convertisseur : `crates/converter/tests/`, la commande entière, avec `tests/fake-ffmpeg` à la place de `ffmpeg` et de `ffprobe`. Il décrit la vidéo voulue, note ce qui lui est demandé, et échoue sur commande. Après chaque lancement, `harness` vérifie que les fichiers déjà là sont intacts et qu'aucun fichier provisoire ne reste. Le vrai `ffmpeg` : `tests/containers/converter.sh`, chaque nuit ; le vrai DaVinci Resolve : `tools/resolve.sh import`, à la main.
 - Un script de `system/` : `tests/*.sh`.
 - Vraies commandes : `tests/containers/README.md`. Vraie session et vrai démarrage : `tests/vm/`.
 - Le vrai DaVinci Resolve, installé par Pixodrome puis ouvert et piloté dans un conteneur : `tools/resolve.sh`, [mode d'emploi](../tools/resolve/README.md). À la main seulement : il faut son fichier, que le dépôt ne peut pas contenir.
