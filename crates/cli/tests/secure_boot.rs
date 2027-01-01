@@ -1006,6 +1006,30 @@ fn resuming_does_not_open_the_firmware_before_the_restart_of_a_new_driver() {
     assert_eq!(computer.restarts(), [Restart::Normal]);
 }
 
+/// The same order as for any other plan.
+#[test]
+fn what_failed_before_secure_boot_is_finished_before_the_updates() {
+    let updates = Execution::succeeds().transaction(&["U app 2-1", "O app 1-1"]);
+    let computer = starting_the_fast_kernel(nvidia, &["check fast-driver", "check driver-key"])
+        .when_run("set fedora-default", Execution::fails(1));
+    apply(&computer, &[], "c\ny\ny\n");
+    let done = Execution::succeeds()
+        .changing("check fedora-default", 0)
+        .changing("check fast-default", 1);
+    let computer = computer
+        .when_run("set fedora-default", done)
+        .with_updates(updates);
+    // Turn it on, apply what comes before, restart.
+    let (exit, output) = apply(&computer, &[], "c\ny\ny\n");
+    assert_eq!(exit, Exit::Success, "{output}");
+    let told = "and the next start may depend on it: fedora-default.\n\nThis time, your changes come first";
+    assert!(output.contains(told), "{output}");
+    assert!(!output.contains("Install the system updates first?"));
+    assert_eq!(computer.executed()[2..], ["set fedora-default"]);
+    assert_eq!(computer.restarts(), [Restart::Normal]);
+    assert!(!computer.has_installed_the_updates());
+}
+
 #[test]
 fn what_another_plan_left_unfinished_closes_the_way_to_the_firmware() {
     let computer = computer(false).when_run("install fast-kernel", Execution::fails(1));

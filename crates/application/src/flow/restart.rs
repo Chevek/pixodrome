@@ -164,9 +164,10 @@ impl RestartRequest {
     /// **Refuses nothing**, except the settings of the firmware from a remote session, with
     /// [`Self::is_out_of_reach`]. It does not check that the user has a code that waits for the MOK
     /// screen, that what the next start needs has succeeded, nor that no driver is being built:
-    /// only [`super::End::restart_request`] does. Before the updates, see [`super::CodeBeforeUpdates`]
-    /// and [`super::BuildBeforeRestart`]. Until these restarts have their own checks here
-    /// (docs/feuille-de-route.md, second part of the flow), the interface has to make sure of it.
+    /// only [`super::End::restart_request`] does. Until these restarts have their own checks here
+    /// (docs/feuille-de-route.md, second part of the flow), the interface has to make sure of it:
+    /// before updates, with [`super::UnfinishedBeforeUpdates`], [`super::BuildBeforeRestart`] and
+    /// [`super::CodeBeforeUpdates`], in this order.
     ///
     /// `remaining` is what the plan still has to do: [`pixodrome_engine::Plan::ids_to_run`].
     pub fn new(

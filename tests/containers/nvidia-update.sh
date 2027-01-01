@@ -20,9 +20,10 @@
 # A case is a series of the driver, then the kernels: fedora alone, or with cachyos or
 # cachyos-lts. In current-held, the module does not build, for the new kernel, then for the
 # current one too: their headers are broken on purpose, since a real incompatibility ends
-# one day. In current-background, the kernel is updated without Pixodrome, which waits for the end of
-# its module in the background, then finds the builds that failed. In 580xx-fedora, /tmp is as small as on a computer with 6 GB of memory: the module is
-# built on the disk. There is no card here, only its line in the list of the devices: nothing says
+# one day. In current-background, the kernel is updated without Pixodrome, which waits for the
+# end of its module in the background, then finds the builds that failed. In 580xx-fedora, /tmp
+# is as small as on a computer with 6 GB of memory: the module is built on the disk. There is no
+# card here, only its line in the list of the devices: nothing says
 # that the modules load. The older driver is made of empty packages, except for its module,
 # which is a real one. The kernel in use is a fake answer of uname and of /proc.
 #

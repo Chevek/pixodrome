@@ -60,6 +60,7 @@ Les autres questions. Vue d'ensemble : `docs/architecture.md`.
 | Un pilote se compile encore, avant ces redémarrages | `crates/application/src/flow/background_build.rs`, `crates/cli/src/background_build.rs` | `crates/application/tests/flow/background_build.rs`, `crates/cli/tests/background_build.rs`, `tests/containers/nvidia-update.sh 44 current-background` |
 | Taille, place, connexion, batterie | `crates/application/src/update/conditions.rs`, `system/pixodrome-update-needs`, `system/pixodrome-dnf-plan` | `crates/cli/tests/update_conditions.rs` |
 | Déroulement en root, commandes DNF | `crates/application/src/update.rs`, `update/helper.rs`, `update/prepared.rs`, `update/answers.rs` | `crates/application/tests/update.rs`, `tests/containers/update.sh` |
+| Étape nécessaire au démarrage, à finir avant les mises à jour | `crates/application/src/flow/unfinished.rs`, `crates/cli/src/unfinished_before_updates.rs` | `crates/application/tests/flow/unfinished.rs`, `crates/cli/tests/unfinished_before_updates.rs`, `tests/containers/update.sh` |
 | Mise à jour programmée par un autre outil | `crates/application/src/update/scheduled.rs`, `crates/cli/src/scheduled.rs` | `crates/cli/tests/update.rs` |
 | Flatpak, firmwares | `crates/application/src/update/flatpaks.rs`, `crates/application/src/firmware.rs` | `crates/cli/tests/flatpaks.rs` |
 | Module compilé d'avance | `system/pixodrome-module-build`, `crates/application/src/update/module.rs` | `crates/cli/tests/nvidia_module.rs`, `tests/module-build.sh` |
@@ -67,7 +68,7 @@ Les autres questions. Vue d'ensemble : `docs/architecture.md`.
 
 ## Quand les mises à jour sont exigées
 
-L'exigence est tenue par l'interface, pas par l'assistant. Elle vaut avant toute application où il reste quelque chose à faire ; `plan` n'en parle pas. Il n'y a pas de « continuer quand même » (décision du mainteneur, 27/12/2026). Deux exceptions : la réparation du pilote NVIDIA, et un [code MOK perdu ou incertain](../docs/evenements-json.md#le-code-mok-avant-les-mises-à-jour), que seule une application peut redonner (31/12/2026).
+L'exigence est tenue par l'interface, pas par l'assistant. Elle vaut avant toute application où il reste quelque chose à faire ; `plan` n'en parle pas. Il n'y a pas de « continuer quand même » (décision du mainteneur, 27/12/2026). Trois exceptions : la réparation du pilote NVIDIA ; un [code MOK perdu ou incertain](../docs/evenements-json.md#le-code-mok-avant-les-mises-à-jour), que seule une application peut redonner (31/12/2026) ; une [étape nécessaire au démarrage qui n'a pas abouti](../docs/evenements-json.md#une-étape-inachevée-avant-les-mises-à-jour), que le plan doit finir avant tout redémarrage (01/01/2027).
 
 | Ce que trouve `apply` | Suite | Avec `--yes` |
 |---|---|---|
@@ -77,6 +78,7 @@ L'exigence est tenue par l'interface, pas par l'assistant. Elle vaut avant toute
 | Il ne reste que des paquets en attente d'un module NVIDIA | les nommer, puis comme « rien à installer » | continue |
 | Des mises à jour, mais les nôtres sont installées depuis moins de 24 heures | avertir et continuer, pour ne pas redémarrer en chaîne | continue |
 | Des mises à jour | mise à jour préalable | code 10 |
+| Des mises à jour, à installer ou déjà programmées, alors qu'une étape nécessaire au démarrage n'a pas abouti et qu'un redémarrage est attendu | pas de redémarrage. Si le plan relance toutes ces étapes, il passe avant ; avec une mise à jour programmée, dire de l'annuler d'abord. Sinon, nommer celles qui restent | code 10, avec l'avertissement |
 | État inconnu | bloquer, donner la cause, proposer un nouvel essai. Moins de 24 heures après une réussite : continuer | code 10, ou continue dans ces 24 heures |
 
 Si DNF n'a finalement rien à préparer, malgré l'annonce, l'application continue. Celle que GNOME Software avait armée est alors déjà retirée, sans autre message [code]. `--yes` n'accepte que l'application : il ne lance donc jamais la mise à jour.

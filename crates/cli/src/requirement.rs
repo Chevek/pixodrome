@@ -19,12 +19,14 @@ use crate::restart;
 use crate::scheduled::{comes_first, waiting, waiting_that_blocks_an_update};
 use crate::style::Style;
 use crate::text::{UPDATE_WITH_DNF, app_store};
+use crate::unfinished_before_updates;
 use crate::update::asks;
 use crate::{Exit, Session};
 
 /// What the search for system updates leads to.
 pub enum Requirement {
-    /// The application may start.
+    /// The application may start: perhaps before updates that wait, to finish what the next start
+    /// needs.
     Met,
     /// Updates wait: nothing is applied before them, unless that alone gives a new code for the
     /// MOK screen.
@@ -84,6 +86,13 @@ pub fn check(
         };
         if goes_on && let Some(waiting) = waiting(situation.machine) {
             return comes_first(situation, waiting, confirmed, session, output);
+        }
+        if updates == SystemUpdates::Available && !is_recent {
+            let waiting = "system updates are waiting";
+            let before = unfinished_before_updates::come_before;
+            if let Some(next) = before(situation, waiting, confirmed, output)? {
+                return Ok(next);
+            }
         }
         let cause = match updates {
             SystemUpdates::None => return propose_restart(situation, confirmed, session, output),

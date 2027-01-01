@@ -83,6 +83,34 @@ commands = "touch /change"
 END
 }
 
+# The next start needs the second one, which fails until /able exists.
+unfinished_catalogue() {
+    cat <<'END'
+format = 1
+
+[[modification]]
+id = "settings"
+mode = "auto"
+title = "Settings"
+windows = "None"
+summary = "Creates a file."
+check = "test -e /settings"
+takes_effect = "restart"
+commands = "touch /settings"
+
+[[modification]]
+id = "kernel"
+mode = "auto"
+title = "Kernel"
+windows = "None"
+summary = "Creates a file, if it can."
+check = "test -e /kernel"
+takes_effect = "restart"
+needed_to_start = true
+commands = "[[ -e /able ]] && touch /kernel"
+END
+}
+
 # Ctrl+C at the question that precedes the restart, in a terminal of alice.
 interrupt() {
     cat <<'END'
@@ -161,6 +189,45 @@ flatpaks() {
     shown "The updates are cancelled. Nothing was installed."
     if grep -qE "Flatpak|firmware updates" "$work/output"; then fail "says something without a Flatpak nor fwupd"; fi
     ok "nothing is said without a Flatpak nor fwupd"
+}
+
+# An application left unfinished what the next start needs, then updates came out.
+unfinished() {
+    local first="your changes come first" why="an earlier application did not finish this, and the next start may depend on it: kernel."
+    local link=/var/lib/PackageKit/prepared-update
+    podman cp "$work/unfinished.toml" "$container:/usr/share/pixodrome/modifications.toml"
+    prepare 'mkdir /root/later; mv /srv/repo/*/app-2-*.rpm /root/later/; createrepo_c --quiet /srv/repo'
+    apply 8 "" --yes
+    shown "Better not restart yet: kernel is not done"
+    prepare 'mv /root/later/*.rpm "/srv/repo/$(uname -m)/"; createrepo_c --quiet /srv/repo
+        grep -F "\"unfinished\":[\"kernel\"]" /run/pixodrome-restart.json; ls /var/log/pixodrome > /root/logs'
+
+    apply 10 "" --yes
+    shown "system updates are waiting, but $why"
+    shown "Run this command without --yes: this time, $first."
+    # Another reason to apply than the kernel.
+    prepare "rm /settings"
+    apply 7 $'y\ny' --refuse kernel
+    shown "$why"
+    shown "this plan does not apply it again"
+    prepare "mkdir -p /var/lib/PackageKit; ln -s $link /system-update"
+    apply 7 $'y\ny'
+    shown "by Discover or another tool that uses PackageKit, but $why"
+    shown "To cancel it, use the tool that scheduled it."
+    expect "what the next start needs is unfinished: nothing is proposed, and nothing changes" "
+        [[ \$(readlink /system-update) == $link && ! -e /kernel && ! -e /var/tmp/restarts ]]
+        ls /var/log/pixodrome | diff /root/logs -; rm /system-update; nothing_waits"
+
+    prepare "touch /able"
+    apply 0 $'y\ny'
+    shown "This time, $first, without the updates."
+    not_shown "Install the system updates first?"
+    shown "Restarting."
+    expect "it is finished before the updates, then the computer restarts without them" '
+        [[ -e /kernel && $(< /var/tmp/restarts) == reboot ]]; rpm -q app-1; nothing_waits
+        grep -F "\"unfinished\":[]" /run/pixodrome-restart.json
+        rm /var/tmp/restarts /run/pixodrome-restart.json'
+    podman cp "$work/catalogue.toml" "$container:/usr/share/pixodrome/modifications.toml"
 }
 
 # As a computer that restarts. The container stops by itself after an update.
@@ -287,6 +354,7 @@ END
     expect "a start after that installs nothing" "rpm -q app-1; start_polkit"
 
     flatpaks
+    unfinished
 
     # The answer is about what was shown, and not about what another dnf prepared since.
     expect "what another dnf prepares meanwhile is cancelled and asked again" '
@@ -463,6 +531,7 @@ try_version() {
     trap 'exit 130' INT TERM
     library > "$work/lib.sh"
     catalogue > "$work/catalogue.toml"
+    unfinished_catalogue > "$work/unfinished.toml"
     interrupt > "$work/interrupt.py"
     if ! podman image exists "$image:$version"; then
         podman pull --quiet "$image:$version" > /dev/null

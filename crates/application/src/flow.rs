@@ -17,6 +17,7 @@ mod plan;
 mod remote;
 mod restart;
 mod resume;
+mod unfinished;
 mod uninstall;
 
 pub use crate::next_steps::{NextPass, NextPassStart};
@@ -40,4 +41,5 @@ pub use restart::{
     restarting_desktop,
 };
 pub use resume::{Changes, LeftOut, Resumed};
+pub use unfinished::UnfinishedBeforeUpdates;
 pub use uninstall::{Kept, Leaving, UninstallRequest, Uninstallation, uninstall};

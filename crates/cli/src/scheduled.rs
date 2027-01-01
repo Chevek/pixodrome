@@ -15,6 +15,7 @@ use crate::remote;
 use crate::requirement::Requirement;
 use crate::restart;
 use crate::style::Style;
+use crate::unfinished_before_updates;
 use crate::update::asks;
 use crate::update_conditions::warn_if_on_battery;
 use crate::{Exit, Session};
@@ -47,6 +48,16 @@ impl Waiting {
             }
             Self::Ours => "system updates are already prepared and scheduled for the next restart",
         }
+    }
+}
+
+/// How the user does without it. `None` if nothing tells any more which tool scheduled it.
+pub fn how_to_cancel(scheduled: Option<Scheduled>) -> &'static str {
+    match scheduled {
+        Some(Scheduled::Updates | Scheduled::FedoraUpgrade) => {
+            "To cancel it: sudo dnf offline clean"
+        }
+        _ => "To cancel it, use the tool that scheduled it.",
     }
 }
 
@@ -121,6 +132,10 @@ pub fn comes_first(
 ) -> io::Result<Requirement> {
     let styles = situation.styles;
     let what = waiting.told();
+    let before = unfinished_before_updates::come_before;
+    if let Some(next) = before(situation, what, confirmed, output)? {
+        return Ok(next);
+    }
     writeln!(
         output,
         "\n{}: {what}. It must be installed first, as a change made before could cancel it. \
