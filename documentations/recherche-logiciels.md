@@ -70,7 +70,7 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 
 ## DaVinci Resolve
 
-**Ce qui a été essayé** : la version gratuite 21.0.4, avec `tools/resolve.sh` ([mode d'emploi](../tools/resolve/README.md)), sur un PC AMD, en conteneur, Fedora 44 et 45, le 31/12/2026. La 21.2.2 ne l'a été que pour l'installation, l'ouverture, le montage et l'export. « Mesuré » renvoie à ces essais. L'écran y est virtuel : ni lecture en direct, ni NVIDIA, ni Intel. Une vraie session et SELinux : en machine virtuelle, sans carte ([essai AG](essai-machine-virtuelle.md#ag-davinci-resolve)).
+**Ce qui a été essayé** : la version gratuite 21.0.4, avec `tools/resolve.sh` ([mode d'emploi](../tools/resolve/README.md)), sur un PC AMD, en conteneur, Fedora 44 et 45, le 31/12/2026. La 21.2.2 ne l'a été que pour l'installation, l'ouverture, le montage et l'export. « Mesuré » renvoie à ces essais. L'écran y est virtuel : ni lecture en direct, ni NVIDIA, ni Intel. Une session complète et SELinux : en machine virtuelle, sans carte ([essai AG](essai-machine-virtuelle.md#ag-davinci-resolve)), puis sur un vrai PC (ci-dessous).
 
 **Fichier**
 
@@ -99,6 +99,12 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 - Resolve ouvert, la désinstallation est refusée. Fermé, il part, et la bibliothèque de projets ne change pas d'un octet. Réinstallé, il montre le projet, l'ouvre et l'exporte.
 - Sa liste `filelist.txt` ne nomme pas tous ses fichiers (`.DirIcon`, `CentOSUpdate/`), mais toutes ses tables de couleurs : après un export, aucune n'est prise pour un ajout de l'utilisateur.
 
+**Sur un vrai PC** (vérifié les 31/12/2026 et 01/01/2027, 21.0.4, PC AMD, Fedora 45 KDE, [nº 243](https://github.com/Chevek/pixodrome/issues/243))
+
+- Installé par `pixodrome-cli apply` et ouvert par le menu. Lecture fluide d'un projet fait à la souris, sans aucun trou dans le son enregistré. Coupe et export par un script : 1,2 s, image et son bons.
+- Aucun refus de SELinux pour Resolve. Désinstallé sans mot de passe, il laisse les projets, et leurs bases sont intactes.
+- **Piège des scripts** : dans un projet neuf, `SetSetting("timelineFrameRate", "25")` laisse `timelinePlaybackFrameRate` à 24, que Resolve refuse de changer ensuite. À la lecture, le son a alors des trous après 3 secondes. Un projet fait à la souris n'a pas ce défaut.
+
 **La réparation de glib ne sert plus** (mesuré)
 
 - Les guides font retirer la glib livrée, ou imposer celle de Fedora par `LD_PRELOAD`. La cause : une 18.6.6 demande `librsvg-2.so.2` à Fedora, qui charge Pango et gdk-pixbuf, trop récents pour la glib 2.68.4 : 13 symboles introuvables (`ldd -r`, Fedora 45).
@@ -110,7 +116,9 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 
 - Sans aucune **entrée** son, le moteur audio attend sans fin, et rien ne l'explique à l'écran. Une sortie son ne suffit pas. Un micro factice ajouté pendant le blocage le débloque en une ou deux secondes.
 - [T] Signalé en partie chez [CachyOS](https://discuss.cachyos.org/t/davinci-resolve-studio-21-0-no-audio-no-meters-as-normal-user-works-only-as-root-pipewire-nvidia/30781) et [EndeavourOS](https://forum.endeavouros.com/t/no-sound-in-davinci-not-aac/79121).
-- Un vrai PC sans micro n'a pas été essayé : le retour de la sortie son peut y servir d'entrée.
+- **Sur un vrai PC aussi** (21.0.4, Fedora 45 KDE, 01/01/2027), micros cachés par un réglage de WirePlumber : bloqué à 0 % pendant 5 minutes, alors que les sorties son étaient là. Micros rendus, l'export finit seul en 15 s.
+- **Un export débloqué est à refaire** : Resolve l'annonce terminé, sans erreur, mais son fichier commence par 1,08 s de silence, puis le son a 57 ms de retard. Vu une fois. WirePlumber avait été relancé pendant l'export, pour rendre les micros : la cause n'est pas départagée.
+- Un PC qui n'a jamais eu de micro n'a pas été essayé.
 
 **Formats de la version gratuite** (mesuré, 21.0.4, carte AMD : image comparée à l'original, volume du son)
 
@@ -127,6 +135,7 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 
 - **L'affichage et le calcul vont ensemble.** Sans aucun réglage, ou avec le calcul seul imposé, Resolve ne s'ouvre pas (« Failed to create OpenCL context »). Avec l'affichage seul imposé (`DRI_PRIME`), il calcule sur la petite puce. Il faut poser les deux réglages, ou aucun. Si l'affichage est dessiné par le processeur (rendu logiciel), il reste à « Loading color page ».
 - L'entrée de menu lance donc `system/pixodrome-davinci-resolve-launcher`, qui choisit à chaque ouverture. Installé par Pixodrome, il fait dessiner et calculer la plus puissante, et l'export réussit.
+- Dans une vraie session, avec la plus puissante par défaut (Fedora 45 KDE, 31/12/2026) : elle dessine et calcule. Le lanceur cache la petite au calcul : le journal de Resolve ne nomme qu'une carte (« Detected 1 GPUs »).
 - **AMD** : `DRI_PRIME=pci-0000_03_00_0`, l'adresse de la carte ([Mesa](https://docs.mesa3d.org/envvars.html)), et `ROCR_VISIBLE_DEVICES=GPU-…`, son identifiant ([AMD](https://rocm.docs.amd.com/en/docs-7.2.1/conceptual/gpu-isolation.html), [code](https://github.com/ROCm/ROCR-Runtime/blob/rocm-7.2.1/runtime/hsa-runtime/core/inc/amd_filter_device.h)). `DRI_PRIME=1` veut dire « pas celle par défaut » : ce peut être la petite.
   - Beaucoup de cartes n'ont pas d'identifiant (`unique_id` vaut 0) : ni les puces intégrées, ni les RX 400 à 5000, 6600, 6700 et 7600. Le programme donne alors le rang, compté à cette ouverture dans les fichiers que ROCm lit lui-même ([code](https://github.com/ROCm/ROCR-Runtime/blob/rocm-7.2.1/libhsakmt/src/topology.c)) : les nœuds de `/sys/class/kfd/kfd/topology/nodes` dont le fichier `/dev/dri/renderD*` s'ouvre. L'ordre peut donc changer sans le tromper.
   - La plus puissante : le plus d'unités de calcul × fréquence. La mémoire ne classe pas les puces : Resolve voit 15 Go à la petite.
@@ -305,9 +314,6 @@ Aucun n'efface les données du logiciel dans le dossier personnel [D].
 
 Seulement pour des fonctions futures. Ce qui manque à celles qui existent est dans [`reste-a-verifier.md`](reste-a-verifier.md).
 
-- [ ] Resolve dans une vraie session, GNOME puis KDE : ouverture, lecture, montage, export, et SELinux.
-- [ ] Resolve sur un vrai PC sans micro, ou micro désactivé : l'export finit-il ?
-- [ ] Resolve avec NVIDIA, puis avec Intel seul.
 - [ ] Convertisseur : ce qui manque est dans [`recherche-convertisseur.md`](recherche-convertisseur.md#à-vérifier-avant-ou-pendant-la-spec).
 - [ ] OBS : la caméra virtuelle avec le module d'Universal Blue, puis avec celui d'un noyau CachyOS.
 - [ ] Module d'Universal Blue sans verrou du noyau : que fait DNF de ce paquet quand il retire l'ancien noyau ?
