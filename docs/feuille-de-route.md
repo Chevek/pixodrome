@@ -2,7 +2,7 @@
 
 Ce qui reste à faire, et ce que le mainteneur a déjà décidé pour chaque étape. À lire avant toute spec et toute nouvelle étape. Ce qui existe est décrit ailleurs : [carte du code](architecture.md), [ADR](adr/), `documentations/`.
 
-**Étape en cours : la 5, l'infrastructure des logiciels**, spécifiée dans le [ticket nº 214](https://github.com/Chevek/pixodrome/issues/214). Il en reste l'essai de DaVinci Resolve sur un vrai PC ([nº 243](https://github.com/Chevek/pixodrome/issues/243)), et son convertisseur ([nº 233](https://github.com/Chevek/pixodrome/issues/233)), spécifié. **Prochaine étape à spécifier : la 6.** Les étapes 1 à 4, la tranche 1 du [parcours commun](#parcours-commun-aux-interfaces) et le lot 1 de la montée de version de Fedora sont faits.
+**Étape en cours : la 5, l'infrastructure des logiciels**, spécifiée dans le [ticket nº 214](https://github.com/Chevek/pixodrome/issues/214). Il en reste, pour DaVinci Resolve, l'avertissement sur le micro ([nº 244](https://github.com/Chevek/pixodrome/issues/244)) et le convertisseur ([nº 233](https://github.com/Chevek/pixodrome/issues/233)), spécifié. **Prochaine étape à spécifier : la 6.** Les étapes 1 à 4, la tranche 1 du [parcours commun](#parcours-commun-aux-interfaces) et le lot 1 de la montée de version de Fedora sont faits.
 
 ## Tenir ce document à jour
 
@@ -20,7 +20,7 @@ Décidé par le mainteneur le 27/12/2026.
 | 2. Essai EAC v2 sur la machine AMD | Réussi le 27/12/2026, un essai reste (voir plus bas) |
 | 3. Mise à jour préalable et relance | Fait, [ticket nº 89](https://github.com/Chevek/pixodrome/issues/89), sauf l'ouverture automatique, reportée à l'étape 7 |
 | 4. Moteur ouvert aux autres bureaux, à la console et à SSH | Fait, [ticket nº 200](https://github.com/Chevek/pixodrome/issues/200) ; décisions dans les ADR [0001](adr/0001-moteur-commun-deux-interfaces-natives.md) et [0002](adr/0002-assistant-root-par-identifiants.md) |
-| 5. Infrastructure des logiciels | Fait, [ticket nº 214](https://github.com/Chevek/pixodrome/issues/214) ; DaVinci Resolve est écrit, [nº 232](https://github.com/Chevek/pixodrome/issues/232), et reste à essayer sur un vrai PC ; son convertisseur est spécifié, [nº 233](https://github.com/Chevek/pixodrome/issues/233) |
+| 5. Infrastructure des logiciels | Fait, [ticket nº 214](https://github.com/Chevek/pixodrome/issues/214) ; DaVinci Resolve est écrit, [nº 232](https://github.com/Chevek/pixodrome/issues/232), et essayé sur un vrai PC ; son convertisseur est spécifié, [nº 233](https://github.com/Chevek/pixodrome/issues/233) |
 | 6. Noyau OGC, et mises à jour hors dépôts | À spécifier |
 | 7. Interfaces : TUI, puis GNOME, puis KDE | À spécifier, après les étapes 4 à 6 dans cet ordre |
 | 8. Première liste de logiciels, traductions, distribution | À spécifier |
@@ -72,7 +72,7 @@ Décisions du mainteneur, 31/12/2026, valables aussi pour la tranche 2 :
 Spec : [ticket nº 214](https://github.com/Chevek/pixodrome/issues/214), avec les décisions du mainteneur du 31/12/2026. Raisons : [ADR 0013](adr/0013-seuls-les-logiciels-se-desinstallent.md). Faits et sources : [recherche](../documentations/recherche-logiciels.md). Ici, seulement ce que la spec ne reprend pas.
 
 - **Outil ou logiciel ?** (décision du mainteneur, 28/12/2026) Un outil nécessaire au projet et généralement méconnu vient d'office ou coché : ProtonPlus, Warehouse, Sitra, Embellish, Flatseal. Un logiciel connu, ou l'alternative à un logiciel connu, dépend des usages : il est laissé au choix, décoché.
-- **DaVinci Resolve** (décisions du mainteneur, 31/12/2026) : écrit, [ticket nº 232](https://github.com/Chevek/pixodrome/issues/232). Il entre dans la v1 si un essai réussit sur un vrai PC, avec Fedora 45 ([nº 243](https://github.com/Chevek/pixodrome/issues/243)). Cet essai dit aussi s'il faut prévenir qu'un export demande un micro ([nº 244](https://github.com/Chevek/pixodrome/issues/244)). Faits mesurés : [`recherche-logiciels.md`](../documentations/recherche-logiciels.md#davinci-resolve).
+- **DaVinci Resolve** (décisions du mainteneur, 31/12/2026) : écrit, [ticket nº 232](https://github.com/Chevek/pixodrome/issues/232). **Il entre dans la v1** (décision du mainteneur, 01/01/2027), après l'essai sur un vrai PC ([nº 243](https://github.com/Chevek/pixodrome/issues/243)). Cet essai confirme qu'il faut prévenir qu'un export demande un micro ([nº 244](https://github.com/Chevek/pixodrome/issues/244)). Faits mesurés : [`recherche-logiciels.md`](../documentations/recherche-logiciels.md#davinci-resolve).
 - **Convertisseur pour DaVinci Resolve** (décisions du mainteneur, 31/12/2026) : spécifié, [ticket nº 233](https://github.com/Chevek/pixodrome/issues/233), que Resolve n'attend pas. Formats, usages et mesures : [`recherche-convertisseur.md`](../documentations/recherche-convertisseur.md). Restent pour plus tard :
   - à l'étape 7, ses interfaces GNOME, KDE et TUI, chacune après celle de Pixodrome et selon les mêmes règles. Celle qui est installée suit le bureau : GNOME, KDE, ou TUI ailleurs. Les usages d'abord ; les autres choix dans un volet « Autres formats », jamais « Avancé » ;
   - à l'étape 8, son paquet dans un dépôt, sans lequel il ne peut pas arriver avec Resolve.
@@ -166,6 +166,5 @@ La TUI vient d'abord : la plus simple à tester, elle éprouve le moteur avant l
 
 ## Après la v1
 
-- DaVinci Resolve, si son essai sur Fedora 45 n'a pas réussi avant ([étape 5](#5-infrastructure-des-logiciels)).
 - `linux-cachyos-eac`, aux conditions de l'ADR 0009.
 - Annuler une modification : défaire un pilote ou un remplacement de paquets est risqué.
