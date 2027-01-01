@@ -1,73 +1,77 @@
-//! Converts a video: shows what will be made, asks, then follows the work.
+//! Converts videos: shows what will be made, asks, then follows the work until the report.
 
-use std::io::{self, BufRead, Write};
-use std::path::Path;
+use std::io::{self, BufRead};
+use std::path::PathBuf;
 
 use pixodrome_converter_engine::{
-    Outcome, Request, Tools, Wanted, decide, describe, formats, produce,
+    Batch, Completion, Event, Refusal, Report, Request, Stop, Tools, prepare,
 };
 
-use crate::progress::Display;
-use crate::{Exit, text};
+use crate::{Exit, signals};
 
-pub fn before_editing(
-    video: &Path,
-    folder: Option<&Path>,
+/// How the command says all this: [`crate::sentences`] or [`crate::json`]. Before the work,
+/// an error ends the command. After its start, it goes on even if nobody reads any more.
+pub trait View {
+    /// Nothing can be converted, whatever the video.
+    fn refused(&mut self, videos: &[PathBuf], refusal: &Refusal) -> io::Result<()>;
+    fn decided(&mut self, batch: &Batch) -> io::Result<()>;
+    /// The space is missing on a disk, so nothing starts.
+    fn disk_full(&mut self, batch: &Batch) -> io::Result<()>;
+    fn ask(&mut self, batch: &Batch) -> io::Result<()>;
+    fn declined(&mut self) -> io::Result<()>;
+    fn event(&mut self, batch: &Batch, event: &Event);
+    fn report(&mut self, report: &Report);
+}
+
+pub fn convert(
+    videos: &[PathBuf],
+    request: Request,
+    agreed: bool,
     input: &mut dyn BufRead,
-    output: &mut dyn Write,
-    in_terminal: bool,
+    view: &mut dyn View,
 ) -> io::Result<Exit> {
-    let prepared = Tools::find().and_then(|tools| {
-        let described = describe(video, &tools)?;
-        let request = Request {
-            wanted: Wanted::BeforeEditing(&formats::DNXHR_HQ),
-            folder,
-        };
-        let decision = decide(&described, request, &tools.codecs()?)?;
-        Ok((tools, described, decision))
+    let prepared = Tools::find().and_then(|mut tools| {
+        if let Some(patience) = crate::patience() {
+            tools.patience = patience;
+        }
+        let batch = prepare(videos, request, &tools)?;
+        Ok((tools, batch))
     });
-    let (tools, described, decision) = match prepared {
+    let (tools, batch) = match prepared {
         Ok(prepared) => prepared,
         Err(refusal) => {
-            eprint!("{}", text::refusal(video, &refusal));
+            view.refused(videos, &refusal)?;
             return Ok(Exit::NothingConverted);
         }
     };
-
-    write!(output, "{}", text::decision(video, &decision))?;
-    if !agrees(input, output)? {
-        writeln!(output, "Nothing was converted.")?;
+    view.decided(&batch)?;
+    if batch.full_disk().is_some() {
+        view.disk_full(&batch)?;
         return Ok(Exit::NothingConverted);
     }
-    let mut exit = Exit::Success;
-    for file in &decision.outputs {
-        let mut display = Display::new(output, in_terminal);
-        let outcome = produce(&described, file, &tools, &mut |p| display.show(&p));
-        display.end();
-        match outcome {
-            Outcome::Done { file, size, only } => {
-                let (file, size) = (text::place(&file), text::size(size));
-                let _ = writeln!(output, "Done: {file} ({size})");
-                if let Some(only) = only {
-                    eprint!("{}", text::only(only, described.duration));
-                    exit = Exit::Incomplete;
-                }
-            }
-            Outcome::Failed(failure) => {
-                eprint!("{}", text::failure(video, &failure));
-                exit = Exit::NothingConverted;
-            }
+    if !agreed && batch.to_convert() > 0 {
+        view.ask(&batch)?;
+        if !agrees(input)? {
+            view.declined()?;
+            return Ok(Exit::NothingConverted);
         }
     }
-    Ok(exit)
+
+    let stop = Stop::default();
+    // Not before: during the question, a signal ends the command as usual.
+    signals::ask_to_stop(&stop)?;
+    let report = batch.convert(&tools, &stop, &mut |event| view.event(&batch, &event));
+    view.report(&report);
+    Ok(match report.completion() {
+        Completion::Whole => Exit::Success,
+        Completion::Partial => Exit::Incomplete,
+        Completion::Nothing => Exit::NothingConverted,
+    })
 }
 
 /// Only a clear yes agrees.
-fn agrees(input: &mut dyn BufRead, output: &mut dyn Write) -> io::Result<bool> {
-    write!(output, "\nConvert this video? [y/N] ")?;
-    output.flush()?;
+fn agrees(input: &mut dyn BufRead) -> io::Result<bool> {
     let mut answer = String::new();
     input.read_line(&mut answer)?;
-    writeln!(output)?;
     Ok(["y", "yes"].contains(&answer.trim().to_lowercase().as_str()))
 }

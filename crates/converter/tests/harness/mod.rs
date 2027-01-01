@@ -11,8 +11,9 @@ use std::ffi::{OsStr, OsString};
 use std::io::Write;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::{env, fs};
+use std::process::{Child, Command, Stdio};
+use std::time::Duration;
+use std::{env, fs, thread};
 
 use serde_json::{Value, json};
 
@@ -69,6 +70,14 @@ impl Video {
         }))
     }
 
+    /// The same with small images: its new file is small too, as the free space is the real
+    /// one. About 700 MB for ten minutes.
+    pub fn small(seconds: u64) -> Self {
+        Self::h264_aac(seconds)
+            .with("/streams/0/width", 320)
+            .with("/streams/0/height", 240)
+    }
+
     /// Changes a field, such as `/streams/0/codec_name`. `null` removes it.
     pub fn with(mut self, pointer: &str, value: impl Into<Value>) -> Self {
         let (parent, field) = pointer.rsplit_once('/').unwrap();
@@ -84,6 +93,18 @@ impl Video {
 /// A folder of videos, and the false tools.
 pub struct Bench {
     root: PathBuf,
+    patience: Option<&'static str>,
+    hangup: &'static str,
+}
+
+/// How long the command waits for an `ffmpeg` that does nothing, in seconds.
+const PATIENCE: &str = "PIXODROME_CONVERTER_PATIENCE";
+
+/// A command in progress.
+pub struct Running<'a> {
+    bench: &'a Bench,
+    before: BTreeMap<PathBuf, Vec<u8>>,
+    command: Child,
 }
 
 /// What a run said and did.
@@ -106,7 +127,11 @@ impl Bench {
             .arg(&root)
             .output();
         let _ = fs::remove_dir_all(&root);
-        let bench = Self { root };
+        let bench = Self {
+            root,
+            patience: None,
+            hangup: "--default-signal=HUP",
+        };
         for folder in ["bin", "videos", "ffmpeg/requests", "ffmpeg/fails"] {
             fs::create_dir_all(bench.root.join(folder)).unwrap();
         }
@@ -167,15 +192,35 @@ impl Bench {
         self
     }
 
+    /// As `nohup` starts a command.
+    pub fn ignoring_hangup(mut self) -> Self {
+        self.hangup = "--ignore-signal=HUP";
+        self
+    }
+
+    pub fn patience(mut self, seconds: &'static str) -> Self {
+        self.patience = Some(seconds);
+        self
+    }
+
     /// Runs the command in the folder of the videos, with these lines typed.
     pub fn run<A: AsRef<OsStr>>(&self, arguments: &[A], answers: &str) -> Run {
+        self.start(arguments, answers).end()
+    }
+
+    /// The same, for a test that acts before the end.
+    pub fn start<A: AsRef<OsStr>>(&self, arguments: &[A], answers: &str) -> Running<'_> {
         let before = self.files();
-        let mut command = Command::new(env!("CARGO_BIN_EXE_pixodrome-converter"))
+        // What runs in the background, as in tools/check.sh, starts with SIGINT ignored.
+        let mut command = Command::new("/usr/bin/env")
+            .args(["--default-signal=INT", self.hangup])
+            .arg(env!("CARGO_BIN_EXE_pixodrome-converter"))
             .args(arguments)
             .current_dir(self.path(""))
             .env_clear()
             .env("PATH", self.root.join("bin"))
             .env("FAKE_FFMPEG", self.root.join("ffmpeg"))
+            .envs(self.patience.map(|seconds| (PATIENCE, seconds)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -183,25 +228,10 @@ impl Bench {
             .unwrap();
         // It may have ended without asking anything.
         let _ = command.stdin.take().unwrap().write_all(answers.as_bytes());
-        let ended = command.wait_with_output().unwrap();
-
-        let after = self.files();
-        for (path, content) in &before {
-            assert_eq!(after.get(path), Some(content), "{} changed", path.display());
-        }
-        let new_files: Vec<_> = after
-            .into_keys()
-            .filter(|path| !before.contains_key(path))
-            .collect();
-        for path in &new_files {
-            let unfinished = path.extension() == Some(OsStr::new("unfinished"));
-            assert!(!unfinished, "{} is left", path.display());
-        }
-        Run {
-            exit: ended.status.code().expect("the command was killed"),
-            output: String::from_utf8(ended.stdout).unwrap(),
-            errors: String::from_utf8(ended.stderr).unwrap(),
-            new_files,
+        Running {
+            bench: self,
+            before,
+            command,
         }
     }
 
@@ -241,6 +271,58 @@ impl Bench {
             })
             .filter(|words| words[0] == "ffmpeg" && words.iter().any(|word| word == "-i"))
             .collect()
+    }
+}
+
+impl Running<'_> {
+    /// Waits until the false `ffmpeg` has written this file, beside the folder of the videos.
+    pub fn wait_for(&mut self, name: &str) -> String {
+        let file = self.bench.root.join(name);
+        loop {
+            // Its line is whole.
+            if let Ok(content) = fs::read_to_string(&file)
+                && content.ends_with('\n')
+            {
+                return content;
+            }
+            let ended = self.command.try_wait().unwrap();
+            assert!(ended.is_none(), "it ended before {name}: {ended:?}");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    pub fn signal(&self, name: &str) {
+        let process = self.command.id().to_string();
+        let sent = Command::new("kill").args(["-s", name, &process]).status();
+        assert!(sent.unwrap().success());
+    }
+
+    /// Nobody reads what it says any more, as after the closing of a terminal.
+    pub fn stop_listening(&mut self) {
+        self.command.stdout = None;
+        self.command.stderr = None;
+    }
+
+    pub fn end(self) -> Run {
+        let ended = self.command.wait_with_output().unwrap();
+        let after = self.bench.files();
+        for (path, content) in &self.before {
+            assert_eq!(after.get(path), Some(content), "{} changed", path.display());
+        }
+        let new_files: Vec<_> = after
+            .into_keys()
+            .filter(|path| !self.before.contains_key(path))
+            .collect();
+        for path in &new_files {
+            let unfinished = path.extension() == Some(OsStr::new("unfinished"));
+            assert!(!unfinished, "{} is left", path.display());
+        }
+        Run {
+            exit: ended.status.code().expect("the command was killed"),
+            output: String::from_utf8(ended.stdout).unwrap(),
+            errors: String::from_utf8(ended.stderr).unwrap(),
+            new_files,
+        }
     }
 }
 

@@ -1,0 +1,275 @@
+//! Several videos, one after the other: what is decided for all of them, then the work.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use crate::decide::decide;
+use crate::describe::describe;
+use crate::disks::{self, Disk};
+use crate::files::{folder_of, is_left_over, same_path};
+use crate::produce::produce;
+use crate::tools::Codecs;
+use crate::{Decision, Outcome, Output, Progress, Refusal, Request, Stop, Tools, Video};
+
+/// What is decided for some videos. Nothing is written yet.
+#[derive(Debug)]
+pub struct Batch {
+    /// In the order of the user, each once.
+    pub videos: Vec<Planned>,
+    /// Those that receive the new files.
+    pub disks: Vec<Disk>,
+    /// Files that an earlier conversion of these videos seems to have left, after a power cut
+    /// for example. They are never deleted: nothing proves whose they are.
+    pub left_over: Vec<PathBuf>,
+}
+
+#[derive(Debug)]
+pub struct Planned {
+    /// As the user gave it.
+    pub path: PathBuf,
+    /// A refused video does not prevent the others.
+    pub plan: Result<Plan, Refusal>,
+}
+
+#[derive(Debug)]
+pub struct Plan {
+    pub video: Video,
+    pub decision: Decision,
+}
+
+/// What happens during the work. `number` is the position of the video in [`Batch::videos`],
+/// from 0.
+#[derive(Debug)]
+pub enum Event<'a> {
+    Started {
+        number: usize,
+        output: &'a Output,
+    },
+    Progress {
+        number: usize,
+        file: Progress,
+        all: Overall,
+    },
+    Finished {
+        number: usize,
+        output: &'a Output,
+        outcome: &'a Outcome,
+    },
+}
+
+/// How far the whole work is. An estimate: a video counts for its duration and the size of
+/// its images.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Overall {
+    /// From 0 to 1.
+    pub share: f64,
+    /// At the speed of the last video. Unknown at the start.
+    pub left: Option<Duration>,
+}
+
+/// What became of each video, in the order of the batch.
+#[derive(Debug)]
+pub struct Report<'a> {
+    pub videos: Vec<Reported<'a>>,
+}
+
+#[derive(Debug)]
+pub struct Reported<'a> {
+    pub planned: &'a Planned,
+    /// For each file that was decided, in the same order. Empty for a refused video.
+    pub outcomes: Vec<Outcome>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Completion {
+    /// All that was asked.
+    Whole,
+    /// There is at least a new file, but not all that was asked.
+    Partial,
+    /// There is no new file.
+    Nothing,
+}
+
+/// Refused as a whole only if nothing can be converted, whatever the video.
+pub fn prepare(videos: &[PathBuf], request: Request, tools: &Tools) -> Result<Batch, Refusal> {
+    let codecs = tools.codecs()?;
+    let mut batch = Batch {
+        videos: Vec::new(),
+        disks: Vec::new(),
+        left_over: Vec::new(),
+    };
+    let (mut given, mut names) = (BTreeSet::new(), BTreeSet::new());
+    for path in videos {
+        if !given.insert(same_path(path)) {
+            continue;
+        }
+        let plan = plan(path, request, tools, &codecs, &mut batch.disks);
+        let plan = plan.map(|mut plan| {
+            for output in &mut plan.decision.outputs {
+                output.file = output.name.available(&names);
+                names.insert(same_path(&output.file));
+            }
+            plan
+        });
+        batch.videos.push(Planned {
+            path: path.clone(),
+            plan,
+        });
+    }
+    batch.left_over = batch.find_left_over();
+    Ok(batch)
+}
+
+fn plan(
+    path: &Path,
+    request: Request,
+    tools: &Tools,
+    codecs: &Codecs,
+    disks: &mut Vec<Disk>,
+) -> Result<Plan, Refusal> {
+    let video = describe(path, tools)?;
+    let decision = decide(&video, request, codecs)?;
+    if let Some(output) = decision.outputs.first() {
+        let sizes: Vec<_> = decision.outputs.iter().map(|output| output.size).collect();
+        disks::add(disks, folder_of(&output.file), &sizes)?;
+    }
+    Ok(Plan { video, decision })
+}
+
+impl Batch {
+    /// How many videos have a file to make.
+    pub fn to_convert(&self) -> usize {
+        let videos = self.videos.iter();
+        videos.filter(|video| !video.outputs().is_empty()).count()
+    }
+
+    /// The first disk where the space is missing. Nothing must start then.
+    pub fn full_disk(&self) -> Option<&Disk> {
+        self.disks.iter().find(|disk| !disk.is_large_enough())
+    }
+
+    fn plans(&self) -> impl Iterator<Item = &Plan> {
+        self.videos
+            .iter()
+            .filter_map(|video| video.plan.as_ref().ok())
+    }
+
+    fn find_left_over(&self) -> Vec<PathBuf> {
+        let outputs = || self.videos.iter().flat_map(Planned::outputs);
+        let folders: BTreeSet<_> = outputs().map(|output| folder_of(&output.file)).collect();
+        let mut found: Vec<_> = folders
+            .into_iter()
+            .filter_map(|folder| fs::read_dir(folder).ok())
+            .flat_map(|entries| entries.flatten().map(|entry| entry.path()))
+            .filter(|file| outputs().any(|output| output.name.is_unfinished(file)))
+            .filter(|file| is_left_over(file))
+            .collect();
+        found.sort();
+        found
+    }
+
+    /// Waits for the end, or for the stop: to be called outside the thread of a window.
+    pub fn convert(&self, tools: &Tools, stop: &Stop, watch: &mut dyn FnMut(Event)) -> Report<'_> {
+        let mut pace = Pace {
+            all: self.plans().map(Plan::work).sum(),
+            finished: 0.0,
+            per_second: None,
+        };
+        let mut report = Report { videos: Vec::new() };
+        for (number, planned) in self.videos.iter().enumerate() {
+            let mut outcomes = Vec::new();
+            if let Ok(Plan { video, decision }) = &planned.plan {
+                for output in &decision.outputs {
+                    if stop.is_requested() {
+                        outcomes.push(Outcome::Stopped);
+                        continue;
+                    }
+                    watch(Event::Started { number, output });
+                    let outcome = produce(video, output, tools, stop, &mut |file| {
+                        let all = pace.overall(video.work(), file);
+                        watch(Event::Progress { number, file, all });
+                    });
+                    pace.finished += video.work();
+                    watch(Event::Finished {
+                        number,
+                        output,
+                        outcome: &outcome,
+                    });
+                    outcomes.push(outcome);
+                }
+            }
+            report.videos.push(Reported { planned, outcomes });
+        }
+        report
+    }
+}
+
+impl Planned {
+    /// The files to make: none for a refused video.
+    pub fn outputs(&self) -> &[Output] {
+        let plan = self.plan.as_ref();
+        plan.map_or(&[], |plan| &plan.decision.outputs)
+    }
+}
+
+impl Plan {
+    fn work(&self) -> f64 {
+        self.video.work() * self.decision.outputs.len() as f64
+    }
+}
+
+impl Video {
+    /// In pixels.
+    fn work(&self) -> f64 {
+        let image = &self.image;
+        let pixels = image.width as f64 * image.height as f64;
+        pixels * image.per_second * self.duration.as_secs_f64()
+    }
+}
+
+/// Measures the whole work.
+struct Pace {
+    all: f64,
+    /// Whatever became of it.
+    finished: f64,
+    per_second: Option<f64>,
+}
+
+impl Pace {
+    fn overall(&mut self, work: f64, file: Progress) -> Overall {
+        let share = file.share();
+        if let Some(left) = file.left.filter(|left| !left.is_zero()) {
+            self.per_second = Some(work * (1.0 - share) / left.as_secs_f64());
+        }
+        let done = self.finished + work * share;
+        let left = self.per_second.filter(|pace| *pace > 0.0);
+        let left = left.map(|pace| (self.all - done).max(0.0) / pace);
+        Overall {
+            share: (done / self.all).min(1.0),
+            left: left.and_then(|left| Duration::try_from_secs_f64(left).ok()),
+        }
+    }
+}
+
+impl Report<'_> {
+    pub fn completion(&self) -> Completion {
+        let mut outcomes = self.videos.iter().flat_map(|video| &video.outcomes);
+        if self.videos.iter().all(Reported::is_whole) {
+            Completion::Whole
+        } else if outcomes.any(|outcome| matches!(outcome, Outcome::Done { .. })) {
+            Completion::Partial
+        } else {
+            Completion::Nothing
+        }
+    }
+}
+
+impl Reported<'_> {
+    /// Whether all that was asked for this video is there.
+    pub fn is_whole(&self) -> bool {
+        let whole = |outcome: &Outcome| matches!(outcome, Outcome::Done { only: None, .. });
+        self.planned.plan.is_ok() && self.outcomes.iter().all(whole)
+    }
+}

@@ -6,6 +6,7 @@ use std::env;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::Duration;
 
 use rustix::fs::{Access, access};
 
@@ -30,6 +31,9 @@ impl Program {
 pub struct Tools {
     ffmpeg: PathBuf,
     ffprobe: PathBuf,
+    /// How long an `ffmpeg` can do nothing before it is taken for blocked. Long: a slow
+    /// computer can take minutes for the first images of some formats.
+    pub patience: Duration,
 }
 
 impl Tools {
@@ -45,6 +49,7 @@ impl Tools {
         Ok(Self {
             ffmpeg: find(Program::Ffmpeg)?,
             ffprobe: find(Program::Ffprobe)?,
+            patience: Duration::from_secs(5 * 60),
         })
     }
 

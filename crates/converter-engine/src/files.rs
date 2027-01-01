@@ -1,7 +1,8 @@
 //! Where the new files go: their name, and the unfinished file, renamed once it is whole.
 
+use std::collections::BTreeSet;
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, File};
+use std::fs::{self, File, TryLockError};
 use std::io::{self, ErrorKind};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -54,17 +55,40 @@ impl Name {
         })
     }
 
-    /// The first name that nothing has.
-    pub fn available(&self) -> PathBuf {
+    /// The first name that nothing has, nor will have: `promised` has the [`same_path`] of
+    /// each new file of the same batch.
+    pub fn available(&self, promised: &BTreeSet<PathBuf>) -> PathBuf {
         self.candidates()
-            .find(|path| !is_taken(path))
+            .find(|path| !is_taken(path) && !promised.contains(&same_path(path)))
             .expect("the numbers do not end")
+    }
+
+    /// Whether this is the name of such a file before its end, whatever its number.
+    pub fn is_unfinished(&self, path: &Path) -> bool {
+        let name = path.file_name().unwrap_or_default().as_bytes();
+        name.starts_with(self.start.as_bytes()) && name.ends_with(UNFINISHED.as_bytes())
     }
 }
 
 /// Even by a link to nothing.
 fn is_taken(path: &Path) -> bool {
     path.symlink_metadata().is_ok()
+}
+
+/// The same for all the ways to name a file, which may not exist yet.
+pub(crate) fn same_path(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| {
+        let folder = folder_of(path);
+        let folder = folder.canonicalize().unwrap_or_else(|_| folder.to_owned());
+        folder.join(path.file_name().unwrap_or_default())
+    })
+}
+
+/// Whether no conversion in progress writes this unfinished file. Some file systems cannot
+/// tell, such as those of a network: it then seems left over.
+pub(crate) fn is_left_over(unfinished: &Path) -> bool {
+    let lock = File::open(unfinished).map(|file| file.try_lock_shared());
+    !matches!(lock, Ok(Err(TryLockError::WouldBlock)))
 }
 
 /// The folder of a file, which can be given by its name alone.
@@ -79,6 +103,8 @@ pub(crate) fn folder_of(file: &Path) -> &Path {
 /// it its final name.
 pub(crate) struct Unfinished {
     path: PathBuf,
+    /// Locked until the end, for [`is_left_over`].
+    file: File,
     finished: bool,
 }
 
@@ -92,9 +118,11 @@ impl Unfinished {
                 // Another conversion, or one that a power cut ended: not ours to overwrite.
                 Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
                 Err(error) => return Err(error),
-                Ok(_) => {
+                Ok(file) => {
+                    let _ = file.try_lock();
                     return Ok(Self {
                         path,
+                        file,
                         finished: false,
                     });
                 }
@@ -107,17 +135,18 @@ impl Unfinished {
         &self.path
     }
 
-    /// Its final name, and its size.
-    pub fn finish(mut self, name: &Name) -> io::Result<(PathBuf, u64)> {
-        let whole = File::open(&self.path)?;
+    /// Gives it the name that was decided, or another number if it is taken since. Its final
+    /// name, and its size.
+    pub fn finish(mut self, decided: &Path, name: &Name) -> io::Result<(PathBuf, u64)> {
         // Before its final name, which would otherwise be a lie after a power cut.
-        whole.sync_all()?;
-        let size = whole.metadata()?.len();
+        self.file.sync_all()?;
+        let size = self.file.metadata()?.len();
+        let mut file = decided.to_owned();
         loop {
-            let file = name.available();
             match rename_to_free(&self.path, &file) {
-                // Taken just now: another number.
-                Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+                    file = name.available(&BTreeSet::new());
+                }
                 Err(error) => return Err(error),
                 Ok(()) => {
                     self.finished = true;

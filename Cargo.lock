@@ -143,7 +143,9 @@ name = "pixodrome-converter"
 version = "0.1.0"
 dependencies = [
  "pixodrome-converter-engine",
+ "rustix",
  "serde_json",
+ "signal-hook",
 ]
 
 [[package]]

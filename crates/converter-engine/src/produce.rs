@@ -1,13 +1,12 @@
 //! Third time: makes a file with `ffmpeg`, and says how far it is.
 
-use std::io::{BufRead, BufReader};
-use std::process::Stdio;
-use std::thread;
+use std::io::BufRead;
 use std::time::Duration;
 
 use crate::files::Unfinished;
+use crate::follow::{self, End, Reports};
 use crate::tools::{Program, Tools, file_argument};
-use crate::{Failure, Outcome, Output, Video};
+use crate::{Failure, Outcome, Output, Stop, Video};
 
 /// How far a file is.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -20,14 +19,24 @@ pub struct Progress {
     pub left: Option<Duration>,
 }
 
+impl Progress {
+    /// From 0 to 1.
+    pub fn share(&self) -> f64 {
+        (self.done.as_secs_f64() / self.total.as_secs_f64()).min(1.0)
+    }
+}
+
 /// Waits for the end, and calls `watch` about twice per second. The original is only read.
-pub fn produce(
+pub(crate) fn produce(
     video: &Video,
     output: &Output,
     tools: &Tools,
+    stop: &Stop,
     watch: &mut dyn FnMut(Progress),
 ) -> Outcome {
-    match make(video, output, tools, watch) {
+    match make(video, output, tools, stop, watch) {
+        // Whatever ffmpeg answers to it.
+        Err(_) if stop.is_requested() => Outcome::Stopped,
         Ok(done) => done,
         Err(failure) => Outcome::Failed(failure),
     }
@@ -37,14 +46,17 @@ fn make(
     video: &Video,
     output: &Output,
     tools: &Tools,
+    stop: &Stop,
     watch: &mut dyn FnMut(Progress),
 ) -> Result<Outcome, Failure> {
     let file_error = |error: std::io::Error| Failure::File {
         detail: error.to_string(),
     };
     let unfinished = Unfinished::create(&output.name).map_err(file_error)?;
-    let done = run(video, output, &unfinished, tools, watch)?;
-    let (file, size) = unfinished.finish(&output.name).map_err(file_error)?;
+    let done = run(video, output, &unfinished, tools, stop, watch)?;
+    let (file, size) = unfinished
+        .finish(&output.file, &output.name)
+        .map_err(file_error)?;
     // The sound and the image of a whole video can end at slightly different times.
     let margin = Duration::from_secs(1) + video.duration / 100;
     let only = done.filter(|done| *done + margin < video.duration);
@@ -56,6 +68,7 @@ fn run(
     output: &Output,
     unfinished: &Unfinished,
     tools: &Tools,
+    stop: &Stop,
     watch: &mut dyn FnMut(Progress),
 ) -> Result<Option<Duration>, Failure> {
     let failed = |detail| Failure::Converter { detail };
@@ -75,24 +88,19 @@ fn run(
     command.args(["-f", format.container]);
     command.arg(file_argument(unfinished.path()));
 
-    let mut ffmpeg = command
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| failed(error.to_string()))?;
-    let progress = ffmpeg.stdout.take().expect("asked for just above");
-    let errors = ffmpeg.stderr.take().expect("asked for just above");
     let sounds = video.sounds.iter().map(|sound| &sound.codec);
     let codecs = sounds.chain([&video.image.codec]).cloned().collect();
-    // Apart: a full pipe would block ffmpeg.
-    let cause = thread::spawn(move || cause(BufReader::new(errors), codecs));
-    let done = follow(BufReader::new(progress), video.duration, watch);
-    let status = ffmpeg.wait().map_err(|error| failed(error.to_string()))?;
-    let cause = cause.join().ok().flatten();
-    if status.success() {
-        Ok(done)
-    } else {
-        Err(failed(cause.unwrap_or_else(|| status.to_string())))
+    let mut reports = Reports::new(video.duration, watch);
+    let (written, patience) = (unfinished.path(), tools.patience);
+    let errors = move |errors| cause(errors, codecs);
+    match follow::run(&mut command, written, patience, stop, &mut reports, errors) {
+        Err(error) => Err(failed(error.to_string())),
+        Ok(End::Blocked) => Err(Failure::ConverterBlocked { after: patience }),
+        Ok(End::Exited { status, .. }) if status.success() => Ok(reports.converted),
+        Ok(End::Exited { status, errors }) => {
+            let cause = errors.flatten();
+            Err(failed(cause.unwrap_or_else(|| status.to_string())))
+        }
     }
 }
 
@@ -116,43 +124,4 @@ fn cause(errors: impl BufRead, codecs_read: Vec<String>) -> Option<String> {
         }
     }
     cause.or(of_original)
-}
-
-/// Reads what `ffmpeg -progress` writes for programs: lines such as `out_time_us=4000000`,
-/// each report ended by `progress=`. Gives how much was converted in the end, if it is known.
-fn follow(
-    reports: impl BufRead,
-    total: Duration,
-    watch: &mut dyn FnMut(Progress),
-) -> Option<Duration> {
-    let (mut done, mut speed) = (None, None);
-    for line in reports.lines().map_while(Result::ok) {
-        let Some((key, value)) = line.split_once('=') else {
-            continue;
-        };
-        let value = value.trim();
-        match key {
-            // "N/A" before the first image.
-            "out_time_us" => done = value.parse().ok().map(Duration::from_micros),
-            // How many times faster than the video plays, since the start: "2.5x".
-            "speed" => {
-                let number = value.strip_suffix('x').and_then(|v| v.parse::<f64>().ok());
-                speed = number.filter(|speed| *speed > 0.0);
-            }
-            "progress" => {
-                if let Some(done) = done {
-                    watch(Progress {
-                        done,
-                        total,
-                        left: speed.and_then(|speed| {
-                            let left = total.saturating_sub(done).as_secs_f64();
-                            Duration::try_from_secs_f64(left / speed).ok()
-                        }),
-                    });
-                }
-            }
-            _ => {}
-        }
-    }
-    done
 }
