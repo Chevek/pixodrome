@@ -224,7 +224,18 @@ free_inotify() {
     used="$({ find_inotify; podman unshare bash -c "$(declare -f find_inotify); find_inotify"; } | sort -u | wc -l)"
     echo $(($(inotify_limit) - used))
 }
-find_inotify() { find /proc/[0-9]*/fd -lname anon_inode:inotify 2> /dev/null || true; }
+# Not with "find": it aborts now and then, when a process ends while it reads /proc.
+find_inotify() {
+    python3 -I -c '
+import glob, os
+for path in glob.iglob("/proc/[0-9]*/fd/*"):
+    try:
+        if os.readlink(path) == "anon_inode:inotify":
+            print(path)
+    except OSError:
+        pass
+'
+}
 
 # Waits until this many instances are free (40), before systemd starts. Fails after
 # PIXODROME_INOTIFY_WAIT seconds (45 minutes). Until inotify_is_taken, no other container

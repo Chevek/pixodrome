@@ -456,18 +456,19 @@ rm -r "$copy"
 rm -r "$projects" "$HOME/.config" "$HOME/Mes vidéos" "$HOME/Papiers"
 
 # Killed before each command that it runs, one after the other: Resolve is whole, or it is not there.
+# Each command adds its line, and never rewrites the others: those of a pipe start together.
 mkdir "$work/killing"
 for tool in cat chmod cmp comm cp cut dirname find flock grep head ls mkdir mv od realpath rm rmdir sed sort stat sync tr unsquashfs; do
     # shellcheck disable=SC2016  # for the tool itself
-    printf '#!/usr/bin/bash\nread -r left < "$LEFT"\necho $((left - 1)) > "$LEFT"\n((left > 0)) || kill -KILL 0\nexec /usr/bin/%s "$@"\n' "$tool" > "$work/killing/$tool"
+    printf '#!/usr/bin/bash\necho >> "$STARTED"\nmapfile started < "$STARTED"\n((${#started[@]} <= ALLOWED)) || kill -KILL 0\nexec /usr/bin/%s "$@"\n' "$tool" > "$work/killing/$tool"
     chmod +x "$work/killing/$tool"
 done
-export LEFT="$work/left"
+export STARTED="$work/started"
 # In a group of its own. Fails once it was not killed.
 killed_before() {
     local code=0
-    echo "$1" > "$LEFT"
-    (PATH="$work/killing:$PATH" setsid --wait "$script" "${@:2}" || exit) > "$work/last" 2>&1 || code=$?
+    : > "$STARTED"
+    (ALLOWED="$1" PATH="$work/killing:$PATH" setsid --wait "$script" "${@:2}" || exit) > "$work/last" 2>&1 || code=$?
     [[ $code != 0 ]] || return 1
     [[ $code == 137 ]] || { echo "FAIL it ends by itself with $code: $(cat "$work/last")"; exit 1; }
 }
