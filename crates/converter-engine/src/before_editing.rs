@@ -39,7 +39,7 @@ pub struct KeptSound {
     /// What converts it. None if it is copied.
     pub encoder: Option<&'static str>,
     /// What a use asks for. None before editing.
-    pub(crate) wish: Option<&'static SoundWish>,
+    pub(crate) wish: Option<SoundWish>,
 }
 
 impl KeptSound {

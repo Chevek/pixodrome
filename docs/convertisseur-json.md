@@ -16,7 +16,7 @@ pixodrome-converter after-editing --json --yes --for youtube,tv VIDÉO…
 
 **Sortie standard** : un objet JSON par ligne, au fil de l'eau. Une commande mal écrite donne le code 2 et un texte sur la sortie d'erreur, sans JSON.
 
-- `--folder DOSSIER` demande un autre dossier ; `--lighter`, avant le montage, des fichiers plus légers ; `--for`, après le montage, les [usages](#usages), séparés par des virgules. Sans `--for` : `share-anywhere`.
+- `--folder DOSSIER` demande un autre dossier ; `--lighter`, avant le montage, des fichiers plus légers ; `--for`, après le montage, les [usages](#usages), séparés par des virgules. Sans `--for` : `share-anywhere`. `--limit discord=50MB` change la limite d'un service : `MB`, `GB`, `MiB` ou `GiB`.
 - **`--yes` évite la question.** Il n'écrase toujours rien : un nom pris reçoit un numéro. Sans lui, la commande écrit `question` et attend une ligne : `y` ou `yes` accepte, toute autre réponse ou la fin de l'entrée refuse. Rien n'est écrit avant.
 - **Arrêter** : envoyer `SIGTERM`, `SIGINT` ou `SIGHUP` à la commande, pas à `ffmpeg`. Le fichier commencé est supprimé, les fichiers finis restent, et `report` vient. Avant le début des conversions, le signal termine la commande sans `report`, et rien n'est écrit. Un signal que la commande était chargée d'ignorer au lancement, comme `SIGHUP` avec `nohup`, le reste.
 - Fermer la sortie n'arrête pas une conversion commencée.
@@ -45,6 +45,7 @@ pixodrome-converter after-editing --json --yes --for youtube,tv VIDÉO…
 | `question` | | la réponse est attendue sur l'entrée standard. Absent avec `--yes`, ou s'il n'y a rien à convertir |
 | `file-started` | `position`, `video`, `file`, `uses` | la conversion vers ce fichier commence. Son nom peut encore changer, s'il est pris entre-temps |
 | `progress` | `position`, `share`, `seconds_left`, `all_share`, `all_seconds_left` | environ deux fois par seconde : le fichier en cours, puis l'ensemble. Un temps inconnu vaut `null` |
+| `file-again` | `position`, `uses`, `size`, `limit` | le fichier fini dépasse la limite d'un service : il est refait, plus petit, une seule fois. `share` repart de 0, `all_share` ne recule pas. Il compte toujours pour un seul fichier, et `file-finished` ne vient qu'à la fin |
 | `file-finished` | `position`, `result` | le [résultat](#résultat-dun-fichier) de ce fichier |
 
 L'ensemble est une estimation : une vidéo y compte pour sa durée et la taille de ses images, et une vidéo en échec y compte comme faite.
@@ -89,7 +90,7 @@ Dans `files` de `decided`. Les codecs et les encodeurs ont le nom que `ffprobe` 
 | Champ | Sens |
 |---|---|
 | `codec` | celui de l'image de la vidéo |
-| `format` | ce qu'elle devient : avant le montage, `dnxhr-hq`, `dnxhr-hqx`, `dnxhr-sq`, ou `copied`, copiée telle quelle ; après, `h264`, `h265-10-bit` ou `vp9` |
+| `format` | ce qu'elle devient : avant le montage, `dnxhr-hq`, `dnxhr-hqx`, `dnxhr-sq`, ou `copied`, copiée telle quelle ; après, `h264`, `h265-10-bit` ou `vp9`, ou `copied` pour une vidéo déjà sous la limite d'un service |
 | `image_reason` | absent si elle est copiée, et après le montage. `codec` : Resolve ne lit pas ce codec. `irregular` : ses images sont irrégulières. `turned` : le fichier dit seulement qu'il faut la tourner. `old-file` : un ancien fichier, comme un `.avi`, dont la copie serait dans le désordre |
 | `made_regular` | absent si elle est copiée. `true` : ses images étaient irrégulières et deviennent régulières, même si ce n'est pas la raison principale |
 | `sounds` | pour chaque son gardé, `number`, `codec`, et `encoder`, ou `copied`. Un son est converti quand Resolve ne le lirait pas : il serait muet, sans erreur |
@@ -102,13 +103,14 @@ Après le montage, aussi :
 | Champ | Sens |
 |---|---|
 | `uses` | les [usages](#usages) de ce fichier, plusieurs s'ils ont besoin du même. **C'est lui, et non `format`, qui distingue deux fichiers d'une vidéo** |
-| `width`, `height` | la nouvelle image, une fois droite. Jamais plus grande que l'ancienne |
+| `width`, `height` | la nouvelle image, une fois droite. Jamais plus grande que l'ancienne. Absents, comme `images_per_second` et `hdr_lost`, si elle est copiée |
 | `images_per_second` | nombre décimal |
 | `hdr_lost` | `true` : la vidéo est en HDR, et ce fichier ne l'est plus. À dire avant de commencer |
 | `channels`, dans chaque élément de `sounds` | nombre de canaux du son dans ce fichier : 2 en stéréo |
 | `sounds_not_taken` | numéros des sons qui pourraient être lus, mais que ce fichier ne prend pas |
 | `size_varies` | `true` : `size` n'est qu'un ordre de grandeur, car la taille dépend de ce que montre la vidéo |
-| `size_limits` | pour chaque usage qui en a une, `use`, `size`, la limite du service, et `respected`. `false` : rien ne garantit encore que le fichier passe dessous. À dire |
+| `size_limits` | pour chaque usage qui en a une, `use`, `size`, et `checked`, le jour où la page du service a été lue, ou `null` si la limite vient de `--limit`. Le fichier ne la dépasse jamais : ce serait un échec, `over-limit` |
+| `good_up_to_seconds` | `null` si l'image sera bonne. Sinon, la limite la rendra mauvaise : à dire avant de commencer, avec cette durée, jusqu'à laquelle la vidéo resterait bonne |
 
 ### Usages
 
@@ -131,6 +133,7 @@ Après le montage, aussi :
 | `converter-blocked` | `seconds` | `ffmpeg` n'a rien fait pendant ce temps, cinq minutes, et a été arrêté |
 | `file-not-written` | `detail` | le fichier n'a pas pu être créé ou terminé |
 | `disk-full` | | le disque s'est rempli en route : le fichier est plus gros qu'estimé, ou autre chose y a été écrit |
+| `over-limit` | `size`, `limit` | le fichier dépasse encore la limite du service, même refait |
 | `too-large-for-disk` | | le fichier a dépassé 4 Gio en route, sur un disque en FAT32 |
 
 ## Raisons d'un refus
@@ -149,4 +152,5 @@ Dans `skipped`, pour une vidéo, et dans `reason` de `refused` :
 | `cannot-write` | `encoder`, nommé par `ffmpeg` | ce `ffmpeg` n'a pas cet encodeur : de même |
 | `image-too-small` | `format`, `width`, `height`, `least_width`, `least_height` | l'image, une fois droite, est plus petite que ce que ce format accepte |
 | `folder-missing`, `folder-not-writable` | `folder` | le dossier d'arrivée n'existe pas, ou est protégé : en proposer un autre |
+| `too-long-for-limit` | `limit`, `good_up_to_seconds` | trop longue pour la limite du service, même à la plus basse qualité ; et la durée jusqu'à laquelle elle serait bonne |
 | `too-large-for-disk` | `folder`, `size`, `largest` | ce disque est en FAT32, qui n'accepte aucun fichier de plus de 4 Gio |

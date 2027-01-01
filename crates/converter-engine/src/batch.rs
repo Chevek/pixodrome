@@ -9,7 +9,7 @@ use crate::decide::decide;
 use crate::describe::describe;
 use crate::disks::{self, Disk};
 use crate::files::{folder_of, is_left_over, same_path};
-use crate::produce::produce;
+use crate::produce::{Step, produce};
 use crate::tools::Codecs;
 use crate::{
     Decision, Outcome, Output, Progress, Refusal, RefusedUses, Request, Stop, Tools, Video, Wanted,
@@ -55,6 +55,14 @@ pub enum Event<'a> {
         number: usize,
         file: Progress,
         all: Overall,
+    },
+    /// The new file is over the limit of a service, in bytes: it is made again, smaller, and
+    /// its progress starts again. It happens once at most for a file.
+    Again {
+        number: usize,
+        output: &'a Output,
+        size: u64,
+        limit: u64,
     },
     Finished {
         number: usize,
@@ -202,6 +210,7 @@ impl Batch {
         let mut pace = Pace {
             all: self.plans().map(Plan::work).sum(),
             finished: 0.0,
+            share: 0.0,
             per_second: None,
         };
         let mut report = Report { videos: Vec::new() };
@@ -215,9 +224,20 @@ impl Batch {
                     }
                     watch(Event::Started { number, output });
                     let work = video.work(output);
-                    let outcome = produce(video, output, tools, stop, &mut |file| {
-                        let all = pace.overall(work, file);
-                        watch(Event::Progress { number, file, all });
+                    let outcome = produce(video, output, tools, stop, &mut |step| match step {
+                        Step::Progress(file) => {
+                            let all = pace.overall(work, file);
+                            watch(Event::Progress { number, file, all });
+                        }
+                        Step::Again { size, limit } => {
+                            pace.again(work);
+                            watch(Event::Again {
+                                number,
+                                output,
+                                size,
+                                limit,
+                            });
+                        }
                     });
                     pace.finished += work;
                     watch(Event::Finished {
@@ -284,9 +304,17 @@ struct Pace {
     /// Whatever became of it.
     finished: f64,
     per_second: Option<f64>,
+    /// The last one that was said: it never goes back.
+    share: f64,
 }
 
 impl Pace {
+    /// The same work is to be done once more.
+    fn again(&mut self, work: f64) {
+        self.all += work;
+        self.finished += work;
+    }
+
     fn overall(&mut self, work: f64, file: Progress) -> Overall {
         let share = file.share();
         if let Some(left) = file.left.filter(|left| !left.is_zero()) {
@@ -295,8 +323,9 @@ impl Pace {
         let done = self.finished + work * share;
         let left = self.per_second.filter(|pace| *pace > 0.0);
         let left = left.map(|pace| (self.all - done).max(0.0) / pace);
+        self.share = (done / self.all).min(1.0).max(self.share);
         Overall {
-            share: (done / self.all).min(1.0),
+            share: self.share,
             left: left.and_then(|left| Duration::try_from_secs_f64(left).ok()),
         }
     }
@@ -339,6 +368,8 @@ mod tests {
             file: "a.mp4".into(),
             size,
             other_size: None,
+            good_up_to: None,
+            limits: Vec::new(),
             container: Container::Mp4,
             name: Name::new(Path::new("a.mov"), Path::new("."), "Copy", "mp4"),
         }

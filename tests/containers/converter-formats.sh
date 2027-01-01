@@ -28,8 +28,10 @@ originals() {
     make dnxhr.mkv "${image[@]}" "${sound[@]}" -c:v dnxhd -profile:v dnxhr_hq -pix_fmt yuv422p -c:a pcm_s16le
     # Its images are stored out of order, without saying when each is shown.
     make camera.mpg "${image[@]}" "${sound[@]}" -c:v mpeg2video -b:v 20M -bf 2 -c:a ac3
-    # Left half transparent, as a title to put over another video.
-    make title.mov "${image[@]}" "${sound[@]}" -vf "format=yuva444p10le,geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='if(lt(X,W/2),0,1023)'" \
+    # Left half transparent, as a title to put over another video. Black below, as DaVinci Resolve
+    # shows it alone: its export can then be compared to it.
+    make title.mov "${image[@]}" "${sound[@]}" -vf "format=yuva444p10le,geq=lum='if(lt(X,W/2),64,lum(X,Y))':cb='if(lt(X,W/2),512,cb(X,Y))':\
+cr='if(lt(X,W/2),512,cr(X,Y))':a='if(lt(X,W/2),0,1023)'" \
         -c:v prores_ks -threads 4 -profile:v 4 -c:a pcm_s16le
     # A sound of 24 bits that DaVinci Resolve is not known to read.
     make deep.mkv "${image[@]}" "${sound[@]}" -c:v libsvtav1 -svtav1-params preset=10:lp=2 -pix_fmt yuv420p -c:a pcm_s24be 2> /dev/null
@@ -195,8 +197,11 @@ report_uses() {
         # To play before the end of the download.
         [[ $file != *.mp4 ]] || holds "$(place_of moov "$file") < $(place_of mdat "$file")" ||
             wrong+="${wrong:+$'\n'}its index is not at the start"
+        size="$(stat -c %s "$file")"
+        [[ $file != *Discord* || $size -le 20000000 ]] && [[ $file != *WhatsApp* || $size -le 64000000 ]] ||
+            wrong+="${wrong:+$'\n'}it is over the limit of its service: $size bytes"
         if [[ -z $wrong ]]; then
-            echo "ok   $video for ${expected%%: *}: ${expected#*: }, $(stat -c %s "$file") bytes"
+            echo "ok   $video for ${expected%%: *}: ${expected#*: }, $size bytes"
         else
             echo "FAIL $video for ${expected%%: *}: $wrong"
         fi
@@ -220,6 +225,46 @@ full_disk() {
     fi
     rm ~/noise.mov
 }
+
+# A video of ten minutes for the services that limit the size: 20 MB for Discord, 64 MB for WhatsApp. It
+# moves enough to need the whole limit, and is small enough to be converted in less than a minute.
+long_video() {
+    local code=0 name limit file size before after folder=~/new/long wrong
+    make ~/long.mov -f lavfi -i "testsrc2=s=640x360:r=25:d=600,noise=alls=12:allf=t" -f lavfi -i "sine=f=440:r=48000:d=600" \
+        -c:v libx264 -preset ultrafast -crf 23 -pix_fmt yuv420p -c:a pcm_s16le
+    mkdir "$folder"
+    timeout 300 pixodrome-converter after-editing --for discord,whatsapp --folder "$folder" ~/long.mov > ~/long.output 2>&1 <<< y || code=$?
+    before="$(probe format=duration ~/long.mov)"
+    for name in Discord=20000000 WhatsApp=64000000; do
+        limit="${name#*=}" name="${name%=*}" wrong=""
+        file="$folder/long - $name.mp4"
+        if [[ $code != 0 || ! -f $file ]]; then
+            echo "FAIL ten minutes for $name: the converter ends with $code"$'\n'"$(< ~/long.output)"
+            continue
+        fi
+        size="$(stat -c %s "$file")" after="$(probe format=duration "$file")"
+        # Much less would spoil the image for nothing.
+        holds "$size <= $limit && $size >= $limit * 0.8" || wrong+=" its size is $size bytes for a limit of $limit;"
+        holds "($after - $before)^2 <= 0.1^2" || wrong+=" it lasts $after s instead of $before s;"
+        [[ $(probe stream=codec_name "$file" | xargs) == "h264 aac" ]] || wrong+=" its codecs are wrong;"
+        if [[ -z $wrong ]]; then
+            echo "ok   ten minutes for $name: $size bytes"
+        else
+            echo "FAIL ten minutes for $name:$wrong"
+        fi
+    done
+    # Already under a limit that would spoil its image: it is copied.
+    mkdir "$folder/again"
+    if pixodrome-converter after-editing --yes --for discord --limit discord=25MB --folder "$folder/again" \
+        "$folder/long - Discord.mp4" > ~/long.output 2>&1 && grep -q 'Image: H.264, copied' ~/long.output &&
+        [[ $(image_of "$folder"/again/*) == "$(image_of "$folder/long - Discord.mp4")" ]]; then
+        echo "ok   a video already under the limit keeps its image"
+    else
+        echo "FAIL a video already under the limit: $(< ~/long.output)"
+    fi
+    rm -r ~/long.mov "$folder"
+}
+image_of() { ffmpeg -nostdin -v error -i "$1" -map 0:v -c copy -f md5 -; }
 
 # What the codecs do not say of the video of a phone: HDR in 10 bits, upright, regular.
 phone() {
@@ -289,6 +334,7 @@ wait
     title
     again
     full_disk
+    long_video
     sees "a silent sound" "it is silent" -c:v copy -c:a pcm_s16le -af volume=0
     sees "another image" "its image is not" -c:v dnxhd -profile:v dnxhr_hq -pix_fmt yuv422p -vf hflip -c:a copy
     sees "a video cut short" "it lasts" -c copy -t 1

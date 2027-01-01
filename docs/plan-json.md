@@ -81,6 +81,7 @@ Les mêmes champs dans `retained` et dans `excluded`.
 | `requires` | liste | à appliquer avant, toutes |
 | `requires_any` | liste | à appliquer avant, au moins une |
 | `selected_with` | texte ou `null` | le logiciel avec lequel elle vient d'office, sauf refus. Sans lui, elle n'est nulle part, sauf si elle est là, ajoutée ou refusée |
+| `accompanies` | texte ou `null` | le même lien, mais elle n'a pas besoin de ce logiciel, qui n'est pas dans `requires` : le convertisseur, avec DaVinci Resolve. Elle vient avec son installation, pas avec sa mise à jour, et le désinstaller la désinstalle aussi. Jamais avec `selected_with` |
 | `requires_if_secure_boot` | liste | la clé qui signe ce qu'elle apporte, vide ou d'un seul élément, déduite du `role` : à appliquer avant si Secure Boot est actif, ou à réactiver (Setup Mode). Pas pour ce qui est déjà là et qu'une ancienne clé personnelle a signé |
 | `requires_if_nvidia` | liste | au moins une si une carte NVIDIA a un pilote du catalogue, ou peut-être |
 | `conflicts` | liste | incompatibles avec elle |
@@ -180,7 +181,7 @@ Mêmes codes dans `reason`, dans `other_reasons`, et dans la raison `replacement
 
 | Code | Sens |
 |---|---|
-| `awaiting-local-key` (`key`) | c'est un noyau CachyOS, ou elle remplacerait un pilote en place, avant que la clé `key`, demandée par ce plan, soit confirmée : la clé locale (`secure-boot-mok`) ou celle d'Universal Blue (`universal-blue-key`). Ou c'est un logiciel dont cette clé signera le module, comme la caméra virtuelle d'OBS Studio. Ou elle dépend d'une telle modification. Voir l'avertissement `local-key-first`. La montrer à part. Toujours seule raison |
+| `awaiting-local-key` (`key`) | c'est un noyau CachyOS, ou elle remplacerait un pilote en place, avant que la clé `key`, demandée par ce plan, soit confirmée : la clé locale (`secure-boot-mok`) ou celle d'Universal Blue (`universal-blue-key`). Ou c'est un logiciel dont cette clé signera le module, comme la caméra virtuelle d'OBS Studio. Ou elle dépend d'une telle modification, ou ne vient que pour elle, comme le convertisseur avec DaVinci Resolve. Voir l'avertissement `local-key-first`. La montrer à part. Toujours seule raison |
 | `awaiting-key-removal` (`removal`) | l'entrée EAC, qui vient d'elle-même après `removal` et un redémarrage. Dire de relancer Pixodrome alors |
 | `key-on-request` (`key`) | elle a besoin de cette clé, la clé locale, qui n'est pas enrôlée, et Secure Boot est actif ou à réactiver. L'utilisateur la confirme à l'écran MOK, en deux passages. Rien ne la retient d'office ([ADR 0008](adr/0008-cachyos-sur-demande-avec-secure-boot.md)) : la proposer comme un choix, sans la conseiller |
 | `driver-module-missing` | elle serait retenue, ou l'utilisateur la demande, mais le pilote NVIDIA doit d'abord être réparé. Toujours seule raison |
@@ -646,6 +647,7 @@ Les suivants ont aussi `modification` : son `id`, `#N` si elle n'en a pas, ou `n
 | `software-selected-at-first` | `field` | un logiciel serait retenu sans être demandé, à cause de `default` ou de `choice` |
 | `module-outside-software` | | `needs_module` n'est que pour un logiciel : un pilote a son `role` |
 | `selected-without-need` | `id` | `selected_with` nomme `id`, mais elle n'est pas un logiciel, ou ne le cite pas dans `requires` |
+| `accompanies-wrongly` | `id` | `accompanies` nomme `id`, mais l'une des deux n'est pas un logiciel, ou elle le requiert, ou elle a aussi `selected_with` |
 | `software-without-uninstallation` | | un logiciel n'a ni `uninstall_commands` ni `uninstall_user_commands` : Pixodrome désinstalle tout logiciel qu'il installe |
 | `uninstallation-outside-software` | `field` | `field`, réservé aux logiciels, est sur une autre modification |
 | `root-field-without-commands` | `field` | seul root lit ce champ, mais elle n'a aucune commande root |
@@ -685,6 +687,7 @@ Les suivants ont aussi `modification` : son `id`, `#N` si elle n'en a pas, ou `n
 | `default-kernel-followed` | le menu de démarrage démarre le noyau par défaut : `GRUB_DEFAULT` vaut `saved` dans `/etc/default/grub`. `no` si ce fichier n'existe pas |
 | `cachyos-with-local-key` | un noyau CachyOS, autre que celui d'Easy Anti-Cheat, est dans `/boot`, et la clé locale est enrôlée, sans suppression demandée : elle peut le signer, même si Secure Boot est inactif |
 | `removable-mok` | la clé locale, ou l'ancienne, est enrôlée, ou peut-être : `secure_boot.local_key` vaut `enrolled`, `replaced`, `unverified` ou `leaving`. L'utilisateur peut demander sa suppression |
+| `pixodrome-repository` | DNF a un dépôt dont l'identifiant contient `pixodrome`, et `enabled` ne le coupe pas. Lu dans `/etc/yum.repos.d`, sans réseau : rien ne dit que le paquet voulu y est |
 
 ## Données personnelles
 

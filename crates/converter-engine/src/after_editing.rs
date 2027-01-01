@@ -6,9 +6,10 @@ use crate::describe::Sound;
 use crate::formats::Rates;
 use crate::other_formats::OTHER_FORMATS;
 use crate::quality::Goal;
+use crate::size_limit::{Unlimited, reduced};
 use crate::tools::Codecs;
 use crate::uses::{USES, Use};
-use crate::{Refusal, Video, encoder};
+use crate::{Container, Refusal, Video, encoder, size_limit};
 
 /// What is made of a video.
 pub(crate) struct Plan {
@@ -20,7 +21,12 @@ pub(crate) struct Plan {
 }
 
 /// Refused as a whole only if no use could read the video.
-pub(crate) fn plan(video: &Video, uses: &[&'static Use], codecs: &Codecs) -> Result<Plan, Refusal> {
+pub(crate) fn plan(
+    video: &Video,
+    uses: &[&'static Use],
+    limits: &[(&'static Use, u64)],
+    codecs: &Codecs,
+) -> Result<Plan, Refusal> {
     let cannot_read = |codec: &str| Refusal::CannotRead {
         codec: codec.to_owned(),
     };
@@ -43,7 +49,8 @@ pub(crate) fn plan(video: &Video, uses: &[&'static Use], codecs: &Codecs) -> Res
     // In the order of the tables, each once.
     let all = USES.into_iter().chain(OTHER_FORMATS);
     for usage in all.filter(|usage| uses.contains(usage)) {
-        match recipe(video, &sounds, usage, codecs) {
+        let limit = usage.limit(limits).map(|limit| limit.bytes);
+        match recipe(video, &sounds, usage, limit, codecs) {
             Ok(recipe) => match plan.files.iter_mut().find(|(_, same)| *same == recipe) {
                 Some((uses, _)) => uses.push(usage),
                 None => plan.files.push((vec![usage], recipe)),
@@ -58,11 +65,12 @@ fn recipe(
     video: &Video,
     sounds: &[Sound],
     usage: &'static Use,
+    limit: Option<u64>,
     codecs: &Codecs,
 ) -> Result<Recipe, Refusal> {
     let image = &video.image;
     let size = fit(image.upright(), usage.largest);
-    let size = fit_screen(size, usage.screen);
+    let mut size = fit_screen(size, usage.screen);
     let above_1080p = fit(size, Some((1920, 1080))) != size;
     let wish = match &usage.above_1080p {
         Some(wish) if above_1080p => wish,
@@ -83,36 +91,106 @@ fn recipe(
         kept.push(KeptSound {
             sound: sound.clone(),
             encoder: Some(format.sound.encoder),
-            wish: Some(&usage.sound),
+            wish: Some(usage.sound),
         });
     }
     let per_second = match usage.most_images_per_second {
         Some(most) => image.per_second.at_most(most),
         None => image.per_second,
     };
+    let per_second = match format.image.rates {
+        Rates::Any => per_second,
+        Rates::Usual => per_second.usual(),
+    };
+    let mut goal = Goal::level(wish.level, wish.most_megabits, size.0 * size.1);
+    let mut good_up_to = None;
+    if let Some(limit) = limit {
+        let Goal::Level {
+            most_bits_per_second: most,
+            ..
+        } = &mut goal;
+        let unlimited = Unlimited {
+            duration: video.duration,
+            size,
+            per_second,
+            most_bits_per_second: most.unwrap_or(u64::MAX),
+            sound: kept.first().map(|_| &usage.sound),
+            original_bits_per_second: image.bits_per_second,
+        };
+        let fit = unlimited.fit(limit);
+        if !matches!(fit, Ok(None))
+            && let Some(recipe) = as_it_is(video, &kept, usage, limit)
+        {
+            return Ok(recipe);
+        }
+        if let Some(fit) = fit? {
+            (size, *most) = (fit.size, Some(fit.most_bits_per_second));
+            good_up_to = fit.good_up_to;
+            for wish in kept.iter_mut().filter_map(|kept| kept.wish.as_mut()) {
+                wish.kilobits = fit.kilobits;
+            }
+        }
+    }
     Ok(Recipe {
         image: Some(NewImage {
             format,
             reason: None,
             width: size.0,
             height: size.1,
-            per_second: match format.image.rates {
-                Rates::Any => per_second,
-                Rates::Usual => per_second.usual(),
-            },
+            per_second,
             loses_hdr: image.is_hdr() && !format.image.deep,
             loses_transparency: image.transparent && !format.image.transparent,
             encoder,
-            goal: Some(Goal::level(wish.level, wish.most_megabits, size.0 * size.1)),
+            goal: Some(goal),
+            pixels: None,
             options: wish.options,
         }),
         sounds: kept,
         container: format.container,
+        good_up_to,
     })
 }
 
-/// Reduced to fit, never enlarged, whichever side is the longer. These formats want even
-/// numbers.
+/// The image copied, if the service plays it and the file stays under its limit: making it
+/// again could only spoil it.
+fn as_it_is(
+    video: &Video,
+    sounds: &[KeptSound],
+    usage: &'static Use,
+    limit: u64,
+) -> Option<Recipe> {
+    let image = &video.image;
+    let plays = |profile: &str| usage.copied_profiles.contains(&profile);
+    let suits = image.codec == "h264"
+        && image.profile.as_deref().is_some_and(plays)
+        && !image.irregular
+        && !image.turned
+        && !image.is_hdr()
+        && fit(image.upright(), usage.largest) == image.upright()
+        && usage
+            .most_images_per_second
+            .is_none_or(|most| image.per_second.at_most(most) == image.per_second);
+    let sounds = sounds
+        .iter()
+        .cloned()
+        .map(|kept| match kept.sound.codec.as_str() {
+            "aac" if kept.channels() == kept.sound.channels => KeptSound {
+                encoder: None,
+                wish: None,
+                ..kept
+            },
+            _ => kept,
+        });
+    let recipe = Recipe {
+        image: None,
+        sounds: sounds.collect(),
+        container: Container::Mp4,
+        good_up_to: None,
+    };
+    (suits && size_limit::is_under(size(video, &recipe), limit)).then_some(recipe)
+}
+
+/// Reduced to fit, whichever side is the longer.
 fn fit((width, height): (u64, u64), largest: Option<(u64, u64)>) -> (u64, u64) {
     let turn = |(longer, shorter)| match width >= height {
         true => (longer, shorter),
@@ -123,14 +201,10 @@ fn fit((width, height): (u64, u64), largest: Option<(u64, u64)>) -> (u64, u64) {
 
 /// The same for a screen that does not turn: its width, then its height.
 fn fit_screen((width, height): (u64, u64), screen: Option<(u64, u64)>) -> (u64, u64) {
-    let even = |side: u64, scale: f64| ((side as f64 * scale / 2.0).round() as u64 * 2).max(2);
     let scale = screen.map_or(1.0, |(widest, highest)| {
         (widest as f64 / width as f64).min(highest as f64 / height as f64)
     });
-    if scale >= 1.0 {
-        return (width / 2 * 2, height / 2 * 2);
-    }
-    (even(width, scale), even(height, scale))
+    reduced((width, height), scale)
 }
 
 /// The sounds of the video that this file does not have, though `ffmpeg` can read them.
@@ -144,7 +218,10 @@ pub(crate) fn other_sounds(recipe: &Recipe, video: &Video, left_out: &[Sound]) -
 /// Estimated, in bytes.
 pub(crate) fn size(video: &Video, recipe: &Recipe) -> u64 {
     let seconds = video.duration.as_secs_f64();
-    let image = recipe.image.as_ref().map_or(0, |new| new.bytes(video));
-    let sounds = recipe.sounds.iter().map(|kept| kept.bytes(seconds));
+    // The whole original, if its image is copied: with its sounds, which are small.
+    let image = recipe.image.as_ref();
+    let image = image.map_or(video.size, |new| new.bytes(video));
+    let sounds = recipe.sounds.iter().filter(|kept| kept.encoder.is_some());
+    let sounds = sounds.map(|kept| kept.bytes(seconds));
     sounds.fold(image, u64::saturating_add)
 }

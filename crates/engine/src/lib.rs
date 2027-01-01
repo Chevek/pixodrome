@@ -135,6 +135,6 @@ pub use setup_mode::{KERNEL_IN_USE_CHECK, OTHER_KERNELS_CHECK};
 pub use software_conflicts::{SoftwareLoss, StoppedSoftware, lost_with_secure_boot};
 pub use states::{RunCheck, State, UndeterminedReason};
 pub use unfinished_driver::{OutOfSpace, UNFINISHED_DRIVER_CHECK, UnfinishedDriver};
-pub use uninstall::{Notice, notices_here, uninstall_objections};
+pub use uninstall::{Notice, notices_here, uninstall_objections, uninstalled_with};
 pub use unknown_code::UnknownCode;
 pub use user_data::{DataFound, DataPath, UserData, Whereabouts, user_data};

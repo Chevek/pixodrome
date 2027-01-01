@@ -1,9 +1,9 @@
 //! The sentences about the uses of a finished video.
 
-use pixodrome_converter_engine::{Output, Plan, Video};
+use pixodrome_converter_engine::{Limit, Output, Plan, Use, Video};
 
 use crate::text::{
-    BECOMES_REGULAR, SIZE_VARIES, codec, left_out, name, names, place, size, sound_label,
+    BECOMES_REGULAR, SIZE_VARIES, at_most, codec, left_out, name, names, place, size, sound_label,
 };
 
 /// Measured: documentations/recherche-convertisseur.md, "Tailles et durées".
@@ -21,8 +21,13 @@ pub fn decision(plan: &Plan) -> String {
         }
         text += &contents(video, output);
         text += &format!("Estimated size: {}\n", size(output.size));
-        if output.size_varies() {
-            text += SIZE_VARIES;
+        text += match (output.size_varies(), output.limits.is_empty()) {
+            (false, _) => "",
+            (true, true) => SIZE_VARIES,
+            (true, false) => "It depends on what the video shows, but stays under the limit.\n",
+        };
+        for (usage, limit) in &output.limits {
+            text += &limit_of(usage, limit);
         }
         text += &warnings(output);
     }
@@ -31,6 +36,10 @@ pub fn decision(plan: &Plan) -> String {
 
 fn contents(video: &Video, output: &Output) -> String {
     let mut text = String::new();
+    if output.image.is_none() {
+        let image = codec(&video.image.codec);
+        text += &format!("Image: {image}, copied as it is\n");
+    }
     if let Some(new) = &output.image {
         let (before, after) = (codec(&video.image.codec), new.format.name);
         let pixels = |(width, height)| format!("{width} × {height}");
@@ -73,8 +82,29 @@ fn contents(video: &Video, output: &Output) -> String {
     text
 }
 
+fn limit_of(usage: &Use, limit: &Limit) -> String {
+    let (name, bytes) = (usage.name, size(limit.bytes));
+    match limit.checked {
+        Some(day) => format!(
+            "Limit of {name}: {bytes}, as its site said on {day}. Another one, as with a \
+             subscription: --limit {}=SIZE\n",
+            usage.code
+        ),
+        None => format!("Limit of {name}: {bytes}, as you asked\n"),
+    }
+}
+
 fn warnings(output: &Output) -> String {
     let mut text = String::new();
+    if let (Some(good_up_to), Some(limit)) = (output.good_up_to, output.smallest_limit()) {
+        text += &format!(
+            "Warning: the image will look bad for {}: this video is too long for {}. Up to about {}, it \
+             stays good.\n",
+            names(&output.uses),
+            size(limit),
+            at_most(good_up_to)
+        );
+    }
     if let Some(new) = &output.image {
         let uses = names(&output.uses);
         if new.loses_hdr {
@@ -89,16 +119,6 @@ fn warnings(output: &Output) -> String {
             text += &format!(
                 "Warning: {} is very slow to make: {SLOW}\n",
                 new.format.name
-            );
-        }
-    }
-    for usage in &output.uses {
-        if let Some(limit) = usage.size_limit {
-            text += &format!(
-                "Warning: {} accepts {} at most, and this version does not see to it yet: check \
-                 the size of the new file.\n",
-                usage.name,
-                size(limit)
             );
         }
     }

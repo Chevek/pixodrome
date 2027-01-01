@@ -15,6 +15,8 @@ use pixodrome_engine::{
     SIGNED_DRIVER_KERNEL, UNFINISHED_DRIVER_CHECK,
 };
 
+const DNF_REPOSITORIES: &str = "/etc/yum.repos.d";
+
 /// Where the hook of the EAC entry says which startup options prevent it.
 pub const EAC_ENTRY_BLOCKED: &str = "/var/lib/pixodrome/eac-boot-entry-blocked";
 
@@ -59,6 +61,7 @@ impl FakeMachine {
             .file("/etc/default/grub", "GRUB_DEFAULT=saved\n")
             // Without its kernels: only a CachyOS one matters here, for the local key.
             .dir("/boot", &[])
+            .dir(DNF_REPOSITORIES, &[])
             .command(DRIVER_MODULE_CHECK, 0, "")
             .command(KEPT_KERNEL_CHECK, 0, "")
             .command(UNFINISHED_DRIVER_CHECK, 0, "")
@@ -353,6 +356,13 @@ impl FakeMachine {
     pub fn unreadable_dir(mut self, path: &str, error: io::ErrorKind) -> Self {
         self.directories.insert(path.into(), Err(error));
         self
+    }
+
+    /// DNF uses a repository of Pixodrome, which has the package of the converter.
+    pub fn pixodrome_repository(self) -> Self {
+        let name = "pixodrome.repo";
+        self.dir(DNF_REPOSITORIES, &[name])
+            .file(&format!("{DNF_REPOSITORIES}/{name}"), "[pixodrome]\n")
     }
 
     pub fn env(mut self, name: &str, value: Option<&str>) -> Self {

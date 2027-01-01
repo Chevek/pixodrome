@@ -13,8 +13,11 @@ pub struct Use {
     pub code: &'static str,
     /// In English, as the name of the new file says it.
     pub name: &'static str,
-    /// The largest file that the service accepts, in bytes. Not respected yet.
-    pub size_limit: Option<u64>,
+    /// The largest file that the service accepts, unless the user says another one.
+    pub size_limit: Option<Limit>,
+    /// The parts of H.264 that it plays, as `ffprobe` names them: an image that the limit would
+    /// spoil is then copied, if it is small enough.
+    pub(crate) copied_profiles: &'static [&'static str],
     pub(crate) image: Wish,
     /// For an image larger than 1080p, if it needs something else.
     pub(crate) above_1080p: Option<Wish>,
@@ -28,6 +31,23 @@ pub struct Use {
     pub(crate) sound: SoundWish,
 }
 
+/// The largest file that a service accepts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limit {
+    pub bytes: u64,
+    /// The day when the page of the service was read, such as `2027-01-01`. None for a limit
+    /// that the user gives.
+    pub checked: Option<&'static str>,
+}
+
+/// Counted in millions of bytes even if the service may mean MiB, which are larger.
+const fn megabytes(number: u64, checked: &'static str) -> Option<Limit> {
+    Some(Limit {
+        bytes: number * 1_000_000,
+        checked: Some(checked),
+    })
+}
+
 #[derive(Debug, PartialEq)]
 pub(crate) struct Wish {
     pub format: &'static Format,
@@ -38,13 +58,25 @@ pub(crate) struct Wish {
     pub options: &'static [&'static str],
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SoundWish {
     /// In thousands of bits per second.
     pub kilobits: u64,
     pub most_channels: u64,
     /// Only the first sound: most players and services ignore the others.
     pub only_first: bool,
+}
+
+impl Use {
+    /// That of the user, if there is one among these.
+    pub(crate) fn limit(&'static self, chosen: &[(&'static Use, u64)]) -> Option<Limit> {
+        let mine = chosen.iter().rfind(|(usage, _)| *usage == self);
+        let mine = mine.map(|(_, bytes)| Limit {
+            bytes: *bytes,
+            checked: None,
+        });
+        mine.or(self.size_limit)
+    }
 }
 
 pub(crate) const H264_FOR_ALL: Wish = Wish {
@@ -65,6 +97,7 @@ pub(crate) const ANYWHERE: Use = Use {
     code: "share-anywhere",
     name: "Share Anywhere",
     size_limit: None,
+    copied_profiles: &["Constrained Baseline", "Baseline", "Main", "High"],
     image: H264_FOR_ALL,
     above_1080p: None,
     largest: Some((1920, 1080)),
@@ -83,6 +116,7 @@ pub static USES: [&Use; 8] = [
         code: "youtube",
         name: "YouTube",
         size_limit: None,
+        copied_profiles: &[],
         image: Wish {
             format: &H264,
             level: Level::High,
@@ -109,7 +143,9 @@ pub static USES: [&Use; 8] = [
     &Use {
         code: "whatsapp",
         name: "WhatsApp",
-        size_limit: Some(64_000_000),
+        size_limit: megabytes(64, "2027-01-01"),
+        // The only one that never has the images that WhatsApp on Android does not read.
+        copied_profiles: &["Constrained Baseline"],
         image: Wish {
             // WhatsApp on Android does not read all of H.264.
             options: &["-profile:v", "main", "-bf", "0"],
@@ -121,7 +157,7 @@ pub static USES: [&Use; 8] = [
     &Use {
         code: "discord",
         name: "Discord",
-        size_limit: Some(20_000_000),
+        size_limit: megabytes(20, "2027-01-01"),
         ..ANYWHERE
     },
     &Use {
@@ -152,6 +188,7 @@ pub static USES: [&Use; 8] = [
         code: "copy",
         name: "Copy",
         size_limit: None,
+        copied_profiles: &[],
         image: Wish {
             format: &H265_10_BIT,
             level: Level::High,

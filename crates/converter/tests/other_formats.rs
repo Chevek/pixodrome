@@ -134,17 +134,16 @@ fn only_some_formats_keep_transparency_and_the_others_say_it() {
     let (warning, request) = loses("alpha-4444", &["before-editing", "--format", "prores-4444"]);
     assert_eq!(warning, None);
     assert_eq!(option(&request, "-pix_fmt"), Some("yuva444p10le"));
-    let (warning, _) = loses("alpha-ffv1", &["before-editing", "--format", "ffv1"]);
-    assert_eq!(warning, None);
-
+    let opaque = "Warning: what is transparent becomes opaque. To keep it: --format prores-4444.";
     let (warning, _) = loses(
         "alpha-422",
         &["before-editing", "--format", "prores-422-hq"],
     );
-    assert_eq!(
-        warning.as_deref(),
-        Some("Warning: what is transparent becomes opaque. To keep it: --format prores-4444.")
-    );
+    assert_eq!(warning.as_deref(), Some(opaque));
+    // DaVinci Resolve would show nothing of it with its transparency.
+    let (warning, request) = loses("alpha-ffv1", &["before-editing", "--format", "ffv1"]);
+    assert_eq!(warning.as_deref(), Some(opaque));
+    assert_eq!(option(&request, "-pix_fmt"), Some("yuv444p10le"));
     let (warning, _) = loses("alpha-use", &["after-editing", "--for", "youtube"]);
     assert_eq!(
         warning.as_deref(),
@@ -330,6 +329,55 @@ fn formats_and_uses_are_asked_together() {
         &run.output,
         &["One file is enough for Share Anywhere and H.264: they need the same.\n"],
     );
+}
+
+/// A limit is that of a service: it changes nothing for the format.
+#[test]
+fn a_format_goes_with_a_use_that_has_a_limit() {
+    let long = Video::h264_aac(600).image("prores", "mov");
+    let bench = bench("format-and-discord", long);
+    let arguments = ["--for", "discord", "--limit", "discord=50MB", "--format"];
+    let run = bench.run(
+        &[&["after-editing"], &arguments[..], &["h264,av1", "a.mov"]].concat(),
+        "y\n",
+    );
+    assert_eq!(run.exit, 0, "{}", run.errors);
+    let names = ["AV1.mp4", "Discord.mp4", "H.264.mp4"];
+    assert_eq!(
+        run.new_files,
+        names.map(|name| bench.path(format!("a - {name}")))
+    );
+    let parts: Vec<_> = run.output.split("New file: ").collect();
+    let part = |name: &str| *parts.iter().find(|part| part.contains(name)).unwrap();
+    says(
+        part("a - Discord.mp4"),
+        &["Limit of Discord: 50 MB, as you asked\n"],
+    );
+    for name in ["a - H.264.mp4", "a - AV1.mp4"] {
+        assert!(!part(name).contains("imit"), "{}", part(name));
+        says(part(name), &["much smaller or larger"]);
+    }
+    // The size of the image too is its own.
+    let size = |name: &str| part(name).contains("1920 × 1080\n");
+    assert!(size("a - H.264.mp4") && !size("a - Discord.mp4"));
+}
+
+/// Measured with the 21.0.4: it says that the media is offline.
+#[test]
+fn an_ffv1_video_that_davinci_resolve_cannot_show_is_converted() {
+    let run = |name: &str, pixels: &str| {
+        let video = read_by_resolve()
+            .image("ffv1", "matroska,webm")
+            .with("/streams/0/pix_fmt", pixels)
+            .shown_at((0..1800).map(|number| f64::from(number) / 30.0));
+        let bench = bench(name, video);
+        bench
+            .run(&["before-editing", "a.mov"], "y\n")
+            .new_files
+            .len()
+    };
+    assert_eq!(run("ffv1-read", "yuv422p10le"), 0);
+    assert_eq!(run("ffv1-transparent", "yuva444p10le"), 1);
 }
 
 #[test]

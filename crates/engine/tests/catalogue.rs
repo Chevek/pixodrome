@@ -251,6 +251,44 @@ fn only_software_comes_with_what_it_needs() {
     assert_eq!(with("tools", needs), refused());
 }
 
+/// Root installs the camera, and the studio comes without root: the camera cannot require it.
+#[test]
+fn only_software_accompanies_other_software_and_without_needing_it() {
+    let software = format!("category = \"software\"\ndefault = false\n{UNINSTALL}");
+    let with = |fields: &str| {
+        violations(&catalogue(&[
+            ("tool", "auto", ""),
+            ("studio", "optional", &software),
+            ("camera", "optional", fields),
+        ]))
+    };
+    let camera = |fields: &str| format!("{software}\n{fields}");
+    assert_eq!(with(&camera("accompanies = \"studio\"")), []);
+    assert_eq!(
+        with(&camera("accompanies = \"studio\"\nrequires = [\"tool\"]")),
+        []
+    );
+
+    let refused = |id: &str| {
+        let id = id.into();
+        [of("camera", Rule::AccompaniesWrongly { id })]
+    };
+    // It would need it: `selected_with` says so.
+    for needs in ["requires", "requires_any", "requires_if_nvidia"] {
+        let fields = format!("accompanies = \"studio\"\n{needs} = [\"studio\"]");
+        assert_eq!(with(&camera(&fields)), refused("studio"), "{needs}");
+    }
+    let both = "accompanies = \"studio\"\nselected_with = \"studio\"\nrequires = [\"studio\"]";
+    assert_eq!(with(&camera(both)), refused("studio"));
+    assert_eq!(with(&camera("accompanies = \"tool\"")), refused("tool"));
+    assert_eq!(with(&camera("accompanies = \"camera\"")), refused("camera"));
+    let tool = "category = \"tools\"\ndefault = false\naccompanies = \"studio\"";
+    assert_eq!(with(tool), refused("studio"));
+    let (field, id) = ("accompanies".into(), "nothing".into());
+    let unknown = of("camera", Rule::UnknownReference { field, id });
+    assert_eq!(with(&camera("accompanies = \"nothing\"")), [unknown]);
+}
+
 #[test]
 fn only_software_says_that_it_needs_a_module() {
     let with = |fields: &str| {

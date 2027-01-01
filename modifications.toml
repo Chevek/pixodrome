@@ -19,6 +19,13 @@
 #              pilote ou un noyau s'il ne cite qu'eux ; sinon, il se contente de ce que le plan retient
 # selected_with  seulement un logiciel, et un logiciel que son requires cite : retenu avec lui, sauf
 #              refus. Sans lui, le plan n'en dit rien, sauf s'il est déjà là
+# accompanies  à la place du précédent, pour un logiciel qui s'installe sans celui qu'il accompagne :
+#              retenu avec lui, sauf refus, mais pas avec sa mise à jour ; il attend avec lui si une
+#              clé doit d'abord être confirmée, et il est sauté avec lui si l'utilisateur ne donne
+#              pas son fichier ou refuse sa licence. Ni requires ni requires_any ne le citent : si
+#              l'un a des commands et pas l'autre, c'est impossible.
+#              Un échec de l'un n'arrête pas l'autre. Désinstaller celui qu'il accompagne le
+#              désinstalle aussi, par ses propres commandes
 # needs_module  seulement un logiciel : il ne sert à rien sans un module du noyau, compilé ici pour
 #              le noyau de Fedora, que Secure Boot peut refuser. La clé locale le signe si elle est
 #              enrôlée, et il ne la demande jamais. Un noyau CachyOS par défaut a déjà ce module.
@@ -1382,7 +1389,7 @@ category = "software"
 requires = ["davinci-resolve-packages"]
 requires_any = ["rocm", "cuda", "cuda-580xx", "nvidia-signed", "nvidia-signed-580xx", "intel-opencl"]
 title = "DaVinci Resolve"
-notice = "It needs a graphics card that can compute, with its driver. This is the free version. It reads neither H.264 nor H.265 video, nor AAC sound, which most phones, cameras and screen recorders make: such a video has no image, or is silent without any error. It cannot export an ordinary MP4 video either. Convert these videos before you edit them."
+notice = "It needs a graphics card that can compute, with its driver. This is the free version. It reads neither H.264 nor H.265 video, nor AAC sound, which most phones, cameras and screen recorders make: such a video has no image, or is silent without any error. It cannot export an ordinary MP4 video either. Pixodrome Converter converts these videos before you edit them, and your finished one afterwards. It comes with DaVinci Resolve, unless you refuse it or the plan says why it cannot come."
 notice_if_only = { id = "intel-opencl", says = "On this computer, DaVinci Resolve could only use the Intel graphics card, and this is not tested: it may not open, or be very slow. You can try it, then uninstall it if it does not work." }
 windows = "DaVinci Resolve"
 summary = "Unpacks the file that you downloaded in a folder of Pixodrome in your home directory, without running the installer that it contains, and adds DaVinci Resolve to the menu of the apps, for your account only. Your projects are copied first, and an update then takes the place of the former version."
@@ -1478,6 +1485,41 @@ user_data = [
 ]
 
 # ───────────────────────────── Polices ────────────────────────────
+
+# Le paquet séparé de ce dépôt (packaging/pixodrome.spec). Sans dépôt de Pixodrome, qui n'existe pas
+# avant l'étape 8 de la feuille de route, il ne vient pas et le plan le dit : DaVinci Resolve
+# s'installe alors sans échec. Il recommande ffmpeg, que les codecs apportent avant lui : sans
+# install_weak_deps, il l'apporterait à leur place, et DNF pourrait le retirer avec lui. « pgrep » ne
+# connaît que les 15 premières lettres d'un programme.
+[[modification]]
+id = "pixodrome-converter"
+mode = "optional"
+default = false
+category = "software"
+accompanies = "davinci-resolve"
+when = ["pixodrome-repository"]
+requires = ["multimedia-codecs"]
+title = "Pixodrome Converter"
+windows = "Shutter Encoder"
+summary = "Installs a program that converts your videos for DaVinci Resolve, then your finished video for the Internet, a phone or a TV. It never changes the original one. It has no window yet: in a terminal, its command is pixodrome-converter."
+source = "https://github.com/Chevek/pixodrome"
+check = '''
+rpm -q pixodrome-converter
+'''
+commands = '''
+dnf install -y --setopt=install_weak_deps=False pixodrome-converter
+'''
+uninstall_summary = "Removes Pixodrome Converter and its command."
+uninstall_commands = '''
+dnf remove -y pixodrome-converter
+'''
+uninstall_removes = ["pixodrome-converter"]
+uninstall_notices = [
+    { says = "No video is touched: the original ones and the converted ones stay where they are." },
+]
+check_open = '''
+pgrep -x pixodrome-conve
+'''
 
 [[modification]]
 id = "microsoft-fonts"

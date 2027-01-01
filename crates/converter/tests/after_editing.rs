@@ -179,7 +179,8 @@ fn an_image_is_reduced_but_never_enlarged_and_stays_upright() {
     );
     size(
         "after-upright-720",
-        image(2160, 3840),
+        // Short enough for its limit.
+        image(2160, 3840).with("/format/duration", "30"),
         "whatsapp",
         "H.264, 720 × 1280 (reduced from 2160 × 3840)\n",
     );
@@ -199,7 +200,7 @@ fn an_image_is_reduced_but_never_enlarged_and_stays_upright() {
     size(
         "after-odd",
         image(641, 361),
-        "discord",
+        "share-anywhere",
         "H.264, 640 × 360\n",
     );
     // ffmpeg has turned it before its filters.
@@ -258,22 +259,6 @@ fn the_loss_of_hdr_is_said_before_the_question_for_each_use_that_has_it() {
         // The decoder of DNxHR says something else.
         assert!(filters.contains("colorspace=bt2020nc"), "{filters}");
     }
-}
-
-#[test]
-fn the_limits_that_are_not_respected_yet_are_said() {
-    let bench = bench("after-limits", montage());
-    let (run, _) = convert(&bench, "youtube,whatsapp,discord");
-    let (before, _) = run.output.split_once("[y/N]").unwrap();
-    says(
-        before,
-        &[
-            "WhatsApp accepts 64 MB at most, and this version does not see to it yet: check the \
-             size of the new file.\n",
-            "Discord accepts 20 MB at most",
-        ],
-    );
-    assert!(!before.contains("YouTube accepts"), "{before}");
 }
 
 #[test]

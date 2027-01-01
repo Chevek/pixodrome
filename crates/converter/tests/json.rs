@@ -332,6 +332,7 @@ fn says_what_each_file_is_for() {
             "sounds": [{ "number": 1, "codec": "pcm_s16le", "encoder": "aac", "channels": 2 }],
             "sounds_not_taken": [2],
             "size_limits": [],
+            "good_up_to_seconds": null,
             "file": place("a - Share Anywhere, TV.mp4"),
             "size": shared["size"],
             "size_varies": true,
@@ -348,7 +349,7 @@ fn says_what_each_file_is_for() {
         (
             &json!(["whatsapp"]),
             &json!("h264"),
-            &json!([{ "use": "whatsapp", "size": 64_000_000, "respected": false }])
+            &json!([{ "use": "whatsapp", "size": 64_000_000, "checked": "2027-01-01" }])
         )
     );
     let refused = json!([{
@@ -367,4 +368,46 @@ fn says_what_each_file_is_for() {
     let report = &events.last().unwrap()["videos"][0];
     assert_eq!(report["files"][1]["uses"], each[1]);
     assert_eq!(report["refused_uses"], refused);
+}
+
+#[test]
+fn says_what_a_limit_changes() {
+    let montage = Video::h264_aac(1500).image("dnxhd", "mov");
+    let bench = Bench::new("json-limit")
+        .video("a.mov", montage)
+        .during_conversion("bytes=51000000");
+    let limited = |limit: &str| {
+        let uses = ["--for", "discord", "--limit", limit, "a.mov"];
+        let options = [&["after-editing", "--json", "--yes"], &uses[..]].concat();
+        let run = bench.run(&options, "");
+        assert_eq!((run.exit, run.new_files.len()), (1, 0), "{}", run.output);
+        events(&run)
+    };
+    let twice = limited("discord=50MB");
+    let file = &twice[0]["videos"][0]["files"][0];
+    let limit = json!([{ "use": "discord", "size": 50_000_000, "checked": null }]);
+    assert_eq!(file["size_limits"], limit);
+    let good = file["good_up_to_seconds"].as_u64().unwrap();
+    assert!((60..1500).contains(&good), "{file}");
+    let again = json!({
+        "event": "file-again",
+        "position": 1,
+        "uses": ["discord"],
+        "size": 51_000_000,
+        "limit": 50_000_000,
+    });
+    assert_eq!(named(&twice, "file-again"), [&again]);
+    // What is done in all never goes back.
+    let shares = named(&twice, "progress").into_iter();
+    let shares: Vec<_> = shares.map(|event| event["all_share"].as_f64()).collect();
+    assert!(shares.is_sorted() && shares.len() == 4, "{shares:?}");
+    let reason = json!({ "code": "over-limit", "size": 51_000_000, "limit": 50_000_000 });
+    let report = &twice.last().unwrap()["videos"][0]["files"];
+    assert_eq!(report.as_array().unwrap().len(), 1);
+    assert_eq!(report[0]["reason"], reason);
+
+    let refused = &limited("discord=2MB")[0]["videos"][0]["refused_uses"][0]["reason"];
+    assert_eq!(refused["code"], "too-long-for-limit");
+    assert_eq!(refused["limit"], 2_000_000);
+    assert!(refused["good_up_to_seconds"].as_u64().unwrap() > 0);
 }

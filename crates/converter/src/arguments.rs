@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use pixodrome_converter_engine::formats::BEFORE_EDITING;
 use pixodrome_converter_engine::other_formats::OTHER_FORMATS;
 use pixodrome_converter_engine::uses::{DEFAULT, USES};
-use pixodrome_converter_engine::{Quality, Wanted};
+use pixodrome_converter_engine::{Quality, Use, Wanted};
 
-use crate::text;
+use crate::{limits, text};
 
 pub const USAGE: &str = "\
 Usage: pixodrome-converter before-editing [OPTION]... VIDEO...
@@ -35,6 +35,9 @@ overwritten. Ctrl+C stops: the finished files stay.
                  choose the format yourself: one before editing, even if
                  DaVinci Resolve already reads the video; several after
                  editing, with commas, alone or with --for. See: list
+  --limit USE=SIZE
+                 the largest file that this use accepts, for whatsapp and
+                 discord, such as discord=50MB with a subscription
   --lighter      before editing, make smaller files, with a little less quality
   --folder DIR   put the new files there, instead of beside each original
   --yes          do not ask
@@ -58,6 +61,8 @@ pub enum Command {
         /// At least one.
         videos: Vec<PathBuf>,
         wanted: Wanted,
+        /// In bytes, instead of those of the services.
+        limits: Vec<(&'static Use, u64)>,
         folder: Option<PathBuf>,
         /// Without the question.
         agreed: bool,
@@ -77,6 +82,7 @@ pub fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Command, St
     };
     let (mut videos, mut folder, mut lighter, mut format) = (Vec::new(), None, false, None);
     let (mut agreed, mut json, mut uses) = (false, false, Vec::new());
+    let mut limits = Vec::new();
     while let Some(argument) = arguments.next() {
         match argument.to_str() {
             Some("--help") => return Ok(Command::Help),
@@ -101,8 +107,13 @@ pub fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Command, St
             }
             Some("--for") if !before_editing => {
                 let given = arguments.next().ok_or("Say which use after --for.")?;
-                uses.extend(read_codes(&given, &USES, "use", |usage| usage.code)?);
+                uses.extend(read_uses(&given)?);
             }
+            Some("--limit") if !before_editing => {
+                let given = arguments.next().ok_or("Say which limit after --limit.")?;
+                limits.extend(limits::read(&given)?);
+            }
+            Some("--limit") => return Err("--limit is only for after-editing.".into()),
             Some("--lighter") => return Err("--lighter is only for before-editing.".into()),
             Some("--for") => return Err("--for is only for after-editing.".into()),
             Some("--yes") => agreed = true,
@@ -125,6 +136,7 @@ pub fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Command, St
     if uses.is_empty() {
         uses.push(DEFAULT);
     }
+    limits::check(&limits, &uses)?;
     Ok(Command::Convert {
         videos,
         wanted: match (before_editing, format) {
@@ -133,6 +145,7 @@ pub fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Command, St
             (true, None) => Wanted::BeforeEditing(Quality::High),
             (false, _) => Wanted::AfterEditing(uses),
         },
+        limits,
         folder,
         agreed,
         json,
@@ -156,6 +169,14 @@ fn read_list(arguments: impl Iterator<Item = OsString>) -> Result<Command, Strin
         }
     }
     Ok(Command::List { all, json })
+}
+
+fn read_uses(given: &OsStr) -> Result<Vec<&'static Use>, String> {
+    read_codes(given, &USES, "use", |usage| usage.code)
+}
+
+pub fn read_use(code: &str) -> Result<&'static Use, String> {
+    read_uses(code.as_ref()).map(|uses| uses[0])
 }
 
 /// Separated by commas, each one among these. `what` names them in the message.

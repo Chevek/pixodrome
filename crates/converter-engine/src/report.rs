@@ -56,6 +56,12 @@ pub enum Refusal {
         size: u64,
         largest: u64,
     },
+    /// Even the lowest quality would be over the limit of the service, in bytes.
+    TooLongForLimit {
+        limit: u64,
+        /// How long the video could be for a good image.
+        good_up_to: Duration,
+    },
 }
 
 /// How the production of a file ended.
@@ -88,4 +94,6 @@ pub enum Failure {
     DiskFull,
     /// The new file is larger than estimated, and than what its disk accepts: it is in FAT32.
     TooLargeForDisk,
+    /// The new file is over the limit of the service, though it was made twice. In bytes.
+    OverLimit { size: u64, limit: u64 },
 }

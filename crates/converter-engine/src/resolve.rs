@@ -11,10 +11,27 @@ pub(crate) fn containers(image: &Image) -> &'static [Container] {
         "dnxhd" => &[Container::Mov, Container::Mxf],
         "apv" | "cfhd" | "mjpeg" | "mpeg2video" | "mpeg4" | "png" | "prores" => &[Container::Mov],
         "av1" => &[Container::Matroska, Container::Mov],
-        "ffv1" | "vp8" => &[Container::Matroska],
+        "ffv1" if ffv1_pixels(&image.pixels).is_none() => &[Container::Matroska],
+        "vp8" => &[Container::Matroska],
         "vp9" if image.bits == 8 => &[Container::Matroska],
         _ => &[],
     }
+}
+
+/// It shows nothing of an FFV1 image whose pixels are stored in some ways: those to write
+/// instead, with no other loss than transparency. None if it reads these ones.
+pub(crate) fn ffv1_pixels(pixels: &str) -> Option<String> {
+    let others = match pixels {
+        "gbrap10le" | "gbrap12le" | "gbrap14le" => pixels.replacen("gbrap", "gbrp", 1),
+        "ya8" => "gray".into(),
+        // Almost the same: no other one has as many bits.
+        "yuv420p16le" | "yuv422p16le" | "yuv444p16le" => "gbrp16le".into(),
+        _ if pixels.starts_with("yuva") && pixels.ends_with("p16le") => "gbrp16le".into(),
+        _ => pixels
+            .strip_prefix("yuva")
+            .map(|rest| format!("yuv{rest}"))?,
+    };
+    Some(others)
 }
 
 pub(crate) fn reads_sound(codec: &str, container: Container) -> bool {

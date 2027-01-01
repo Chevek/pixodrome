@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use rustix::fs::{Access, access};
 
@@ -11,8 +12,8 @@ use crate::files::{Name, folder_of};
 use crate::formats::{ImageSize, dnxhr_bytes};
 use crate::quality::{Goal, Level};
 use crate::tools::Codecs;
-use crate::uses::Use;
-use crate::{Format, Rate, Refusal, Video, after_editing, encoder};
+use crate::uses::{Limit, Use};
+use crate::{Format, Rate, Refusal, Video, after_editing, encoder, resolve};
 
 /// What the user wants to do with a video.
 #[derive(Debug, Clone)]
@@ -30,6 +31,8 @@ pub enum Wanted {
 #[derive(Debug, Clone)]
 pub struct Request<'a> {
     pub wanted: Wanted,
+    /// After editing, the limits that the user changes, in bytes.
+    pub limits: &'a [(&'static Use, u64)],
     /// Where the new files go: beside the original without one.
     pub folder: Option<&'a Path>,
 }
@@ -52,7 +55,7 @@ pub struct RefusedUses {
 }
 
 /// A file to make.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Output {
     /// What it is for, after editing: several uses if they need the same. Empty before editing.
     pub uses: Vec<&'static Use>,
@@ -60,6 +63,8 @@ pub struct Output {
     pub image: Option<NewImage>,
     /// In the order of the video.
     pub sounds: Vec<KeptSound>,
+    /// How long the video could be for a good image, if a limit makes this one bad.
+    pub good_up_to: Option<Duration>,
     /// Those that could be read, but that its uses do not take.
     pub other_sounds: Vec<Sound>,
     pub file: PathBuf,
@@ -67,6 +72,8 @@ pub struct Output {
     pub size: u64,
     /// The size with the other [`Quality`]. None if it would change nothing.
     pub other_size: Option<u64>,
+    /// The file is never over them: those of its uses that have one.
+    pub limits: Vec<(&'static Use, Limit)>,
     pub(crate) container: Container,
     pub(crate) name: Name,
 }
@@ -77,6 +84,8 @@ pub(crate) struct Recipe {
     pub image: Option<NewImage>,
     pub sounds: Vec<KeptSound>,
     pub container: Container,
+    /// See [`Output::good_up_to`].
+    pub good_up_to: Option<Duration>,
 }
 
 /// What the image is converted to.
@@ -96,6 +105,8 @@ pub struct NewImage {
     pub(crate) encoder: &'static str,
     /// None if the format says it.
     pub(crate) goal: Option<Goal>,
+    /// How its pixels are stored, if the format leaves the choice.
+    pub(crate) pixels: Option<String>,
     /// Other arguments of `ffmpeg`.
     pub(crate) options: &'static [&'static str],
 }
@@ -117,6 +128,10 @@ impl NewImage {
             loses_hdr: false,
             loses_transparency: video.image.transparent && !format.image.transparent,
             encoder: format.image.encoder,
+            pixels: match format.image.size {
+                ImageSize::Lossless { .. } => resolve::ffv1_pixels(&video.image.pixels),
+                _ => None,
+            },
             goal: (format.image.size == ImageSize::Varies)
                 .then(|| Goal::level(Level::High, None, width * height)),
             options: &[],
@@ -169,6 +184,11 @@ impl Output {
         image.is_some_and(|new| !matches!(new.format.image.size, ImageSize::Dnxhr { .. }))
     }
 
+    /// In bytes: a file for several uses respects the limit of each. None without a limit.
+    pub fn smallest_limit(&self) -> Option<u64> {
+        self.limits.iter().map(|(_, limit)| limit.bytes).min()
+    }
+
     /// Whether the image is smaller than that of the video.
     pub fn is_reduced(&self, video: &Video) -> bool {
         let (width, height) = video.image.upright();
@@ -184,10 +204,12 @@ impl Output {
             uses: Vec::new(),
             image: recipe.image,
             sounds: recipe.sounds,
+            good_up_to: recipe.good_up_to,
             other_sounds: Vec::new(),
             file: name.available(&BTreeSet::new()),
             size,
             other_size: None,
+            limits: Vec::new(),
             container: recipe.container,
             name,
         }
@@ -220,7 +242,7 @@ pub(crate) fn decide(
         Wanted::BeforeEditingIn(format) => {
             before(video, Quality::High, Some(*format), folder, codecs)
         }
-        Wanted::AfterEditing(uses) => after(video, uses, folder, codecs),
+        Wanted::AfterEditing(uses) => after(video, uses, request.limits, folder, codecs),
     }
 }
 
@@ -244,6 +266,7 @@ fn before(
             image: plan.image,
             sounds: plan.sounds,
             container: plan.container,
+            good_up_to: None,
         };
         outputs.push(Output {
             other_size,
@@ -260,16 +283,19 @@ fn before(
 fn after(
     video: &Video,
     uses: &[&'static Use],
+    limits: &[(&'static Use, u64)],
     folder: &Path,
     codecs: &Codecs,
 ) -> Result<Decision, Refusal> {
-    let plan = after_editing::plan(video, uses, codecs)?;
+    let plan = after_editing::plan(video, uses, limits, codecs)?;
     check_folder(folder)?;
     let files = plan.files.into_iter().map(|(uses, recipe)| {
         let names: Vec<_> = uses.iter().map(|usage| usage.name).collect();
         let other_sounds = after_editing::other_sounds(&recipe, video, &plan.left_out);
         let size = after_editing::size(video, &recipe);
+        let limit = |usage: &&'static Use| Some((*usage, usage.limit(limits)?));
         Output {
+            limits: uses.iter().filter_map(limit).collect(),
             uses,
             other_sounds,
             ..Output::new(video, recipe, size, &names.join(", "), folder)

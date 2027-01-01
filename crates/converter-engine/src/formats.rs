@@ -194,10 +194,11 @@ pub static FFV1: Format = Format {
     container: Container::Matroska,
     image: ImageFormat {
         encoder: "ffv1",
-        // In the pixels of the original. Each image in parts that are read at once.
+        // In the pixels of the original, if DaVinci Resolve reads them: `NewImage::pixels`.
+        // Each image in parts that are read at once.
         options: &["-level", "3", "-slices", "24", "-g", "1"],
         deep: true,
-        transparent: true,
+        // It could be kept, but DaVinci Resolve does not read most of these images.
         colours: Colours::Kept,
         size: ImageSize::Lossless { percent: 45 },
         ..USUAL

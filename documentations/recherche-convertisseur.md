@@ -84,6 +84,50 @@ H.264 et VP9 sont écrits en 8 bits : la vidéo perd le HDR, et l'image doit êt
 - Un fichier en H.265 10 bits garde PQ, HLG, BT.2020 et les luminances de l'écran d'origine.
 - Une vidéo en BT.601, en RVB, en niveaux complets (0 à 255) ou aux couleurs d'un écran P3 garde ses couleurs : un rouge `be2f20` reste à 4 niveaux près (9.0.3, 01/01/2027).
 
+### Tenir sous une limite
+
+Discord et WhatsApp refusent un fichier trop gros. La limite et la durée donnent ce qui reste à chaque seconde d'image ; les réglages sont dans `crates/converter-engine/src/size_limit.rs`. Mesures : `ffmpeg` 9.0.3, Fedora 45, 01/01/2027.
+
+Ressemblance à l'original, de 0 à 100 ([VMAF](https://github.com/Netflix/vmaf), modèle `vmaf_v0.6.1`), de 8 secondes en 1080p, une fois l'image agrandie à sa taille d'origine. Entre parenthèses, la définition que le convertisseur choisit ; après la barre, le résultat de la meilleure des six essayées (1080, 720, 540, 480, 360 et 240) :
+
+| Vidéo | 180 kb/s | 300 | 500 | 800 | 1 300 | 2 200 |
+|---|---|---|---|---|---|---|
+| mire presque fixe | 75 (360) / 97 | 81 (480) / 97 | 85 (540) / 98 | 90 (720) / 98 | 90 (720) / 98 | 98 (1080) / 98 |
+| dessin animé, calme | 64 (360) / 66 | 77 (480) / 77 | 85 (540) / 85 | 90 (720) / 90 | 92 (720) / 93 | 95 (1080) / 95 |
+| mire qui bouge | 63 (360) / 63 | 71 (480) / 71 | 78 (540) / 80 | 83 (720) / 83 | 85 (720) / 86 | 91 (1080) / 91 |
+| film, mains et machine | 43 (360) / 43 | 56 (540) / 60 | 66 (720) / 74 | 81 (720) / 84 | 88 (1080) / 91 | 97 (1080) / 97 |
+| film, plan lent | 39 (360) / 39 | 52 (540) / 52 | 63 (720) / 65 | 74 (720) / 75 | 82 (1080) / 83 | 90 (1080) / 90 |
+| dessin fin, glisse lentement, grain | 14 (360) / 14 | 24 (480) / 31 | 44 (540) / 44 | 47 (720) / 52 | 55 (720) / 62 | 79 (1080) / 79 |
+| dessin animé, action | 20 (360) / 20 | 29 (480) / 31 | 41 (540) / 41 | 49 (720) / 52 | 62 (720) / 63 | 68 (1080) / 74 |
+| dessin fin, zoom | 1 (360) / 1 | 2 (480) / 3 | 8 (540) / 14 | 12 (720) / 24 | 31 (720) / 32 | 12 (1080) / 40 |
+| dessin fin, secoué, grain | 1 (360) / 4 | 2 (480) / 10 | 8 (540) / 17 | 12 (720) / 25 | 27 (720) / 34 | 28 (1080) / 48 |
+
+Film : extraits de [Tears of Steel](https://mango.blender.org/) ; dessin animé : de [Big Buck Bunny](https://peach.blender.org/), à 60 images par seconde. Les autres sont fabriquées avec `ffmpeg`. Les deux dernières, des dessins très fins qui bougent sans cesse, ne ressemblent à aucun montage.
+
+- **Un pixel a besoin d'environ 0,75 bit par seconde**, quel que soit le nombre d'images : en dessous, une image plus petite est meilleure, même agrandie. 1080p demande donc 1,6 Mb/s, 720p 0,7, 540p 0,4. Entre 0,7 et 0,8, la perte moyenne face au meilleur choix est la plus faible : 4 points. Une image presque fixe y perd le plus.
+- **« Mauvais » : moins que ce que demande 540p**, environ 390 kb/s. C'est là que la vidéo du milieu du tableau passe sous 60. **Seuil provisoire**, jusqu'à ce que le mainteneur ait regardé de vrais résultats (ticket nº 255) : un seul nombre, `SMALLEST_GOOD_SIDE`.
+- Une vidéo en 1080p reste donc bonne jusqu'à 5 minutes pour Discord, et 18 pour WhatsApp.
+- **Refusé** sous 0,4 bit par pixel en 240p, 41 kb/s : à sa plus basse qualité, x264 en écrit encore 25 à 38 pour une image agitée, et 63 pour la pire du tableau.
+- **Le son** prend un huitième du total, entre 64 et 192 kb/s. Le conteneur ajoute 18 octets par image et 14 par morceau de son, soit 10 kb/s à 30 images par seconde.
+- **x264 obéit au débit maximal** : aucun fichier n'a dépassé la limite, même du bruit pur ou des carrés au hasard. Refaire un fichier n'a donc été essayé qu'avec un faux `ffmpeg`.
+- **Une vidéo calme reste petite** : la qualité demandée est celle de « partager partout », et la limite n'est qu'un plafond.
+- **Une vidéo H.264 déjà sous la limite est copiée**, si la limite abîmerait son image. Dans un autre codec, elle garde sa définition tant que la limite laisse deux fois son débit.
+
+Le convertisseur lui-même, sur 40 secondes sans son, avec une limite réduite en proportion, comme si la vidéo durait ce temps pour Discord :
+
+| Vidéo | 1 min | 3 min | 5 min | 10 min |
+|---|---|---|---|---|
+| mire presque fixe | 98 | 90 | 85 | 75 |
+| mire qui bouge | 92 | 82 | 77 | 66 |
+| film, 40 s d'affilée | 95 | 86 | 78 | 63 |
+| film, plan lent | 90 | 73 | 61 | 44 |
+| dessin animé, 40 s d'affilée | 91 | 75 | 66 | 50 |
+| dessin animé, action | 70 | 48 | 38 | 25 |
+
+Chaque fichier faisait de 79 à 96 % de la limite, sauf la mire presque fixe, plus petite. Le film est averti dès 5 minutes, les autres à 10.
+
+**Écarté : encoder en deux passes** (`-pass 1`, `-pass 2`). À 450 kb/s en 540p, sur 40 secondes à plusieurs plans, la moyenne est la même (76 au lieu de 77 pour le film, 63 au lieu de 64 pour le dessin animé), mais les pires moments sont nettement meilleurs (69 au lieu de 49, 44 au lieu de 23). Il faudrait lire la vidéo deux fois et garder des fichiers provisoires, environ 70 Mo pour dix minutes [D]. À reprendre si le mainteneur trouve les scènes agitées trop laides.
+
 ## Tailles et durées
 
 - 1080p à 30 images par seconde : DNxHR LB 339 Mo par minute, SQ 1 091, HQ 1 651. En 4K, environ quatre fois plus [D].
@@ -171,12 +215,14 @@ Mesuré le 01/01/2027, `ffmpeg` 9.0.3, Fedora 45, sur de courtes vidéos fabriqu
 | le `ffmpeg` de RPM Fusion | rien ne change | rien ne change |
 
 - **Un `ffmpeg` venu avec le convertisseur repart avec lui.** DNF le note « Weak Dependency », et `dnf install ffmpeg`, qui le trouve déjà là, n'y change rien. Installé avant, ou par `dnf swap`, il est noté « User » et reste. Pour le garder : `dnf mark user ffmpeg` ([`fedora.md`](fedora.md#retirer-un-paquet-sans-en-emporter-dautre)).
+- **Installé ou retiré par Pixodrome, il n'emporte pas `ffmpeg`** : les codecs du catalogue passent avant lui, il vient sans ce qu'il recommande, et `packaging/pixodrome.actions` empêche DNF de retirer ce qui ne sert plus. Vrai aussi s'il était venu à la main avec `ffmpeg`. Essayé avec DaVinci Resolve : les deux installés, l'un retiré, puis les deux (`tests/containers/uninstall.sh --only-resolve`, dépôt local, Fedora 44 et 45, 01/01/2027).
 - **Une mise à jour du convertisseur ne l'apporte pas** s'il manquait : ajouter le dépôt de RPM Fusion après coup ne suffit pas, il faut `dnf install ffmpeg` (essayé avec un paquet factice).
 
 ## À vérifier avant ou pendant la spec
 
 - [ ] Les époques et appareils marqués [M].
-- [ ] Les limites de WhatsApp et de Discord ne sont pas encore respectées : la commande le dit. Elles changent souvent ; l'utilisateur pourra les modifier.
+- [ ] Les limites de WhatsApp et de Discord, qui changent souvent : lues le 01/01/2027, date que la commande affiche (`size_limit`, `crates/converter-engine/src/uses.rs`).
+- [ ] Le seuil d'un résultat « mauvais » : [provisoire](#tenir-sous-une-limite).
 - [ ] Un fichier pour WhatsApp, envoyé depuis un téléphone Android ; un H.265 sur un iPhone ; une clé USB sur une vraie télé, en HDR aussi.
 - [ ] Écrire avec une carte NVIDIA (NVENC) et une carte Intel (VA-API).
 - [ ] Une vraie vidéo de téléphone, irrégulière et tournée, dans Resolve : image droite, et son synchronisé jusqu'à la fin. Fait seulement avec `ffmpeg`, sur une vidéo fabriquée.

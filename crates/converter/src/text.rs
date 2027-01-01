@@ -59,6 +59,15 @@ fn duration(duration: Duration) -> String {
     }
 }
 
+/// A duration that must not be exceeded: never rounded up.
+pub fn at_most(duration: Duration) -> String {
+    match duration.as_secs() {
+        seconds @ ..120 => format!("{seconds} s"),
+        seconds @ ..7200 => format!("{} min", seconds / 60),
+        seconds => format!("{} h", seconds / 3600),
+    }
+}
+
 /// A time in a video, as players show it.
 fn clock(time: Duration) -> String {
     let seconds = time.as_secs();
@@ -396,12 +405,22 @@ pub fn refusal(video: &Path, uses: &[&Use], refusal: &Refusal) -> String {
             place(folder),
             size(*largest)
         ),
+        Refusal::TooLongForLimit { limit, good_up_to } => format!(
+            "{video} cannot be converted{uses}: it is too long for {}, even with the lowest quality. \
+             Up to about {}, the image stays good.\n",
+            size(*limit),
+            at_most(*good_up_to)
+        ),
     }
 }
 
 /// What the user can do. The same text can suit several videos. May be empty.
 pub fn advice(refusal: &Refusal) -> &'static str {
     match refusal {
+        Refusal::TooLongForLimit { .. } => {
+            "Shorten the video. If your subscription accepts larger files, say it, such as with\n\
+             --limit discord=50MB.\n"
+        }
         Refusal::ToolMissing(_)
         | Refusal::ToolFailed { .. }
         | Refusal::CannotRead { .. }
@@ -430,6 +449,14 @@ pub fn disk_full(disk: &Disk, batch: &Batch) -> String {
         size(disk.needed),
         size(disk.free),
         place(&disk.folder)
+    )
+}
+
+/// A file over the limit of a service is made a second time.
+pub fn again(limit: u64) -> String {
+    format!(
+        "The new file is over the limit of {}: it is made again, smaller.\n",
+        size(limit)
     )
 }
 
@@ -476,6 +503,9 @@ pub fn failure(video: &Path, uses: &[&Use], failure: &Failure) -> String {
         Failure::DiskFull => "the disk is full".into(),
         Failure::TooLargeForDisk => {
             "the new file is over 4 GB, which its disk, in FAT32, does not accept".into()
+        }
+        Failure::OverLimit { limit, .. } => {
+            format!("the new file is still over the limit of {}", size(*limit))
         }
     };
     format!(

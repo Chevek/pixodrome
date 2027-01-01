@@ -586,12 +586,16 @@ impl<'a, 'i> Follower<'a, 'i> {
         while let Some(held) = selection.modifications().find(|m| {
             let is_waiting = |id: &String| waiting.iter().any(|w| w.id == *id);
             let dependents = resolution.dependents(m, selection);
-            m.on_demand
-                && m.role.is_none()
+            let is_for_these =
+                m.on_demand && !dependents.is_empty() && dependents.iter().all(is_waiting);
+            let accompanied = m.accompanies.as_ref().filter(|software| {
+                let behind = resolution.software_behind(m, selection);
+                behind == Some(software) && selection.choice_behind(&m.id).is_none()
+            });
+            m.role.is_none()
                 && self.analysis.state(m) != State::Done
                 && !is_waiting(&m.id)
-                && !dependents.is_empty()
-                && dependents.iter().all(is_waiting)
+                && (is_for_these || accompanied.is_some_and(is_waiting))
         }) {
             waiting.push(held);
         }

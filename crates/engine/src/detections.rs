@@ -8,6 +8,7 @@ mod gpu_ids;
 mod local_key;
 mod mok;
 mod processor;
+mod repository;
 mod security;
 mod startup_menu;
 mod storage;
@@ -95,12 +96,15 @@ pub enum Detection {
     /// nothing tells apart from it: root then tells, before anything is removed.
     #[serde(rename = "removable-mok")]
     RemovableMok,
+    /// DNF uses a repository of Pixodrome: the packages that only this one has can come.
+    #[serde(rename = "pixodrome-repository")]
+    PixodromeRepository,
 }
 
 impl Detection {
     /// Every detection, in the order of display. The size refers to the last
     /// variant, so that a forgotten one does not compile.
-    pub const ALL: [Self; Self::RemovableMok as usize + 1] = [
+    pub const ALL: [Self; Self::PixodromeRepository as usize + 1] = [
         Self::GpuAmd,
         Self::GpuAmdRocm,
         Self::GpuIntel,
@@ -124,6 +128,7 @@ impl Detection {
         Self::DefaultKernelFollowed,
         Self::CachyosWithLocalKey,
         Self::RemovableMok,
+        Self::PixodromeRepository,
     ];
 }
 
@@ -160,6 +165,7 @@ pub(crate) fn detect(machine: &dyn Machine) -> Detections {
     let mut detections = Detections::default();
     firmware::detect(machine, &mut detections);
     processor::detect(machine, &mut detections);
+    repository::detect(machine, &mut detections);
     security::detect(machine, &mut detections);
     startup_menu::detect(machine, &mut detections);
     storage::detect(machine, &mut detections);

@@ -7,7 +7,7 @@ use crate::arguments;
 use crate::files::Unfinished;
 use crate::follow::{self, End, Reports};
 use crate::tools::{Program, Tools, file_argument};
-use crate::{Failure, Outcome, Output, Stop, Video};
+use crate::{Failure, Outcome, Output, Stop, Video, size_limit};
 
 /// How far a file is.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -27,13 +27,22 @@ impl Progress {
     }
 }
 
-/// Waits for the end, and calls `watch` about twice per second. The original is only read.
+/// What happens while a file is made.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Step {
+    /// About twice per second.
+    Progress(Progress),
+    /// This many bytes are over the limit of a service: the file is made again, smaller.
+    Again { size: u64, limit: u64 },
+}
+
+/// Waits for the end. The original is only read.
 pub(crate) fn produce(
     video: &Video,
     output: &Output,
     tools: &Tools,
     stop: &Stop,
-    watch: &mut dyn FnMut(Progress),
+    watch: &mut dyn FnMut(Step),
 ) -> Outcome {
     match make(video, output, tools, stop, watch) {
         // Whatever ffmpeg answers to it.
@@ -48,13 +57,31 @@ fn make(
     output: &Output,
     tools: &Tools,
     stop: &Stop,
-    watch: &mut dyn FnMut(Progress),
+    watch: &mut dyn FnMut(Step),
 ) -> Result<Outcome, Failure> {
     let file_error = |error: std::io::Error| Failure::File {
         detail: error.to_string(),
     };
     let unfinished = Unfinished::create(&output.name).map_err(file_error)?;
-    let done = run(video, output, &unfinished, tools, stop, watch)?;
+    let run = |output: &Output, watch: &mut dyn FnMut(Step)| {
+        let mut watch_progress = |progress| watch(Step::Progress(progress));
+        let done = run(video, output, &unfinished, tools, stop, &mut watch_progress)?;
+        let size = unfinished.size().map_err(file_error)?;
+        Ok::<_, Failure>((done, size))
+    };
+    let (mut done, mut size) = run(output, watch)?;
+    if let Some(limit) = output.smallest_limit().filter(|limit| size > *limit) {
+        // Only once: what cannot obey would not obey better.
+        if let Some(smaller) = size_limit::smaller(output, size, limit)
+            && !stop.is_requested()
+        {
+            watch(Step::Again { size, limit });
+            (done, size) = run(&smaller, watch)?;
+        }
+        if size > limit {
+            return Err(Failure::OverLimit { size, limit });
+        }
+    }
     let (file, size) = unfinished
         .finish(&output.file, &output.name)
         .map_err(file_error)?;

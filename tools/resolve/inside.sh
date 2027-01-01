@@ -441,7 +441,7 @@ given() {
     export given=yes
     run_script formats.lua
     verdicts
-    [[ $(grep -cE ' image, (sound|no track) ' "$results/formats.txt") == $(find /tmp/clips -type f | wc -l) ]] ||
+    [[ $(grep -cE '(^|[^o]) image, (sound|no track) ' "$results/formats.txt") == $(find /tmp/clips -type f | wc -l) ]] ||
         { echo "FAILED  not all is read"; exit 1; }
     echo "ok      the image and the sound of each file are read"
 }

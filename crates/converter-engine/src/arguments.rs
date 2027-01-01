@@ -42,6 +42,9 @@ pub(crate) fn of(video: &Video, output: &Output) -> Vec<OsString> {
                 add(&["-threads", &threads.to_string()]);
             }
             add(new.format.image.options);
+            if let Some(pixels) = &new.pixels {
+                add(&["-pix_fmt", pixels]);
+            }
             add(new.options);
             for word in new
                 .goal

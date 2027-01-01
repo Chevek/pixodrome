@@ -10,7 +10,8 @@
 #   fails/WORD   ffmpeg fails halfway with this message if WORD is one of its arguments;
 #                fails/always, whatever they are
 #   during       commands of bash that ffmpeg runs halfway; $output is the file it writes, and
-#                $seconds, which they can change, how much of the video it converts
+#                $seconds, which they can change, how much of the video it converts. They can
+#                set $bytes, the size of the finished file
 #   requests/N   each request in order: the program, then its arguments, each ended by \0
 set -euo pipefail
 PATH=/usr/bin
@@ -97,4 +98,5 @@ for rule in "$FAKE_FFMPEG"/fails/*; do
     fi
 done
 echo "the whole video" > "$output"
+[[ -z ${bytes:-} ]] || truncate --size "$bytes" -- "$output"
 report "$((seconds * 1000000))" " 2.0x" end

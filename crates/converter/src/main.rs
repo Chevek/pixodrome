@@ -6,6 +6,7 @@ mod arguments;
 mod choices;
 mod convert;
 mod json;
+mod limits;
 mod progress;
 mod sentences;
 mod signals;
@@ -64,12 +65,14 @@ fn run(command: &Command) -> io::Result<Exit> {
         Command::Convert {
             videos,
             wanted,
+            limits,
             folder,
             agreed,
             json,
         } => {
             let request = Request {
                 wanted: wanted.clone(),
+                limits,
                 folder: folder.as_deref(),
             };
             let in_terminal = output.is_terminal();
