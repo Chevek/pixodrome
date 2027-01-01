@@ -5,6 +5,8 @@ use std::path::{Path, PathBuf};
 
 use rustix::fs::{Access, access};
 
+use crate::before_editing::{self, ImageReason, KeptSound, Plan, Quality};
+use crate::describe::{Container, Sound};
 use crate::files::{Name, folder_of};
 use crate::tools::Codecs;
 use crate::{Format, Refusal, Video};
@@ -13,7 +15,7 @@ use crate::{Format, Refusal, Video};
 #[derive(Debug, Clone, Copy)]
 pub enum Wanted {
     /// A file that DaVinci Resolve reads.
-    BeforeEditing(&'static Format),
+    BeforeEditing(Quality),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -25,16 +27,25 @@ pub struct Request<'a> {
 
 #[derive(Debug)]
 pub struct Decision {
+    /// None if the video is already as wanted: there is nothing to do.
     pub outputs: Vec<Output>,
+    /// The sounds that nothing here can read: no new file has them.
+    pub left_out: Vec<Sound>,
 }
 
 /// A file to make.
 #[derive(Debug)]
 pub struct Output {
-    pub format: &'static Format,
+    /// What the image is converted to, and why. None if it is copied as it is.
+    pub image: Option<(&'static Format, ImageReason)>,
+    /// In the order of the video.
+    pub sounds: Vec<KeptSound>,
     pub file: PathBuf,
     /// Estimated, in bytes.
     pub size: u64,
+    /// The size with the other [`Quality`]. None if it would change nothing.
+    pub other_size: Option<u64>,
+    pub(crate) container: Container,
     pub(crate) name: Name,
 }
 
@@ -45,18 +56,38 @@ pub(crate) fn decide(
     request: Request,
     codecs: &Codecs,
 ) -> Result<Decision, Refusal> {
-    let Wanted::BeforeEditing(format) = request.wanted;
+    let Wanted::BeforeEditing(quality) = request.wanted;
+    let plan = before_editing::plan(video, quality, codecs)?;
+    if plan.already_read {
+        return Ok(Decision {
+            outputs: Vec::new(),
+            left_out: plan.left_out,
+        });
+    }
     let folder = request.folder.unwrap_or_else(|| folder_of(&video.path));
     check_folder(folder)?;
-    check_codecs(video, format, codecs)?;
-    let name = Name::new(&video.path, folder, "DaVinci Resolve", format.extension);
+    let size = before_editing::size(video, &plan);
+    let other_size = before_editing::other_size(video, &plan, quality);
+    let Plan {
+        image,
+        sounds,
+        left_out,
+        container,
+        ..
+    } = plan;
+    let extension = container.extension();
+    let name = Name::new(&video.path, folder, "DaVinci Resolve", extension);
     Ok(Decision {
         outputs: vec![Output {
-            format,
+            image,
+            sounds,
             file: name.available(&BTreeSet::new()),
-            size: size(video, format),
+            size,
+            other_size,
+            container,
             name,
         }],
+        left_out,
     })
 }
 
@@ -67,28 +98,4 @@ fn check_folder(folder: &Path) -> Result<(), Refusal> {
     // Also refused on a card that is locked against writing.
     access(folder, Access::WRITE_OK | Access::EXEC_OK)
         .map_err(|_| Refusal::FolderNotWritable(folder.to_owned()))
-}
-
-fn check_codecs(video: &Video, format: &Format, codecs: &Codecs) -> Result<(), Refusal> {
-    let sounds = video.sounds.iter().map(|sound| &sound.codec);
-    let mut read = std::iter::once(&video.image.codec).chain(sounds);
-    if let Some(codec) = read.find(|codec| !codecs.can_read(codec)) {
-        return Err(Refusal::CannotRead {
-            codec: codec.clone(),
-        });
-    }
-    let written = [format.image.encoder, format.sound.encoder];
-    match written.into_iter().find(|name| !codecs.can_write(name)) {
-        Some(encoder) => Err(Refusal::CannotWrite { encoder }),
-        None => Ok(()),
-    }
-}
-
-fn size(video: &Video, format: &Format) -> u64 {
-    let seconds = video.duration.as_secs_f64();
-    let image = format.image.size.bytes(&video.image, seconds);
-    let sounds = video.sounds.iter();
-    sounds
-        .map(|sound| format.sound.size.bytes(sound, seconds))
-        .fold(image, u64::saturating_add)
 }

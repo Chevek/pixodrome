@@ -8,15 +8,30 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use crate::Refusal;
+use crate::rate::{Rate, Regular};
 use crate::tools::{Program, Tools, detail, file_argument};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Video {
     pub path: PathBuf,
+    /// In bytes.
+    pub size: u64,
+    /// None for one that DaVinci Resolve is not known to read.
+    pub container: Option<Container>,
     pub duration: Duration,
     pub image: Image,
     /// In the order of the file. Empty for a silent video.
     pub sounds: Vec<Sound>,
+    pub subtitles: bool,
+}
+
+/// What holds the image and the sounds together. `ffprobe` has one name for `.mov` and `.mp4`,
+/// and one for `.mkv` and `.webm`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Container {
+    Mov,
+    Matroska,
+    Mxf,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -27,8 +42,18 @@ pub struct Image {
     pub codec: String,
     pub width: u64,
     pub height: u64,
-    /// On average: those of a phone are not regular.
-    pub per_second: f64,
+    /// For each colour of a pixel: 8 in most videos.
+    pub bits: u32,
+    /// The regular rate that suits it.
+    pub per_second: Rate,
+    /// Whether its images do not follow this rate, as those of a phone.
+    pub irregular: bool,
+    /// Whether the file only says that the image has to be turned, as a phone does.
+    pub turned: bool,
+    /// Whether turning it exchanges its width and its height.
+    pub(crate) sideways: bool,
+    /// As `ffprobe` names the way its colours are coded, such as `bt709`.
+    pub(crate) colours: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -37,32 +62,99 @@ pub struct Sound {
     pub codec: String,
     pub channels: u64,
     pub samples_per_second: u64,
+    /// For each sample: 16 in most videos.
+    pub bits: u32,
+}
+
+impl Image {
+    /// The width and the height once it is upright.
+    pub(crate) fn upright(&self) -> (u64, u64) {
+        match self.sideways {
+            true => (self.height, self.width),
+            false => (self.width, self.height),
+        }
+    }
+}
+
+impl Video {
+    /// The place of this sound among all of them, from 1.
+    pub fn number_of(&self, sound: &Sound) -> usize {
+        let before = self.sounds.iter().take_while(|other| *other != sound);
+        before.count() + 1
+    }
+}
+
+impl Container {
+    /// From the name that `ffprobe` gives.
+    fn read(name: &str) -> Option<Self> {
+        match name.split(',').next()? {
+            "mov" => Some(Self::Mov),
+            "matroska" => Some(Self::Matroska),
+            "mxf" => Some(Self::Mxf),
+            _ => None,
+        }
+    }
+
+    /// Its name for `ffmpeg`, to write it.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Mov => "mov",
+            Self::Matroska => "matroska",
+            Self::Mxf => "mxf",
+        }
+    }
+
+    pub(crate) fn extension(self) -> &'static str {
+        match self {
+            Self::Mov => "mov",
+            Self::Matroska => "mkv",
+            Self::Mxf => "mxf",
+        }
+    }
 }
 
 pub fn describe(path: &Path, tools: &Tools) -> Result<Video, Refusal> {
-    check_file(path)?;
+    let size = check_file(path)?;
     let answer = ask(path, tools, &[])?;
     let not_a_video = Refusal::NotAVideo { detail: None };
-    let image = answer.streams.iter().find_map(Stream::image);
-    let image = image.ok_or(not_a_video.clone())?;
+    let of_image = answer.streams.iter().find(|stream| stream.has_image());
+    let stream = of_image.ok_or(not_a_video.clone())?;
+    let average = stream.average_rate().ok_or(not_a_video.clone())?;
+    let per_second = average.per_second();
     let seconds = match answer.format.duration.as_deref().and_then(number) {
         Some(seconds) => seconds,
-        None => count_images(path, tools, &image)? / image.per_second,
+        None => measure(path, tools, stream.index, per_second)?,
     };
     // A picture is a video of one image for ffprobe.
-    let several_images = seconds * image.per_second >= 1.5;
+    let several_images = seconds * per_second >= 1.5;
     let duration = Duration::try_from_secs_f64(seconds).ok();
-    let duration = duration.filter(|_| several_images);
+    let duration = duration
+        .filter(|_| several_images)
+        .ok_or(not_a_video.clone())?;
+    let container = answer
+        .format
+        .format_name
+        .as_deref()
+        .and_then(Container::read);
+    let mut regular = Regular::from_rates(stream.best_rate().unwrap_or(average), average, seconds);
+    if container == Some(Container::Matroska) {
+        // It announces a rate that its images do not always follow.
+        let first_minute = packets(path, tools, stream.index, &["-read_intervals", "%+60"])?;
+        regular = regular.check(times(&first_minute).collect());
+    }
     Ok(Video {
         path: path.to_owned(),
-        duration: duration.ok_or(not_a_video)?,
-        image,
+        size,
+        container,
+        duration,
+        image: stream.image(regular).ok_or(not_a_video)?,
         sounds: answer.streams.iter().filter_map(Stream::sound).collect(),
+        subtitles: answer.streams.iter().any(|stream| stream.is("subtitle")),
     })
 }
 
-/// Before `ffprobe`, whose messages are less clear.
-fn check_file(path: &Path) -> Result<(), Refusal> {
+/// Before `ffprobe`, whose messages are less clear. Gives the size.
+fn check_file(path: &Path) -> Result<u64, Refusal> {
     let unreadable = |error: io::Error| match error.kind() {
         ErrorKind::NotFound => Refusal::FileMissing,
         _ => Refusal::FileUnreadable {
@@ -70,19 +162,46 @@ fn check_file(path: &Path) -> Result<(), Refusal> {
         },
     };
     // Opening something else, such as a pipe, could wait for ever.
-    if !path.metadata().map_err(unreadable)?.is_file() {
+    let about = path.metadata().map_err(unreadable)?;
+    if !about.is_file() {
         return Err(Refusal::NotAFile);
     }
-    File::open(path).map(drop).map_err(unreadable)
+    File::open(path).map_err(unreadable)?;
+    Ok(about.len())
 }
 
-/// For a recording that was interrupted, which does not say how long it is. Reads the whole
-/// file, without decoding it. 0 if it cannot be counted.
-fn count_images(path: &Path, tools: &Tools, image: &Image) -> Result<f64, Refusal> {
-    let answer = ask(path, tools, &["-count_packets"])?;
-    let stream = answer.streams.iter().find(|s| s.index == image.index);
-    let count = stream.and_then(|stream| stream.nb_read_packets.as_deref());
-    Ok(count.and_then(number).unwrap_or(0.0))
+/// How long the image lasts, in seconds, for a recording that was interrupted or made by a
+/// browser, which does not say it. Reads the whole file, without decoding it.
+fn measure(path: &Path, tools: &Tools, index: u32, per_second: f64) -> Result<f64, Refusal> {
+    let packets = packets(path, tools, index, &[])?;
+    let last = times(&packets).max_by(f64::total_cmp);
+    let images = packets.len() as f64;
+    Ok(last.map_or(images / per_second, |last| last + 1.0 / per_second))
+}
+
+/// The images, without decoding them.
+fn packets(
+    path: &Path,
+    tools: &Tools,
+    index: u32,
+    options: &[&str],
+) -> Result<Vec<Packet>, Refusal> {
+    let index = index.to_string();
+    let wanted = [
+        "-select_streams",
+        &index,
+        "-show_entries",
+        "packet=pts_time",
+    ];
+    Ok(ask(path, tools, &[&wanted, options].concat())?.packets)
+}
+
+/// When each image is shown, in seconds.
+fn times(packets: &[Packet]) -> impl Iterator<Item = f64> {
+    let times = packets
+        .iter()
+        .filter_map(|packet| packet.pts_time.as_deref());
+    times.filter_map(number)
 }
 
 fn ask(path: &Path, tools: &Tools, options: &[&str]) -> Result<Answer, Refusal> {
@@ -128,11 +247,20 @@ struct Answer {
     #[serde(default)]
     streams: Vec<Stream>,
     #[serde(default)]
-    format: Container,
+    format: About,
+    /// Only when asked for.
+    #[serde(default)]
+    packets: Vec<Packet>,
+}
+
+#[derive(Deserialize)]
+struct Packet {
+    pts_time: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
-struct Container {
+struct About {
+    format_name: Option<String>,
     duration: Option<String>,
 }
 
@@ -143,14 +271,25 @@ struct Stream {
     codec_name: Option<String>,
     width: Option<u64>,
     height: Option<u64>,
+    pix_fmt: Option<String>,
+    color_space: Option<String>,
     avg_frame_rate: Option<String>,
     r_frame_rate: Option<String>,
-    /// Only when asked to count.
-    nb_read_packets: Option<String>,
     channels: Option<u64>,
     sample_rate: Option<String>,
+    /// 0 for a compressed sound, which gives the other if it knows it.
+    bits_per_sample: Option<u32>,
+    bits_per_raw_sample: Option<String>,
     #[serde(default)]
     disposition: Disposition,
+    #[serde(default)]
+    side_data_list: Vec<SideData>,
+}
+
+#[derive(Deserialize)]
+struct SideData {
+    /// In degrees.
+    rotation: Option<f64>,
 }
 
 #[derive(Deserialize, Default)]
@@ -170,17 +309,37 @@ impl Stream {
         self.codec_name.clone().unwrap_or("unknown".into())
     }
 
-    fn image(&self) -> Option<Image> {
-        if !self.is("video") || self.disposition.attached_pic != 0 {
-            return None;
-        }
-        let rate = [&self.avg_frame_rate, &self.r_frame_rate];
+    fn has_image(&self) -> bool {
+        self.is("video") && self.disposition.attached_pic == 0 && self.average_rate().is_some()
+    }
+
+    /// The one of `ffprobe` is `0/0` if it does not know.
+    fn average_rate(&self) -> Option<Rate> {
+        let average = self.avg_frame_rate.as_deref().and_then(Rate::read);
+        average.or_else(|| self.best_rate())
+    }
+
+    fn best_rate(&self) -> Option<Rate> {
+        self.r_frame_rate.as_deref().and_then(Rate::read)
+    }
+
+    fn image(&self, regular: Regular) -> Option<Image> {
+        let turned = |data: &SideData| data.rotation.is_some_and(|degrees| degrees != 0.0);
+        let sideways = |data: &SideData| {
+            let quarter = |degrees: f64| (degrees.rem_euclid(180.0) - 90.0).abs() < 1.0;
+            data.rotation.is_some_and(quarter)
+        };
         Some(Image {
             index: self.index,
             codec: self.codec(),
             width: self.width?,
             height: self.height?,
-            per_second: rate.into_iter().flatten().find_map(|rate| ratio(rate))?,
+            bits: self.pix_fmt.as_deref().map_or(8, bits),
+            per_second: regular.rate,
+            irregular: regular.irregular,
+            turned: self.side_data_list.iter().any(turned),
+            sideways: self.side_data_list.iter().any(sideways),
+            colours: self.color_space.clone(),
         })
     }
 
@@ -194,17 +353,30 @@ impl Stream {
                 .as_deref()
                 .and_then(number)
                 .unwrap_or(48_000.0) as u64,
+            bits: {
+                let compressed = self.bits_per_raw_sample.as_deref().and_then(number);
+                let bits = self.bits_per_sample.filter(|bits| *bits > 0);
+                bits.or(compressed.map(|bits| bits as u32)).unwrap_or(16)
+            },
         })
+    }
+}
+
+/// How many bits a colour has, from the name of the format of the pixels: `yuv420p` has 8,
+/// `yuv420p10le` and `p010le` have 10, `rgb48le` has 16.
+fn bits(pixels: &str) -> u32 {
+    let name = pixels.trim_end_matches("le").trim_end_matches("be");
+    let start = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    let number: u32 = name[start.len()..].parse().unwrap_or(8);
+    match number % 100 {
+        // "nv12" and "nv16" say how many bits a whole pixel has.
+        bits @ 9..=16 if !start.ends_with('v') => bits,
+        // For three or four colours, or a number with a decimal part.
+        48 | 64 | 32 => 16,
+        _ => 8,
     }
 }
 
 fn number(text: &str) -> Option<f64> {
     text.parse().ok().filter(|number: &f64| number.is_finite())
-}
-
-/// Such as `30000/1001`. `0/0` when unknown.
-fn ratio(text: &str) -> Option<f64> {
-    let (above, below) = text.split_once('/')?;
-    let ratio = number(above)? / number(below)?;
-    (ratio.is_finite() && ratio > 0.0).then_some(ratio)
 }

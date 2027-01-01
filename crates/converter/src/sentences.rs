@@ -4,7 +4,7 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use pixodrome_converter_engine::{Batch, Event, Outcome, Plan, Refusal, Report};
+use pixodrome_converter_engine::{Batch, Event, Outcome, Refusal, Report};
 
 use crate::convert::View;
 use crate::progress::Display;
@@ -25,8 +25,8 @@ impl View for Sentences<'_> {
 
     fn decided(&mut self, batch: &Batch) -> io::Result<()> {
         for planned in &batch.videos {
-            if let Ok(Plan { decision, .. }) = &planned.plan {
-                write!(self.output, "{}", text::decision(&planned.path, decision))?;
+            if let Ok(plan) = &planned.plan {
+                write!(self.output, "{}", text::decision(plan, batch.wanted))?;
                 if batch.videos.len() > 1 {
                     writeln!(self.output)?;
                 }
@@ -85,11 +85,11 @@ impl View for Sentences<'_> {
     }
 
     fn report(&mut self, report: &Report) {
-        // A single refused video is already explained.
+        // All is already said if there was nothing to convert.
         if report
             .videos
             .iter()
-            .all(|video| video.planned.plan.is_err())
+            .all(|video| video.planned.outputs().is_empty())
         {
             return;
         }
@@ -103,6 +103,9 @@ impl View for Sentences<'_> {
                     continue;
                 }
             };
+            if plan.is_already_read() {
+                let _ = write!(self.output, "{}", text::already_read(path));
+            }
             for outcome in &reported.outcomes {
                 let _ = match outcome {
                     Outcome::Done { file, size, only } => {
@@ -119,7 +122,9 @@ impl View for Sentences<'_> {
         }
         if report.videos.len() > 1 {
             let whole = report.videos.iter().filter(|video| video.is_whole());
-            let count = text::count(whole.count(), report.videos.len());
+            let (converted, already_read): (Vec<_>, Vec<_>) =
+                whole.partition(|video| !video.outcomes.is_empty());
+            let count = text::count(converted.len(), already_read.len(), report.videos.len());
             let _ = write!(self.output, "{count}");
         }
     }

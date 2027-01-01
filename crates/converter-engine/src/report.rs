@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::Format;
 use crate::tools::Program;
 
 /// Why nothing starts. Nothing was written.
@@ -34,6 +35,12 @@ pub enum Refusal {
     /// This `ffmpeg` cannot write with this encoder.
     CannotWrite {
         encoder: &'static str,
+    },
+    /// The format to write does not accept so small an image. Each is a width, then a height.
+    ImageTooSmall {
+        format: &'static Format,
+        size: (u64, u64),
+        smallest: (u64, u64),
     },
     FolderMissing(PathBuf),
     FolderNotWritable(PathBuf),

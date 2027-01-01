@@ -6,7 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use pixodrome_converter_engine::{
-    Batch, Completion, Event, Failure, Format, Outcome, Output, Planned, Refusal, Report,
+    Batch, Completion, Event, Failure, ImageReason, KeptSound, Outcome, Output, Plan, Planned,
+    Quality, Refusal, Report, Video, Wanted,
 };
 use serde_json::{Value, json};
 
@@ -14,6 +15,9 @@ use crate::convert::View;
 
 /// Increased when a program that exists would no longer understand.
 const FORMAT: u32 = 1;
+
+/// Instead of a format or of an encoder.
+const COPIED: &str = "copied";
 
 pub struct Json<'a> {
     pub output: &'a mut dyn Write,
@@ -34,8 +38,16 @@ impl View for Json<'_> {
 
     fn decided(&mut self, batch: &Batch) -> io::Result<()> {
         let videos = batch.videos.iter().map(|planned| {
-            let files = planned.outputs().iter().map(decided_file).collect();
-            video(planned, files)
+            let mut about = video(planned, |plan| {
+                let outputs = plan.decision.outputs.iter();
+                outputs
+                    .map(|output| decided_file(&plan.video, output))
+                    .collect()
+            });
+            if let Ok(plan) = &planned.plan {
+                about["left_out"] = left_out(plan);
+            }
+            about
         });
         let disks = batch.disks.iter().map(|disk| {
             json!({
@@ -47,6 +59,7 @@ impl View for Json<'_> {
         self.write(&json!({
             "event": "decided",
             "format": FORMAT,
+            "lighter": matches!(batch.wanted, Wanted::BeforeEditing(Quality::Lighter)),
             "videos": videos.collect::<Vec<_>>(),
             "disks": disks.collect::<Vec<_>>(),
             "unfinished": batch.left_over.iter().map(|file| place(file)).collect::<Vec<_>>(),
@@ -96,17 +109,18 @@ impl View for Json<'_> {
             } => self.write(&json!({
                 "event": "file-finished",
                 "position": number + 1,
-                "result": result(output.format, outcome),
+                "result": result(output, outcome),
             })),
         };
     }
 
     fn report(&mut self, report: &Report) {
         let videos = report.videos.iter().map(|reported| {
-            let outputs = reported.planned.outputs().iter();
-            let files = outputs.zip(&reported.outcomes);
-            let files = files.map(|(output, outcome)| result(output.format, outcome));
-            video(reported.planned, files.collect())
+            video(reported.planned, |plan| {
+                let files = plan.decision.outputs.iter().zip(&reported.outcomes);
+                let files = files.map(|(output, outcome)| result(output, outcome));
+                files.collect()
+            })
         });
         let _ = self.write(&json!({
             "event": "report",
@@ -120,24 +134,66 @@ impl View for Json<'_> {
     }
 }
 
-fn video(planned: &Planned, files: Vec<Value>) -> Value {
+fn video(planned: &Planned, files: impl FnOnce(&Plan) -> Vec<Value>) -> Value {
     let video = given(&planned.path);
     match &planned.plan {
-        Ok(_) => json!({ "video": video, "files": files }),
+        Ok(plan) if plan.is_already_read() => json!({ "video": video, "already_read": true }),
+        Ok(plan) => json!({ "video": video, "files": files(plan) }),
         Err(refusal) => json!({ "video": video, "skipped": reason(refusal) }),
     }
 }
 
-fn decided_file(output: &Output) -> Value {
-    json!({
-        "format": output.format.code,
+fn decided_file(video: &Video, output: &Output) -> Value {
+    let sound = |kept: &KeptSound| {
+        json!({
+            "number": video.number_of(&kept.sound),
+            "codec": kept.sound.codec,
+            "encoder": kept.encoder.unwrap_or(COPIED),
+        })
+    };
+    let mut file = json!({
+        "format": format(output),
+        "codec": video.image.codec,
+        "sounds": output.sounds.iter().map(sound).collect::<Vec<_>>(),
         "file": place(&output.file),
         "size": output.size,
-    })
+        "other_size": output.other_size,
+    });
+    if let Some((_, reason)) = output.image {
+        file["image_reason"] = match reason {
+            ImageReason::Codec => "codec",
+            ImageReason::Irregular => "irregular",
+            ImageReason::Turned => "turned",
+            ImageReason::OldFile => "old-file",
+        }
+        .into();
+        file["made_regular"] = video.image.irregular.into();
+    }
+    file
 }
 
-fn result(format: &Format, outcome: &Outcome) -> Value {
-    let format = format.code;
+/// What the new files of this video do not have.
+fn left_out(plan: &Plan) -> Value {
+    let sounds = plan.decision.left_out.iter().map(|sound| {
+        json!({
+            "code": "sound",
+            "number": plan.video.number_of(sound),
+            "codec": sound.codec,
+        })
+    });
+    let subtitles = plan
+        .leaves_subtitles_out()
+        .then(|| json!({ "code": "subtitles" }));
+    sounds.chain(subtitles).collect()
+}
+
+/// That of the image.
+fn format(output: &Output) -> &'static str {
+    output.image.map_or(COPIED, |(format, _)| format.code)
+}
+
+fn result(output: &Output, outcome: &Outcome) -> Value {
+    let format = format(output);
     match outcome {
         Outcome::Done {
             file,
@@ -192,6 +248,18 @@ fn reason(refusal: &Refusal) -> Value {
         Refusal::CannotWrite { encoder } => {
             json!({ "code": "cannot-write", "encoder": encoder })
         }
+        Refusal::ImageTooSmall {
+            format,
+            size: (width, height),
+            smallest: (least_width, least_height),
+        } => json!({
+            "code": "image-too-small",
+            "format": format.code,
+            "width": width,
+            "height": height,
+            "least_width": least_width,
+            "least_height": least_height,
+        }),
         Refusal::FolderMissing(folder) => {
             json!({ "code": "folder-missing", "folder": place(folder) })
         }

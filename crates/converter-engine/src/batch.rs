@@ -11,11 +11,12 @@ use crate::disks::{self, Disk};
 use crate::files::{folder_of, is_left_over, same_path};
 use crate::produce::produce;
 use crate::tools::Codecs;
-use crate::{Decision, Outcome, Output, Progress, Refusal, Request, Stop, Tools, Video};
+use crate::{Decision, Outcome, Output, Progress, Refusal, Request, Stop, Tools, Video, Wanted};
 
 /// What is decided for some videos. Nothing is written yet.
 #[derive(Debug)]
 pub struct Batch {
+    pub wanted: Wanted,
     /// In the order of the user, each once.
     pub videos: Vec<Planned>,
     /// Those that receive the new files.
@@ -84,11 +85,11 @@ pub struct Reported<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Completion {
-    /// All that was asked.
+    /// All that was asked, which can be nothing if each video was already as wanted.
     Whole,
     /// There is at least a new file, but not all that was asked.
     Partial,
-    /// There is no new file.
+    /// There is no new file, and a video is not as wanted.
     Nothing,
 }
 
@@ -96,6 +97,7 @@ pub enum Completion {
 pub fn prepare(videos: &[PathBuf], request: Request, tools: &Tools) -> Result<Batch, Refusal> {
     let codecs = tools.codecs()?;
     let mut batch = Batch {
+        wanted: request.wanted,
         videos: Vec::new(),
         disks: Vec::new(),
         left_over: Vec::new(),
@@ -189,11 +191,12 @@ impl Batch {
                         continue;
                     }
                     watch(Event::Started { number, output });
+                    let work = video.work(output);
                     let outcome = produce(video, output, tools, stop, &mut |file| {
-                        let all = pace.overall(video.work(), file);
+                        let all = pace.overall(work, file);
                         watch(Event::Progress { number, file, all });
                     });
-                    pace.finished += video.work();
+                    pace.finished += work;
                     watch(Event::Finished {
                         number,
                         output,
@@ -217,19 +220,41 @@ impl Planned {
 }
 
 impl Plan {
+    /// The video is already as wanted: it counts as a success, without a new file.
+    pub fn is_already_read(&self) -> bool {
+        self.decision.outputs.is_empty()
+    }
+
+    /// No new file has them.
+    pub fn leaves_subtitles_out(&self) -> bool {
+        self.video.subtitles && !self.is_already_read()
+    }
+
     fn work(&self) -> f64 {
-        self.video.work() * self.decision.outputs.len() as f64
+        let outputs = self.decision.outputs.iter();
+        outputs.map(|output| self.video.work(output)).sum()
     }
 }
 
 impl Video {
     /// In pixels.
-    fn work(&self) -> f64 {
+    fn work(&self, output: &Output) -> f64 {
+        match output.image {
+            Some(_) => self.pixels(),
+            None => self.pixels() / COPY_IS_FASTER,
+        }
+    }
+
+    fn pixels(&self) -> f64 {
         let image = &self.image;
         let pixels = image.width as f64 * image.height as f64;
-        pixels * image.per_second * self.duration.as_secs_f64()
+        pixels * image.per_second.per_second() * self.duration.as_secs_f64()
     }
 }
+
+/// How many times faster an image is copied than converted, roughly: only for the progress of
+/// several videos.
+const COPY_IS_FASTER: f64 = 20.0;
 
 /// Measures the whole work.
 struct Pace {

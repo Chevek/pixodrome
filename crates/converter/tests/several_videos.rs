@@ -207,3 +207,75 @@ fn the_unfinished_file_of_a_conversion_in_progress_is_not_reported() {
     assert!(said.contains("Done: "), "{said}");
     assert!(!said.contains("cut short"), "{said}");
 }
+
+/// Already read by DaVinci Resolve.
+fn ready() -> Video {
+    Video::small(600)
+        .image("prores", "mov")
+        .sounds(&["pcm_s16le"])
+}
+
+/// Only its sound has to be converted.
+fn silent() -> Video {
+    Video::small(600).image("prores", "mov")
+}
+
+#[test]
+fn each_video_gets_only_what_it_needs() {
+    let bench = Bench::new("several-needs")
+        .video("ready.mov", ready())
+        .video("silent.mov", silent())
+        .video("broken.mp4", Video::small(600))
+        .ffmpeg_fails("file:broken.mp4", "No such luck");
+    let videos = ["before-editing", "ready.mov", "silent.mov", "broken.mp4"];
+    let run = bench.run(&videos, "y\n");
+    assert_eq!(run.exit, 3, "{}", run.errors);
+    assert_eq!(
+        run.new_files,
+        [bench.path("silent - DaVinci Resolve.mov")],
+        "{}",
+        run.errors
+    );
+    assert_eq!(bench.conversions().len(), 2);
+    let (before, after) = run.output.split_once("[y/N]").unwrap();
+    let read = "DaVinci Resolve already reads ready.mov";
+    contains_all(
+        before,
+        &[
+            read,
+            "Image: ProRes, copied as it is",
+            "Sound: AAC converted to PCM",
+            "H.264 converted to DNxHR HQ",
+            "with --lighter",
+            "Convert 2 of these 3 videos?",
+        ],
+    );
+    // The copy counts for little in the whole.
+    contains_all(
+        after,
+        &[
+            read,
+            "Video 1 of 2: silent.mov",
+            "50% done, about 3 min left. All videos: 2%",
+            "silent - DaVinci Resolve.mov (",
+            "1 of 3 videos converted, 1 already read by DaVinci Resolve.",
+        ],
+    );
+    contains_all(&run.errors, &["broken.mp4 was not converted"]);
+}
+
+#[test]
+fn nothing_to_convert_is_a_success_only_if_every_video_is_read() {
+    let bench = Bench::new("several-ready")
+        .video("a.mov", ready())
+        .video("b.mov", ready())
+        .file("notes.txt", "Dear diary");
+    let run = bench.run(&["before-editing", "a.mov", "b.mov"], "");
+    assert_eq!((run.exit, run.new_files.len()), (0, 0), "{}", run.errors);
+    assert!(!run.output.contains("[y/N]"), "{}", run.output);
+    assert_eq!(run.output.matches("already reads").count(), 2);
+    assert!(!run.output.contains("converted"), "{}", run.output);
+
+    let run = bench.run(&["before-editing", "a.mov", "notes.txt"], "");
+    assert_eq!((run.exit, run.new_files.len()), (1, 0), "{}", run.errors);
+}

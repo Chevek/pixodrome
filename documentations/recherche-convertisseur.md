@@ -65,14 +65,27 @@ Laissés de côté : MPEG-2, MPEG-4 et VP9, lus mais sans avantage.
 - **Savoir si un codec est lu** : `ffmpeg -codecs`, une ligne par codec, avec `D` s'il est lu et `E` s'il est écrit. Avec `ffmpeg-free`, le H.265 n'a pas de `D`, mais il a un `E` : seules les cartes graphiques l'écrivent, sans que `ffmpeg` dise si l'une est là (9.0.3, conteneur Fedora 45, 01/01/2027).
 - **Installer celui de RPM Fusion** : `dnf install ffmpeg --allowerasing`, une fois son dépôt ajouté, remplace aussi `ffmpeg-free` (vérifié en conteneur, Fedora 44 et 45, avec et sans `ffmpeg-free`, 01/01/2027).
 - **Un nom de fichier** se donne avec `file:` devant : sinon `-a.mp4` est pris pour une option et `a:b.mp4` pour une adresse.
-- **Un enregistrement interrompu en `.mkv`**, comme ceux d'OBS Studio, n'a pas de durée : `ffprobe -count_packets` compte ses images, sans les décoder (9.0.3, Fedora 45, 01/01/2027).
+- **Un enregistrement interrompu en `.mkv`**, comme ceux d'OBS Studio, n'a pas de durée, et celui d'un navigateur peut annoncer 1 000 images par seconde : `ffprobe -show_entries packet=pts_time` donne le moment de chaque image, sans les décoder (9.0.3, Fedora 45, 01/01/2027).
 - **Une vidéo téléchargée à moitié ne fait pas échouer `ffmpeg`** : il convertit ce qu'il peut et rend 0. Seul l'avancement, plus court que la durée annoncée, le montre. Le convertisseur garde alors le fichier, mais prévient (9.0.3, Fedora 45, 01/01/2027).
 - **`ffmpeg` bloqué continue d'écrire son avancement** : `out_time_us` ne change plus, mais `speed` baisse à chaque fois. Le convertisseur regarde donc si `out_time_us`, ou la taille ou la date du fichier produit, change encore ; rien pendant cinq minutes compte comme un échec (9.0.3, Fedora 45, 01/01/2027, avec une entrée qui s'arrête).
 - **Ctrl+C, la fermeture du terminal et un `ffmpeg` suspendu** laissent les fichiers finis, et rien du fichier en cours (essayés avec le vrai `ffmpeg` 9.0.3 dans un pseudo-terminal, Fedora 45, 01/01/2027).
 - **La cause d'un échec** est la première ligne qui ne parle pas de l'original ; les suivantes n'en sont que les conséquences.
-- **DNxHR refuse moins de 256 × 120 pixels.**
+- **DNxHR refuse moins de 256 × 120 pixels**, une fois l'image tournée. Le convertisseur le dit avant la question (essayé autour de cette limite avec le vrai `ffmpeg` 9.0.3, Fedora 45, 01/01/2027).
+- **Copier une image est environ 25 fois plus rapide que la convertir en DNxHR** : 0,1 s au lieu de 2,5 s pour une minute en 1080p, sur un processeur puissant. L'avancement de plusieurs vidéos en tient compte (9.0.3, Fedora 45, 01/01/2027).
 - **Ce que la carte AMD sait écrire dépend de Mesa** : celui de Fedora n'écrit que l'AV1 ; celui de Terra, que le catalogue installe (`amd-codecs`), écrit aussi H.264 et H.265.
 - Réglages prévus : NVENC pour NVIDIA, VA-API pour AMD et Intel. Seul AMD a été essayé. La carte n'est proposée qu'après avoir vraiment écrit une seconde de vidéo.
+
+### Garder l'image et le son intacts
+
+Mesuré le 01/01/2027, `ffmpeg` 9.0.3, Fedora 45, sur de courtes vidéos fabriquées ; relu comme un logiciel de montage : la n-ième image à n ÷ images par seconde, sans tenir compte de ce que le fichier dit d'autre.
+
+- **Images irrégulières** : sans option, un `.mov` les garde irrégulières. Sur une minute, l'image et le son s'écartaient jusqu'à 4,8 s. Avec `-fps_mode cfr -r`, et `aresample=async=1:first_pts=0` pour le son : 0,07 s au plus, du début à la fin. Un son ou une image qui commence plus tard garde son retard.
+- **Savoir si elles le sont** : en `.mp4` et `.mov`, `r_frame_rate` et `avg_frame_rate` diffèrent. En `.mkv` et `.webm`, ils peuvent être égaux à tort : le convertisseur regarde le moment de chaque image de la première minute.
+- **Tourner l'image** : `ffmpeg` le fait seul quand il convertit, pas quand il copie. Vérifié pour 90, 180 et 270 degrés.
+- **HDR** : en DNxHR HQX, PQ, HLG et BT.2020 sont gardés, ainsi que les luminances de l'écran d'origine, sans option.
+- **Les couleurs d'un téléphone ou d'une vieille vidéo** (BT.601) changent sans rien dire : un DNxHR annonce toujours BT.709, et un rouge `be2f20` devenait `ca3c1c`. `scale=out_color_matrix=bt709` les garde (`bc2d1e`).
+- **Copier une image peut la mettre dans le désordre** : un `.mpg` ou un `.avi` ne dit pas quand montrer chaque image. `-fflags +genpts` suffit, sauf pour du MPEG-4 en `.avi`, qui peut contenir deux images en une : il est donc converti.
+- **La seconde piste son des iPhone récents** (`apple_apac`) est connue de `ffmpeg`, mais pas décodée.
 
 **Outils écartés**
 
@@ -103,6 +116,6 @@ Laissés de côté : MPEG-2, MPEG-4 et VP9, lus mais sans avantage.
 - [ ] Les époques et appareils marqués [M], et les réglages de TikTok et d'Instagram sur une page officielle.
 - [ ] Les limites de WhatsApp et de Discord, qui changent souvent : l'utilisateur peut les modifier.
 - [ ] Écrire avec une carte NVIDIA (NVENC) et une carte Intel (VA-API).
-- [ ] Une vidéo de téléphone aux images par seconde irrégulières, rendue régulière : le son reste-t-il synchronisé après le montage ?
-- [ ] Une vidéo HDR : ce que Resolve en garde après conversion en DNxHR HQX.
-- [ ] Une vidéo tournée, dont la rotation n'est qu'une indication dans le fichier.
+- [ ] Une vraie vidéo de téléphone, irrégulière et tournée, dans Resolve : image droite, et son synchronisé jusqu'à la fin. Fait seulement avec `ffmpeg`, sur une vidéo fabriquée.
+- [ ] Une vidéo HDR : ce que Resolve garde d'un DNxHR HQX.
+- [ ] Dans Resolve, ce que le convertisseur suppose sans mesure : le PCM en 24 bits en `.mkv`, et un DNxHR copié d'un `.mkv`, dont la durée des images varie d'une milliseconde. Le VP9 en 10 bits n'a pas été essayé : il est converti.

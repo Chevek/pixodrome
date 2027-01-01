@@ -12,7 +12,9 @@
 //! sentences: each interface has its own (docs/adr/0012). It shares no code with the engine of
 //! Pixodrome, and works without it.
 
+mod arguments;
 mod batch;
+mod before_editing;
 mod decide;
 mod describe;
 mod disks;
@@ -20,16 +22,20 @@ mod files;
 mod follow;
 pub mod formats;
 mod produce;
+mod rate;
 mod report;
+mod resolve;
 mod stop;
 mod tools;
 
 pub use batch::{Batch, Completion, Event, Overall, Plan, Planned, Report, Reported, prepare};
+pub use before_editing::{ImageReason, KeptSound, Quality};
 pub use decide::{Decision, Output, Request, Wanted};
-pub use describe::{Image, Sound, Video};
+pub use describe::{Container, Image, Sound, Video};
 pub use disks::Disk;
 pub use formats::Format;
 pub use produce::Progress;
+pub use rate::Rate;
 pub use report::{Failure, Outcome, Refusal};
 pub use stop::Stop;
 pub use tools::{Program, Tools};

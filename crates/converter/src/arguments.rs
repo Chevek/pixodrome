@@ -3,22 +3,25 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+use pixodrome_converter_engine::Quality;
+
 use crate::text;
 
 pub const USAGE: &str = "\
 Usage: pixodrome-converter before-editing [OPTION]... VIDEO...
 
 before-editing makes, from each video, a file that the free version of DaVinci
-Resolve reads. It shows the new files and their size, then asks. It converts
-the videos one after the other. An original video is never changed, and no
-file is ever overwritten. Ctrl+C stops: the finished files stay.
+Resolve reads. It converts only what has to be. It shows the new files and
+their size, then asks. It converts the videos one after the other. An original
+video is never changed, and no file is ever overwritten. Ctrl+C stops: the finished files stay.
 
+  --lighter      make smaller files, with a little less quality
   --folder DIR   put the new files there, instead of beside each original
   --yes          do not ask
   --json         write for a program, one JSON object per line
   --help         show this text
 
-The exit code is 0 if all was converted, 3 if only a part was, 1 if nothing
+The exit code is 0 if all that had to be was converted, 3 if only a part was, 1 if nothing
 was, and 2 if the command is not written correctly.
 ";
 
@@ -28,6 +31,7 @@ pub enum Command {
     BeforeEditing {
         /// At least one.
         videos: Vec<PathBuf>,
+        quality: Quality,
         folder: Option<PathBuf>,
         /// Without the question.
         agreed: bool,
@@ -44,7 +48,7 @@ pub fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Command, St
     if action != "before-editing" {
         return Err(format!("Unknown action: {}", text::name(action.as_ref())));
     }
-    let (mut videos, mut folder) = (Vec::new(), None);
+    let (mut videos, mut folder, mut quality) = (Vec::new(), None, Quality::High);
     let (mut agreed, mut json) = (false, false);
     while let Some(argument) = arguments.next() {
         match argument.to_str() {
@@ -53,6 +57,7 @@ pub fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Command, St
                 let given = arguments.next().ok_or("Say which folder after --folder.")?;
                 folder = Some(given.into());
             }
+            Some("--lighter") => quality = Quality::Lighter,
             Some("--yes") => agreed = true,
             Some("--json") => json = true,
             // All that follows is a name.
@@ -69,6 +74,7 @@ pub fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Command, St
     }
     Ok(Command::BeforeEditing {
         videos,
+        quality,
         folder,
         agreed,
         json,

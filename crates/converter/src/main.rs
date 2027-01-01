@@ -16,11 +16,12 @@ use std::{env, io};
 
 use arguments::{Command, USAGE};
 use convert::View;
-use pixodrome_converter_engine::{Request, Wanted, formats};
+use pixodrome_converter_engine::{Request, Wanted};
 
 /// What the exit code says.
 #[derive(Debug, Clone, Copy)]
 pub enum Exit {
+    /// All that had to be converted was: nothing at all if DaVinci Resolve reads every video.
     Success = 0,
     /// Refused, declined, stopped or failed: there is no new file.
     NothingConverted = 1,
@@ -59,12 +60,13 @@ fn run(command: &Command) -> io::Result<Exit> {
         }
         Command::BeforeEditing {
             videos,
+            quality,
             folder,
             agreed,
             json,
         } => {
             let request = Request {
-                wanted: Wanted::BeforeEditing(&formats::DNXHR_HQ),
+                wanted: Wanted::BeforeEditing(*quality),
                 folder: folder.as_deref(),
             };
             let in_terminal = output.is_terminal();

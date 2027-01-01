@@ -26,10 +26,29 @@ Codecs:
  DEVIL. dnxhd                VC3/DNxHD
  DEV.LS h264                 H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10 (decoders: h264 h264_qsv) (encoders: libx264 h264_vaapi)
  DEV.LS hevc                 H.265 / HEVC (High Efficiency Video Coding) (decoders: hevc hevc_qsv) (encoders: libx265 hevc_vaapi)
+ DEV.L. apv                  Advanced Professional Video (encoders: liboapv)
+ DEV.L. av1                  Alliance for Open Media AV1 (decoders: libdav1d av1) (encoders: libsvtav1 av1_vaapi)
+ DEVIL. cfhd                 GoPro CineForm HD
+ DEVI.S ffv1                 FFmpeg video codec #1
  DEVIL. mjpeg                Motion JPEG
+ DEV.L. mpeg2video           MPEG-2 video (decoders: mpeg2video mpegvideo)
+ DEV.L. mpeg4                MPEG-4 part 2 (encoders: mpeg4 libxvid)
+ DEVI.S png                  PNG (Portable Network Graphics) image
+ DEVIL. prores               Apple ProRes (iCodec Pro) (encoders: prores prores_aw prores_ks)
+ DEV.L. vp8                  On2 VP8 (decoders: vp8 libvpx) (encoders: libvpx)
+ DEV.L. vp9                  Google VP9 (decoders: vp9 libvpx-vp9) (encoders: libvpx-vp9)
  DEA.L. aac                  AAC (Advanced Audio Coding) (decoders: aac aac_fixed) (encoders: aac)
+ DEA.L. ac3                  ATSC A/52A (AC-3) (decoders: ac3 ac3_fixed) (encoders: ac3 ac3_fixed)
+ DEAI.S alac                 ALAC (Apple Lossless Audio Codec)
+ ..A.L. apple_apac           Apple Positional Audio Codec
+ DEA.L. eac3                 ATSC A/52B (AC-3, E-AC-3)
+ DEAI.S flac                 FLAC (Free Lossless Audio Codec)
  DEA.L. mp3                  MP3 (MPEG audio layer 3) (decoders: mp3float mp3) (encoders: libmp3lame)
+ DEAIL. opus                 Opus (Opus Interactive Audio Codec) (decoders: opus libopus) (encoders: opus libopus)
  DEAI.S pcm_s16le            PCM signed 16-bit little-endian
+ DEAI.S pcm_s24be            PCM signed 24-bit big-endian
+ DEAI.S pcm_s24le            PCM signed 24-bit little-endian
+ DEA.L. vorbis               Vorbis (decoders: vorbis libvorbis) (encoders: vorbis libvorbis)
 ";
 
 /// The description of a video, as `ffprobe` gives it.
@@ -76,6 +95,40 @@ impl Video {
         Self::h264_aac(seconds)
             .with("/streams/0/width", 320)
             .with("/streams/0/height", 240)
+    }
+
+    /// The codec of the image, in a container named as `ffprobe` does.
+    pub fn image(self, codec: &str, container: &str) -> Self {
+        self.with("/streams/0/codec_name", codec)
+            .with("/format/format_name", container)
+    }
+
+    /// With these sounds instead of its own, all stereo.
+    pub fn sounds(mut self, codecs: &[&str]) -> Self {
+        let streams = self.0["streams"].as_array_mut().unwrap();
+        let like = streams.remove(1);
+        for (index, codec) in (1..).zip(codecs) {
+            let mut sound = like.clone();
+            sound["index"] = index.into();
+            sound["codec_name"] = (*codec).into();
+            streams.push(sound);
+        }
+        self
+    }
+
+    /// Something else than an image or a sound, such as a `subtitle`.
+    pub fn other(mut self, kind: &str) -> Self {
+        let streams = self.0["streams"].as_array_mut().unwrap();
+        let index = streams.len();
+        streams.push(json!({ "index": index, "codec_type": kind, "codec_name": "ass" }));
+        self
+    }
+
+    /// When each image is shown, in seconds. `ffprobe` only says it when it is asked to.
+    pub fn shown_at(mut self, times: impl Iterator<Item = f64>) -> Self {
+        let packets = times.map(|time| json!({ "pts_time": format!("{time:.6}") }));
+        self.0["packets"] = packets.collect();
+        self
     }
 
     /// Changes a field, such as `/streams/0/codec_name`. `null` removes it.

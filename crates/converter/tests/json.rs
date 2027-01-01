@@ -42,8 +42,22 @@ fn gives_the_decision_the_progress_and_the_report() {
     let size = 705_024_000_u64;
     let decided = &events[0];
     assert_eq!(decided["event"], "decided");
-    assert_eq!(decided["format"], 1);
-    let file = |file: &str| json!({ "format": "dnxhr-hq", "file": file, "size": size });
+    assert_eq!(
+        (&decided["format"], &decided["lighter"]),
+        (&json!(1), &json!(false))
+    );
+    let file = |file: &str| {
+        json!({
+            "format": "dnxhr-hq",
+            "codec": "h264",
+            "image_reason": "codec",
+            "made_regular": false,
+            "sounds": [{ "number": 1, "codec": "aac", "encoder": "pcm_s16le" }],
+            "file": file,
+            "size": size,
+            "other_size": 483_840_000_u64,
+        })
+    };
     let not_a_video = json!({
         "code": "not-a-video",
         "detail": "Invalid data found when processing input",
@@ -52,9 +66,9 @@ fn gives_the_decision_the_progress_and_the_report() {
     assert_eq!(
         decided["videos"],
         json!([
-            { "video": "a.mp4", "files": [file(&new_a)] },
+            { "video": "a.mp4", "files": [file(&new_a)], "left_out": [] },
             { "video": "notes.txt", "skipped": not_a_video },
-            { "video": "b.mp4", "files": [file(&new_b)] },
+            { "video": "b.mp4", "files": [file(&new_b)], "left_out": [] },
             { "video": "absent.mp4", "skipped": missing },
         ])
     );
@@ -189,4 +203,95 @@ fn a_video_converted_in_part_says_how_much() {
         (&json!("in-part"), &json!(300))
     );
     assert_eq!(events.last().unwrap()["completion"], "partial");
+}
+
+#[test]
+fn says_what_is_copied_converted_or_left_out() {
+    let prores = || Video::small(600).image("prores", "mov");
+    let bench = Bench::new("json-needs")
+        .video("ready.mov", prores().sounds(&["pcm_s16le", "apple_apac"]))
+        .video(
+            "silent.mov",
+            prores()
+                .sounds(&["aac", "pcm_s16le", "apple_apac"])
+                .other("subtitle"),
+        )
+        .video(
+            "phone.mp4",
+            Video::small(600).with("/streams/0/avg_frame_rate", "90000/3749"),
+        )
+        .video("tiny.mp4", Video::small(600).with("/streams/0/width", 240));
+    let options = ["before-editing", "--json", "--yes", "--lighter"];
+    let videos = ["ready.mov", "silent.mov", "phone.mp4", "tiny.mp4"];
+    let run = bench.run(&[&options[..], &videos].concat(), "");
+    assert_eq!((run.exit, run.new_files.len()), (3, 2), "{}", run.output);
+    let events = events(&run);
+    let decided = &events[0];
+    assert_eq!(decided["lighter"], true);
+    let videos = &decided["videos"];
+    assert_eq!(
+        videos[0],
+        json!({
+            "video": "ready.mov",
+            "already_read": true,
+            "left_out": [{ "code": "sound", "number": 2, "codec": "apple_apac" }],
+        })
+    );
+    let silent = &videos[1]["files"][0];
+    assert_eq!(
+        (&silent["format"], &silent["codec"], &silent["other_size"]),
+        (&json!("copied"), &json!("prores"), &Value::Null)
+    );
+    assert_eq!(silent.get("image_reason"), None);
+    assert_eq!(
+        silent["sounds"],
+        json!([
+            { "number": 1, "codec": "aac", "encoder": "pcm_s16le" },
+            { "number": 2, "codec": "pcm_s16le", "encoder": "copied" },
+        ])
+    );
+    assert_eq!(
+        videos[1]["left_out"],
+        json!([
+            { "code": "sound", "number": 3, "codec": "apple_apac" },
+            { "code": "subtitles" },
+        ])
+    );
+    let phone = &videos[2]["files"][0];
+    assert_eq!(
+        (&phone["format"], &phone["made_regular"]),
+        (&json!("dnxhr-sq"), &json!(true))
+    );
+    assert!(
+        phone["other_size"].as_u64() > phone["size"].as_u64(),
+        "{phone}"
+    );
+    assert_eq!(
+        videos[3]["skipped"],
+        json!({
+            "code": "image-too-small",
+            "format": "dnxhr-sq",
+            "width": 240,
+            "height": 240,
+            "least_width": 256,
+            "least_height": 120,
+        })
+    );
+    let report = &events.last().unwrap()["videos"];
+    assert_eq!(
+        report[0],
+        json!({ "video": "ready.mov", "already_read": true })
+    );
+    assert_eq!(report[1]["files"][0]["format"], "copied");
+}
+
+#[test]
+fn a_video_already_read_is_a_whole_report() {
+    let ready = Video::small(600).image("prores", "mov").sounds(&[]);
+    let bench = Bench::new("json-ready").video("a.mov", ready);
+    let run = bench.run(&["before-editing", "--json", "a.mov"], "");
+    assert_eq!((run.exit, run.new_files.len()), (0, 0));
+    let events = events(&run);
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert_eq!(events[1]["completion"], "whole");
 }
