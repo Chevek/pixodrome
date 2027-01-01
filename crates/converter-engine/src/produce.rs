@@ -89,10 +89,12 @@ fn run(
         Err(error) => Err(failed(error.to_string())),
         Ok(End::Blocked) => Err(Failure::ConverterBlocked { after: patience }),
         Ok(End::Exited { status, .. }) if status.success() => Ok(reports.converted),
-        Ok(End::Exited { status, errors }) => {
-            let cause = errors.flatten();
-            Err(failed(cause.unwrap_or_else(|| status.to_string())))
-        }
+        Ok(End::Exited { status, errors }) => Err(match errors.flatten() {
+            // In the words of the system, which ffmpeg never translates.
+            Some(cause) if cause.contains("No space left on device") => Failure::DiskFull,
+            Some(cause) if cause.contains("File too large") => Failure::TooLargeForDisk,
+            cause => failed(cause.unwrap_or_else(|| status.to_string())),
+        }),
     }
 }
 

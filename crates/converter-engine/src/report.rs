@@ -77,4 +77,9 @@ pub enum Failure {
     ConverterBlocked { after: Duration },
     /// The new file could not be created, or finished. In the words of the system.
     File { detail: String },
+    /// The disk became full: the new file is larger than estimated, or something else was
+    /// written there.
+    DiskFull,
+    /// The new file is larger than estimated, and than what its disk accepts: it is in FAT32.
+    TooLargeForDisk,
 }

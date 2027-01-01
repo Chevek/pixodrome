@@ -2,7 +2,7 @@
 
 use std::io::Write;
 
-use pixodrome_converter_engine::{Overall, Progress};
+use pixodrome_converter_engine::Progress;
 
 use crate::text;
 
@@ -21,13 +21,10 @@ impl Display {
         }
     }
 
-    /// `all` if there are several videos. The conversion goes on even if nobody reads this
+    /// `all` is what to add on the others, if there are some. The conversion goes on even if nobody reads this
     /// any more.
-    pub fn show(&mut self, output: &mut dyn Write, file: &Progress, all: Option<&Overall>) {
-        let mut text = text::progress(file.share(), file.left);
-        if let Some(all) = all {
-            text += &text::overall(all);
-        }
+    pub fn show(&mut self, output: &mut dyn Write, file: &Progress, all: &str) {
+        let text = text::progress(file.share(), file.left) + all;
         if self.in_terminal {
             let _ = write!(output, "\r\x1b[K{text}");
             let _ = output.flush();

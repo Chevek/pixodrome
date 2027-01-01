@@ -122,6 +122,13 @@ impl Rate {
         (rate.above > 0 && rate.below > 0).then_some(rate)
     }
 
+    /// One image out of two, or of three, and so on, until there are at most so many: the
+    /// motion stays even.
+    pub(crate) fn at_most(self, most: u32) -> Self {
+        let divisor = self.above.div_ceil(self.below.saturating_mul(most));
+        Self::new(self.above, self.below.saturating_mul(divisor))
+    }
+
     pub fn per_second(self) -> f64 {
         f64::from(self.above) / f64::from(self.below)
     }

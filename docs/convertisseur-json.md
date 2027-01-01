@@ -11,11 +11,12 @@ Les codes sont écrits dans `crates/converter/src/json.rs`, d'après `crates/con
 
 ```sh
 pixodrome-converter before-editing --json --yes VIDÉO…
+pixodrome-converter after-editing --json --yes --for youtube,tv VIDÉO…
 ```
 
 **Sortie standard** : un objet JSON par ligne, au fil de l'eau. Une commande mal écrite donne le code 2 et un texte sur la sortie d'erreur, sans JSON.
 
-- `--lighter` demande des fichiers plus légers, `--folder DOSSIER` un autre dossier.
+- `--folder DOSSIER` demande un autre dossier ; `--lighter`, avant le montage, des fichiers plus légers ; `--for`, après le montage, les [usages](#usages), séparés par des virgules. Sans `--for` : `share-anywhere`.
 - **`--yes` évite la question.** Il n'écrase toujours rien : un nom pris reçoit un numéro. Sans lui, la commande écrit `question` et attend une ligne : `y` ou `yes` accepte, toute autre réponse ou la fin de l'entrée refuse. Rien n'est écrit avant.
 - **Arrêter** : envoyer `SIGTERM`, `SIGINT` ou `SIGHUP` à la commande, pas à `ffmpeg`. Le fichier commencé est supprimé, les fichiers finis restent, et `report` vient. Avant le début des conversions, le signal termine la commande sans `report`, et rien n'est écrit. Un signal que la commande était chargée d'ignorer au lancement, comme `SIGHUP` avec `nohup`, le reste.
 - Fermer la sortie n'arrête pas une conversion commencée.
@@ -40,9 +41,9 @@ pixodrome-converter before-editing --json --yes VIDÉO…
 
 | `event` | Champs | Sens |
 |---|---|---|
-| `decided` | `format`, `lighter`, `videos`, `disks`, `unfinished` | ce qui sera fait : [ci-dessous](#ce-qui-est-décidé) |
+| `decided` | `format`, `action`, `lighter`, `videos`, `disks`, `unfinished` | ce qui sera fait : [ci-dessous](#ce-qui-est-décidé) |
 | `question` | | la réponse est attendue sur l'entrée standard. Absent avec `--yes`, ou s'il n'y a rien à convertir |
-| `file-started` | `position`, `video`, `file` | la conversion vers ce fichier commence. Son nom peut encore changer, s'il est pris entre-temps |
+| `file-started` | `position`, `video`, `file`, `uses` | la conversion vers ce fichier commence. Son nom peut encore changer, s'il est pris entre-temps |
 | `progress` | `position`, `share`, `seconds_left`, `all_share`, `all_seconds_left` | environ deux fois par seconde : le fichier en cours, puis l'ensemble. Un temps inconnu vaut `null` |
 | `file-finished` | `position`, `result` | le [résultat](#résultat-dun-fichier) de ce fichier |
 
@@ -60,7 +61,8 @@ Le dernier événement est toujours l'un de ces trois :
 
 | Champ de `decided` | Contenu |
 |---|---|
-| `lighter` | `true` avec `--lighter` |
+| `action` | `before-editing` ou `after-editing` |
+| `lighter` | `true` avec `--lighter`. Toujours `false` après le montage |
 | `videos` | pour chacune, `video`, puis un seul des trois champs du tableau suivant. Une vidéo sautée n'empêche pas les autres |
 | `disks` | les disques qui reçoivent les fichiers : `folder`, le premier dossier employé, `needed`, le total de ce qui y va, et `free` |
 | `unfinished` | des fichiers provisoires qu'une conversion précédente de ces vidéos semble avoir laissés. Jamais supprimés, car rien ne prouve à qui ils sont : le dire à l'utilisateur. Celui d'une conversion en cours n'y est pas, sauf sur un disque en réseau qui ne sait pas le dire |
@@ -71,7 +73,9 @@ Le dernier événement est toujours l'un de ces trois :
 | `already_read` | `true` : Resolve la lit déjà, il n'y a rien à faire. C'est une réussite, sans nouveau fichier |
 | `skipped` | la [raison](#raisons-dun-refus) pour laquelle elle est sautée |
 
-Avec les deux premiers, `decided` donne aussi `left_out`, ce que l'utilisateur n'aura pas dans Resolve. Vide si tout y est :
+Après le montage, `files` peut venir avec `refused_uses`, dans `decided` et dans `report` : les usages pour lesquels rien ne peut être produit, sans empêcher les autres. Chaque élément a `uses` et `reason`, une [raison](#raisons-dun-refus). Absent si tout est possible ; `files` est vide si rien ne l'est.
+
+Avec `files` ou `already_read`, `decided` donne aussi `left_out`, ce qu'aucun nouveau fichier n'aura. Vide si tout y est :
 
 | `code` | Autres champs | Sens |
 |---|---|---|
@@ -85,18 +89,34 @@ Dans `files` de `decided`. Les codecs et les encodeurs ont le nom que `ffprobe` 
 | Champ | Sens |
 |---|---|
 | `codec` | celui de l'image de la vidéo |
-| `format` | ce qu'elle devient : `dnxhr-hq`, `dnxhr-hqx`, `dnxhr-sq`, ou `copied`, copiée telle quelle |
-| `image_reason` | absent si elle est copiée. `codec` : Resolve ne lit pas ce codec. `irregular` : ses images sont irrégulières. `turned` : le fichier dit seulement qu'il faut la tourner. `old-file` : un ancien fichier, comme un `.avi`, dont la copie serait dans le désordre |
+| `format` | ce qu'elle devient : avant le montage, `dnxhr-hq`, `dnxhr-hqx`, `dnxhr-sq`, ou `copied`, copiée telle quelle ; après, `h264`, `h265-10-bit` ou `vp9` |
+| `image_reason` | absent si elle est copiée, et après le montage. `codec` : Resolve ne lit pas ce codec. `irregular` : ses images sont irrégulières. `turned` : le fichier dit seulement qu'il faut la tourner. `old-file` : un ancien fichier, comme un `.avi`, dont la copie serait dans le désordre |
 | `made_regular` | absent si elle est copiée. `true` : ses images étaient irrégulières et deviennent régulières, même si ce n'est pas la raison principale |
 | `sounds` | pour chaque son gardé, `number`, `codec`, et `encoder`, ou `copied`. Un son est converti quand Resolve ne le lirait pas : il serait muet, sans erreur |
 | `file` | son nom, entier |
 | `size` | sa taille, estimée |
-| `other_size` | la taille avec l'autre choix : `--lighter`, ou sans lui si `lighter` vaut `true`. `null` s'il ne changerait rien |
+| `other_size` | la taille avec l'autre choix : `--lighter`, ou sans lui si `lighter` vaut `true`. `null` s'il ne changerait rien, et après le montage |
+
+Après le montage, aussi :
+
+| Champ | Sens |
+|---|---|
+| `uses` | les [usages](#usages) de ce fichier, plusieurs s'ils ont besoin du même. **C'est lui, et non `format`, qui distingue deux fichiers d'une vidéo** |
+| `width`, `height` | la nouvelle image, une fois droite. Jamais plus grande que l'ancienne |
+| `images_per_second` | nombre décimal |
+| `hdr_lost` | `true` : la vidéo est en HDR, et ce fichier ne l'est plus. À dire avant de commencer |
+| `channels`, dans chaque élément de `sounds` | nombre de canaux du son dans ce fichier : 2 en stéréo |
+| `sounds_not_taken` | numéros des sons qui pourraient être lus, mais que ce fichier ne prend pas |
+| `size_varies` | `true` : `size` n'est qu'un ordre de grandeur, car la taille dépend de ce que montre la vidéo |
+| `size_limits` | pour chaque usage qui en a une, `use`, `size`, la limite du service, et `respected`. `false` : rien ne garantit encore que le fichier passe dessous. À dire |
+
+### Usages
+
+`share-anywhere` (au départ), `youtube`, `tiktok-instagram`, `whatsapp`, `discord`, `tv`, `website`, `copy`. Ce que chacun produit : [`recherche-convertisseur.md`](../documentations/recherche-convertisseur.md#après-le-montage-par-usage).
 
 ### Résultat d'un fichier
 
-`format`, comme dans `decided`, puis `outcome`. Les fichiers d'une vidéo y sont dans le même ordre.
-
+`format`, et `uses` après le montage, comme dans `decided`, puis `outcome`. Les fichiers d'une vidéo y sont dans le même ordre.
 
 | `outcome` | Autres champs | Sens |
 |---|---|---|
@@ -110,6 +130,8 @@ Dans `files` de `decided`. Les codecs et les encodeurs ont le nom que `ffprobe` 
 | `converter-failed` | `detail` | `ffmpeg` a échoué, ou a été tué |
 | `converter-blocked` | `seconds` | `ffmpeg` n'a rien fait pendant ce temps, cinq minutes, et a été arrêté |
 | `file-not-written` | `detail` | le fichier n'a pas pu être créé ou terminé |
+| `disk-full` | | le disque s'est rempli en route : le fichier est plus gros qu'estimé, ou autre chose y a été écrit |
+| `too-large-for-disk` | | le fichier a dépassé 4 Gio en route, sur un disque en FAT32 |
 
 ## Raisons d'un refus
 

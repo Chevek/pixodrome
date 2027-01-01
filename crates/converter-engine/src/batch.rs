@@ -1,9 +1,9 @@
 //! Several videos, one after the other: what is decided for all of them, then the work.
 
 use std::collections::BTreeSet;
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use std::{fs, mem};
 
 use crate::decide::decide;
 use crate::describe::describe;
@@ -11,7 +11,10 @@ use crate::disks::{self, Disk};
 use crate::files::{folder_of, is_left_over, same_path};
 use crate::produce::produce;
 use crate::tools::Codecs;
-use crate::{Decision, Outcome, Output, Progress, Refusal, Request, Stop, Tools, Video, Wanted};
+use crate::{
+    Decision, Outcome, Output, Progress, Refusal, RefusedUses, Request, Stop, Tools, Video, Wanted,
+    encoder,
+};
 
 /// What is decided for some videos. Nothing is written yet.
 #[derive(Debug)]
@@ -94,10 +97,10 @@ pub enum Completion {
 }
 
 /// Refused as a whole only if nothing can be converted, whatever the video.
-pub fn prepare(videos: &[PathBuf], request: Request, tools: &Tools) -> Result<Batch, Refusal> {
+pub fn prepare(videos: &[PathBuf], request: &Request, tools: &Tools) -> Result<Batch, Refusal> {
     let codecs = tools.codecs()?;
     let mut batch = Batch {
-        wanted: request.wanted,
+        wanted: request.wanted.clone(),
         videos: Vec::new(),
         disks: Vec::new(),
         left_over: Vec::new(),
@@ -126,18 +129,33 @@ pub fn prepare(videos: &[PathBuf], request: Request, tools: &Tools) -> Result<Ba
 
 fn plan(
     path: &Path,
-    request: Request,
+    request: &Request,
     tools: &Tools,
     codecs: &Codecs,
     disks: &mut Vec<Disk>,
 ) -> Result<Plan, Refusal> {
     let video = describe(path, tools)?;
-    let decision = decide(&video, request, codecs)?;
-    if let Some(output) = decision.outputs.first() {
-        let sizes: Vec<_> = decision.outputs.iter().map(|output| output.size).collect();
-        disks::add(disks, folder_of(&output.file), &sizes)?;
-    }
+    let mut decision = decide(&video, request, codecs)?;
+    decision.keep_what_fits(|output| disks::add(disks, folder_of(&output.file), output.size))?;
     Ok(Plan { video, decision })
+}
+
+impl Decision {
+    /// A file that its disk does not accept does not prevent the others.
+    fn keep_what_fits(
+        &mut self,
+        mut add: impl FnMut(&Output) -> Result<(), Refusal>,
+    ) -> Result<(), Refusal> {
+        for output in mem::take(&mut self.outputs) {
+            match add(&output) {
+                Ok(()) => self.outputs.push(output),
+                // Nothing else was asked of this video.
+                Err(refusal) if output.uses.is_empty() => return Err(refusal),
+                Err(refusal) => RefusedUses::add(&mut self.refused, &output.uses, refusal),
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Batch {
@@ -145,6 +163,11 @@ impl Batch {
     pub fn to_convert(&self) -> usize {
         let videos = self.videos.iter();
         videos.filter(|video| !video.outputs().is_empty()).count()
+    }
+
+    /// How many files there are to make.
+    pub fn files(&self) -> usize {
+        self.videos.iter().map(|video| video.outputs().len()).sum()
     }
 
     /// The first disk where the space is missing. Nothing must start then.
@@ -222,12 +245,12 @@ impl Planned {
 impl Plan {
     /// The video is already as wanted: it counts as a success, without a new file.
     pub fn is_already_read(&self) -> bool {
-        self.decision.outputs.is_empty()
+        self.decision.outputs.is_empty() && self.decision.refused.is_empty()
     }
 
     /// No new file has them.
     pub fn leaves_subtitles_out(&self) -> bool {
-        self.video.subtitles && !self.is_already_read()
+        self.video.subtitles && !self.decision.outputs.is_empty()
     }
 
     fn work(&self) -> f64 {
@@ -239,16 +262,15 @@ impl Plan {
 impl Video {
     /// In pixels.
     fn work(&self, output: &Output) -> f64 {
-        match output.image {
-            Some(_) => self.pixels(),
-            None => self.pixels() / COPY_IS_FASTER,
-        }
-    }
-
-    fn pixels(&self) -> f64 {
-        let image = &self.image;
-        let pixels = image.width as f64 * image.height as f64;
-        pixels * image.per_second.per_second() * self.duration.as_secs_f64()
+        let per_second = match &output.image {
+            Some(new) => new.pixels_per_second() * encoder::slowness(new.encoder),
+            None => {
+                let image = &self.image;
+                let pixels = image.width as f64 * image.height as f64;
+                pixels * image.per_second.per_second() / COPY_IS_FASTER
+            }
+        };
+        per_second * self.duration.as_secs_f64()
     }
 }
 
@@ -297,6 +319,66 @@ impl Reported<'_> {
     /// Whether all that was asked for this video is there.
     pub fn is_whole(&self) -> bool {
         let whole = |outcome: &Outcome| matches!(outcome, Outcome::Done { only: None, .. });
-        self.planned.plan.is_ok() && self.outcomes.iter().all(whole)
+        let plan = self.planned.plan.as_ref();
+        plan.is_ok_and(|plan| plan.decision.refused.is_empty()) && self.outcomes.iter().all(whole)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::files::Name;
+    use crate::{Container, Use, uses::USES};
+
+    fn output(uses: &[&'static Use], size: u64) -> Output {
+        Output {
+            uses: uses.to_vec(),
+            image: None,
+            sounds: Vec::new(),
+            other_sounds: Vec::new(),
+            file: "a.mp4".into(),
+            size,
+            other_size: None,
+            container: Container::Mp4,
+            name: Name::new(Path::new("a.mov"), Path::new("."), "Copy", "mp4"),
+        }
+    }
+
+    /// Only root can mount a disk in FAT32, so the whole command cannot be tried on one.
+    #[test]
+    fn a_file_too_large_for_its_disk_does_not_refuse_the_other_uses() {
+        let refusal = || Refusal::TooLargeForDisk {
+            folder: "/run/media/user/USB".into(),
+            size: 5_000_000_000,
+            largest: 4_294_967_295,
+        };
+        let add = |output: &Output| match output.size {
+            ..5_000_000_000 => Ok(()),
+            _ => Err(refusal()),
+        };
+        let [share, youtube, .., copy] = USES;
+        let decision = |outputs| Decision {
+            outputs,
+            refused: Vec::new(),
+            left_out: Vec::new(),
+        };
+        let mut after = decision(vec![
+            output(&[copy], 5_000_000_000),
+            output(&[share], 1),
+            output(&[youtube], 5_000_000_000),
+        ]);
+        assert_eq!(after.keep_what_fits(add), Ok(()));
+        let [kept] = &after.outputs[..] else {
+            panic!("{after:?}");
+        };
+        assert_eq!(kept.uses, [share]);
+        let [refused] = &after.refused[..] else {
+            panic!("{after:?}");
+        };
+        assert_eq!(refused.uses, [copy, youtube]);
+
+        // Before editing, it is the whole video.
+        let mut before = decision(vec![output(&[], 5_000_000_000)]);
+        assert_eq!(before.keep_what_fits(add), Err(refusal()));
     }
 }

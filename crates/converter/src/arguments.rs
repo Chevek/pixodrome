@@ -1,21 +1,32 @@
 //! What the user asks on the command line.
 
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-use pixodrome_converter_engine::Quality;
+use pixodrome_converter_engine::uses::{DEFAULT, USES};
+use pixodrome_converter_engine::{Quality, Use, Wanted};
 
 use crate::text;
 
 pub const USAGE: &str = "\
 Usage: pixodrome-converter before-editing [OPTION]... VIDEO...
+       pixodrome-converter after-editing [OPTION]... VIDEO...
 
 before-editing makes, from each video, a file that the free version of DaVinci
-Resolve reads. It converts only what has to be. It shows the new files and
-their size, then asks. It converts the videos one after the other. An original
-video is never changed, and no file is ever overwritten. Ctrl+C stops: the finished files stay.
+Resolve reads. It converts only what has to be.
 
-  --lighter      make smaller files, with a little less quality
+after-editing makes, from each finished video, a file for each use that you
+ask for, such as YouTube. Uses that need the same share one file.
+
+Both show the new files and their size, then ask. They convert the videos one
+after the other. An original video is never changed, and no file is ever
+overwritten. Ctrl+C stops: the finished files stay.
+
+  --for USE      what to do with the video, after editing. Several uses:
+                 separate them with commas. Without it: share-anywhere
+                     share-anywhere, youtube, tiktok-instagram, whatsapp,
+                     discord, tv, website, copy
+  --lighter      before editing, make smaller files, with a little less quality
   --folder DIR   put the new files there, instead of beside each original
   --yes          do not ask
   --json         write for a program, one JSON object per line
@@ -28,10 +39,10 @@ was, and 2 if the command is not written correctly.
 #[derive(Debug)]
 pub enum Command {
     Help,
-    BeforeEditing {
+    Convert {
         /// At least one.
         videos: Vec<PathBuf>,
-        quality: Quality,
+        wanted: Wanted,
         folder: Option<PathBuf>,
         /// Without the question.
         agreed: bool,
@@ -42,14 +53,14 @@ pub enum Command {
 /// The error is a sentence for the user.
 pub fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Command, String> {
     let action = arguments.next().ok_or("Say what to do.")?;
-    if action == "--help" {
-        return Ok(Command::Help);
-    }
-    if action != "before-editing" {
-        return Err(format!("Unknown action: {}", text::name(action.as_ref())));
-    }
+    let before_editing = match action.to_str() {
+        Some("--help") => return Ok(Command::Help),
+        Some("before-editing") => true,
+        Some("after-editing") => false,
+        _ => return Err(format!("Unknown action: {}", text::name(action.as_ref()))),
+    };
     let (mut videos, mut folder, mut quality) = (Vec::new(), None, Quality::High);
-    let (mut agreed, mut json) = (false, false);
+    let (mut agreed, mut json, mut uses) = (false, false, Vec::new());
     while let Some(argument) = arguments.next() {
         match argument.to_str() {
             Some("--help") => return Ok(Command::Help),
@@ -57,7 +68,13 @@ pub fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Command, St
                 let given = arguments.next().ok_or("Say which folder after --folder.")?;
                 folder = Some(given.into());
             }
-            Some("--lighter") => quality = Quality::Lighter,
+            Some("--lighter") if before_editing => quality = Quality::Lighter,
+            Some("--for") if !before_editing => {
+                let given = arguments.next().ok_or("Say which use after --for.")?;
+                uses.extend(read_uses(&given)?);
+            }
+            Some("--lighter") => return Err("--lighter is only for before-editing.".into()),
+            Some("--for") => return Err("--for is only for after-editing.".into()),
             Some("--yes") => agreed = true,
             Some("--json") => json = true,
             // All that follows is a name.
@@ -72,11 +89,32 @@ pub fn read(mut arguments: impl Iterator<Item = OsString>) -> Result<Command, St
     if videos.is_empty() {
         return Err("Say which video to convert.".into());
     }
-    Ok(Command::BeforeEditing {
+    if uses.is_empty() {
+        uses.push(DEFAULT);
+    }
+    Ok(Command::Convert {
         videos,
-        quality,
+        wanted: match before_editing {
+            true => Wanted::BeforeEditing(quality),
+            false => Wanted::AfterEditing(uses),
+        },
         folder,
         agreed,
         json,
     })
+}
+
+/// Separated by commas.
+fn read_uses(given: &OsStr) -> Result<Vec<&'static Use>, String> {
+    let given = given.to_string_lossy();
+    let read = |code: &str| {
+        let code = code.trim();
+        let found = USES.into_iter().find(|usage| usage.code == code);
+        found.ok_or_else(|| {
+            let codes: Vec<_> = USES.iter().map(|usage| usage.code).collect();
+            let (unknown, codes) = (text::name(code.as_ref()), codes.join(", "));
+            format!("Unknown use: {unknown}. The uses are: {codes}.")
+        })
+    };
+    given.split(',').map(read).collect()
 }

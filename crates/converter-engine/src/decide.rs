@@ -5,20 +5,25 @@ use std::path::{Path, PathBuf};
 
 use rustix::fs::{Access, access};
 
-use crate::before_editing::{self, ImageReason, KeptSound, Plan, Quality};
+use crate::before_editing::{self, ImageReason, KeptSound, Quality};
 use crate::describe::{Container, Sound};
 use crate::files::{Name, folder_of};
+use crate::formats::{ImageSize, dnxhr_bytes};
+use crate::quality::Goal;
 use crate::tools::Codecs;
-use crate::{Format, Refusal, Video};
+use crate::uses::Use;
+use crate::{Format, Rate, Refusal, Video, after_editing};
 
 /// What the user wants to do with a video.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub enum Wanted {
     /// A file that DaVinci Resolve reads.
     BeforeEditing(Quality),
+    /// A file for each use: at least one, such as [`crate::uses::DEFAULT`].
+    AfterEditing(Vec<&'static Use>),
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct Request<'a> {
     pub wanted: Wanted,
     /// Where the new files go: beside the original without one.
@@ -27,19 +32,32 @@ pub struct Request<'a> {
 
 #[derive(Debug)]
 pub struct Decision {
-    /// None if the video is already as wanted: there is nothing to do.
+    /// Empty if the video is already as wanted, or if each use is refused.
     pub outputs: Vec<Output>,
+    /// They do not prevent the others.
+    pub refused: Vec<RefusedUses>,
     /// The sounds that nothing here can read: no new file has them.
     pub left_out: Vec<Sound>,
+}
+
+/// Uses for which no file can be made from a video.
+#[derive(Debug)]
+pub struct RefusedUses {
+    pub uses: Vec<&'static Use>,
+    pub refusal: Refusal,
 }
 
 /// A file to make.
 #[derive(Debug)]
 pub struct Output {
-    /// What the image is converted to, and why. None if it is copied as it is.
-    pub image: Option<(&'static Format, ImageReason)>,
+    /// What it is for, after editing: several uses if they need the same. Empty before editing.
+    pub uses: Vec<&'static Use>,
+    /// None if the image is copied as it is.
+    pub image: Option<NewImage>,
     /// In the order of the video.
     pub sounds: Vec<KeptSound>,
+    /// Those that could be read, but that its uses do not take.
+    pub other_sounds: Vec<Sound>,
     pub file: PathBuf,
     /// Estimated, in bytes.
     pub size: u64,
@@ -49,45 +67,186 @@ pub struct Output {
     pub(crate) name: Name,
 }
 
+/// What a file contains. Two uses that have the same need only one file.
+#[derive(Debug, PartialEq)]
+pub(crate) struct Recipe {
+    pub image: Option<NewImage>,
+    pub sounds: Vec<KeptSound>,
+    pub container: Container,
+}
+
+/// What the image is converted to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewImage {
+    pub format: &'static Format,
+    /// Why it cannot be copied. None after editing, where it never is.
+    pub reason: Option<ImageReason>,
+    /// Once it is upright.
+    pub width: u64,
+    pub height: u64,
+    pub per_second: Rate,
+    /// Whether it was in HDR, and is not any more.
+    pub loses_hdr: bool,
+    pub(crate) encoder: &'static str,
+    /// None before editing, where the format says it.
+    pub(crate) goal: Option<Goal>,
+    /// Other arguments of `ffmpeg`.
+    pub(crate) options: &'static [&'static str],
+}
+
+impl NewImage {
+    /// As the original, in another format.
+    pub(crate) fn before_editing(
+        video: &Video,
+        format: &'static Format,
+        reason: ImageReason,
+    ) -> Self {
+        let (width, height) = video.image.upright();
+        Self {
+            format,
+            reason: Some(reason),
+            width,
+            height,
+            per_second: video.image.per_second,
+            loses_hdr: false,
+            encoder: format.image.encoder,
+            goal: None,
+            options: &[],
+        }
+    }
+
+    /// Estimated, in bytes.
+    pub(crate) fn bytes(&self, video: &Video) -> u64 {
+        let seconds = video.duration.as_secs_f64();
+        match (&self.format.image.size, self.goal) {
+            (
+                ImageSize::Dnxhr {
+                    bytes_for_255_blocks,
+                },
+                _,
+            ) => dnxhr_bytes(*bytes_for_255_blocks, &video.image, seconds),
+            (ImageSize::Varies, Some(goal)) => {
+                goal.bytes(self.encoder, self.pixels_per_second(), seconds)
+            }
+            (ImageSize::Varies, None) => 0,
+        }
+    }
+
+    pub(crate) fn pixels_per_second(&self) -> f64 {
+        self.width as f64 * self.height as f64 * self.per_second.per_second()
+    }
+}
+
+impl Output {
+    /// Whether the size is only a rough estimate, as it depends on what the video shows.
+    pub fn size_varies(&self) -> bool {
+        let image = self.image.as_ref();
+        image.is_some_and(|new| new.format.image.size == ImageSize::Varies)
+    }
+
+    /// Whether the image is smaller than that of the video.
+    pub fn is_reduced(&self, video: &Video) -> bool {
+        let (width, height) = video.image.upright();
+        // One pixel less only makes an even number.
+        let image = self.image.as_ref();
+        image.is_some_and(|new| new.width + 1 < width || new.height + 1 < height)
+    }
+
+    fn new(video: &Video, recipe: Recipe, size: u64, purpose: &str, folder: &Path) -> Self {
+        let extension = recipe.container.extension();
+        let name = Name::new(&video.path, folder, purpose, extension);
+        Self {
+            uses: Vec::new(),
+            image: recipe.image,
+            sounds: recipe.sounds,
+            other_sounds: Vec::new(),
+            file: name.available(&BTreeSet::new()),
+            size,
+            other_size: None,
+            container: recipe.container,
+            name,
+        }
+    }
+}
+
+impl RefusedUses {
+    /// Once for all the uses that have the same reason.
+    pub(crate) fn add(list: &mut Vec<Self>, uses: &[&'static Use], refusal: Refusal) {
+        match list.iter_mut().find(|known| known.refusal == refusal) {
+            Some(known) => known.uses.extend(uses),
+            None => list.push(Self {
+                uses: uses.to_vec(),
+                refusal,
+            }),
+        }
+    }
+}
+
 /// For one video. [`crate::prepare`] decides what depends on the others: whether there is
 /// enough space, and another name if one of them already has this one.
 pub(crate) fn decide(
     video: &Video,
-    request: Request,
+    request: &Request,
     codecs: &Codecs,
 ) -> Result<Decision, Refusal> {
-    let Wanted::BeforeEditing(quality) = request.wanted;
+    let folder = request.folder.unwrap_or_else(|| folder_of(&video.path));
+    match &request.wanted {
+        Wanted::BeforeEditing(quality) => before(video, *quality, folder, codecs),
+        Wanted::AfterEditing(uses) => after(video, uses, folder, codecs),
+    }
+}
+
+fn before(
+    video: &Video,
+    quality: Quality,
+    folder: &Path,
+    codecs: &Codecs,
+) -> Result<Decision, Refusal> {
     let plan = before_editing::plan(video, quality, codecs)?;
-    if plan.already_read {
-        return Ok(Decision {
-            outputs: Vec::new(),
-            left_out: plan.left_out,
+    let mut outputs = Vec::new();
+    if !plan.already_read {
+        check_folder(folder)?;
+        let size = before_editing::size(video, &plan);
+        let other_size = before_editing::other_size(video, &plan, quality);
+        let recipe = Recipe {
+            image: plan.image,
+            sounds: plan.sounds,
+            container: plan.container,
+        };
+        outputs.push(Output {
+            other_size,
+            ..Output::new(video, recipe, size, "DaVinci Resolve", folder)
         });
     }
-    let folder = request.folder.unwrap_or_else(|| folder_of(&video.path));
-    check_folder(folder)?;
-    let size = before_editing::size(video, &plan);
-    let other_size = before_editing::other_size(video, &plan, quality);
-    let Plan {
-        image,
-        sounds,
-        left_out,
-        container,
-        ..
-    } = plan;
-    let extension = container.extension();
-    let name = Name::new(&video.path, folder, "DaVinci Resolve", extension);
     Ok(Decision {
-        outputs: vec![Output {
-            image,
-            sounds,
-            file: name.available(&BTreeSet::new()),
-            size,
-            other_size,
-            container,
-            name,
-        }],
-        left_out,
+        outputs,
+        refused: Vec::new(),
+        left_out: plan.left_out,
+    })
+}
+
+fn after(
+    video: &Video,
+    uses: &[&'static Use],
+    folder: &Path,
+    codecs: &Codecs,
+) -> Result<Decision, Refusal> {
+    let plan = after_editing::plan(video, uses, codecs)?;
+    check_folder(folder)?;
+    let files = plan.files.into_iter().map(|(uses, recipe)| {
+        let names: Vec<_> = uses.iter().map(|usage| usage.name).collect();
+        let other_sounds = after_editing::other_sounds(&recipe, video, &plan.left_out);
+        let size = after_editing::size(video, &recipe);
+        Output {
+            uses,
+            other_sounds,
+            ..Output::new(video, recipe, size, &names.join(", "), folder)
+        }
+    });
+    Ok(Decision {
+        outputs: files.collect(),
+        refused: plan.refused,
+        left_out: plan.left_out,
     })
 }
 

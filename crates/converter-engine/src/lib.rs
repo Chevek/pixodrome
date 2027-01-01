@@ -8,29 +8,35 @@
 //! 2. [`Batch::convert`] makes these files one after the other with `ffmpeg`, says how far it
 //!    is, and gives a [`Report`]. A [`Stop`] ends it from another thread.
 //!
-//! The formats are in one table, [`formats`]. This library gives facts and codes, never
+//! The formats are in one table, [`formats`], and the uses of a finished video in another,
+//! [`uses`]. This library gives facts and codes, never
 //! sentences: each interface has its own (docs/adr/0012). It shares no code with the engine of
 //! Pixodrome, and works without it.
 
+mod after_editing;
 mod arguments;
 mod batch;
 mod before_editing;
 mod decide;
 mod describe;
 mod disks;
+mod encoder;
 mod files;
+mod filters;
 mod follow;
 pub mod formats;
 mod produce;
+mod quality;
 mod rate;
 mod report;
 mod resolve;
 mod stop;
 mod tools;
+pub mod uses;
 
 pub use batch::{Batch, Completion, Event, Overall, Plan, Planned, Report, Reported, prepare};
 pub use before_editing::{ImageReason, KeptSound, Quality};
-pub use decide::{Decision, Output, Request, Wanted};
+pub use decide::{Decision, NewImage, Output, RefusedUses, Request, Wanted};
 pub use describe::{Container, Image, Sound, Video};
 pub use disks::Disk;
 pub use formats::Format;
@@ -39,3 +45,4 @@ pub use rate::Rate;
 pub use report::{Failure, Outcome, Refusal};
 pub use stop::Stop;
 pub use tools::{Program, Tools};
+pub use uses::Use;

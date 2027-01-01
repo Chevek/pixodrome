@@ -3,8 +3,10 @@
 use std::path::Path;
 use std::time::Duration;
 
+use crate::after_editing;
+
 use pixodrome_converter_engine::{
-    Batch, Disk, Failure, Format, ImageReason, Output, Overall, Plan, Quality, Refusal, Sound,
+    Batch, Disk, Failure, Format, ImageReason, Output, Overall, Plan, Quality, Refusal, Sound, Use,
     Video, Wanted,
 };
 
@@ -16,6 +18,9 @@ Without Pixodrome, run these two commands:
     sudo dnf install \"https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm\"
     sudo dnf install ffmpeg --allowerasing
 ";
+
+pub const BECOMES_REGULAR: &str =
+    "Irregular images become regular, to stay in step with the sound.\n";
 
 /// A text from outside as the terminal can show it: it can contain codes that would act on
 /// the terminal, even in the name of a file.
@@ -65,7 +70,7 @@ fn clock(time: Duration) -> String {
 }
 
 /// The names that people know, for those of `ffmpeg`.
-fn codec(name: &str) -> String {
+pub fn codec(name: &str) -> String {
     match name {
         "aac" => "AAC",
         "ac3" => "AC-3",
@@ -79,19 +84,19 @@ fn codec(name: &str) -> String {
         "eac3" => "E-AC-3",
         "ffv1" => "FFV1",
         "flac" => "FLAC",
-        "h264" => "H.264",
-        "hevc" => "H.265",
+        "h264" | "libx264" => "H.264",
+        "hevc" | "libx265" => "H.265",
         "mjpeg" => "Motion JPEG",
         "mp2" => "MP2",
         "mp3" => "MP3",
         "mpeg2video" => "MPEG-2",
         "mpeg4" => "MPEG-4",
-        "opus" => "Opus",
+        "opus" | "libopus" => "Opus",
         "png" => "PNG",
         "prores" => "ProRes",
         "vorbis" => "Vorbis",
         "vp8" => "VP8",
-        "vp9" => "VP9",
+        "vp9" | "libvpx-vp9" => "VP9",
         "vvc" => "H.266",
         other if other.starts_with("pcm_") => "PCM",
         other => return plain(other),
@@ -99,12 +104,33 @@ fn codec(name: &str) -> String {
     .into()
 }
 
-fn format_name(format: &Format) -> &'static str {
+pub fn format_name(format: &Format) -> &'static str {
     match format.code {
         "dnxhr-hq" => "DNxHR HQ",
         "dnxhr-hqx" => "DNxHR HQX",
         "dnxhr-sq" => "DNxHR SQ",
+        "h264" => "H.264",
+        "h265-10-bit" => "H.265",
+        "vp9" => "VP9",
         other => other,
+    }
+}
+
+/// Such as "YouTube, WhatsApp and Discord".
+pub fn names(uses: &[&Use]) -> String {
+    let names: Vec<_> = uses.iter().map(|usage| usage.name).collect();
+    match &names[..] {
+        [] => String::new(),
+        [name] => (*name).into(),
+        [names @ .., last] => format!("{} and {last}", names.join(", ")),
+    }
+}
+
+/// After what is done to a video. Empty before editing.
+fn for_uses(uses: &[&Use]) -> String {
+    match uses {
+        [] => String::new(),
+        _ => format!(" for {}", names(uses)),
     }
 }
 
@@ -114,9 +140,12 @@ pub fn already_read(video: &Path) -> String {
 }
 
 /// What will be made, before the question.
-pub fn decision(plan: &Plan, wanted: Wanted) -> String {
+pub fn decision(plan: &Plan, wanted: &Wanted) -> String {
     let Plan { video, decision } = plan;
-    let Wanted::BeforeEditing(quality) = wanted;
+    let quality = match wanted {
+        Wanted::BeforeEditing(quality) => *quality,
+        Wanted::AfterEditing(_) => return after_editing::decision(plan),
+    };
     if decision.outputs.is_empty() {
         return already_read(&video.path) + &left_out(plan);
     }
@@ -135,7 +164,7 @@ pub fn whole_decision(batch: &Batch) -> String {
     let count = batch.to_convert();
     let mut text = String::new();
     if let [disk] = &batch.disks[..] {
-        if count > 1 {
+        if batch.files() > 1 {
             text += &format!("All the new files: {}\n", size(disk.needed));
         }
         text += &format!("Free space: {}\n", size(disk.free));
@@ -163,6 +192,9 @@ pub fn whole_decision(batch: &Batch) -> String {
 }
 
 pub fn question(batch: &Batch) -> String {
+    if has_several_files_for_a_video(batch) {
+        return format!("Make these {} files?", batch.files());
+    }
     match (batch.to_convert(), batch.videos.len()) {
         (_, 1) => "Convert this video?".into(),
         (count, all) if count == all => format!("Convert these {all} videos?"),
@@ -170,28 +202,40 @@ pub fn question(batch: &Batch) -> String {
     }
 }
 
-/// Before the progress of a video among others.
-pub fn title(position: usize, count: usize, video: &Path) -> String {
-    format!("Video {position} of {count}: {}\n", name(video))
+fn has_several_files_for_a_video(batch: &Batch) -> bool {
+    batch.files() > batch.to_convert()
+}
+
+/// Before the progress of a file among others.
+pub fn title(position: usize, batch: &Batch, video: &Path, output: &Output) -> String {
+    let what = match has_several_files_for_a_video(batch) {
+        true => "File",
+        false => "Video",
+    };
+    let (count, video, uses) = (batch.files(), name(video), names(&output.uses));
+    match uses.as_str() {
+        "" => format!("{what} {position} of {count}: {video}\n"),
+        uses => format!("{what} {position} of {count}: {video}, for {uses}\n"),
+    }
 }
 
 /// What becomes of the image and of each sound, and why.
 fn contents(video: &Video, output: &Output) -> String {
     let codec_of_image = codec(&video.image.codec);
-    let mut text = match output.image {
+    let mut text = match &output.image {
         None => format!("Image: {codec_of_image}, copied as it is\n"),
-        Some((format, reason)) => {
-            let why = match reason {
-                ImageReason::Codec | ImageReason::OldFile => "which DaVinci Resolve reads",
-                ImageReason::Irregular => "because its images are irregular",
-                ImageReason::Turned => "to be upright",
+        Some(new) => {
+            let why = match new.reason {
+                Some(ImageReason::Irregular) => "because its images are irregular",
+                Some(ImageReason::Turned) => "to be upright",
+                _ => "which DaVinci Resolve reads",
             };
-            let format = format_name(format);
+            let format = format_name(new.format);
             format!("Image: {codec_of_image} converted to {format}, {why}\n")
         }
     };
     if video.image.irregular {
-        text += "Irregular images become regular, to stay in step with the sound.\n";
+        text += BECOMES_REGULAR;
     }
     for kept in &output.sounds {
         let label = sound_label(video, &kept.sound);
@@ -220,14 +264,14 @@ fn contents(video: &Video, output: &Output) -> String {
 }
 
 /// With its number if there are several.
-fn sound_label(video: &Video, sound: &Sound) -> String {
+pub fn sound_label(video: &Video, sound: &Sound) -> String {
     match video.sounds.len() {
         1 => "Sound".into(),
         _ => format!("Sound {}", video.number_of(sound)),
     }
 }
 
-fn left_out(plan: &Plan) -> String {
+pub fn left_out(plan: &Plan) -> String {
     let sounds = plan.decision.left_out.iter().map(|sound| {
         let (label, codec) = (sound_label(&plan.video, sound), codec(&sound.codec));
         format!("{label}: left out, as this ffmpeg cannot read {codec}\n")
@@ -251,10 +295,10 @@ fn sizes(video: &Video, quality: Quality, output: &Output) -> String {
     }
     text += "\n";
     if quality == Quality::Lighter && output.other_size.is_none() {
-        let why = match output.image {
+        let why = match &output.image {
             None => "the image is copied".to_owned(),
-            Some((format, _)) => {
-                let (bits, format) = (video.image.bits, format_name(format));
+            Some(new) => {
+                let (bits, format) = (video.image.bits, format_name(new.format));
                 format!("the colors of a {bits}-bit video need {format}")
             }
         };
@@ -272,15 +316,19 @@ pub fn progress(share: f64, left: Option<Duration>) -> String {
     }
 }
 
-/// After the progress of a video among others.
-pub fn overall(all: &Overall) -> String {
-    let text = progress(all.share, all.left);
-    format!(". All videos: {}", text.replacen(" done", "", 1))
+/// After the progress of a file among others.
+pub fn overall(batch: &Batch, all: &Overall) -> String {
+    let text = progress(all.share, all.left).replacen(" done", "", 1);
+    match has_several_files_for_a_video(batch) {
+        true => format!(". All files: {text}"),
+        false => format!(". All videos: {text}"),
+    }
 }
 
-/// Why a video is not converted. What the user can do is in [`advice`].
-pub fn refusal(video: &Path, refusal: &Refusal) -> String {
-    let video = name(video);
+/// Why a video is not converted, for these uses if there are some. What the user can do is in
+/// [`advice`].
+pub fn refusal(video: &Path, uses: &[&Use], refusal: &Refusal) -> String {
+    let (video, uses) = (name(video), for_uses(uses));
     match refusal {
         Refusal::ToolMissing(program) => {
             format!("{} is not installed.\n", program.name())
@@ -302,11 +350,11 @@ pub fn refusal(video: &Path, refusal: &Refusal) -> String {
             plain(detail)
         ),
         Refusal::CannotRead { codec: read } => format!(
-            "{video} cannot be converted: this ffmpeg cannot read {}.\n",
+            "{video} cannot be converted{uses}: this ffmpeg cannot read {}.\n",
             codec(read)
         ),
         Refusal::CannotWrite { encoder } => format!(
-            "{video} cannot be converted: this ffmpeg cannot write {}.\n",
+            "{video} cannot be converted{uses}: this ffmpeg cannot write {}.\n",
             codec(encoder)
         ),
         Refusal::ImageTooSmall {
@@ -314,13 +362,13 @@ pub fn refusal(video: &Path, refusal: &Refusal) -> String {
             size: (width, height),
             smallest: (least_width, least_height),
         } => format!(
-            "{video} cannot be converted: its image is {width} × {height} pixels, and {} needs at \
+            "{video} cannot be converted{uses}: its image is {width} × {height} pixels, and {} needs at \
              least {least_width} × {least_height}.\n",
             format_name(format)
         ),
         Refusal::FolderMissing(folder) => format!("There is no folder {}\n", place(folder)),
         Refusal::FolderNotWritable(folder) => format!(
-            "{video} cannot be converted: you cannot write in {}\n",
+            "{video} cannot be converted{uses}: you cannot write in {}\n",
             place(folder)
         ),
         Refusal::TooLargeForDisk {
@@ -328,7 +376,7 @@ pub fn refusal(video: &Path, refusal: &Refusal) -> String {
             size: needed,
             largest,
         } => format!(
-            "{video} cannot be converted: the new file would be about {}, and the disk of {} \
+            "{video} cannot be converted{uses}: the new file would be about {}, and the disk of {} \
              cannot contain a file over {}.\n",
             size(*needed),
             place(folder),
@@ -354,9 +402,10 @@ pub fn advice(refusal: &Refusal) -> &'static str {
 }
 
 /// Why nothing starts.
-pub fn disk_full(disk: &Disk, videos: usize) -> String {
-    let fewer = match videos {
-        1 => "",
+pub fn disk_full(disk: &Disk, batch: &Batch) -> String {
+    let fewer = match (batch.to_convert(), has_several_files_for_a_video(batch)) {
+        (_, true) => ", or make fewer files at a time",
+        (1, _) => "",
         _ => ", or convert fewer videos at a time",
     };
     format!(
@@ -373,8 +422,9 @@ pub fn done(file: &Path, bytes: u64) -> String {
     format!("Done: {} ({})\n", place(file), size(bytes))
 }
 
-pub fn stopped(video: &Path) -> String {
-    format!("{} was not converted: you stopped.\n", name(video))
+pub fn stopped(video: &Path, uses: &[&Use]) -> String {
+    let (video, uses) = (name(video), for_uses(uses));
+    format!("{video} was not converted{uses}: you stopped.\n")
 }
 
 /// The end of the report of several videos.
@@ -396,7 +446,7 @@ pub fn only(converted: Duration, whole: Duration) -> String {
     )
 }
 
-pub fn failure(video: &Path, failure: &Failure) -> String {
+pub fn failure(video: &Path, uses: &[&Use], failure: &Failure) -> String {
     let why = match failure {
         Failure::Converter { detail } => format!("ffmpeg stopped: {}", plain(detail)),
         Failure::ConverterBlocked { after } => {
@@ -408,9 +458,14 @@ pub fn failure(video: &Path, failure: &Failure) -> String {
         Failure::File { detail } => {
             format!("the new file could not be written: {}", plain(detail))
         }
+        Failure::DiskFull => "the disk is full".into(),
+        Failure::TooLargeForDisk => {
+            "the new file is over 4 GB, which its disk, in FAT32, does not accept".into()
+        }
     };
     format!(
-        "{} was not converted: {why}\nNothing is left of the new file.\n",
-        name(video)
+        "{} was not converted{}: {why}\nNothing is left of the new file.\n",
+        name(video),
+        for_uses(uses)
     )
 }

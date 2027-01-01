@@ -1,6 +1,7 @@
 //! The command `pixodrome-converter`: converts videos for DaVinci Resolve, in English. Every
 //! rule belongs to the engine, `crates/converter-engine`.
 
+mod after_editing;
 mod arguments;
 mod convert;
 mod json;
@@ -16,7 +17,7 @@ use std::{env, io};
 
 use arguments::{Command, USAGE};
 use convert::View;
-use pixodrome_converter_engine::{Request, Wanted};
+use pixodrome_converter_engine::Request;
 
 /// What the exit code says.
 #[derive(Debug, Clone, Copy)]
@@ -58,15 +59,15 @@ fn run(command: &Command) -> io::Result<Exit> {
             output.write_all(USAGE.as_bytes())?;
             Ok(Exit::Success)
         }
-        Command::BeforeEditing {
+        Command::Convert {
             videos,
-            quality,
+            wanted,
             folder,
             agreed,
             json,
         } => {
             let request = Request {
-                wanted: Wanted::BeforeEditing(*quality),
+                wanted: wanted.clone(),
                 folder: folder.as_deref(),
             };
             let in_terminal = output.is_terminal();
@@ -80,9 +81,10 @@ fn run(command: &Command) -> io::Result<Exit> {
                     output: &mut output,
                     errors: &mut errors,
                     display: progress::Display::new(in_terminal),
+                    started: 0,
                 }
             };
-            convert::convert(videos, request, *agreed, &mut input, view)
+            convert::convert(videos, &request, *agreed, &mut input, view)
         }
     }
 }
