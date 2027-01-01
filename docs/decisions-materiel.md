@@ -713,6 +713,7 @@ Nombre de résultats différents selon la carte, toutes situations comprises :
 | `check_lost` | réussit si ces parties manquent parce que le noyau ou la clé a changé : elle revient alors sans être demandée |
 | `check_parts` | nomme les parties qui manquent, comme un greffon, à ce qui est installé |
 | `afterwards` | une ligne à coller ailleurs, montrée après le bilan, et ce qu'elle fait |
+| `notice_once_there` | ce qui l'empêche de bien marcher sur cet ordinateur, dit si elle est là : dans le plan, et après le bilan |
 | `applied_notices` | ce que l'utilisateur doit savoir de plus, dit après le bilan si cette application vient de la faire |
 | `user_commands` | commandes exécutées dans la session |
 | `removes` | paquets que ses commandes peuvent retirer ; tout autre retrait bloque |

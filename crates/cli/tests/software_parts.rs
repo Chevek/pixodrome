@@ -181,6 +181,90 @@ takes_effect = "restart"
     );
 }
 
+/// A problem of this computer, that the software itself never explains.
+fn with_a_problem(studio: i32, problem: i32) -> FakeComputer {
+    let notice =
+        r#"notice_once_there = { says = "Studio cannot export here.", check = "check export" }"#;
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED_CATALOGUE, &format!("{CATALOGUE}{notice}\n"))
+        .printing_command("missing parts of studio", "")
+        .command("check studio", studio, "")
+        .command("check export", problem, "");
+    FakeComputer::new(machine)
+}
+
+#[test]
+fn the_plan_says_what_prevents_software_that_is_there_from_working() {
+    for (studio, problem, is_told) in [
+        (0, 0, true),
+        // Nothing is wrong, or nothing tells.
+        (0, 1, false),
+        (0, 126, false),
+        (0, 127, false),
+        // It is not there.
+        (1, 0, false),
+    ] {
+        let computer = with_a_problem(studio, problem);
+        for added in [&[][..], &["--add", "studio"]] {
+            let plan = |more: &[&str]| {
+                let arguments = [&["plan"], added, more].concat();
+                let (exit, output, _) = run_command(None, &computer, &arguments, "");
+                assert_eq!(exit, Exit::Success);
+                output
+            };
+            let text = plan(&[]);
+            let warning = "   Warning: Studio cannot export here.\n";
+            let case = format!("{studio} {problem} {added:?}");
+            assert_eq!(text.contains(warning), is_told, "{case}: {text}");
+            let plan: Value = serde_json::from_str(&plan(&["--json"])).unwrap();
+            let list = if added.is_empty() {
+                "excluded"
+            } else {
+                "retained"
+            };
+            let expected = is_told.then_some("Studio cannot export here.");
+            assert_eq!(
+                plan[list][0]["notice_once_there"],
+                json!(expected),
+                "{case}"
+            );
+        }
+    }
+}
+
+/// What a check prints may hold anything.
+#[test]
+fn the_plan_shows_what_the_check_found_without_its_control_characters() {
+    let notice = r#"notice_once_there = { says = "Wrong: {}.", check = "check export" }"#;
+    let machine = FakeMachine::fedora("45", "GNOME")
+        .file(INSTALLED_CATALOGUE, &format!("{CATALOGUE}{notice}\n"))
+        .printing_command("missing parts of studio", "")
+        .command("check studio", 0, "")
+        .printing_command("check export", "\u{1b}[31mred\n");
+    let computer = FakeComputer::new(machine);
+    let (_, plan, _) = run_command(None, &computer, &["plan"], "");
+    assert!(plan.contains("   Warning: Wrong: "), "{plan}");
+    assert!(!plan.contains('\u{1b}'), "{plan:?}");
+}
+
+/// The user reads the report last: the plan may be far above, and said nothing before it was there.
+#[test]
+fn the_report_says_what_prevents_what_was_just_installed_from_working() {
+    let notice = "\nStudio cannot export here.\n";
+    for (problem, is_told) in [(0, true), (1, false), (126, false)] {
+        let computer =
+            with_a_problem(1, problem).when_run("install studio", installing_without(""));
+        let (exit, output) = add(&computer);
+        assert_eq!(output.ends_with(notice), is_told, "{problem}: {output}");
+        assert_eq!(output.contains("cannot export"), is_told, "{output}");
+        // Nothing failed.
+        assert_eq!(exit, Exit::Success);
+    }
+    let failed = with_a_problem(1, 0).when_run("install studio", Execution::fails(1));
+    let (_, output) = add(&failed);
+    assert!(!output.contains("cannot export"), "{output}");
+}
+
 const AFTERWARDS: &str = "\
 \nTo capture a game with Studio, paste this line. Not in a protected game.
 

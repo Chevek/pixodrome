@@ -23,6 +23,36 @@ answer() {
 refused() { is "$1" "$2
 fails: 1" "$(answer judge "$3")"; }
 
+# An export never ends without a sound input: whether that is sure. False tools answer, in place of
+# those of this computer.
+mkdir "$work/sound"
+# shellcheck disable=SC2016  # for the false tools
+{
+    printf '#!/usr/bin/bash\n[[ "$*" == "--user --quiet is-active "*.service && " $RUNNING " == *" ${*: -1} "* ]]\n' > "$work/sound/systemctl"
+    printf '#!/usr/bin/bash\necho "$REMOTE"\n' > "$work/sound/loginctl"
+    printf '#!/usr/bin/bash\n: > "%s/sound/asked"\nfor class in $NODES; do printf "        \\"media.class\\": \\"%%s\\",\\n" "$class"; done\nexit "$DUMP"\n' "$work" > "$work/sound/pw-dump"
+}
+chmod +x "$work/sound"/*
+unset SSH_CONNECTION
+export RUNNING="pipewire.service wireplumber.service" REMOTE=no NODES="Audio/Device Audio/Sink" DUMP=0
+no_input() { PATH="$work/sound:$PATH" answer no-sound-input; }
+is "a sound output alone is no input" "" "$(no_input)"
+for class in Audio/Source Audio/Source/Virtual Audio/Duplex; do
+    is "$class is one" "fails: 1" "$(NODES="$NODES $class" no_input)"
+done
+is "a program that records is none" "" "$(NODES="$NODES Stream/Input/Audio Video/Source" no_input)"
+is "no device is shown yet" "fails: 126" "$(NODES="" no_input)"
+is "the sound service does not answer" "fails: 126" "$(DUMP=1 no_input)"
+rm "$work/sound/asked"
+is "it is not started" "fails: 126" "$(RUNNING=wireplumber.service no_input)"
+is "nothing manages the devices" "fails: 126" "$(RUNNING=pipewire.service no_input)"
+is "by SSH" "fails: 126" "$(SSH_CONNECTION="192.0.2.1 1 192.0.2.2 22" no_input)"
+is "in a session from another computer" "fails: 126" "$(REMOTE=yes no_input)"
+is "then it is not even asked, which could start it" no "$([[ -e $work/sound/asked ]] && echo yes || echo no)"
+rm "$work/sound/pw-dump"
+ln -s /usr/bin/{bash,timeout,grep,realpath,dirname} "$work/sound/"
+is "without the tool that asks it" "fails: 126" "$(PATH="$work/sound" answer no-sound-input)"
+
 zip="$downloads/it's \$(the) [file] *.zip" run="$downloads/it's the file.run"
 "$here/tests/fake-resolve" "$zip" 21.0.4
 "$here/tests/fake-resolve" "$run" 21.0.4

@@ -486,6 +486,46 @@ fn it_names_the_libraries_of_projects_that_are_not_copied() {
     assert!(!notices.iter().any(|says| says.contains("earlier line")));
 }
 
+/// An export never ends without one, and Resolve says nothing (01/01/2027, on a real computer too).
+#[test]
+fn it_says_that_an_export_needs_a_sound_input_once_it_is_there() {
+    let catalogue = catalogue();
+    let lacks_input = format!("{SCRIPT} no-sound-input");
+    for (installed, kept, official_one, lacks, is_told) in [
+        (0, 0, 1, 0, true),
+        // A more recent file was downloaded, or a part of it is missing.
+        (10, 0, 1, 0, true),
+        (1, 0, 1, 0, true),
+        // Its own installer put it there.
+        (1, 1, 0, 0, true),
+        // There is an input, or nothing tells.
+        (0, 0, 1, 1, false),
+        (0, 0, 1, 126, false),
+        // It is not there.
+        (1, 1, 1, 0, false),
+    ] {
+        let machine = machine(&[RADEON])
+            .command(&format!("{SCRIPT} installed"), installed, "")
+            .command(&format!("{SCRIPT} kept"), kept, "")
+            .command(&official(&catalogue).check, official_one, "")
+            .command(&lacks_input, lacks, "");
+        let plan = plan(&catalogue, &machine, &[]);
+        let mut excluded = plan.excluded.iter();
+        let found = excluded.find(|e| e.modification.id == RESOLVE).unwrap();
+        let told = found.notice_once_there.as_deref();
+        let case = format!("{installed} {kept} {official_one} {lacks}: {told:?}");
+        assert_eq!(told.is_some(), is_told, "{case}");
+        // What happens, then what to do in the settings of the desktop, and for an export that began.
+        let words = ["never finishes an export", "Sound page", "export again"];
+        assert!(
+            words
+                .iter()
+                .all(|words| told.is_none_or(|told| told.contains(words))),
+            "{case}"
+        );
+    }
+}
+
 /// A session with only these variables about the language, whose checks really run.
 struct InLanguage<'a>(&'a [(&'a str, &'a str)]);
 

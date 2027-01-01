@@ -349,8 +349,10 @@ fn applied_notices(machine: &dyn Machine, plan: &Plan, report: &Report) -> Vec<R
     let applied = modifications.filter(|modification| was_applied(&modification.id));
     applied
         .flat_map(|modification| {
-            let says = notices_here(&modification.applied_notices, machine);
-            says.into_iter().map(|says| Remaining::AppliedNotice {
+            let problem = notices_here(modification.notice_once_there.as_slice(), machine);
+            let others = notices_here(&modification.applied_notices, machine);
+            let says = problem.into_iter().chain(others);
+            says.map(|says| Remaining::AppliedNotice {
                 id: modification.id.clone(),
                 says,
             })

@@ -342,6 +342,41 @@ only_have_resolve() {
     podman cp "$work/catalogue.toml" "$container:/usr/share/pixodrome/modifications.toml"
 }
 
+# What the plan says of DaVinci Resolve, which is there, with the real sound service.
+try_sound_input() {
+    local packages told="No microphone or other sound input is active"
+    packages="$(names)"
+    sound() {
+        inside 'runuser -u alice -- env XDG_RUNTIME_DIR="/run/user/$(id -u alice)" \
+            DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$(id -u alice)/bus" bash -euo pipefail -c "$(declare -f refute); $1"' "$1"
+    }
+    says() {
+        sound 'pixodrome-cli plan > /tmp/plan' || fail "no plan"
+        podman exec "$container" cat /tmp/plan > "$work/output"
+        [[ $(grep -cF "$told" "$work/output") == "$1" ]] || fail "$2"
+    }
+    inside 'dnf install -y --setopt=install_weak_deps=False pipewire pipewire-utils pipewire-pulseaudio \
+            pulseaudio-utils wireplumber systemd-pam
+        loginctl enable-linger alice
+        for _ in {1..50}; do [[ -S /run/user/$(id -u alice)/bus ]] && exit; sleep 0.2; done; exit 1' ||
+        fail "alice has no session"
+    sound 'systemctl --user stop wireplumber.service pipewire-pulse.service pipewire.service' || fail "the sound goes on"
+    says 0 "it says what it cannot know"
+    sound 'refute systemctl --user is-active pipewire.service' || fail "the plan started the sound service"
+    # This container has no sound card.
+    sound 'systemctl --user start pipewire.service wireplumber.service
+        pactl load-module module-null-sink sink_name=speakers
+        for _ in {1..50}; do grep -q "Audio/Sink" <<< "$(pw-dump)" && exit; sleep 0.2; done; exit 1' || fail "no output"
+    says 1 "it does not say that there is no input"
+    sound 'pactl load-module module-null-sink media.class=Audio/Source/Virtual sink_name=microphone channel_map=mono
+        for _ in {1..50}; do grep -q "Audio/Source" <<< "$(pw-dump)" && exit; sleep 0.2; done; exit 1' || fail "no input"
+    says 0 "it does not see the input"
+    inside 'loginctl disable-linger alice; loginctl terminate-user alice || true; rm /tmp/plan
+        dnf history undo last -y' || fail "the sound service stays"
+    [[ $(names) == "$packages" ]] || fail "other packages than before"
+    ok "without a sound input, the plan says that an export would not end, and only if it is sure"
+}
+
 try_davinci_resolve() {
     local before packages all data folder=/home/alice/.local/share/pixodrome/davinci-resolve
     local entry=/home/alice/.local/share/applications/pixodrome-davinci-resolve.desktop
@@ -432,6 +467,8 @@ try_davinci_resolve() {
         cmp ~alice/.local/share/DaVinciResolve/"Resolve Project Library/Project.db" "$1-projects/Resolve Project Library/Project.db"' "$folder" || fail "it is not well updated"
     [[ $(whole) == "$packages" && $(podman exec "$container" ls /var/log/pixodrome) == "$logs" ]] || fail "root did something"
     ok "a more recent file updates it without root, once the projects are copied"
+
+    try_sound_input
 
     have_all
     as_alice 'cd ~/.local/share/DaVinciResolve

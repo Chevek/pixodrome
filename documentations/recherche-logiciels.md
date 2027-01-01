@@ -119,6 +119,9 @@ Dans le catalogue : `epic-games`, et le reste `epic-games-flathub`. Le script es
 - **Sur un vrai PC aussi** (21.0.4, Fedora 45 KDE, 01/01/2027), micros cachés par un réglage de WirePlumber : bloqué à 0 % pendant 5 minutes, alors que les sorties son étaient là. Micros rendus, l'export finit seul en 15 s.
 - **Un export débloqué est à refaire** : Resolve l'annonce terminé, sans erreur, mais son fichier commence par 1,08 s de silence, puis le son a 57 ms de retard. Vu une fois. WirePlumber avait été relancé pendant l'export, pour rendre les micros : la cause n'est pas départagée.
 - Un PC qui n'a jamais eu de micro n'a pas été essayé.
+- **Pixodrome prévient** dans le plan et après le bilan, seulement s'il en est sûr, et ne crée jamais de faux micro (`pixodrome-davinci-resolve no-sound-input`, avec les droits de l'utilisateur). Une entrée est un nœud `Audio/Source`, `Audio/Source/Virtual` ou `Audio/Duplex` de `pw-dump` ; le retour d'une sortie son n'en est pas un.
+- Il ne dit rien à distance, ni si PipeWire ou WirePlumber est arrêté : interroger PipeWire le démarrerait, par son socket. Rien non plus sans aucune sortie : juste après le démarrage de WirePlumber, aucun appareil n'est encore listé. Vérifié avec le vrai service de son le 01/01/2027, dans des conteneurs Fedora 44 et 45 (PipeWire 1.6.12, WirePlumber 0.5.19).
+- Limite : un micro coupé (muet) reste une entrée. Son effet sur un export n'a pas été essayé.
 
 **Formats de la version gratuite** (mesuré, 21.0.4, carte AMD : image comparée à l'original, volume du son)
 
