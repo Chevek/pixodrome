@@ -10,7 +10,7 @@ use pixodrome_application::flow::{
 
 use crate::Session;
 use crate::apply::{Situation, printable, write_driver_build};
-use crate::style::Style;
+use crate::style::{Style, Styles};
 use crate::update::asks;
 
 /// What comes after the build.
@@ -147,4 +147,20 @@ fn write_failed(
         printable(&failed.kernels.join(", "))
     )?;
     Ok(after)
+}
+
+/// At the end of an application or before a change of Secure Boot: no restart is then proposed.
+pub fn write_not_built(
+    styles: Styles,
+    kernels: &[String],
+    output: &mut dyn Write,
+) -> io::Result<()> {
+    writeln!(
+        output,
+        "\n{}: the NVIDIA driver could not be built for this version of the Linux kernel, the core \
+         of the system: {}. The display may not work with it. The next system updates may build it \
+         again. Until then, only restart if you can choose another kernel in the startup menu.",
+        styles.paint(Style::Warning, "Do not restart yet"),
+        printable(&kernels.join(", "))
+    )
 }
