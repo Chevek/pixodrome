@@ -63,8 +63,14 @@ pub(crate) fn of(image: &Image, new: &NewImage) -> Option<String> {
             "zscale=w={width}:h={height}:p=bt709:t=bt709:m={matrix}:r=tv"
         ));
     } else {
+        let (longer, shorter) = (image.width.max(image.height), image.width.min(image.height));
+        let is_hd = longer > 1024 || shorter > 576;
         let matrix = match image.colours.as_deref() {
             Some("gbr") if image.is_hdr() => ":out_color_matrix=bt2020nc".to_owned(),
+            // Nothing says it, but an image this large is in HD.
+            None if matrix != "bt709" && is_hd => {
+                format!(":in_color_matrix=bt709:out_color_matrix={matrix}")
+            }
             _ if is_old(image) || matrix != "bt709" => format!(":out_color_matrix={matrix}"),
             _ => String::new(),
         };

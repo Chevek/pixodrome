@@ -28,6 +28,11 @@ originals() {
     make dnxhr.mkv "${image[@]}" "${sound[@]}" -c:v dnxhd -profile:v dnxhr_hq -pix_fmt yuv422p -c:a pcm_s16le
     # Its images are stored out of order, without saying when each is shown.
     make camera.mpg "${image[@]}" "${sound[@]}" -c:v mpeg2video -b:v 20M -bf 2 -c:a ac3
+    # Left half transparent, as a title to put over another video.
+    make title.mov "${image[@]}" "${sound[@]}" -vf "format=yuva444p10le,geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='if(lt(X,W/2),0,1023)'" \
+        -c:v prores_ks -threads 4 -profile:v 4 -c:a pcm_s16le
+    # A sound of 24 bits that DaVinci Resolve is not known to read.
+    make deep.mkv "${image[@]}" "${sound[@]}" -c:v libsvtav1 -svtav1-params preset=10:lp=2 -pix_fmt yuv420p -c:a pcm_s24be 2> /dev/null
     montages "${sound[@]}"
 }
 
@@ -57,12 +62,24 @@ conversions() {
     gap=30 convert av1.mkv "av1 pcm_s16le" before-editing
     convert dnxhr.mkv "dnxhd pcm_s16le" before-editing
     gap=10 convert camera.mpg "mpeg2video pcm_s16le" before-editing
+    gap=50 convert deep.mkv "av1 pcm_s24le" before-editing
+    # Each format that the user can choose. Except DNxHR, their size depends on the image, and this one
+    # is not a filmed one: only the order of magnitude is right.
+    convert av1.mkv "dnxhd pcm_s16le" before-editing --format dnxhr-hq
+    convert av1.mkv "dnxhd pcm_s16le" before-editing --format dnxhr-sq
+    gap=200 convert phone.mp4 "prores pcm_s16le" before-editing --format prores-422-hq
+    gap=200 convert title.mov "prores pcm_s16le" before-editing --format prores-4444
+    gap=90 convert phone.mp4 "cfhd pcm_s16le" before-editing --format cineform
+    gap=900 convert phone.mp4 "ffv1 pcm_s16le" before-editing --format ffv1
+    gap=90 convert phone.mp4 "apv pcm_s16le" before-editing --format apv
+    gap=900 convert phone.mp4 "av1 pcm_s16le" before-editing --format av1
 }
 
 # share VIDEO USES FILE...: what pixodrome-converter makes of this video for these uses is exactly these
 # files. Each one: "the end of its name: what it contains", which is the codecs, the width and the
-# height, then the colours if the video was in HDR. Before it, like=VIDEO: another video that shows what the
-# image must be.
+# height, then the colours if the video was in HDR. Instead of the uses, "--format FORMATS", or both. Before it, like=VIDEO: another video that shows what the
+# image must be; least=N: how close
+# to it, from 0 to 1 (0.95).
 uses() {
     share montage.mov share-anywhere,youtube,tiktok-instagram,whatsapp,discord,tv,website,copy \
         "Share Anywhere, TikTok and Instagram, Discord.mp4: h264 aac 1920 1080" \
@@ -79,7 +96,23 @@ uses() {
         "Share Anywhere.mp4: h264 aac 1280 720 bt709 bt709 bt709" \
         "Website.webm: vp9 opus 1280 720 bt709 bt709 bt709"
     like=sdr.mkv share hlg.mov share-anywhere "Share Anywhere.mp4: h264 aac 1280 720 bt709 bt709 bt709"
-    share pq.mov copy "Copy.mp4: hevc aac 1280 720 bt2020nc smpte2084 bt2020"
+    share phone.mp4 "--format h264,h264-simple,h265,h265-10-bit,vp9,av1,h266" \
+        "H.264.mp4: h264 aac 1280 720" \
+        "Simple H.264.mp4: h264 aac 1280 720" \
+        "H.265.mp4: hevc aac 1280 720" \
+        "H.265 10-bit.mp4: hevc aac 1280 720" \
+        "VP9.webm: vp9 opus 1280 720" \
+        "AV1.mp4: av1 aac 1280 720" \
+        "H.266.mp4: vvc aac 1280 720"
+    # So small an image cannot be closer to the original: without any other loss, it is at 0.91. And
+    # Xvid does not say how its colours are coded.
+    least=0.85 share phone.mp4 "--format mpeg2,xvid" \
+        "MPEG-2.mpg: mpeg2video mp2 720 406" \
+        "Xvid.avi: mpeg4 mp3 720 406"
+    share pq.mov "--for copy --format av1,h266" \
+        "Copy.mp4: hevc aac 1280 720 bt2020nc smpte2084 bt2020" \
+        "AV1.mp4: av1 aac 1280 720 bt2020nc smpte2084 bt2020" \
+        "H.266.mp4: vvc aac 1280 720 bt2020nc smpte2084 bt2020"
 }
 
 make() { ffmpeg -nostdin -v error "${@:2}" "$1"; }
@@ -94,7 +127,7 @@ problems() {
     before="$(probe format=duration "$video")" after="$(probe format=duration "$file")"
     holds "($after - $before)^2 <= 0.1^2" || echo "it lasts $after s instead of $before s"
     read -r like volume <<< "$(measure "$file" -i "$video")"
-    holds "$like >= 0.95" || echo "its image is not that of the original: $like"
+    holds "$like >= ${least:-0.95}" || echo "its image is not that of the original: $like"
     holds "$volume > -60" || echo "it is silent: $volume dB"
 }
 
@@ -141,9 +174,11 @@ share() {
 report_uses() {
     local number="$1" reference="$2" video="$3" uses="$4" code=0 expected file image sound size found wrong
     shift 4
-    local folder=~/new/"$number" shown=~/reports/"$number"
+    local folder=~/new/"$number" shown=~/reports/"$number" asked=(--for "$uses") images
+    [[ $uses != --* ]] || read -ra asked <<< "$uses"
     mkdir "$folder"
-    timeout 120 pixodrome-converter after-editing --for "$uses" --folder "$folder" "$video" > "$shown.output" 2>&1 <<< y || code=$?
+    images="$(count_images "$video")"
+    timeout 120 pixodrome-converter after-editing "${asked[@]}" --folder "$folder" "$video" > "$shown.output" 2>&1 <<< y || code=$?
     if [[ $code != 0 || $(find "$folder" -type f | wc -l) != "$#" ]]; then
         echo "FAIL $video for $uses: the converter ends with $code, and leaves: $(ls "$folder")"$'\n'"$(< "$shown.output")" > "$shown"
         return
@@ -154,15 +189,21 @@ report_uses() {
         wrong="$(problems "$file" "$reference" "$image $sound")"
         found="$(probe stream=width,height,color_space,color_transfer,color_primaries "$file" | xargs)"
         [[ "$found " == "$size "* ]] || wrong+="${wrong:+$'\n'}its image is \"$found\" instead of \"$size\""
+        # An encoder can forget the last ones, and the sound hides it.
+        found="$(count_images "$file")"
+        [[ $found == "$images" ]] || wrong+="${wrong:+$'\n'}it has $found images instead of $images"
         # To play before the end of the download.
         [[ $file != *.mp4 ]] || holds "$(place_of moov "$file") < $(place_of mdat "$file")" ||
             wrong+="${wrong:+$'\n'}its index is not at the start"
         if [[ -z $wrong ]]; then
-            echo "ok   $video for ${expected%%.*}: ${expected#*: }, $(stat -c %s "$file") bytes"
+            echo "ok   $video for ${expected%%: *}: ${expected#*: }, $(stat -c %s "$file") bytes"
         else
-            echo "FAIL $video for ${expected%%.*}: $wrong"
+            echo "FAIL $video for ${expected%%: *}: $wrong"
         fi
     done > "$shown"
+}
+count_images() {
+    ffprobe -v error -select_streams v:0 -count_packets -show_entries stream=nb_read_packets -of csv=p=0 "$1" | head -n 1 | tr -d ,
 }
 place_of() { grep -abom1 "$1" "$2" | head -n 1 | cut -d : -f 1; }
 
@@ -190,6 +231,22 @@ phone() {
         echo "ok   upright.mp4: $found"
     else
         echo "FAIL upright.mp4: $found, instead of $wanted"
+    fi
+}
+
+# What was behind the title can still be seen on the left, and not on the right.
+title() {
+    local file part found=""
+    file="$(grep -l '^ok   title.mov' ~/reports/?? | sed 's|/reports/|/new/|')"
+    for part in 0 iw/2; do
+        found+="$(ffmpeg -nostdin -v error -i "$file"/* -frames:v 1 -vf "alphaextract,crop=iw/2:ih:$part:0,\
+format=gray,signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-" -f null - |
+            sed -n 's/.*YAVG=//p' | tail -n 1) "
+    done
+    if [[ $found == "0 255 " ]]; then
+        echo "ok   title.mov: the transparency is kept"
+    else
+        echo "FAIL title.mov: the transparency is $found, instead of 0 255"
     fi
 }
 
@@ -229,6 +286,7 @@ wait
         cat ~/reports/"$(printf %02d "$number")" || echo "FAIL the conversion $number has no result"
     done
     phone
+    title
     again
     full_disk
     sees "a silent sound" "it is silent" -c:v copy -c:a pcm_s16le -af volume=0

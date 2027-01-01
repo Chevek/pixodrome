@@ -142,7 +142,7 @@ pub static PRORES_422_HQ: Format = Format {
         options: &["-profile:v", "3", "-pix_fmt", "yuv422p10le"],
         deep: true,
         size: ImageSize::Around {
-            hundredths_per_pixel: 350,
+            hundredths_per_pixel: 370,
         },
         ..USUAL
     },
@@ -160,7 +160,7 @@ pub static PRORES_4444: Format = Format {
         deep: true,
         transparent: true,
         size: ImageSize::Around {
-            hundredths_per_pixel: 500,
+            hundredths_per_pixel: 650,
         },
         ..USUAL
     },
@@ -180,7 +180,7 @@ pub static CINEFORM: Format = Format {
         smallest: (32, 32),
         width_step: 16,
         size: ImageSize::Around {
-            hundredths_per_pixel: 400,
+            hundredths_per_pixel: 450,
         },
         ..USUAL
     },
@@ -199,7 +199,7 @@ pub static FFV1: Format = Format {
         deep: true,
         transparent: true,
         colours: Colours::Kept,
-        size: ImageSize::Lossless { percent: 50 },
+        size: ImageSize::Lossless { percent: 45 },
         ..USUAL
     },
     sound: PCM,
@@ -215,7 +215,7 @@ pub static APV: Format = Format {
         options: &["-qp", "22", "-pix_fmt", "yuv422p10le"],
         deep: true,
         size: ImageSize::Around {
-            hundredths_per_pixel: 300,
+            hundredths_per_pixel: 250,
         },
         ..USUAL
     },
@@ -316,7 +316,15 @@ const AV1_10_BIT: Format = Format {
     container: Container::Mp4,
     image: ImageFormat {
         encoder: "libsvtav1",
-        options: &["-preset", "8", "-pix_fmt", "yuv420p10le"],
+        options: &[
+            "-preset",
+            "8",
+            "-pix_fmt",
+            "yuv420p10le",
+            // For the memory: see `crate::encoder::threads`.
+            "-svtav1-params",
+            "lp=3",
+        ],
         deep: true,
         smallest: (64, 64),
         ..USUAL

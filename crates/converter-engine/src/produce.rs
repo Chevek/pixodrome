@@ -74,6 +74,8 @@ fn run(
 ) -> Result<Option<Duration>, Failure> {
     let failed = |detail| Failure::Converter { detail };
     let mut command = tools.command(Program::Ffmpeg);
+    // The encoder of AV1 would describe itself where the errors are read.
+    command.env("SVT_LOG", "1");
     // "-y": the unfinished file is already there, to keep its name.
     command.args(["-v", "error", "-nostdin", "-nostats", "-y"]);
     command.args(["-progress", "pipe:1"]);

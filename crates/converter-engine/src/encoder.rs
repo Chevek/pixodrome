@@ -21,7 +21,8 @@ pub(crate) const THREADS_TO_READ: &str = "4";
 pub(crate) fn threads(encoder: &str) -> Option<usize> {
     match encoder {
         // More of them are not faster.
-        "dnxhd" => Some(4),
+        "dnxhd" | "cfhd" => Some(4),
+        "prores_ks" => Some(8),
         "libx264" => {
             let cores = thread::available_parallelism().map_or(4, usize::from);
             // What it takes by itself, until it would be too much.
@@ -58,7 +59,7 @@ pub(crate) fn bits_per_pixel(encoder: &str, level: Level) -> f64 {
 pub(crate) fn slowness(encoder: &str) -> f64 {
     match encoder {
         "libx265" | "libvpx-vp9" => 3.0,
-        "libvvenc" => 12.0,
+        "libvvenc" => 6.0,
         _ => 1.0,
     }
 }
