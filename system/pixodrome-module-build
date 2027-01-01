@@ -400,9 +400,11 @@ get_source() {
     dnf download --destdir "$work/akmod" "${repositories[@]}" "${from[@]}" "$new_driver"
     package="$(echo "$work"/akmod/*.rpm)"
     if ! is_signed "$package"; then
-        # The one of its repository, which DNF would import as well.
-        key="$root/etc/pki/rpm-gpg/RPM-GPG-KEY-terra$(rpm -E %fedora)-nvidia"
-        [[ ! -e $key ]] || rpmkeys --import "$key"
+        # The one of its repository, which DNF would import as well. Terra moved it to /usr/share on
+        # 31/12/2026.
+        for key in "$root"/{usr/share,etc}/pki/rpm-gpg/"RPM-GPG-KEY-terra$(rpm -E %fedora)-nvidia"; do
+            [[ ! -e $key ]] || rpmkeys --import "$key"
+        done
         is_signed "$package" || die "the signature of $new_driver is not valid"
     fi
     # What compiles it: it is not installed yet, and may need more than the one that is.

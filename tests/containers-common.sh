@@ -119,6 +119,9 @@ bounds() {
     fail "a small computer does too much: $(bounds 32 10), $(bounds 4 15), $(bounds 4 15 1)"
 ok "the cases side by side follow the memory, and a few of them have more compilers"
 
+# A fixed time would be too short on a slow computer.
+until_it_waits() { for _ in {1..600}; do ! grep -q "^waiting: " "$work/output" || return 0; sleep 0.1; done; }
+
 # Another program takes the memory.
 memory() { printf '%s\n' "MemTotal: 31457280 kB" "MemAvailable: $(($1 * 1048576)) kB" > "$work/meminfo"; }
 export PIXODROME_MEMINFO="$work/meminfo" PIXODROME_MEMORY_WAIT=0
@@ -127,7 +130,8 @@ run_tasks 1 > "$work/output" 2>&1
 [[ ${failed[*]} == 1 && ! -e $work/done-1 ]] || fail "a task starts without enough memory"
 grep -qF "to start 1: 7 GB, 8 GB needed" "$work/output" || fail "the memory is not said"
 export PIXODROME_MEMORY_WAIT=60
-(sleep 1; memory 9) &
+: > "$work/output"
+(until_it_waits; memory 9) &
 failed=()
 run_tasks 1 3 > "$work/output" 2>&1
 [[ ${#failed[@]} == 0 && -e $work/done-1 && -e $work/done-3 ]] || fail "the tasks do not start once there is memory"
@@ -145,7 +149,8 @@ if wait_for_inotify > "$work/output" 2>&1; then fail "it goes on with a low limi
 grep -qF "fs.inotify.max_user_instances = 1," "$work/output" || fail "the limit is not named"
 explain_inotify | grep -qF "fs.inotify.max_user_instances = 1," || fail "the limit is not named after a failure"
 export PIXODROME_INOTIFY_WAIT=60
-(sleep 1; echo 100000 > "$work/limit") &
+: > "$work/output"
+(until_it_waits; echo 100000 > "$work/limit") &
 wait_for_inotify > "$work/output" 2>&1 || fail "it does not go on when there is room"
 grep -q "^waiting: " "$work/output" || fail "it does not say that it waits"
 ok "systemd waits for instances of inotify only when they are missing"
