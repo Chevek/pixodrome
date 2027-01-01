@@ -29,7 +29,7 @@ pub struct Use {
     /// A faster video loses one image out of two.
     pub(crate) most_images_per_second: Option<u32>,
     pub(crate) sound: SoundWish,
-    /// Whether a graphics card converts it unless the user chooses: much faster, but the processor
+    /// Whether a graphics card converts it unless the user chooses: often faster, but the processor
     /// gives a better image for the same size.
     pub(crate) by_card: bool,
 }

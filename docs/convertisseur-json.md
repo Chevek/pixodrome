@@ -17,7 +17,7 @@ pixodrome-converter list --json
 
 **Sortie standard** : un objet JSON par ligne, au fil de l'eau. Une commande mal écrite donne le code 2 et un texte sur la sortie d'erreur, sans JSON.
 
-- `--folder DOSSIER` demande un autre dossier ; `--lighter`, avant le montage, des fichiers plus légers ; `--for`, après le montage, les [usages](#usages), séparés par des virgules. Sans `--for` ni `--format` : `share-anywhere`. `--format` demande un des [formats](#formats-et-usages-proposés) de `list` : un seul avant le montage, sans `--lighter` ; un ou plusieurs après. `--limit discord=50MB` change la limite d'un service : `MB`, `GB`, `MiB` ou `GiB`. `--read-twice` lit la vidéo deux fois pour un fichier que sa limite abîme : ses pires moments sont plus beaux, mais c'est plus long.
+- `--folder DOSSIER` demande un autre dossier ; `--lighter`, avant le montage, des fichiers plus légers ; `--for`, après le montage, les [usages](#usages), séparés par des virgules. Sans `--for` ni `--format` : `share-anywhere`. `--format` demande un des [formats](#formats-et-usages-proposés) de `list` : un seul avant le montage, sans `--lighter` ; un ou plusieurs après. `--limit discord=50MB` change la limite d'un service : `MB`, `GB`, `MiB` ou `GiB`. `--read-twice` lit la vidéo deux fois pour un fichier que sa limite abîme : ses pires moments sont plus beaux, mais c'est plus long. `--with card` ou `--with processor`, après le montage, impose qui convertit l'image ; `--with card` est refusé avec `--read-twice`, que seul le processeur sait faire.
 - **`--yes` évite la question.** Il n'écrase toujours rien : un nom pris reçoit un numéro. Sans lui, la commande écrit `question` et attend une ligne : `y` ou `yes` accepte, toute autre réponse ou la fin de l'entrée refuse. Rien n'est écrit avant.
 - **Arrêter** : envoyer `SIGTERM`, `SIGINT` ou `SIGHUP` à la commande, pas à `ffmpeg`. Le fichier commencé est supprimé, les fichiers finis restent, et `report` vient. Avant le début des conversions, le signal termine la commande sans `report`, et rien n'est écrit. Un signal que la commande était chargée d'ignorer au lancement, comme `SIGHUP` avec `nohup`, le reste.
 - Fermer la sortie n'arrête pas une conversion commencée.
@@ -42,11 +42,12 @@ pixodrome-converter list --json
 
 | `event` | Champs | Sens |
 |---|---|---|
-| `decided` | `format`, `action`, `lighter`, `read_twice`, `videos`, `disks`, `warnings`, `unfinished` | ce qui sera fait : [ci-dessous](#ce-qui-est-décidé) |
+| `decided` | `format`, `action`, `lighter`, `read_twice`, `with`, `videos`, `disks`, `warnings`, `unfinished` | ce qui sera fait : [ci-dessous](#ce-qui-est-décidé) |
 | `question` | | la réponse est attendue sur l'entrée standard. Absent avec `--yes`, ou s'il n'y a rien à convertir |
 | `file-started` | `position`, `video`, `file`, `uses` | la conversion vers ce fichier commence. Son nom peut encore changer, s'il est pris entre-temps |
 | `progress` | `position`, `share`, `seconds_left`, `all_share`, `all_seconds_left` | environ deux fois par seconde : le fichier en cours, puis l'ensemble. Un temps inconnu vaut `null`. Si la vidéo est lue deux fois, `share` et `seconds_left` comptent les deux lectures, et deux champs s'ajoutent : `reading`, 1 ou 2, et `reading_share`, la part de cette lecture |
 | `file-again` | `position`, `uses`, `size`, `limit` | le fichier fini dépasse la limite d'un service : il est refait, plus petit, une seule fois. `share` repart de 0, `all_share` ne recule pas. Lu deux fois, il reprend à la seconde lecture : la première ressert. Il compte toujours pour un seul fichier, et `file-finished` ne vient qu'à la fin |
+| `card-failed` | `position`, `uses`, `reason` | la carte graphique a échoué : le processeur recommence ce fichier, et convertit les suivants. `reason` est celle d'un [échec](#résultat-dun-fichier). `share` repart de 0, `all_share` ne recule pas. Après `over-limit`, la carte sert encore pour les suivants |
 | `file-finished` | `position`, `result` | le [résultat](#résultat-dun-fichier) de ce fichier |
 
 L'ensemble est une estimation : une vidéo y compte pour sa durée et la taille de ses images, et une vidéo en échec y compte comme faite.
@@ -66,6 +67,7 @@ Le dernier événement est toujours l'un de ces trois :
 | `action` | `before-editing` ou `after-editing` |
 | `lighter` | `true` avec `--lighter`. Toujours `false` après le montage |
 | `read_twice` | `true` avec `--read-twice`. Si aucun fichier n'a lui-même `read_twice`, l'option ne change rien : le dire |
+| `with` | qui convertit l'image : `automatic`, `processor` ou `card`, selon `--with` |
 | `videos` | pour chacune, `video`, puis un seul des trois champs du tableau suivant. Une vidéo sautée n'empêche pas les autres |
 | `disks` | les disques qui reçoivent les fichiers : `folder`, le premier dossier employé, `needed`, le total de ce qui y va, et `free` |
 | `warnings` | ce qu'il faut dire avant de commencer, pour l'ensemble. Vide s'il n'y a rien. Les avertissements d'un seul fichier sont dans ce fichier |
@@ -114,6 +116,9 @@ Après le montage, aussi :
 | `uses` | les [usages](#usages) de ce fichier, et les formats demandés par `--format`, plusieurs s'ils ont besoin du même. **C'est lui, et non `format`, qui distingue deux fichiers d'une vidéo** |
 | `width`, `height` | la nouvelle image, une fois droite. Jamais plus grande que l'ancienne. Absents, comme `images_per_second` et `hdr_lost`, si elle est copiée |
 | `images_per_second` | nombre décimal |
+| `encoder` | celui de l'image. Absent, comme `card` et `card_missing`, si elle est copiée |
+| `card` | la carte graphique qui la convertit : `maker`, `amd`, `intel` ou `nvidia`, et `address`, sa place dans l'ordinateur. `null` : le processeur. Le pilote vient de l'accepter, mais il peut encore échouer : voir `card-failed` |
+| `card_missing` | `true` avec `--with card`, si aucune carte ne sait écrire ce fichier : le processeur le fera. À dire avant de commencer |
 | `very_slow` | `true` : un ordinateur ordinaire met bien plus de temps à le produire que la vidéo ne dure. À dire avant de commencer |
 | `hdr_lost` | `true` : la vidéo est en HDR, et ce fichier ne l'est plus. À dire avant de commencer |
 | `channels`, dans chaque élément de `sounds` | nombre de canaux du son dans ce fichier : 2 en stéréo |
@@ -140,7 +145,7 @@ Après le montage, aussi :
 
 ### Résultat d'un fichier
 
-`format`, et `uses` après le montage, comme dans `decided`, puis `outcome`. Les fichiers d'une vidéo y sont dans le même ordre.
+`format`, et `uses` après le montage, comme dans `decided`, puis `outcome`. Après le montage, un fichier gardé dont l'image est convertie a aussi `by_card`, `true` si la carte graphique l'a fait ; et `card_failed`, la raison, si le processeur l'a fait à la place d'une carte qui a échoué, pour ce fichier ou pour un précédent. Les fichiers d'une vidéo y sont dans le même ordre.
 
 | `outcome` | Autres champs | Sens |
 |---|---|---|

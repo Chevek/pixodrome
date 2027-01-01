@@ -53,7 +53,8 @@ with open(sys.argv[1], "rb") as file:
     entries = {entry["id"]: entry for entry in tomllib.load(file)["modification"]}
 print(entries["multimedia-codecs"]["commands"].partition("dnf install -y @multimedia")[0])
 if sys.argv[2] == "terra":
-    print(entries["terra"]["commands"], entries["amd-codecs"]["commands"], sep="\n")
+    # Without the update of the group core, that this image lacks and nothing here needs.
+    print(entries["terra"]["commands"].replace("dnf upgrade -y @core\n", ""), entries["amd-codecs"]["commands"], sep="\n")
 END
     wait_for_memory "Fedora $version"
     podman run --detach --init --memory 3g --device /dev/dri --security-opt label=disable \

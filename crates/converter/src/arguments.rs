@@ -44,8 +44,9 @@ overwritten. Ctrl+C stops: the finished files stay.
                  the same, but it can take twice as long
   --with processor | card
                  after editing, who converts the image. Without it: the graphics
-                 card if it can, as it is much faster, but the processor for
-                 whatsapp, discord and copy, as its image is a little better
+                 card if it can, as it is often faster and leaves the processor
+                 free, but the processor for whatsapp, discord and copy, as its
+                 image is better for the same size
   --lighter      before editing, make smaller files, with a little less quality
   --folder DIR   put the new files there, instead of beside each original
   --yes          do not ask

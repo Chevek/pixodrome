@@ -65,8 +65,9 @@ try() {
     encode -i "$file" -map 0:v -c copy "${only[@]}" headers.mp4
     # By their order: a .mkv rounds the time of each one.
     local same="format=$pixels,settb=1/30,setpts=N"
-    encode -i headers.mp4 -i "$size$hdr.mkv" -lavfi "[0:v]${same}[a];[1:v]${same}[b];[a][b]ssim=stats_file=like" -f null - ||
+    encode -i headers.mp4 -i "$size$hdr.mkv" -lavfi "[0:v]${same}[a];[1:v]${same}[b];[a][b]ssim=stats_file=like" -f null - 2> errors ||
         wrong "$name: it cannot be read"
+    [[ ! -s errors ]] || wrong "$name: $(wc -l < errors) errors, such as $(head -n 1 errors)"
     images="$(wc -l < like)"
     least="$(grep -oP 'All:\K[0-9.]+' like | sort -g | head -n 1)"
     [[ $images == 90 ]] || wrong "$name: $images images instead of 90"
