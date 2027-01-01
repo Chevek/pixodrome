@@ -516,14 +516,11 @@ try_davinci_resolve() {
     ok "the one of its installer stays, alone, and the command that removes it is said"
 }
 
-# The package is in no public repository before step 8 of the roadmap: this container has its own. The
-# codecs come without Terra, which they do not need here: issue 261 would stop them.
+# The package is in no public repository before step 8 of the roadmap: this container has its own.
 try_converter() {
     local packages home folder=/home/alice/.local/share/pixodrome/davinci-resolve
     local rule=/etc/polkit-1/rules.d/00-test.rules
-    only_have_resolve "|multimedia-codecs|pixodrome-converter"
-    sed -i 's/^requires = \["terra"\]$//' "$work/catalogue.toml"
-    podman cp "$work/catalogue.toml" "$container:/usr/share/pixodrome/modifications.toml"
+    only_have_resolve "|terra|multimedia-codecs|pixodrome-converter"
     install_resolve() {
         local code=0
         podman exec --interactive --user alice "$container" pixodrome-cli apply --add davinci-resolve \
