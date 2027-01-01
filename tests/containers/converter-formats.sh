@@ -320,7 +320,8 @@ killed() {
     done
     rm -r ~/busy.mkv "$folder"
 }
-image_of() { ffmpeg -nostdin -v error -i "$1" -map 0:v -c copy -f md5 -; }
+# What is shown, and not what is stored: the messages beside the image are removed from a copy.
+image_of() { ffmpeg -nostdin -v error -i "$1" -map 0:v -f md5 -; }
 
 # What the codecs do not say of the video of a phone: HDR in 10 bits, upright, regular.
 phone() {
