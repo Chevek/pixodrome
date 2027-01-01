@@ -7,6 +7,7 @@ use std::time::Duration;
 use rustix::fs::{Access, access};
 
 use crate::before_editing::{self, ImageReason, KeptSound, Quality};
+use crate::cards::{Card, Cards, Preference};
 use crate::describe::{Container, Sound};
 use crate::files::{Name, folder_of};
 use crate::formats::{ImageSize, dnxhr_bytes};
@@ -36,6 +37,8 @@ pub struct Request<'a> {
     /// After editing, to read the video twice for each file whose limit takes bits away: its
     /// busiest moments look better, but it takes longer.
     pub read_twice: bool,
+    /// After editing, who converts the image. Two readings always need the processor.
+    pub preference: Preference,
     /// Where the new files go: beside the original without one.
     pub folder: Option<&'a Path>,
 }
@@ -73,6 +76,8 @@ pub struct Output {
     pub file: PathBuf,
     /// Estimated, in bytes.
     pub size: u64,
+    /// Whether the user wants a graphics card, but none here writes this: the processor does.
+    pub lacks_card: bool,
     /// The size with the other [`Quality`]. None if it would change nothing.
     pub other_size: Option<u64>,
     /// The file is never over them: those of its uses that have one.
@@ -107,7 +112,10 @@ pub struct NewImage {
     pub loses_hdr: bool,
     /// Whether what was behind it could be seen, and cannot any more.
     pub loses_transparency: bool,
-    pub(crate) encoder: &'static str,
+    /// As `ffmpeg` names it, such as `libx264`.
+    pub encoder: &'static str,
+    /// The graphics card that writes it. None if the processor does.
+    pub card: Option<Card>,
     /// None if the format says it.
     pub(crate) goal: Option<Goal>,
     /// How its pixels are stored, if the format leaves the choice.
@@ -133,6 +141,7 @@ impl NewImage {
             loses_hdr: false,
             loses_transparency: video.image.transparent && !format.image.transparent,
             encoder: format.image.encoder,
+            card: None,
             pixels: match format.image.size {
                 ImageSize::Lossless { .. } => resolve::ffv1_pixels(&video.image.pixels),
                 _ => None,
@@ -177,6 +186,10 @@ impl NewImage {
         encoder::is_very_slow(self.encoder)
     }
 
+    pub(crate) fn is_from_two_readings(&self) -> bool {
+        matches!(self.goal, Some(Goal::TwoReadings { .. }))
+    }
+
     pub(crate) fn pixels_per_second(&self) -> f64 {
         self.width as f64 * self.height as f64 * self.per_second.per_second()
     }
@@ -189,9 +202,29 @@ impl Output {
         image.is_some_and(|new| !matches!(new.format.image.size, ImageSize::Dnxhr { .. }))
     }
 
+    /// Whether the file says all that the video says of itself, such as when and where it was
+    /// filmed. Never for a file to share.
+    pub fn keeps_details(&self) -> bool {
+        self.uses.iter().all(|one| one.keeps_details)
+    }
+
     /// In bytes: a file for several uses respects the limit of each. None without a limit.
     pub fn smallest_limit(&self) -> Option<u64> {
         self.limits.iter().map(|(_, limit)| limit.bytes).min()
+    }
+
+    /// Whether a graphics card converts the image.
+    pub fn is_by_card(&self) -> bool {
+        self.image.as_ref().is_some_and(|new| new.card.is_some())
+    }
+
+    /// The same file without the graphics card. None if it does not need one.
+    pub(crate) fn by_processor(&self) -> Option<Self> {
+        let mut same = self.clone();
+        let image = same.image.as_mut()?;
+        image.card.take()?;
+        image.encoder = encoder::choose(image.format);
+        Some(same)
     }
 
     /// Whether the image is smaller than that of the video.
@@ -213,6 +246,7 @@ impl Output {
             other_sounds: Vec::new(),
             file: name.available(&BTreeSet::new()),
             size,
+            lacks_card: false,
             other_size: None,
             limits: Vec::new(),
             container: recipe.container,
@@ -240,6 +274,7 @@ pub(crate) fn decide(
     video: &Video,
     request: &Request,
     codecs: &Codecs,
+    cards: &mut Cards,
 ) -> Result<Decision, Refusal> {
     let folder = request.folder.unwrap_or_else(|| folder_of(&video.path));
     match &request.wanted {
@@ -247,7 +282,7 @@ pub(crate) fn decide(
         Wanted::BeforeEditingIn(format) => {
             before(video, Quality::High, Some(*format), folder, codecs)
         }
-        Wanted::AfterEditing(uses) => after(video, uses, request, folder, codecs),
+        Wanted::AfterEditing(uses) => after(video, uses, request, folder, codecs, cards),
     }
 }
 
@@ -292,6 +327,7 @@ fn after(
     request: &Request,
     folder: &Path,
     codecs: &Codecs,
+    cards: &mut Cards,
 ) -> Result<Decision, Refusal> {
     let limits = request.limits;
     let plan = after_editing::plan(video, uses, limits, codecs)?;
@@ -300,6 +336,9 @@ fn after(
         if request.read_twice {
             readings::ask(&mut recipe);
         }
+        let by_card = uses.iter().all(|usage| usage.by_card);
+        let image = recipe.image.as_mut();
+        let lacks_card = image.is_some_and(|new| cards.take(new, by_card));
         let names: Vec<_> = uses.iter().map(|usage| usage.name).collect();
         let other_sounds = after_editing::other_sounds(&recipe, video, &plan.left_out);
         let size = after_editing::size(video, &recipe);
@@ -307,6 +346,7 @@ fn after(
         Output {
             limits: uses.iter().filter_map(limit).collect(),
             uses,
+            lacks_card,
             other_sounds,
             ..Output::new(video, recipe, size, &names.join(", "), folder)
         }

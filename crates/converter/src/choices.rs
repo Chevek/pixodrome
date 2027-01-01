@@ -51,7 +51,7 @@ fn purpose(code: &str, before_editing: bool) -> &'static str {
         ("discord", _) => "1080p at most",
         ("tv", _) => "a USB drive for a television, 4K at most",
         ("website", _) => "every recent browser plays it, 1080p at most",
-        ("copy", _) => "to keep: high quality, HDR and every sound",
+        ("copy", _) => "to keep: high quality, HDR, every sound, and when and where it was filmed",
 
         ("h264", _) => "almost everything, 1080p at most",
         ("h264-simple", _) => "phones and small devices from about 2010, 720p at most",

@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use pixodrome_converter_engine::{
-    Batch, Completion, Event, Failure, ImageReason, KeptSound, Outcome, Output, Plan, Planned,
-    Quality, Refusal, Report, Use, Video, Wanted,
+    Batch, Card, Completion, Event, Failure, ImageReason, KeptSound, Maker, Outcome, Output, Plan,
+    Planned, Preference, Quality, Refusal, Report, Use, Video, Wanted,
 };
 use serde_json::{Value, json};
 
@@ -67,6 +67,11 @@ impl View for Json<'_> {
             },
             "lighter": matches!(batch.wanted, Wanted::BeforeEditing(Quality::Lighter)),
             "read_twice": batch.read_twice,
+            "with": match batch.preference {
+                Preference::Automatic => "automatic",
+                Preference::Processor => "processor",
+                Preference::Card => "card",
+            },
             "videos": videos.collect::<Vec<_>>(),
             "disks": disks.collect::<Vec<_>>(),
             "warnings": memory.into_iter().collect::<Vec<_>>(),
@@ -132,6 +137,18 @@ impl View for Json<'_> {
                     "position": number + 1,
                     "size": size,
                     "limit": limit,
+                }),
+            )),
+            Event::CardFailed {
+                number,
+                output,
+                failure,
+            } => self.write(&with_uses(
+                output,
+                json!({
+                    "event": "card-failed",
+                    "position": number + 1,
+                    "reason": reason_of_failure(failure),
                 }),
             )),
             Event::Finished {
@@ -242,6 +259,9 @@ fn decided_file(video: &Video, output: &Output) -> Value {
             file["images_per_second"] = new.per_second.per_second().into();
             file["hdr_lost"] = new.loses_hdr.into();
             file["very_slow"] = new.is_very_slow().into();
+            file["encoder"] = new.encoder.into();
+            file["card"] = new.card.as_ref().map(card).into();
+            file["card_missing"] = output.lacks_card.into();
         }
     }
     file["size_varies"] = output.size_varies().into();
@@ -249,6 +269,7 @@ fn decided_file(video: &Video, output: &Output) -> Value {
         let others = output.other_sounds.iter();
         let others: Vec<_> = others.map(|sound| video.number_of(sound)).collect();
         file["sounds_not_taken"] = others.into();
+        file["details_kept"] = output.keeps_details().into();
         file["read_twice"] = output.is_read_twice().into();
         let limits = output.limits.iter().map(|(usage, limit)| {
             json!({ "use": usage.code, "size": limit.bytes, "checked": limit.checked })
@@ -257,6 +278,15 @@ fn decided_file(video: &Video, output: &Output) -> Value {
         file["good_up_to_seconds"] = output.good_up_to.map(|good| good.as_secs()).into();
     }
     with_uses(output, file)
+}
+
+fn card(card: &Card) -> Value {
+    let maker = match card.maker {
+        Maker::Amd => "amd",
+        Maker::Intel => "intel",
+        Maker::Nvidia => "nvidia",
+    };
+    json!({ "maker": maker, "address": card.address })
 }
 
 /// What the new files of this video do not have.
@@ -281,44 +311,51 @@ fn format(output: &Output) -> &'static str {
 
 fn result(output: &Output, outcome: &Outcome) -> Value {
     let format = format(output);
-    let about = match outcome {
+    let mut about = match outcome {
         Outcome::Done {
-            file,
-            size,
-            only: None,
-        } => json!({ "format": format, "outcome": "done", "file": place(file), "size": size }),
-        Outcome::Done {
-            file,
-            size,
-            only: Some(only),
-        } => json!({
-            "format": format,
-            "outcome": "in-part",
-            "file": place(file),
-            "size": size,
-            "only_seconds": seconds(*only),
-        }),
+            file, size, only, ..
+        } => {
+            let outcome = if only.is_some() { "in-part" } else { "done" };
+            let mut about =
+                json!({ "format": format, "outcome": outcome, "file": place(file), "size": size });
+            if let Some(only) = only {
+                about["only_seconds"] = seconds(*only).into();
+            }
+            about
+        }
         Outcome::Failed(failure) => {
-            let reason = match failure {
-                Failure::Converter { detail } => {
-                    json!({ "code": "converter-failed", "detail": detail })
-                }
-                Failure::ConverterBlocked { after } => {
-                    json!({ "code": "converter-blocked", "seconds": seconds(*after) })
-                }
-                Failure::OutOfMemory => json!({ "code": "out-of-memory" }),
-                Failure::DiskFull => json!({ "code": "disk-full" }),
-                Failure::TooLargeForDisk => json!({ "code": "too-large-for-disk" }),
-                Failure::OverLimit { size, limit } => {
-                    json!({ "code": "over-limit", "size": size, "limit": limit })
-                }
-                Failure::File { detail } => json!({ "code": "file-not-written", "detail": detail }),
-            };
-            json!({ "format": format, "outcome": "failed", "reason": reason })
+            json!({ "format": format, "outcome": "failed", "reason": reason_of_failure(failure) })
         }
         Outcome::Stopped => json!({ "format": format, "outcome": "stopped" }),
     };
+    if let Outcome::Done { card_failed, .. } = outcome
+        && output.image.is_some()
+        && !output.uses.is_empty()
+    {
+        about["by_card"] = (output.is_by_card() && card_failed.is_none()).into();
+        if let Some(failure) = card_failed {
+            about["card_failed"] = reason_of_failure(failure);
+        }
+    }
     with_uses(output, about)
+}
+
+fn reason_of_failure(failure: &Failure) -> Value {
+    match failure {
+        Failure::Converter { detail } => {
+            json!({ "code": "converter-failed", "detail": detail })
+        }
+        Failure::ConverterBlocked { after } => {
+            json!({ "code": "converter-blocked", "seconds": seconds(*after) })
+        }
+        Failure::OutOfMemory => json!({ "code": "out-of-memory" }),
+        Failure::DiskFull => json!({ "code": "disk-full" }),
+        Failure::TooLargeForDisk => json!({ "code": "too-large-for-disk" }),
+        Failure::OverLimit { size, limit } => {
+            json!({ "code": "over-limit", "size": size, "limit": limit })
+        }
+        Failure::File { detail } => json!({ "code": "file-not-written", "detail": detail }),
+    }
 }
 
 pub fn reason(refusal: &Refusal) -> Value {

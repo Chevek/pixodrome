@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{fs, mem};
 
+use crate::cards::{Cards, Preference};
 use crate::decide::decide;
 use crate::describe::describe;
 use crate::disks::{self, Disk};
@@ -12,8 +13,8 @@ use crate::files::{folder_of, is_left_over, same_path};
 use crate::produce::{Step, produce};
 use crate::tools::Codecs;
 use crate::{
-    Decision, Outcome, Output, Progress, Refusal, RefusedUses, Request, ShortOfMemory, Stop, Tools,
-    Video, Wanted, encoder, tasks,
+    Decision, Failure, Outcome, Output, Progress, Refusal, RefusedUses, Request, ShortOfMemory,
+    Stop, Tools, Video, Wanted, encoder, tasks,
 };
 
 /// What is decided for some videos. Nothing is written yet.
@@ -22,6 +23,8 @@ pub struct Batch {
     pub wanted: Wanted,
     /// As in [`Request::read_twice`].
     pub read_twice: bool,
+    /// As in [`Request::preference`].
+    pub preference: Preference,
     /// In the order of the user, each once.
     pub videos: Vec<Planned>,
     /// Those that receive the new files.
@@ -69,6 +72,13 @@ pub enum Event<'a> {
         size: u64,
         limit: u64,
     },
+    /// The graphics card failed: the processor makes this file again, from its start, and the
+    /// next ones too, unless the card only could not stay under a limit.
+    CardFailed {
+        number: usize,
+        output: &'a Output,
+        failure: &'a Failure,
+    },
     Finished {
         number: usize,
         output: &'a Output,
@@ -115,17 +125,19 @@ pub fn prepare(videos: &[PathBuf], request: &Request, tools: &Tools) -> Result<B
     let mut batch = Batch {
         wanted: request.wanted.clone(),
         read_twice: request.read_twice,
+        preference: request.preference,
         videos: Vec::new(),
         disks: Vec::new(),
         left_over: Vec::new(),
         short_of_memory: None,
     };
+    let mut cards = Cards::find(tools, &codecs, request.preference);
     let (mut given, mut names) = (BTreeSet::new(), BTreeSet::new());
     for path in videos {
         if !given.insert(same_path(path)) {
             continue;
         }
-        let plan = plan(path, request, tools, &codecs, &mut batch.disks);
+        let plan = plan(path, request, tools, &codecs, &mut cards, &mut batch.disks);
         let plan = plan.map(|mut plan| {
             for output in &mut plan.decision.outputs {
                 output.file = output.name.available(&names);
@@ -152,10 +164,11 @@ fn plan(
     request: &Request,
     tools: &Tools,
     codecs: &Codecs,
+    cards: &mut Cards,
     disks: &mut Vec<Disk>,
 ) -> Result<Plan, Refusal> {
     let video = describe(path, tools)?;
-    let mut decision = decide(&video, request, codecs)?;
+    let mut decision = decide(&video, request, codecs, cards)?;
     decision.keep_what_fits(|output| {
         let notes = output.notes(&video);
         disks::add(disks, folder_of(&output.file), output.size, notes)
@@ -235,6 +248,7 @@ impl Batch {
             per_second: None,
         };
         let mut report = Report { videos: Vec::new() };
+        let mut broken = None;
         for (number, planned) in self.videos.iter().enumerate() {
             let mut outcomes = Vec::new();
             if let Ok(Plan { video, decision }) = &planned.plan {
@@ -244,26 +258,14 @@ impl Batch {
                         continue;
                     }
                     watch(Event::Started { number, output });
-                    let mut work = video.work(output);
-                    let outcome = produce(video, output, tools, stop, &mut |step| match step {
-                        Step::Progress(file) => {
-                            let all = pace.overall(work, file);
-                            watch(Event::Progress { number, file, all });
-                        }
-                        Step::Again { size, limit } => {
-                            pace.finished += work;
-                            // Without the first reading, if there was one.
-                            work /= output.readings();
-                            pace.all += work;
-                            watch(Event::Again {
-                                number,
-                                output,
-                                size,
-                                limit,
-                            });
-                        }
-                    });
-                    pace.finished += work;
+                    let job = Job {
+                        number,
+                        video,
+                        output,
+                        tools,
+                        stop,
+                    };
+                    let outcome = job.run(&mut broken, &mut pace, watch);
                     watch(Event::Finished {
                         number,
                         output,
@@ -275,6 +277,89 @@ impl Batch {
             report.videos.push(Reported { planned, outcomes });
         }
         report
+    }
+}
+
+/// A file to make.
+struct Job<'a> {
+    number: usize,
+    video: &'a Video,
+    output: &'a Output,
+    tools: &'a Tools,
+    stop: &'a Stop,
+}
+
+impl Job<'_> {
+    /// `broken` says why the graphics card is not used any more, during this whole work.
+    fn run(
+        &self,
+        broken: &mut Option<Failure>,
+        pace: &mut Pace,
+        watch: &mut dyn FnMut(Event),
+    ) -> Outcome {
+        let (number, output) = (self.number, self.output);
+        let Some(by_processor) = output.by_processor() else {
+            return self.make(output, pace, watch);
+        };
+        let failure = match broken {
+            Some(failure) => {
+                pace.all -= self.video.work(output);
+                failure.clone()
+            }
+            None => {
+                let outcome = self.make(output, pace, watch);
+                let Outcome::Failed(failure) = &outcome else {
+                    return outcome;
+                };
+                match failure {
+                    Failure::Converter { .. } | Failure::ConverterBlocked { .. } => {
+                        *broken = Some(failure.clone());
+                    }
+                    Failure::OverLimit { .. } => {}
+                    // The processor would fail as well.
+                    _ => return outcome,
+                }
+                watch(Event::CardFailed {
+                    number,
+                    output,
+                    failure,
+                });
+                failure.clone()
+            }
+        };
+        pace.all += self.video.work(&by_processor);
+        let mut outcome = self.make(&by_processor, pace, watch);
+        if let Outcome::Done { card_failed, .. } = &mut outcome {
+            *card_failed = Some(failure);
+        }
+        outcome
+    }
+
+    /// `made` is the file as it is made now.
+    fn make(&self, made: &Output, pace: &mut Pace, watch: &mut dyn FnMut(Event)) -> Outcome {
+        let (number, output) = (self.number, self.output);
+        let mut work = self.video.work(made);
+        let mut step = |step| match step {
+            Step::Progress(file) => {
+                let all = pace.overall(work, file);
+                watch(Event::Progress { number, file, all });
+            }
+            Step::Again { size, limit } => {
+                pace.finished += work;
+                // Without the first reading, if there was one.
+                work /= made.readings();
+                pace.all += work;
+                watch(Event::Again {
+                    number,
+                    output,
+                    size,
+                    limit,
+                });
+            }
+        };
+        let outcome = produce(self.video, made, self.tools, self.stop, &mut step);
+        pace.finished += work;
+        outcome
     }
 }
 
@@ -385,6 +470,7 @@ mod tests {
             other_sounds: Vec::new(),
             file: "a.mp4".into(),
             size,
+            lacks_card: false,
             other_size: None,
             good_up_to: None,
             limits: Vec::new(),

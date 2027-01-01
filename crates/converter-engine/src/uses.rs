@@ -29,6 +29,9 @@ pub struct Use {
     /// A faster video loses one image out of two.
     pub(crate) most_images_per_second: Option<u32>,
     pub(crate) sound: SoundWish,
+    /// Whether a graphics card converts it unless the user chooses: often faster, but the processor
+    /// gives a better image for the same size.
+    pub(crate) by_card: bool,
     /// Whether the file says all that the video says of itself, such as where it was filmed.
     pub(crate) keeps_details: bool,
 }
@@ -106,6 +109,7 @@ pub(crate) const ANYWHERE: Use = Use {
     screen: None,
     most_images_per_second: Some(60),
     sound: STEREO,
+    by_card: true,
     keeps_details: false,
 };
 
@@ -137,6 +141,7 @@ pub static USES: [&Use; 8] = [
             kilobits: 384,
             ..STEREO
         },
+        by_card: true,
         keeps_details: false,
     },
     &Use {
@@ -156,12 +161,14 @@ pub static USES: [&Use; 8] = [
             ..H264_FOR_ALL
         },
         largest: Some((1280, 720)),
+        by_card: false,
         ..ANYWHERE
     },
     &Use {
         code: "discord",
         name: "Discord",
         size_limit: megabytes(20, "2027-01-01"),
+        by_card: false,
         ..ANYWHERE
     },
     &Use {
@@ -208,6 +215,7 @@ pub static USES: [&Use; 8] = [
             most_channels: 6,
             only_first: false,
         },
+        by_card: false,
         // Only for the user.
         keeps_details: true,
     },

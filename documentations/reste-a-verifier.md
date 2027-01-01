@@ -46,6 +46,12 @@ Tout ce qui reste à y voir :
 - L'écran MOK manqué pendant le passage à « Performance » : l'ancien pilote affiche encore.
 - Remplacement du pilote de RPM Fusion, et changement de série après un changement de carte.
 - Ordinateur portable à deux cartes ; deux cartes NVIDIA de séries différentes.
+- **Convertisseur** : rien n'a été essayé avec une vraie carte NVIDIA, ni ses réglages mesurés. Sur le PC, avec `pixodrome-converter` et le `ffmpeg` de RPM Fusion, en simple utilisateur : `tests/containers/converter-card-inside.sh --card h264,h265`. À regarder :
+  - aucune ligne `FAIL`, et « NVIDIA graphics card » pour H.264 et H.265 ; pour l'AV1, seulement à partir des RTX 40. Une carte ancienne peut refuser les images B en H.265 ou les 10 bits : le processeur doit prendre le relais, sans erreur ;
+  - la limite de 5 Mo tenue avec la carte ;
+  - la qualité : comparer par VMAF `-cq` 22 et 19 (H.264), 24 et 21 (H.265), 30 et 25 (AV1) aux réglages du processeur, avec les [mêmes extraits](recherche-convertisseur.md#carte-graphique), puis corriger `setting` dans `encoder.rs` ;
+  - la mémoire de l'ordinateur pendant une conversion en 4K, à comparer à 0,3 Go ;
+  - sur un portable, que la carte NVIDIA soit choisie avant la puce du processeur ; avec deux cartes NVIDIA, la plus rapide (`nvidia-smi`).
 - DaVinci Resolve avec une carte NVIDIA, puis sur un portable qui la mélange à une puce AMD ou Intel : il s'ouvre par son entrée de menu, la carte NVIDIA dessine et calcule, et un export réussit. Le choix de la carte n'est essayé qu'avec de faux ordinateurs.
 - L'entrée EAC avec le pilote signé, puis un jeu.
 - Le retour à « Protected Games » depuis CachyOS et « Performance » (Y) : une image à chaque démarrage, même si une seule des deux demandes MOK est confirmée.
@@ -59,6 +65,11 @@ Tout ce qui reste à y voir :
 - Détection de la carte : `gpu-intel`, `gpu-intel-recent`, `gpu-intel-opencl`. Accélération vidéo.
 - DaVinci Resolve avec une carte Intel seule : s'ouvre-t-il, et calcule-t-il ? Pixodrome le propose avec un avertissement.
 - DaVinci Resolve avec une puce Intel et une carte AMD : la carte AMD dessine et calcule. L'OpenCL d'Intel est caché, essayé sans puce Intel seulement.
+- **Convertisseur** : rien n'a été essayé avec une vraie carte Intel. Lancer `tests/containers/converter-card.sh --mesa none`, ou, avec le pilote vidéo d'Intel que Pixodrome installe, `tests/containers/converter-card-inside.sh --card h264,h265` sur le PC. À regarder :
+  - aucune ligne `FAIL`, et qui a converti chaque format ; l'image juste pour toutes les tailles en AV1, que seules les cartes récentes écrivent ;
+  - si `-rc_mode VBR` avec `-qmin` est accepté : sinon tout passe au processeur, et il faut un autre mode dans `of_card` ;
+  - la qualité par VMAF, comme pour NVIDIA, avec `-qmin` 20 et 18 (H.264), 24 et 22 (H.265) ;
+  - avec une carte Intel à côté de la puce du processeur : la carte est choisie.
 - IOMMU et contrôle EAC ; l'IOMMU d'Intel n'est pas essayée non plus en machine virtuelle.
 
 ## Vrai PC AMD
@@ -66,6 +77,7 @@ Tout ce qui reste à y voir :
 - L'application complète, sur le PC du mainteneur, avec son accord ce jour-là.
 - Un jeu protégé après une mise à jour du noyau (essai E de `recherche-eac-v2.md`), et avec une ancienne clé personnelle dans « db ». En machine virtuelle, les 15 conditions sont remplies avec cette clé ; ce qu'en pense EAC n'est pas connu.
 - Accélération vidéo, Steam.
+- Convertisseur avec une carte AMD plus récente que celle des [essais](recherche-convertisseur.md#carte-graphique) : écrit-elle l'AV1 en 1920 × 1080 sans bande noire ? Si oui, réserver `writes_this_size` (`cards.rs`) aux cartes qui ont ce bug.
 - DaVinci Resolve avec une ancienne carte que ROCm accepte (R9 285 à RX 5000) : seule une carte récente l'a fait calculer. La détection `gpu-amd-rocm` elle-même n'a été lue que sur un PC AMD, Fedora 45 GNOME.
 - DaVinci Resolve dans une vraie session, ce que l'[essai du 01/01/2027](recherche-logiciels.md#davinci-resolve) (21.0.4, Fedora 45 KDE) n'a pas fait : GNOME ; la 21.2.2 ; la coupe et l'export à la souris ; rouvrir les projets après une réinstallation ; un PC qui n'a jamais eu de micro. Le son en retard d'un export débloqué : vient-il du blocage, ou du service de son relancé pendant l'export ?
 - Mise à jour de DaVinci Resolve avec de vrais projets, dont une bibliothèque sur un autre disque : ils s'ouvrent ensuite. Fait en conteneur avec la bibliothèque par défaut ; l'autre disque, en machine virtuelle, avec de faux projets.

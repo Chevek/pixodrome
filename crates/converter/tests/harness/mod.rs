@@ -24,10 +24,10 @@ Codecs:
  .E.... = Encoding supported
  -------
  DEVIL. dnxhd                VC3/DNxHD
- DEV.LS h264                 H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10 (decoders: h264 h264_qsv) (encoders: libx264 h264_vaapi)
- DEV.LS hevc                 H.265 / HEVC (High Efficiency Video Coding) (decoders: hevc hevc_qsv) (encoders: libx265 hevc_vaapi)
+ DEV.LS h264                 H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10 (decoders: h264 h264_qsv) (encoders: libx264 h264_nvenc h264_vaapi)
+ DEV.LS hevc                 H.265 / HEVC (High Efficiency Video Coding) (decoders: hevc hevc_qsv) (encoders: libx265 hevc_nvenc hevc_vaapi)
  DEV.L. apv                  Advanced Professional Video (encoders: liboapv)
- DEV.L. av1                  Alliance for Open Media AV1 (decoders: libdav1d av1) (encoders: libsvtav1 av1_vaapi)
+ DEV.L. av1                  Alliance for Open Media AV1 (decoders: libdav1d av1) (encoders: libsvtav1 av1_nvenc av1_vaapi)
  DEVIL. cfhd                 GoPro CineForm HD
  DEVI.S ffv1                 FFmpeg video codec #1
  DEVIL. mjpeg                Motion JPEG
@@ -54,6 +54,7 @@ Codecs:
 ";
 
 /// The description of a video, as `ffprobe` gives it.
+#[derive(Clone)]
 pub struct Video(Value);
 
 impl Video {
@@ -160,6 +161,47 @@ const PATIENCE: &str = "PIXODROME_CONVERTER_PATIENCE";
 /// believes to have: the same on each computer that runs the tests.
 const COMPUTER: &str = "PIXODROME_CONVERTER_COMPUTER";
 const PROCESSORS: &str = "PIXODROME_CONVERTER_PROCESSORS";
+
+/// A graphics card of the false computer.
+pub struct Card {
+    /// Of the kernel, such as `amdgpu`.
+    pub driver: &'static str,
+    /// Where it is plugged, which does not change, such as `0000:03:00.0`.
+    pub address: &'static str,
+    /// The number of its device, which can change: 128 for `renderD128`.
+    pub device: u32,
+    /// In MB, for one that has its own.
+    pub memory: Option<u64>,
+}
+
+pub const AMD: Card = Card {
+    driver: "amdgpu",
+    address: "0000:03:00.0",
+    device: 128,
+    memory: Some(16_000),
+};
+
+/// The one of a processor.
+pub const SMALL_AMD: Card = Card {
+    driver: "amdgpu",
+    address: "0000:59:00.0",
+    device: 129,
+    memory: None,
+};
+
+pub const INTEL: Card = Card {
+    driver: "i915",
+    address: "0000:00:02.0",
+    device: 128,
+    memory: None,
+};
+
+pub const NVIDIA: Card = Card {
+    driver: "nvidia",
+    address: "0000:01:00.0",
+    device: 129,
+    memory: None,
+};
 
 /// A command in progress.
 pub struct Running<'a> {
@@ -285,6 +327,40 @@ impl Bench {
         self
     }
 
+    /// Adds a graphics card, and what its driver lets `ffmpeg` write, such as `h264_vaapi ok`: see
+    /// `tests/fake-ffmpeg`.
+    pub fn card(self, card: &Card, writes: &[&str]) -> Self {
+        let (device, folder) = (
+            format!("renderD{}", card.device),
+            format!("sys/bus/pci/devices/{}", card.address),
+        );
+        let uevent = format!(
+            "DRIVER={}\nPCI_CLASS=30000\nPCI_ID=1234:5678\nPCI_SLOT_NAME={}\n",
+            card.driver, card.address
+        );
+        let mut bench = self
+            .computer(&format!("{folder}/uevent"), &uevent)
+            .computer(&format!("{folder}/drm/{device}/dev"), "226:128\n")
+            .computer(&format!("dev/dri/{device}"), "");
+        if card.driver == "amdgpu" {
+            let memory = card.memory.unwrap_or(512) * 1_000_000;
+            let file = format!("{folder}/mem_info_vram_total");
+            bench = bench.computer(&file, &format!("{memory}\n"));
+            if card.memory.is_some() {
+                let file = format!("{folder}/mem_info_vram_vendor");
+                bench = bench.computer(&file, "hynix\n");
+            }
+        }
+        let name = match card.driver {
+            "nvidia" => "nvidia",
+            _ => &device,
+        };
+        let cards = bench.root.join("ffmpeg/cards");
+        fs::create_dir_all(&cards).unwrap();
+        fs::write(cards.join(name), writes.join("\n") + "\n").unwrap();
+        bench
+    }
+
     /// Adds a program of this computer to those that the command finds.
     pub fn with_tool(self, name: &str) -> Self {
         symlink(
@@ -368,6 +444,19 @@ impl Bench {
 
     /// The arguments of each conversion asked to `ffmpeg`.
     pub fn conversions(&self) -> Vec<Vec<OsString>> {
+        let mut requests = self.requests();
+        requests.retain(|words| !words.iter().any(|word| word == "lavfi"));
+        requests
+    }
+
+    /// The same for each question to the driver of a graphics card.
+    pub fn questions(&self) -> Vec<Vec<OsString>> {
+        let mut requests = self.requests();
+        requests.retain(|words| words.iter().any(|word| word == "lavfi"));
+        requests
+    }
+
+    fn requests(&self) -> Vec<Vec<OsString>> {
         use std::os::unix::ffi::OsStringExt;
         let requests = fs::read_dir(self.root.join("ffmpeg/requests")).unwrap();
         let mut requests: Vec<_> = requests.map(|request| request.unwrap().path()).collect();

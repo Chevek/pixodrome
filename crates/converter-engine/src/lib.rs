@@ -18,6 +18,7 @@ mod after_editing;
 mod arguments;
 mod batch;
 mod before_editing;
+mod cards;
 mod choices;
 mod computer;
 mod decide;
@@ -44,6 +45,7 @@ pub mod uses;
 
 pub use batch::{Batch, Completion, Event, Overall, Plan, Planned, Report, Reported, prepare};
 pub use before_editing::{ImageReason, KeptSound, Quality};
+pub use cards::{Card, Maker, Preference};
 pub use choices::{Choice, Choices, choices};
 pub use computer::Computer;
 pub use decide::{Decision, NewImage, Output, RefusedUses, Request, Wanted};

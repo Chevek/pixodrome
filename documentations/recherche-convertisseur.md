@@ -216,7 +216,61 @@ Ressemblance VMAF moyenne, puis celle des 5 % d'images les plus abîmées, sur 6
 - **Ce que la carte AMD sait écrire dépend de Mesa** : celui de Fedora n'écrit que l'AV1 ; celui de Terra, que le catalogue installe (`amd-codecs`), écrit aussi H.264 et H.265.
 - **Avec H.266, `ffmpeg` perd des images sans rien dire** : `libvvenc` rend parfois ses dernières images trop tard, et `ffmpeg` finit avec le code 0 et un fichier sans fin, ou sans aucune image (9.0.3, Fedora 45, 01/01/2027, deux extraits de 48 images sur huit). `-vvenc-params maxparallelframes=0` l'évite, pour environ 25 % de temps en plus. L'essai de nuit compte les images de chaque fichier.
 - **La transparence d'un `.webm`** n'est pas dans ses pixels, mais dans l'étiquette `alpha_mode`, et le décodeur habituel de `ffmpeg` l'ignore : il faut `-c:v libvpx-vp9` avant `-i` (9.0.3, Fedora 45, 01/01/2027).
-- Réglages prévus : NVENC pour NVIDIA, VA-API pour AMD et Intel. Seul AMD a été essayé. La carte n'est proposée qu'après avoir vraiment écrit une seconde de vidéo.
+
+### Carte graphique
+
+NVENC pour NVIDIA, VA-API pour AMD et Intel. Seul AMD a été essayé : ce qui suit vient d'un PC AMD à deux puces, une carte et celle du processeur, avec `ffmpeg` 9.0.3 dans des conteneurs Fedora 45, et les Mesa 26.3.3 de Terra et de Fedora, le 01/01/2027.
+
+**Le pilote est interrogé avant chaque conversion** (décision du mainteneur, 01/01/2027)
+
+- `ffmpeg` ouvre l'encodeur de la carte pour une seule image unie, à la taille, au nombre de bits et avec les réglages du fichier à produire. S'il refuse, le processeur convertit, et la commande le dit avant la question. Une réponse prend 0,13 à 0,18 s. Rien n'est gardé entre deux lancements : le pilote a pu changer.
+- **Les pilotes savent dire ce qu'ils prennent en charge.** VA-API : `vaQueryConfigProfiles`, `vaQueryConfigEntrypoints` et `vaGetConfigAttributes` [[P]](https://intel.github.io/libva/group__api__core.html). NVENC : `NvEncGetEncodeGUIDs` et `NvEncGetEncodeCaps` [[P]](https://docs.nvidia.com/video-technologies/video-codec-sdk/13.0/nvenc-video-encoder-api-prog-guide/index.html). `ffmpeg` pose ces questions quand il ouvre l'encodeur (`libavcodec/vaapi_encode.c` ; `nvenc_check_capabilities` dans `nvenc.c`) : l'ouvrir suffit, sans parler nous-mêmes à chaque pilote.
+- La réponse contient la plus grande image (`VAConfigAttribMaxPictureWidth` et `Height`, `NV_ENC_CAPS_WIDTH_MAX`) : d'où la question à la vraie taille. Trop grande : « Hardware does not support encoding at size… ». H.264 en 10 bits : « No usable encoding profile found ».
+- **Une seconde de vidéo, relue et comparée**, était prévue jusqu'au 01/01/2027. Écartée : le pilote sait répondre, et comparer l'image ne servait qu'à repérer un bug. Aucune page lue ne promet pourtant que l'image sera juste, et les deux bugs ci-dessous, que le pilote ne dit pas, ont été trouvés en comparant. Ils sont contournés ; `tests/containers/converter-card.sh`, à la main, compare chaque image.
+
+**Deux bugs que rien ne signale**, avec la carte AMD
+
+| Bug | Ce qu'on voit | Ce que fait le convertisseur |
+|---|---|---|
+| `ffmpeg` écrit l'en-tête du fichier avant que le pilote n'écrive le sien dans les images, et ils diffèrent (`init_qp_minus26`, `diff_cu_qp_delta_depth`). Avec l'étiquette `hvc1`, seul celui du fichier reste | un H.265 illisible, ressemblance de 0,0001 au lieu de 0,998, et `ffmpeg` rend 0. En H.264, seulement avec un lecteur qui ne lit que l'en-tête du fichier : 0,81 | `-bsf:v extract_extradata`, pour toutes les cartes VA-API : le fichier prend l'en-tête du pilote |
+| En AV1, la carte n'écrit que des blocs entiers de 64 × 16 pixels | des bandes noires : 1920 × 1080 devient 1920 × 1082, et 720 × 1280 devient 768 × 1280, alors que le fichier annonce la bonne taille. Juste pour 1280 × 720, 2560 × 1440 et 3840 × 2160 ; la règle explique les 21 tailles essayées | avec une carte AMD, l'AV1 d'une autre taille passe au processeur. Une carte plus récente n'a peut-être pas ce bug : non essayé |
+
+**Quelle carte** : celle qui a sa propre mémoire avant celle d'un processeur ; entre elles, NVIDIA, AMD, puis Intel [D], puis la plus grande mémoire. Si son pilote refuse, la suivante. Une carte est reconnue par sa place (`0000:03:00.0`), car `renderD128` et `renderD129` peuvent s'échanger. Pour NVIDIA, `CUDA_DEVICE_ORDER=FASTEST_FIRST` : `ffmpeg` prend alors la plus rapide qui connaît le format.
+
+| Mesa | Carte | Puce du processeur |
+|---|---|---|
+| de Terra | H.264, H.265 en 8 et 10 bits, AV1 | H.264, H.265 en 8 et 10 bits |
+| de Fedora | AV1 | rien |
+
+**Réglages** (`setting` et `of_card`, dans `crates/converter-engine/src/encoder.rs`)
+
+- `-rc_mode VBR -b:v MAX -maxrate MAX -qmin N` : vise le débit maximal, mais jamais une meilleure qualité que `N`. Une vidéo calme reste donc petite, et la limite d'une télé ou d'un service tient. La qualité constante (`CQP`) ignore `-maxrate`, et `QVBR` ou `CBR` donnent une moins bonne image à taille égale. Sans maximum, pour une copie : `CQP`.
+- `-compression_level 5`, avec AMD seulement : c'est un code propre à Mesa, ici « qualité ». Les valeurs qui ajoutent une analyse ou une quantification variable (13, 21, 29) font moins bien.
+- Le débit tient en pratique : dix minutes sous 20 Mo et sous 64 Mo, et une minute de bruit sous 5 Mo.
+
+Ressemblance à l'original (VMAF, de 0 à 100, puis bits par pixel), en 1080p, avec le débit maximal de chaque usage. Extraits d'une seconde et demie : quatre ordinaires (`rush_hour`, `sunflower`, `tractor`, « Big Buck Bunny »), en moyenne, et `crowd_run`, où tout bouge.
+
+| Format | Processeur | Carte | `crowd_run` : processeur, carte |
+|---|---|---|---|
+| H.264 | 97,9 ; 0,149 (`-crf 20`) | 97,5 ; 0,184 (`-qmin 20`) | 94,4 ; 82,7 |
+| H.264 pour YouTube | 98,6 ; 0,229 (`-crf 18`) | 98,1 ; 0,274 (`-qmin 18`) | 97,5 ; 89,6 |
+| H.265 | 97,4 ; 0,111 (`-crf 21`) | 97,7 ; 0,120 (`-qmin 24`) | 82,5 ; 76,6 |
+| H.265 10 bits, copie | 98,5 ; 0,194 (`-crf 18`) | 98,5 ; 0,229 (`-global_quality 22`) | 99,1 ; 99,9 |
+| AV1 | 97,5 ; 0,098 (`-crf 26`) | 97,7 ; 0,106 (`-qmin 69`) | 74,1 ; 75,8 |
+
+- **Aussi belle, pour 10 à 25 % de place en plus.** Quand le débit maximal la freine, la carte est nettement moins bonne en H.264 et en H.265 : d'où le processeur pour Discord, WhatsApp et une copie.
+- **Durée** : une minute de DNxHR en 1080p, à 30 images par seconde. L'intérêt est surtout pour le H.265, pour un processeur ordinaire, et pour garder l'ordinateur libre.
+
+  | | Carte | Processeur à 32 fils | Travail demandé au processeur, avec la carte et sans elle |
+  |---|---|---|---|
+  | H.264 | 8,7 s ; 8,8 s avec 4 fils | 8,5 s ; 19,6 s avec 4 fils | 18 s ; 93 s |
+  | H.265 | 3,9 s | 16,7 s | 18 s ; 215 s |
+  | H.265 10 bits | 3,9 s | 20,6 s | 25 s ; 277 s |
+- La taille annoncée compte ce supplément : bits par pixel du processeur, augmentés de ce que la carte ajoute sur ces extraits.
+- **HDR** : en H.265 10 bits et en AV1, PQ, BT.2020 et les luminances de l'écran d'origine sont gardés.
+- **Mémoire de l'ordinateur** : 0,16 Go en 1080p et 0,3 Go en 4K, pour les deux puces et tous les formats, lecture comprise. Estimation : 35 Mo, puis 24 octets par pixel.
+- **Si la carte échoue en route**, le processeur recommence le fichier, et convertit les suivants. Sauf si le disque est plein : il échouerait aussi.
+- Les réglages pour NVIDIA (`-preset p5 -rc vbr -cq N`) et pour Intel ne sont pas mesurés : [`reste-a-verifier.md`](reste-a-verifier.md).
 
 ### Mémoire
 
@@ -272,7 +326,7 @@ Mesuré le 01/01/2027, `ffmpeg` 9.0.3, Fedora 45, sur de courtes vidéos fabriqu
 - **HDR** : en DNxHR HQX, PQ, HLG et BT.2020 sont gardés, ainsi que les luminances de l'écran d'origine, sans option.
 - **Les couleurs d'un téléphone ou d'une vieille vidéo** (BT.601) changent sans rien dire : un DNxHR annonce toujours BT.709, et un rouge `be2f20` devenait `ca3c1c`. `scale=out_color_matrix=bt709` les garde (`bc2d1e`).
 - **Copier une image peut la mettre dans le désordre** : un `.mpg` ou un `.avi` ne dit pas quand montrer chaque image. `-fflags +genpts` suffit, sauf pour du MPEG-4 en `.avi`, qui peut contenir deux images en une : il est donc converti.
-- **Ce que la vidéo dit d'elle-même** (décision du mainteneur, 01/01/2027) : tout ce que `ffmpeg` recopie est gardé avant le montage et pour « garder une copie ». Pour les autres usages, `-map_metadata -1` retire tout, car `ffmpeg` recopie sans rien demander le titre, le code temporel et la position d'un téléphone, qui partaient ainsi dans le fichier pour YouTube. La langue du son part aussi.
+- **Ce que la vidéo dit d'elle-même** (décision du mainteneur, 01/01/2027) : tout ce que `ffmpeg` recopie est gardé avant le montage et pour « garder une copie ». Pour les autres usages, `-map_metadata -1` retire tout, car `ffmpeg` recopie sans rien demander le titre, le code temporel et la position d'un téléphone, qui partaient ainsi dans le fichier pour YouTube. La langue du son part aussi. « Garder une copie » le dit avant de convertir, pour qu'elle ne soit pas partagée sans le savoir.
 - **La date de tournage** (`creation_time`) est la seule que `ffmpeg` ne recopie pas sans qu'on la demande. Sans elle, Resolve montre dans « Date Created » la date du fichier, donc celle de la conversion.
 - **Resolve 21.0.4 gratuit ne lit que la date et le code temporel** (conteneur Fedora 45, 01/01/2027, `GetClipProperty` et `GetMetadata`) : ni titre, auteur, commentaire, description, mots-clés, marque, modèle, lieu, bobine, scène, nom ou langue d'une piste son, même écrits comme le fait un iPhone (`-movflags use_metadata_tags`).
 - **La seconde piste son des iPhone récents** (`apple_apac`) est connue de `ffmpeg`, mais pas décodée.
@@ -308,7 +362,7 @@ Mesuré le 01/01/2027, `ffmpeg` 9.0.3, Fedora 45, sur de courtes vidéos fabriqu
 - [ ] Les limites de WhatsApp et de Discord, qui changent souvent : lues le 01/01/2027, date que la commande affiche (`size_limit`, `crates/converter-engine/src/uses.rs`).
 - [ ] Le seuil d'un résultat « mauvais » : [provisoire](#tenir-sous-une-limite).
 - [ ] Un fichier pour WhatsApp, envoyé depuis un téléphone Android ; un H.265 sur un iPhone ; une clé USB sur une vraie télé, en HDR aussi.
-- [ ] Écrire avec une carte NVIDIA (NVENC) et une carte Intel (VA-API).
+- [ ] Écrire avec une carte NVIDIA (NVENC) et une carte Intel (VA-API) : [quoi lancer](reste-a-verifier.md#vraie-carte-nvidia).
 - [ ] Une vraie vidéo de téléphone, irrégulière et tournée, dans Resolve : image droite, et son synchronisé jusqu'à la fin. Fait seulement avec `ffmpeg`, sur une vidéo fabriquée.
 - [ ] Une vidéo HDR : Resolve montre la même image qu'un DNxHR HQX en HLG, mais personne n'a regardé ses couleurs dans un projet en HDR.
 - [ ] Dans Resolve, le VP9 en 10 bits n'a pas été essayé : il est converti.

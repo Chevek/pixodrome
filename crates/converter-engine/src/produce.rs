@@ -107,7 +107,12 @@ fn make(
     // The sound and the image of a whole video can end at slightly different times.
     let margin = Duration::from_secs(1) + video.duration / 100;
     let only = done.filter(|done| *done + margin < video.duration);
-    Ok(Outcome::Done { file, size, only })
+    Ok(Outcome::Done {
+        file,
+        size,
+        only,
+        card_failed: None,
+    })
 }
 
 fn run(
@@ -120,10 +125,14 @@ fn run(
     watch: &mut dyn FnMut(Progress),
 ) -> Result<Option<Duration>, Failure> {
     let failed = |detail| Failure::Converter { detail };
+    let by_card = output.is_by_card();
     let (tasks, memory) = tasks::choose(video, output, &tools.computer);
     let mut command = tools.command(Program::Ffmpeg);
     // The encoder of AV1 would describe itself where the errors are read.
     command.env("SVT_LOG", "1");
+    if let Some(card) = output.image.as_ref().and_then(|new| new.card.as_ref()) {
+        card.prepare(&mut command);
+    }
     // "-y": the unfinished file is already there, to keep its name.
     command.args(["-v", "error", "-nostdin", "-nostats", "-y"]);
     command.args(["-progress", "pipe:1"]);
@@ -157,9 +166,12 @@ fn run(
             // In the words of the system, which ffmpeg never translates.
             Some(cause) if cause.contains("No space left on device") => Failure::DiskFull,
             Some(cause) if cause.contains("File too large") => Failure::TooLargeForDisk,
-            // In those of the system, then of libx264.
+            // In those of the system, then of libx264. For a graphics card, it is its own memory,
+            // or a driver that answers no better.
             Some(cause)
-                if cause.contains("Cannot allocate memory") || cause.contains("malloc of size") =>
+                if !by_card
+                    && (cause.contains("Cannot allocate memory")
+                        || cause.contains("malloc of size")) =>
             {
                 Failure::OutOfMemory
             }

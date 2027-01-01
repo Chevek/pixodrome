@@ -6,8 +6,8 @@ use std::time::Duration;
 use crate::after_editing;
 
 use pixodrome_converter_engine::{
-    Batch, Disk, Failure, ImageReason, Output, Overall, Plan, Quality, Reading, Refusal, Sound,
-    Use, Video, Wanted,
+    Batch, Card, Disk, Failure, ImageReason, Maker, Output, Overall, Plan, Quality, Reading,
+    Refusal, Sound, Use, Video, Wanted,
 };
 
 const INSTALL_FFMPEG: &str = "\
@@ -86,15 +86,15 @@ pub fn codec(name: &str) -> String {
         "alac" => "ALAC",
         "apple_apac" => "APAC",
         "apv" | "liboapv" => "APV",
-        "av1" | "libsvtav1" => "AV1",
+        "av1" | "libsvtav1" | "av1_vaapi" | "av1_nvenc" => "AV1",
         "cfhd" => "CineForm",
         "dnxhd" => "DNxHR",
         "dts" => "DTS",
         "eac3" => "E-AC-3",
         "ffv1" => "FFV1",
         "flac" => "FLAC",
-        "h264" | "libx264" => "H.264",
-        "hevc" | "libx265" => "H.265",
+        "h264" | "libx264" | "h264_vaapi" | "h264_nvenc" => "H.264",
+        "hevc" | "libx265" | "hevc_vaapi" | "hevc_nvenc" => "H.265",
         "mjpeg" => "Motion JPEG",
         "mp2" => "MP2",
         "mp3" | "libmp3lame" => "MP3",
@@ -121,6 +121,16 @@ pub fn names(uses: &[&Use]) -> String {
         [] => String::new(),
         [name] => (*name).into(),
         [names @ .., last] => format!("{} and {last}", names.join(", ")),
+    }
+}
+
+/// Who converts the image: this card, or the processor.
+pub fn worker(card: Option<&Card>) -> &'static str {
+    match card.map(|card| card.maker) {
+        None => "the processor",
+        Some(Maker::Amd) => "the AMD graphics card",
+        Some(Maker::Intel) => "the Intel graphics card",
+        Some(Maker::Nvidia) => "the NVIDIA graphics card",
     }
 }
 
@@ -505,8 +515,28 @@ pub fn only(converted: Duration, whole: Duration) -> String {
     )
 }
 
-pub fn failure(video: &Path, uses: &[&Use], failure: &Failure) -> String {
+pub const CARD_FAILED: &str = "The graphics card failed: the processor starts this file again.\n";
+
+/// After a file that is there all the same.
+pub fn card_failed(failure: &Failure) -> String {
     let why = match failure {
+        Failure::Converter { detail } => plain(detail),
+        other => why(other),
+    };
+    format!("The processor converted it, as the graphics card failed: {why}\n")
+}
+
+pub fn failure(video: &Path, uses: &[&Use], failure: &Failure) -> String {
+    format!(
+        "{} was not converted{}: {}\nNothing is left of the new file.\n",
+        name(video),
+        for_uses(uses),
+        why(failure)
+    )
+}
+
+fn why(failure: &Failure) -> String {
+    match failure {
         Failure::Converter { detail } => format!("ffmpeg stopped: {}", plain(detail)),
         Failure::ConverterBlocked { after } => {
             format!(
@@ -529,10 +559,5 @@ pub fn failure(video: &Path, uses: &[&Use], failure: &Failure) -> String {
         Failure::OverLimit { limit, .. } => {
             format!("the new file is still over the limit of {}", size(*limit))
         }
-    };
-    format!(
-        "{} was not converted{}: {why}\nNothing is left of the new file.\n",
-        name(video),
-        for_uses(uses)
-    )
+    }
 }

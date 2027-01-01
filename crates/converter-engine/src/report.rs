@@ -74,6 +74,9 @@ pub enum Outcome {
         /// How much of the video it contains, if that is clearly not the whole: `ffmpeg`
         /// reports no failure for a download that stopped halfway.
         only: Option<Duration>,
+        /// Why the processor made it instead of the graphics card: the card failed for this
+        /// file, or for an earlier one of the same work.
+        card_failed: Option<Failure>,
     },
     Failed(Failure),
     /// The user stopped the work, before this file or during it. Nothing is left of it.

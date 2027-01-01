@@ -91,6 +91,10 @@ impl View for Sentences<'_> {
                 self.display.end(self.output);
                 let _ = write!(self.output, "{}", text::again(*limit));
             }
+            Event::CardFailed { .. } => {
+                self.display.end(self.output);
+                let _ = write!(self.output, "{}", text::CARD_FAILED);
+            }
             Event::Finished { .. } => self.display.end(self.output),
         }
     }
@@ -118,8 +122,16 @@ impl View for Sentences<'_> {
             }
             for (output, outcome) in plan.decision.outputs.iter().zip(&reported.outcomes) {
                 let _ = match outcome {
-                    Outcome::Done { file, size, only } => {
+                    Outcome::Done {
+                        file,
+                        size,
+                        only,
+                        card_failed,
+                    } => {
                         let _ = write!(self.output, "{}", text::done(file, *size));
+                        if let Some(failure) = card_failed {
+                            let _ = write!(self.output, "{}", text::card_failed(failure));
+                        }
                         let only = only.map(|only| text::only(only, plan.video.duration));
                         write!(self.errors, "{}", only.unwrap_or_default())
                     }

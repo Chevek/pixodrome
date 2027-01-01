@@ -67,6 +67,7 @@ fn run(command: &Command) -> io::Result<Exit> {
             wanted,
             limits,
             read_twice,
+            preference,
             folder,
             agreed,
             json,
@@ -75,6 +76,7 @@ fn run(command: &Command) -> io::Result<Exit> {
                 wanted: wanted.clone(),
                 limits,
                 read_twice: *read_twice,
+                preference: *preference,
                 folder: folder.as_deref(),
             };
             let in_terminal = output.is_terminal();

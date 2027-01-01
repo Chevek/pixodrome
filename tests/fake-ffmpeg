@@ -12,6 +12,12 @@
 #   during       commands of bash that ffmpeg runs halfway; $output is the file it writes, and
 #                $seconds, which they can change, how much of the video it converts. They can
 #                set $bytes, the size of the finished file
+#   cards/CARD   what the driver of this graphics card accepts: lines such as "h264_vaapi ok", an
+#                encoder, then how. CARD is the name of its device, or "nvidia" for all those of NVIDIA.
+#                  ok        all
+#                  8-bit     not with more bits per colour
+#                  small     not over 4096 pixels wide
+#                  blocked   it never answers
 #   requests/N   each request in order: the program, then its arguments, each ended by \0
 set -euo pipefail
 PATH=/usr/bin
@@ -60,16 +66,41 @@ if has -codecs "$@"; then
     exit
 fi
 
-input="" progress="" previous="" pass="" notes=""
+input="" progress="" previous="" pass="" notes="" encoder="" device="" filters=""
 for argument; do
     case "$previous" in
         -i) input="$argument" ;;
         -progress) progress="$argument" ;;
         -pass) pass="$argument" ;;
         -passlogfile) notes="$argument" ;;
+        -c:v) encoder="$argument" ;;
+        -init_hw_device) device="${argument##*/}" ;;
+        -vf) filters="$argument" ;;
     esac
     previous="$argument"
 done
+# A card writes only what its driver accepts, from images that were sent to it.
+if [[ $encoder == *_vaapi || $encoder == *_nvenc ]]; then
+    if [[ $encoder == *_nvenc ]]; then
+        device=nvidia
+        # Otherwise, the real one can take the slowest card.
+        [[ ${CUDA_DEVICE_ORDER:-} == FASTEST_FIRST ]] || fail "[$encoder @ 0x55d0] not the fastest card"
+    fi
+    [[ -n $device ]] || fail "[$encoder @ 0x55d0] A hardware device or frames reference is required" 234
+    [[ $encoder != *_vaapi || $filters == *,hwupload ]] || fail "Impossible to convert between the formats" 218
+    how="$(sed -n "s/^$encoder //p" "$FAKE_FFMPEG/cards/$device" 2> /dev/null || true)"
+    [[ -n $how ]] || fail "[$encoder @ 0x55d0] No usable encoding entrypoint found for profile" 218
+    [[ $how != 8-bit || $filters != *p010* ]] || fail "[$encoder @ 0x55d0] No usable encoding profile found." 218
+    # Only the question about a card draws its image, whose size is then here.
+    if [[ $input == color=size=* ]]; then
+        size="${input#color=size=}"
+        [[ $how != small || ${size%x*} -le 4096 ]] \
+            || fail "[$encoder @ 0x55d0] Hardware does not support encoding at size $size" 234
+        [[ $how != blocked ]] || { sleep 60 & wait; }
+        exit
+    fi
+fi
+
 output="$(path_of "${!#}")"
 read_description "$input"
 if [[ -e $output ]] && ! has -y "$@"; then

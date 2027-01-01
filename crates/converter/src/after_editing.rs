@@ -4,10 +4,14 @@ use pixodrome_converter_engine::{Limit, Output, Plan, Use, Video};
 
 use crate::text::{
     BECOMES_REGULAR, SIZE_VARIES, at_most, codec, left_out, name, names, place, size, sound_label,
+    worker,
 };
 
 /// Measured: documentations/recherche-convertisseur.md, "Tailles et durées".
 const SLOW: &str = "on an ordinary computer, much longer than the video lasts.";
+
+const KEEPS_DETAILS: &str = "This copy keeps what the video says of itself, such as when and where it was filmed. \
+                             To share it, choose another use: they leave this out.\n";
 
 /// What will be made, before the question.
 pub fn decision(plan: &Plan) -> String {
@@ -32,6 +36,9 @@ pub fn decision(plan: &Plan) -> String {
         if output.is_read_twice() {
             text += "The video is read twice, to give more room to its busiest moments.\n";
         }
+        if output.keeps_details() {
+            text += KEEPS_DETAILS;
+        }
         text += &warnings(output);
     }
     text
@@ -54,6 +61,11 @@ fn contents(video: &Video, output: &Output) -> String {
             text += &format!(" (reduced from {})", pixels(video.image.upright()));
         }
         text += "\n";
+        let why = match output.lacks_card {
+            true => ": no graphics card here can write this",
+            false => "",
+        };
+        text += &format!("Converted by {}{why}\n", worker(new.card.as_ref()));
         let (before, after) = (video.image.per_second, new.per_second);
         if before != after {
             let (before, after) = (before.per_second(), after.per_second());

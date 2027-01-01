@@ -137,6 +137,7 @@ fn recipe(
             loses_hdr: image.is_hdr() && !format.image.deep,
             loses_transparency: image.transparent && !format.image.transparent,
             encoder,
+            card: None,
             goal: Some(goal),
             pixels: None,
             options: wish.options,

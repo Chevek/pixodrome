@@ -374,3 +374,16 @@ fn only_a_copy_says_where_and_when_the_video_was_filmed() {
     let dated: Vec<_> = conversions.iter().map(dated).collect();
     assert_eq!(dated, [false, false, false, true]);
 }
+
+#[test]
+fn says_that_a_copy_keeps_when_and_where_the_video_was_filmed() {
+    let bench = bench("says-where", montage());
+    let (copy, _) = convert(&bench, "copy");
+    let (before, _) = copy.output.split_once("[y/N]").unwrap();
+    says(
+        before,
+        &["when and where it was filmed", "choose another use"],
+    );
+    let (shared, _) = convert(&bench, "youtube");
+    assert!(!shared.output.contains("filmed"), "{}", shared.output);
+}

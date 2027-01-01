@@ -21,6 +21,7 @@ Pour une vraie session, un vrai démarrage ou Secure Boot : [`tests/vm/README.md
 | Désinstallation d'un logiciel du vrai catalogue : ce qui part, ce qui reste, données de l'utilisateur comprises, les refus ; OBS Studio et ses greffons, dont un qui échoue, puis celui de Fedora, en paquet et en Flatpak ; lanceur d'Epic Games, sa réparation et ses liens, avec une fausse AppImage ; DaVinci Resolve, sa licence, sa réparation, un reste de copie interrompue, sa mise à jour, l'absence de micro dite par le plan, avec le vrai service de son, la copie de ses projets, ses projets et les tables de couleurs ajoutées, avec un faux fichier ; le convertisseur, qui vient avec lui depuis un dépôt local, ou sans dépôt, ou introuvable, et part seul ou avec lui | `uninstall.sh`, trois minutes par version ; `--only-resolve`, DaVinci Resolve et le convertisseur seuls, moins de deux minutes |
 | Paquet RPM : installation, mise à jour, retrait | `package.sh` |
 | Convertisseur, avec le vrai `ffmpeg` de RPM Fusion : chaque nouveau fichier est relu | `converter.sh`, 1 à 2 minutes par version |
+| Convertisseur avec la carte graphique AMD ou Intel de ce PC, chaque image comparée : **à la main seulement**, [mode d'emploi](#convertir-avec-la-vraie-carte-graphique) | `converter-card.sh`, une minute une fois le conteneur prêt |
 | Paquet du convertisseur : installé sans Pixodrome depuis un dépôt local, le `ffmpeg` que DNF apporte ou non, ce que la commande dit sans lui, une conversion sans root, retrait | `converter-package.sh`, moins d'une minute |
 
 Sans version, un script essaie les deux. Pour `release-upgrade.sh`, la version est celle de départ : il va de chaque version acceptée à la suivante, si elle l'est aussi, et trouve les versions dans `SUPPORTED_FEDORA`. `leftovers.sh`, `nvidia-update.sh` et `release-upgrade.sh` prennent aussi des noms de cas ; `--list` les montre sans rien lancer.
@@ -164,6 +165,21 @@ Un format choisi à la main : à la place des usages, les options entières, com
 - Ce qu'une ligne ne dit pas a sa fonction, lancée après les conversions : `phone` (10 bits, HDR, image droite et régulière), `again` (une vidéo déjà lue n'est pas convertie), `title` (la transparence d'un ProRes 4444), `full_disk` (un disque de 8 Mo se remplit en route), `long_video` (dix minutes sous la limite de Discord et de WhatsApp, la même lue deux fois, et une vidéo déjà dessous, copiée).
 - À la fin, l'essai abîme lui-même un fichier pour prouver qu'il voit un son muet, une autre image et une vidéo coupée.
 - `converter.sh --keep DOSSIER` garde les nouveaux fichiers, pour les donner au vrai DaVinci Resolve : [`tools/resolve/README.md`](../../tools/resolve/README.md#contrôler-les-vidéos-converties).
+
+## Convertir avec la vraie carte graphique
+
+GitHub n'a pas de carte graphique : ce script se lance à la main, après un changement de `cards.rs`, de `of_card` ou des encodeurs d'une carte, et pour une nouvelle version de Mesa. L'écran emploie la même carte : ne rien lui demander d'autre pendant ce temps.
+
+```sh
+tests/containers/converter-card.sh                 # Mesa de Terra : la carte doit écrire H.264 et H.265
+tests/containers/converter-card.sh --mesa fedora   # celui de Fedora : le processeur, sans message d'erreur
+journalctl -k --since -10min | grep -iE 'amdgpu|i915|xe '   # rien ne doit s'afficher
+```
+
+- Chaque ligne dit qui a converti, et la ressemblance de la pire image, de 0 à 1. `FAIL` : image fausse, mauvaise taille, images perdues, HDR perdu, ou en-tête de fichier qu'un autre lecteur ne comprendrait pas.
+- `--mesa none` ne demande rien de précis, seulement des images justes : pour une carte Intel.
+- `--in CONTENEUR` emploie un conteneur déjà prêt : si un dépôt ne répond pas, ou tant que les clés de Terra empêchent d'installer son Mesa ([nº 261](https://github.com/Chevek/pixodrome/issues/261)).
+- **Carte NVIDIA** : aucun conteneur d'ici ne la voit. Sur le PC, avec `pixodrome-converter` et le `ffmpeg` de RPM Fusion installés, lancer `tests/containers/converter-card-inside.sh --card h264,h265` en simple utilisateur. Il n'écrit que dans un dossier de `/var/tmp`, qu'il supprime.
 
 ## Paquet RPM local
 
