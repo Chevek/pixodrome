@@ -23,7 +23,11 @@ jobs:
       fail-fast: false
       matrix:
         fedora: [44, 45]
-    container: registry.fedoraproject.org/fedora:${{ matrix.fedora }}
+    container:
+      image: registry.fedoraproject.org/fedora:${{ matrix.fedora }}
+      # Otherwise, nothing collects the processes that the tests leave: they pile up as zombies,
+      # which slow down what reads /proc, and seem to still run.
+      options: --init
     steps:
       - name: Install the tools
         run: >-
