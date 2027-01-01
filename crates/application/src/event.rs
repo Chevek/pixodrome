@@ -69,7 +69,7 @@ pub enum Event {
     /// The helper has ended, and the commands of this step in the session of the
     /// user are about to run, without root. Its output and a second
     /// [`Event::StepFinished`] follow. Comes from the interface itself, see
-    /// [`crate::session::apply`].
+    /// [`crate::flow::ApplyAuthorisation::send`].
     SessionStepStarted {
         id: String,
     },

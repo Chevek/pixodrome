@@ -3,10 +3,12 @@
 
 use pixodrome_engine::{Machine, Modification, Plan};
 
+use super::left_out::still_needs_root;
 use super::secure_boot::LastReport;
-use super::{ScheduledUpdate, left_out, still_needs_root};
+use super::{ScheduledUpdate, left_out};
+use crate::in_session::InSession;
 use crate::session::{self, Ending, Helper, LogCopy};
-use crate::{Event, GivenFiles, InSession, SessionExecutor};
+use crate::{Event, GivenFiles, SessionExecutor};
 
 /// The user has accepted these changes, and nothing else comes before them. Only
 /// [`super::Preliminaries::authorise`] gives it. To use at once: an update could still be scheduled.
@@ -46,9 +48,10 @@ impl<'a> ApplyAuthorisation<'a> {
         self.may_have_changed_flatpaks
     }
 
-    /// Asks for the password if root has something to do, applies, and gives each event as it comes:
-    /// see [`session::apply`]. The interface runs it from a thread of its own if it must stay
-    /// responsive.
+    /// Applies these changes, and gives each event as it comes. Asks for the password if root has
+    /// something to do. What belongs to the session comes then: only after the report of root, which a
+    /// stopped application has too. `copy` only stays if the application started. The interface runs
+    /// it from a thread of its own if it must stay responsive.
     pub fn send(
         self,
         helper: &dyn Helper,
@@ -68,7 +71,7 @@ impl<'a> ApplyAuthorisation<'a> {
         if let Some(last) = &self.prepares {
             last.set(None);
         }
-        let ending = session::apply(helper, &ids, copy, &in_session, on_event);
+        let ending = session::run(helper, None, &ids, copy, &in_session, on_event);
         if let (Some(last), Ending::Finished(report)) = (&self.prepares, &ending) {
             last.set(Some(report));
         }

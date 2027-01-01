@@ -8,9 +8,10 @@ use pixodrome_engine::{
     SecureBootState, StoppedSoftware, Warning, lost_with_secure_boot, precautions, refused_kernels,
 };
 
+use super::background_build::may_start_without_driver;
+use super::preliminaries::only_repairs_driver;
 use super::{
-    ChoicesOutcome, Preliminaries, PreliminaryInputs, RestartReason, RestartRequest,
-    may_start_without_driver, only_repairs_driver,
+    ChoicesOutcome, End, EndInputs, Preliminaries, PreliminaryInputs, RestartReason, RestartRequest,
 };
 use crate::{DriverBuild, Report, background};
 
@@ -20,6 +21,8 @@ pub struct SecureBootInputs<'a> {
     pub plan: &'a Plan<'a>,
     /// Those that the plan follows: [`super::Planned::choices`].
     pub choices: &'a Choices,
+    /// Whether the choices are those that were saved before a restart.
+    pub is_resumed: bool,
     /// What the plan was computed from.
     pub catalogue: &'a Catalogue,
     pub analysis: &'a Analysis,
@@ -122,7 +125,9 @@ pub struct SecureBootPreparation<'a> {
     pub restart_first: bool,
     /// That restart may bring the MOK screen, which asks to confirm a key.
     pub asks_for_key: bool,
-    inputs: SecureBootInputs<'a>,
+    is_resumed: bool,
+    catalogue: &'a Catalogue,
+    analysis: &'a Analysis,
     settings: FirmwareSettings<'a>,
     applied: LastReport,
 }
@@ -132,13 +137,13 @@ pub enum SecureBootPrepared<'a> {
     /// Nothing was applied, or nothing tells what was. Secure Boot must stay off.
     NotDone,
     /// Something failed, or a driver is not built: the report says what. Secure Boot must stay off.
-    /// Then [`super::End`], as after any application.
+    /// Then [`SecureBootPreparation::end`], as after any application.
     Incomplete,
     /// The NVIDIA driver could not be built for these kernels, one of which may start next. Secure Boot
-    /// must stay off, and no restart is proposed: [`super::End`] says it again.
+    /// must stay off, and no restart is proposed: [`SecureBootPreparation::end`] says it again.
     DriverNotBuilt { kernels: Vec<String> },
     /// All is applied, but the computer has to restart normally before Secure Boot is turned on:
-    /// [`super::End`] proposes it. Then the user has to ask for the change again.
+    /// [`SecureBootPreparation::end`] proposes it. Then the user has to ask for the change again.
     RestartFirst,
     /// The user can turn Secure Boot on now.
     Firmware(&'a FirmwareSettings<'a>),
@@ -186,11 +191,11 @@ impl SecureBootPreparation<'_> {
     pub fn preliminaries<'b>(&'b self, agreed_on: Option<&'b [&'b str]>) -> Preliminaries<'b> {
         let inputs = PreliminaryInputs {
             plan: &self.plan,
-            choices: self.inputs.choices,
+            choices: self.settings.choices,
             // It only has what Secure Boot needs: a driver, a kernel and their key.
             offered: &[],
-            catalogue: self.inputs.catalogue,
-            analysis: self.inputs.analysis,
+            catalogue: self.catalogue,
+            analysis: self.analysis,
             agreed_on,
             is_attended: true,
         };
@@ -217,6 +222,21 @@ impl SecureBootPreparation<'_> {
             return SecureBootPrepared::RestartFirst;
         }
         SecureBootPrepared::Firmware(&self.settings)
+    }
+
+    /// The end of its application, unless [`Self::after`] gives the settings of the firmware. It saves
+    /// the choices, as [`End::new`] does. `None` without a report: to follow
+    /// [`super::CodeAdvice::without_report`] instead.
+    pub fn end(&self) -> Option<End> {
+        let report = self.applied.get()?;
+        let inputs = EndInputs {
+            plan: &self.plan,
+            report: Some(&report),
+            choices: self.settings.choices,
+            catalogue: self.catalogue,
+            is_resumed: self.is_resumed,
+        };
+        Some(End::before_secure_boot(self.settings.machine, &inputs))
     }
 }
 
@@ -294,6 +314,7 @@ impl<'a> SecureBootChange<'a> {
         let SecureBootInputs {
             plan,
             choices,
+            is_resumed,
             catalogue,
             analysis,
         } = inputs;
@@ -313,7 +334,9 @@ impl<'a> SecureBootChange<'a> {
                         asks_for_key: asks_for_key(&before.plan),
                         plan: before.plan,
                         restart_first: before.restart_first,
-                        inputs,
+                        is_resumed,
+                        catalogue,
+                        analysis,
                         settings,
                         applied: LastReport::default(),
                     })

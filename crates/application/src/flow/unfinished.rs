@@ -33,7 +33,7 @@ impl UnfinishedBeforeUpdates {
     ///
     /// For the same reason as [`super::Remaining::Unfinished`] at the end: an application waits for
     /// a restart, and a step that it needs did not succeed.
-    pub fn new(machine: &dyn Machine, plan: &Plan) -> Option<Self> {
+    pub(super) fn new(machine: &dyn Machine, plan: &Plan) -> Option<Self> {
         Self::with_scheduled(plan, scheduled(machine))
     }
 

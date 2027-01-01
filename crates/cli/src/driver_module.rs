@@ -3,12 +3,11 @@
 
 use std::io::{self, Write};
 
-use pixodrome_application::flow::only_repairs_driver;
 use pixodrome_engine::{Desktop, OlderKernelPossible, UnfinishedDriver};
 
 use crate::apply::Situation;
 use crate::kept_kernel;
-use crate::style::Style;
+use crate::style::{Style, Styles};
 use crate::text::UPDATE_WITH_DNF;
 use crate::unfinished_driver;
 
@@ -95,16 +94,11 @@ pub fn write_nothing_allowed(situation: &Situation, output: &mut dyn Write) -> i
 }
 
 /// After the report, whatever became of the repair.
-pub fn write_rest(situation: &Situation, output: &mut dyn Write) -> io::Result<()> {
-    if !only_repairs_driver(situation.plan) {
-        return Ok(());
-    }
+pub fn write_rest(output: &mut dyn Write, styles: Styles) -> io::Result<()> {
     writeln!(
         output,
         "\n{}: this plan was only for the NVIDIA driver. Once it works, run pixodrome-cli apply \
          again, with your other choices.",
-        situation
-            .styles
-            .paint(Style::Action, "The rest comes later")
+        styles.paint(Style::Action, "The rest comes later")
     )
 }

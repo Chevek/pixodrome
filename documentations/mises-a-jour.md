@@ -24,7 +24,7 @@ Preuves : **[conteneur]**, essayé dans des conteneurs Fedora 44 et 45 ; **[VM X
 
 Tout ce qui s'arrête avant l'armement laisse un démarrage ordinaire. C'est la règle qui explique l'ordre des étapes.
 
-Exception : si le noyau en cours n'a pas le module du pilote NVIDIA installé, seule la réparation du pilote est permise, et elle passe **avant** les mises à jour, qui pourraient amener un autre noyau sans module (`is_missing`, `crates/cli/src/driver_module.rs`). De même si l'utilisateur n'a plus le [code MOK](../docs/evenements-json.md#le-code-mok-avant-les-mises-à-jour) d'une demande qui attend, car seule une application en redonne un.
+Exception : si le noyau en cours n'a pas le module du pilote NVIDIA installé, seule la réparation du pilote est permise, et elle passe **avant** les mises à jour, qui pourraient amener un autre noyau sans module (`crates/application/src/flow/preliminaries.rs`). De même si l'utilisateur n'a plus le [code MOK](../docs/evenements-json.md#le-code-mok-avant-les-mises-à-jour) d'une demande qui attend, car seule une application en redonne un.
 
 ## Diagnostiquer
 
@@ -69,7 +69,7 @@ Les autres questions. Vue d'ensemble : `docs/architecture.md`.
 
 ## Quand les mises à jour sont exigées
 
-L'exigence est tenue par l'interface, pas par l'assistant. Elle vaut avant toute application où il reste quelque chose à faire ; `plan` n'en parle pas. Il n'y a pas de « continuer quand même » (décision du mainteneur, 27/12/2026). Trois exceptions : la réparation du pilote NVIDIA ; un [code MOK perdu ou incertain](../docs/evenements-json.md#le-code-mok-avant-les-mises-à-jour), que seule une application peut redonner (31/12/2026) ; une [étape nécessaire au démarrage qui n'a pas abouti](../docs/evenements-json.md#une-étape-inachevée-avant-les-mises-à-jour), que le plan doit finir avant tout redémarrage (01/01/2027).
+L'exigence est tenue par le parcours, seul chemin de la bibliothèque pour appliquer, et pas par l'assistant. Elle vaut avant toute application où il reste quelque chose à faire ; `plan` n'en parle pas. Il n'y a pas de « continuer quand même » (décision du mainteneur, 27/12/2026). Trois exceptions : la réparation du pilote NVIDIA ; un [code MOK perdu ou incertain](../docs/evenements-json.md#le-code-mok-avant-les-mises-à-jour), que seule une application peut redonner (31/12/2026) ; une [étape nécessaire au démarrage qui n'a pas abouti](../docs/evenements-json.md#une-étape-inachevée-avant-les-mises-à-jour), que le plan doit finir avant tout redémarrage (01/01/2027).
 
 | Ce que trouve `apply` | Suite | Avec `--yes` |
 |---|---|---|
@@ -204,7 +204,7 @@ Place demandée : 900 Mio, ou 3 000 Mio pour la série 580, dans `/tmp` ou sur l
 
 ## Savoir si la mise à jour a réussi
 
-Une fois la mise à jour armée, l'assistant note dans `update.json` la date, l'identifiant du démarrage et le dernier numéro de l'historique de DNF. Après un redémarrage, `last_update` cherche dans cet historique une transaction plus récente avec `--offline` :
+Une fois la mise à jour armée, l'assistant note dans `update.json` la date, l'identifiant du démarrage et le dernier numéro de l'historique de DNF. Après un redémarrage, les préalables cherchent dans cet historique (`crates/application/src/update/last.rs`) une transaction plus récente avec `--offline` :
 
 | Historique et état | Résultat |
 |---|---|
@@ -220,7 +220,7 @@ Une fois la mise à jour armée, l'assistant note dans `update.json` la date, l'
 
 ## Demander le redémarrage
 
-Toujours par `flow::RestartRequest`, après un oui, pour que le bureau laisse enregistrer les documents. `systemctl reboot` ferme les applications aussitôt : il ne sert que si la demande n'a atteint personne, jamais pour contourner un refus, ou s'il n'y a pas de bureau à qui demander.
+Toujours par une `flow::RestartRequest`, que seul le parcours donne, et après un oui, pour que le bureau laisse enregistrer les documents. `systemctl reboot` ferme les applications aussitôt : il ne sert que si la demande n'a atteint personne, jamais pour contourner un refus, ou s'il n'y a pas de bureau à qui demander.
 
 | | GNOME | KDE Plasma |
 |---|---|---|

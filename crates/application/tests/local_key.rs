@@ -5,7 +5,7 @@ mod fake_computer;
 
 use fake_computer::fake_machine::{FakeMachine, LOCAL_CERTIFICATE, enrolled_local_key};
 use fake_computer::{Execution, FakeComputer};
-use pixodrome_application::session::{self, Ending, Helper};
+use pixodrome_application::session::Helper;
 use pixodrome_application::update::ARGUMENT;
 use pixodrome_application::{Event, Outcome, RefusalReason};
 use pixodrome_engine::{Answer, LocalKey, Objection, analyse, known_local_key};
@@ -59,15 +59,6 @@ fn computer() -> FakeComputer {
         .when_run("install fonts", Execution::succeeds())
 }
 
-fn apply(computer: &FakeComputer, ids: &[&str]) -> (Vec<Event>, Ending) {
-    let mut events = Vec::new();
-    let in_session = computer.in_session(&[]);
-    let ending = session::apply(computer, ids, None, &in_session, &mut |event| {
-        events.push(event.clone());
-    });
-    (events, ending)
-}
-
 fn local_key(computer: &FakeComputer) -> LocalKey {
     analyse(&computer.machine).unwrap().local_key()
 }
@@ -76,10 +67,8 @@ fn local_key(computer: &FakeComputer) -> LocalKey {
 fn a_key_enrolled_without_pixodrome_is_known_from_the_first_action() {
     let computer = computer().with_local_key(LOCAL_CERTIFICATE, None, "is copy trusted", 0);
     assert_eq!(local_key(&computer), LocalKey::Unverified);
-    let (events, ending) = apply(&computer, &["key", "driver"]);
-    let Ending::Finished(report) = ending else {
-        panic!("{ending:?}");
-    };
+    let (events, answer) = computer.ask_root_telling(&["key", "driver"]);
+    let report = answer.unwrap();
     // Neither a request nor a code: there is no MOK screen.
     assert_eq!(report.steps[0].outcome, Outcome::AlreadyDone);
     assert_eq!(report.steps[1].outcome, Outcome::Applied);
@@ -102,10 +91,7 @@ fn a_list_is_judged_with_the_key_of_today() {
         .command("is akmods key trusted", 1, "")
         .command("is copy trusted", 0, "");
     assert_eq!(local_key(&computer), LocalKey::Enrolled);
-    let (_, ending) = apply(&computer, &["driver"]);
-    let Ending::Refused(reasons) = ending else {
-        panic!("{ending:?}");
-    };
+    let reasons = computer.ask_root(&["driver"]).unwrap_err();
     let missing = Objection::MissingPrerequisite {
         id: "driver".into(),
         candidates: vec!["key".into()],
@@ -118,10 +104,7 @@ fn a_list_is_judged_with_the_key_of_today() {
     assert_eq!(computer.executed(), [""; 0]);
     // The next plan knows it. The same list would not be new: to run again would change nothing.
     assert_eq!(local_key(&computer), LocalKey::Replaced);
-    let (_, ending) = apply(&computer, &["driver"]);
-    let Ending::Refused(reasons) = ending else {
-        panic!("{ending:?}");
-    };
+    let reasons = computer.ask_root(&["driver"]).unwrap_err();
     assert_eq!(reasons, [RefusalReason::List(missing)]);
 }
 
@@ -132,10 +115,7 @@ fn an_unknown_key_that_is_not_the_local_one_is_known_from_the_first_action() {
     computer.machine =
         std::mem::take(&mut computer.machine).command("is akmods key trusted", 1, "");
     assert_eq!(local_key(&computer), LocalKey::Unverified);
-    let (_, ending) = apply(&computer, &["driver"]);
-    let Ending::Refused(reasons) = ending else {
-        panic!("{ending:?}");
-    };
+    let reasons = computer.ask_root(&["driver"]).unwrap_err();
     assert_eq!(reasons.last(), Some(&RefusalReason::RunAgain));
     assert_eq!(computer.executed(), [""; 0]);
     let another = (LocalKey::Absent, Answer::Yes);
@@ -152,10 +132,7 @@ fn a_copy_that_root_could_not_compare_is_never_believed() {
             .local_key()
             .command("is akmods key trusted", code, "")
             .command("is copy trusted", 0, "");
-        let (_, ending) = apply(&computer, &["fonts", "driver"]);
-        let Ending::Refused(reasons) = ending else {
-            panic!("{ending:?}");
-        };
+        let reasons = computer.ask_root(&["fonts", "driver"]).unwrap_err();
         let missing = Objection::MissingPrerequisite {
             id: "driver".into(),
             candidates: vec!["key".into()],
@@ -164,10 +141,7 @@ fn a_copy_that_root_could_not_compare_is_never_believed() {
         assert_eq!(computer.executed(), [""; 0]);
 
         // What does not need the key goes on.
-        let (_, ending) = apply(&computer, &["fonts"]);
-        let Ending::Finished(report) = ending else {
-            panic!("{ending:?}");
-        };
+        let report = computer.ask_root(&["fonts"]).unwrap();
         assert_eq!(report.steps[0].outcome, Outcome::Applied);
     }
 }
@@ -184,6 +158,6 @@ fn the_preliminary_update_is_such_an_action_too() {
 fn nothing_is_published_beside_another_action() {
     // The fake computer panics if it is.
     let computer = computer().with_local_key(LOCAL_CERTIFICATE, None, "is copy trusted", 0);
-    let (_, ending) = apply(&computer.already_applying(), &["driver"]);
-    assert!(matches!(ending, Ending::Refused(_)), "{ending:?}");
+    let answer = computer.already_applying().ask_root(&["driver"]);
+    assert!(answer.is_err(), "{answer:?}");
 }

@@ -212,7 +212,7 @@ impl RestartRequest {
     /// Whether [`Self::send`] refuses it, whatever the user answers: it opens the settings of the
     /// firmware, which nobody could leave from a remote session. To ask nothing then, and to say
     /// that this is to be done in front of the computer.
-    pub fn is_out_of_reach(&self) -> bool {
+    pub(super) fn is_out_of_reach(&self) -> bool {
         self.is_remote && self.restart == Restart::FirmwareSettings
     }
 

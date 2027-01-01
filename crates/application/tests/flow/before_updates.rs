@@ -1,17 +1,18 @@
 //! The code of the MOK screen before the updates, whose restart brings that screen.
 
-use pixodrome_application::MokRequest;
 use pixodrome_application::flow::{
-    Answers, CodeAdvice, CodeBeforeUpdates, During, LostCode, Question, Remaining, UpdatesNext,
-    plan,
+    Answers, CodeAdvice, CodeBeforeUpdates, During, LostCode, PreliminaryStep as Step, Question,
+    Remaining, UpdatesNext,
 };
-use pixodrome_engine::{
-    Choices, EXPECTED_RESTART, INSTALLED_CATALOGUE, Machine, analyse, load_catalogue,
-};
+use pixodrome_application::update::scheduled::Scheduled;
+use pixodrome_application::{CHECK_UPDATES, MokRequest};
+use pixodrome_engine::{Choices, EXPECTED_RESTART, Machine};
 
 use crate::code::{computer, with_secure_boot};
 use crate::end::end;
 use crate::fake_computer::{Execution, FakeComputer, Other};
+use crate::preliminaries::lead;
+use crate::search::search;
 use crate::support::{DESKTOPS, choices};
 
 /// As after an application whose request failed, while the earlier one still waits.
@@ -23,15 +24,57 @@ pub fn make_uncertain(computer: &FakeComputer) {
     machine.change_file(EXPECTED_RESTART, Ok(uncertain.as_bytes()));
 }
 
+/// What comes before the updates to install, for the plan of these choices: most often, their turn.
+/// Root always has the settings to change, as they only come before what root does.
+pub fn when_updates_wait(computer: &FakeComputer, choices: &Choices) -> Step {
+    let machine = &computer.machine;
+    machine.change_command("check settings", 1, "");
+    machine.change_command(CHECK_UPDATES, 100, "");
+    let step = lead(computer, choices, true, |preliminaries| {
+        search(computer, preliminaries);
+        match preliminaries.next_step() {
+            Step::UpdatesFirst => preliminaries.next_step(),
+            instead => instead,
+        }
+    });
+    machine.change_command(CHECK_UPDATES, 0, "");
+    step
+}
+
+/// The same for the update that is already scheduled.
+pub fn when_one_is_scheduled(computer: &FakeComputer, choices: &Choices) -> Step {
+    computer.machine.change_command("check settings", 1, "");
+    lead(computer, choices, true, |preliminaries| {
+        let mut step = preliminaries.next_step();
+        // That of DNF may only be replaced by newer ones.
+        if let Step::Search(mut search) = step {
+            search.run(&computer.machine);
+            preliminaries.searched(search);
+            preliminaries.next_step();
+            step = preliminaries.next_step();
+        }
+        match step {
+            Step::ScheduledUpdate(_) => preliminaries.next_step(),
+            instead => instead,
+        }
+    })
+}
+
 /// What an interface asks before the updates that come before this plan.
 pub fn before_updates(computer: &FakeComputer, choices: &Choices) -> Option<CodeBeforeUpdates> {
-    let machine = &computer.machine;
-    let catalogue = machine.read_file(INSTALLED_CATALOGUE).unwrap();
-    let catalogue = load_catalogue(&catalogue).unwrap();
-    let mut analysis = analyse(machine).unwrap();
-    analysis.check_states(machine, &catalogue);
-    let planned = plan(machine, &catalogue, &analysis, choices.clone()).unwrap();
-    CodeBeforeUpdates::new(machine, &planned.plan, false)
+    match when_updates_wait(computer, choices) {
+        Step::CodeBeforeUpdates(code) => Some(code),
+        Step::CalculateNeeds { .. } => None,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The same before the restart for the update that is already scheduled.
+fn before_scheduled(computer: &FakeComputer, choices: &Choices) -> Option<CodeBeforeUpdates> {
+    match when_one_is_scheduled(computer, choices) {
+        Step::ScheduledRestart { code, .. } => code,
+        other => panic!("{other:?}"),
+    }
 }
 
 pub fn noted(code_is_noted: bool) -> Answers {
@@ -58,6 +101,7 @@ fn the_updates_wait_for_the_code_or_leave_this_plan_give_another() {
         end(&computer, &all);
         let code = before_updates(&computer, &all).unwrap();
         assert_eq!(code.advice, find(LostCode::AskedAgain));
+        assert!(code.asks_code());
         assert_eq!(code.next(noted(true)), UpdatesNext::Updates);
         assert_eq!(code.next(noted(false)), UpdatesNext::ApplyFirst);
         assert_eq!(computer.asked_to_restart(), [""; 0]);
@@ -75,6 +119,7 @@ fn an_uncertain_code_never_allows_the_updates() {
     end(&computer, &all);
     let code = before_updates(&computer, &all).unwrap();
     assert_eq!(code.advice, CodeAdvice::AskAgain { is_earlier: true });
+    assert!(!code.asks_code());
     for is_noted in [true, false] {
         assert_eq!(code.next(noted(is_noted)), UpdatesNext::ApplyFirst);
     }
@@ -98,7 +143,7 @@ fn a_plan_that_gives_no_new_code_does_not_come_first() {
     assert_eq!(code.next(noted(false)), UpdatesNext::FollowAdvice);
     // To cancel the updates would give nothing either.
     let computer = computer.with_an_update_of(Other::Discover);
-    let code = before_updates(&computer, &driver).unwrap();
+    let code = before_scheduled(&computer, &driver).unwrap();
     assert_eq!(code.next(noted(false)), UpdatesNext::FollowAdvice);
 }
 
@@ -111,6 +156,7 @@ fn an_uncertain_code_that_nothing_needs_prevents_no_restart() {
     make_uncertain(&computer);
     let code = before_updates(&computer, &driver).unwrap();
     assert_eq!(code.advice, CodeAdvice::LeaveScreen);
+    assert!(!code.asks_code());
     assert_eq!(code.next(noted(false)), UpdatesNext::Updates);
 
     let end = end(&computer, &driver);
@@ -146,12 +192,19 @@ fn only_what_gave_the_code_comes_first() {
 #[test]
 fn a_scheduled_update_is_to_be_cancelled_before_another_code() {
     let all = choices(&[], &[]);
-    for other in [Other::Discover, Other::Software, Other::FedoraUpgrade] {
+    for (other, scheduled) in [
+        (Other::Discover, Scheduled::PackageKit),
+        (Other::Software, Scheduled::Updates),
+        (Other::FedoraUpgrade, Scheduled::FedoraUpgrade),
+        (Other::Unknown, Scheduled::Other),
+    ] {
         let computer = computer("KDE");
         end(&computer, &all);
         let computer = computer.with_an_update_of(other);
-        let code = before_updates(&computer, &all).unwrap();
+        let code = before_scheduled(&computer, &all).unwrap();
         assert_eq!(code.next(noted(true)), UpdatesNext::Updates);
-        assert_eq!(code.next(noted(false)), UpdatesNext::CancelScheduled);
+        // Each one is cancelled in its own way.
+        let cancel = UpdatesNext::CancelScheduled(scheduled);
+        assert_eq!(code.next(noted(false)), cancel);
     }
 }

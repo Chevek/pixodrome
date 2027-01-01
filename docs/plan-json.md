@@ -575,10 +575,10 @@ Autour de ces codes, l'interface dit de choisir avant d'appliquer, sans recomman
 
 ## Avant d'activer Secure Boot
 
-Absent du JSON : une interface en Rust pose elle-même la question « garder ou changer », puis appelle `precautions` (`crates/engine/src/precautions.rs`). Exemple : `crates/cli/src/change.rs`.
+Absent du JSON. Une interface en Rust n'applique pas ces règles elle-même : `flow::SecureBootTurn` et `flow::SecureBootChange` le font, et lui donnent ce qu'il faut montrer ([changer Secure Boot](evenements-json.md#changer-secure-boot)). Ce qu'ils suivent, avec `precautions`, du moteur (`crates/engine/src/precautions.rs`) :
 
-- **Quand poser la question** : `state` vaut `on` ou `off`, et aucun redémarrage n'est attendu (`restart-expected` absent, ou `modifications` vide). Une exception : Secure Boot inactif et `unfinished` de `restart-expected` non vide, car la question sert alors à reprendre la préparation. Pas avec `driver-module-missing`.
-- **D'abord, dans les deux sens** : si `background::now` (`crates/application/src/background.rs`) dit qu'un pilote se compile encore, ou que sa compilation a échoué, ne rien proposer.
+- **Quand le changement est offert** : `state` vaut `on` ou `off`, et aucun redémarrage n'est attendu (`restart-expected` absent, ou `modifications` vide). Une exception : Secure Boot inactif et `unfinished` de `restart-expected` non vide, car la question sert alors à reprendre la préparation. Pas avec `driver-module-missing`.
+- **D'abord, dans les deux sens** : si un pilote se compile encore (`crates/application/src/background.rs`), ou si sa compilation a échoué, rien n'est proposé.
 - **Désactiver** : rien à préparer, montrer les étapes.
 - **Activer** : nommer d'abord les noyaux que Secure Boot refuserait (`refused_kernels`) et les logiciels installés qu'il arrêterait (`lost_with_secure_boot`), que `precautions` ne donne pas. Puis `precautions` rend `Precautions` ou `Obstacle`.
 

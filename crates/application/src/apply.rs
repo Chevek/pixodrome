@@ -35,7 +35,7 @@ const NEW_TRIES: [Duration; 3] = [
 /// listener everything as it happens. A failure only stops what depends on it,
 /// unless it is essential. After a request to stop, no other step starts.
 /// `machine` reads with the rights of root.
-pub fn apply(
+pub(crate) fn apply(
     steps: &[Step],
     catalogue: &Catalogue,
     user: &User,

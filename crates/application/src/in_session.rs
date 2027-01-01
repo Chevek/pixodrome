@@ -280,19 +280,19 @@ impl GivenFiles {
     }
 }
 
-/// What [`crate::session::apply`] needs to work in the session.
-pub struct InSession<'a> {
+/// What [`crate::session::run`] needs to work in the session.
+pub(crate) struct InSession<'a> {
     /// Those of the application, from the installed catalogue:
     /// [`pixodrome_engine::Plan::steps_to_run`].
-    pub steps: Vec<Step<'a>>,
+    pub(crate) steps: Vec<Step<'a>>,
     /// All those of the catalogue: the computer may already have one that is not to run.
-    pub modifications: &'a [Modification],
+    pub(crate) modifications: &'a [Modification],
     /// Read with the rights of the user.
-    pub machine: &'a dyn Machine,
-    pub executor: &'a dyn SessionExecutor,
-    pub files: GivenFiles,
+    pub(crate) machine: &'a dyn Machine,
+    pub(crate) executor: &'a dyn SessionExecutor,
+    pub(crate) files: GivenFiles,
     /// [`crate::flow::left_out`], for these files: neither root nor the session runs them.
-    pub left_out: Vec<StepReport>,
+    pub(crate) left_out: Vec<StepReport>,
 }
 
 /// What root did before the session.
@@ -474,8 +474,7 @@ impl Performer for Work<'_> {
     }
 
     fn cannot_run(&self, step: &Step) -> Option<Outcome> {
-        let left_out = self.session.why_left_out(step.id()).cloned();
-        left_out.or_else(|| self.session.files.why_not(step))
+        self.session.why_left_out(step.id()).cloned()
     }
 
     fn run(&mut self, step: &Step, _: &mut dyn FnMut(&Event)) -> Outcome {

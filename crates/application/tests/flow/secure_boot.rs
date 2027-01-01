@@ -1,17 +1,19 @@
 //! The change of Secure Boot, as a window leads it: whether it is possible, what comes before, and
 //! the restart into the settings of the firmware, never given too early.
 
+use std::fs;
 use std::io::ErrorKind;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use pixodrome_application::DriverBuild;
 use pixodrome_application::background::BUILD_FAILED;
 use pixodrome_application::flow::{
     Awaited, ChoicesOutcome, CodeAdvice, DEFAULT_HAS_MODULE, During, FirmwareRestart,
-    FirmwareSettings, LostCode, PreliminaryStep as Step, RestartReason, RestartRequest,
-    SecureBootChange, SecureBootInputs, SecureBootNext, SecureBootPreparation, SecureBootPrepared,
-    SecureBootRefusal, SecureBootTurn, plan,
+    FirmwareSettings, LostCode, PreliminaryStep as Step, Question, Remaining, RestartReason,
+    RestartRequest, SecureBootChange, SecureBootInputs, SecureBootNext, SecureBootPreparation,
+    SecureBootPrepared, SecureBootRefusal, SecureBootTurn, plan,
 };
 use pixodrome_application::session::{Ending, Restart};
+use pixodrome_application::{DriverBuild, MokRequest};
 use pixodrome_engine::{
     Choices, DRIVER_MODULE_CHECK, DRIVER_MODULE_KERNELS, EXPECTED_RESTART, INSTALLED_CATALOGUE,
     KEPT_KERNEL_CHECK, KernelRefusal, Machine, Obstacle, REMOTE_SESSION_CHECK, RefusedKernels,
@@ -19,7 +21,7 @@ use pixodrome_engine::{
 };
 
 use crate::authorisation::final_agreement;
-use crate::end::YES;
+use crate::end::{YES, assert_proposes_no_restart};
 use crate::fake_computer::fake_machine::{FakeMachine, unknown_mok};
 use crate::fake_computer::{Build, Execution, FakeComputer, Other};
 use crate::preliminaries::assert_nothing_changed;
@@ -203,6 +205,7 @@ fn change<T>(
     let inputs = SecureBootInputs {
         plan: &planned.plan,
         choices: &planned.choices,
+        is_resumed: false,
         catalogue: &catalogue,
         analysis: &analysis,
     };
@@ -625,6 +628,7 @@ fn without_a_report_nothing_says_that_the_computer_is_prepared() {
             let ending = apply(&computer, &preparation, FEDORA);
             assert!(!matches!(ending, Ending::Finished(_)), "{ending:?}");
             assert!(matches!(preparation.after(), SecureBootPrepared::NotDone));
+            assert!(preparation.end().is_none());
         });
         assert_eq!(saved(&computer), None);
         assert_eq!(computer.asked_to_restart(), [""; 0]);
@@ -655,6 +659,33 @@ fn a_preparation_that_failed_closes_the_way_to_the_firmware() {
 
 /// Without a key and a driver to confirm first.
 const KEY_AND_DRIVER: &[&str] = &["driver-key", "signed-driver", "fedora-default"];
+
+/// These are not the choices that were saved: the preparation has not served them.
+#[test]
+fn a_preparation_keeps_the_choices_saved_for_something_else() {
+    let broken = Execution::succeeds()
+        .changing("check fedora-default", 0)
+        .changing(DEFAULT_HAS_MODULE, 1);
+    let computer = FakeComputer::new(with_a_refused_kernel().machine.copy())
+        .when_run("set fedora-default", broken)
+        .having_silently_failed_to_build_for(&[NEW]);
+    computer.machine.change_command(DEFAULT_HAS_MODULE, 0, "");
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let earlier = format!(
+        r#"{{"format":1,"saved_at":{},"boot_id":"before","awaited":"restart","remaining":["fonts"],
+            "added":[],"refused":[]}}"#,
+        now.as_secs()
+    );
+    let file = computer.saved_choices();
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(file, earlier).unwrap();
+    prepare(&computer, &Choices::default(), |preparation| {
+        apply(&computer, &preparation, FEDORA);
+        let end = preparation.end().unwrap();
+        assert_proposes_no_restart(&end);
+    });
+    assert_eq!(saved(&computer).unwrap().remaining, ["fonts"]);
+}
 
 /// The driver and the kernel that Secure Boot refuses are there.
 fn with_a_refused_driver() -> FakeComputer {
@@ -696,8 +727,18 @@ fn a_build_that_fails_during_the_preparation_closes_the_way_to_the_firmware() {
                 };
                 assert_eq!(kernels.is_empty(), is_safe);
                 assert!(is_safe || kernels == [NEW]);
+                assert_eq!(saved(&computer), None);
+                // Even where nothing else waits for a restart.
+                let end = preparation.end().unwrap();
+                let told = end
+                    .remaining
+                    .contains(&Remaining::DriverNotBuilt { kernels });
+                assert_eq!(told, !is_safe);
+                if !is_safe {
+                    assert_proposes_no_restart(&end);
+                    assert_eq!(saved(&computer), None);
+                }
             });
-            assert_eq!(saved(&computer), None);
         }
     }
 }
@@ -713,8 +754,18 @@ fn a_new_driver_and_its_key_wait_for_a_normal_restart() {
         assert!(matches!(ending, Ending::Finished(_)), "{ending:?}");
         let after = preparation.after();
         assert!(matches!(after, SecureBootPrepared::RestartFirst));
+        assert_eq!(saved(&computer), None);
+
+        // The user turns Secure Boot on next: a lost code is to be asked for before that.
+        let end = preparation.end().unwrap();
+        let code = CodeAdvice::WriteDown {
+            requests: vec![MokRequest::Enroll],
+            if_lost: LostCode::KeyBeforeSecureBoot,
+        };
+        assert_eq!(end.remaining.last(), Some(&Remaining::MokCode(code)));
+        let restart = Question::Restart(During::Nothing);
+        assert_eq!(end.questions, [Question::CodeIsNoted, restart]);
     });
-    assert_eq!(saved(&computer), None);
     assert_eq!(computer.asked_to_restart(), [""; 0]);
 
     // The key is already accepted: only the driver waits.

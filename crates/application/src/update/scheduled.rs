@@ -21,19 +21,19 @@ pub enum Scheduled {
     /// DNF, but for another version of Fedora. It is kept where the updates are.
     FedoraUpgrade,
     /// The updates that DNF keeps, from GNOME Software, another tool or Pixodrome: only
-    /// [`super::last::waits_for_restart`] can tell. The preliminary update takes their place.
+    /// [`crate::flow::ScheduledUpdate`] tells. The preliminary update takes their place.
     Updates,
     Other,
 }
 
 /// What must be installed even before a preliminary update. If nothing can tell, the helper
 /// still looks at whose update it is once armed.
-pub fn blocks_an_update(machine: &dyn Machine) -> Option<Scheduled> {
+pub(crate) fn blocks_an_update(machine: &dyn Machine) -> Option<Scheduled> {
     scheduled(machine).filter(|scheduled| *scheduled != Scheduled::Updates)
 }
 
 /// `None` also for what DNF has only downloaded: no start installs it.
-pub fn scheduled(machine: &dyn Machine) -> Option<Scheduled> {
+pub(crate) fn scheduled(machine: &dyn Machine) -> Option<Scheduled> {
     let link = machine.run(SCHEDULED, LIMIT).ok()?.stdout;
     match link.trim_end() {
         "" => None,
@@ -46,7 +46,7 @@ pub fn scheduled(machine: &dyn Machine) -> Option<Scheduled> {
 
 /// The version of Fedora whose packages DNF has downloaded, but that no start installs yet:
 /// the preliminary update would take their place.
-pub fn downloaded_version(machine: &dyn Machine) -> Option<String> {
+pub(crate) fn downloaded_version(machine: &dyn Machine) -> Option<String> {
     let link = machine.run(SCHEDULED, LIMIT).ok()?.stdout;
     (link.trim_end() != OF_DNF && changes_version(machine)).then_some(())?;
     let version = value(&machine.read_file(STATE).ok()?, "target_releasever")?;

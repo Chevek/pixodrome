@@ -62,6 +62,7 @@ pub fn prepare(
     let inputs = SecureBootInputs {
         plan: situation.plan,
         choices: situation.choices,
+        is_resumed: situation.is_resumed,
         catalogue: situation.catalogue,
         analysis: situation.analysis,
     };
@@ -154,7 +155,7 @@ fn apply_first(
         session,
         output,
         errors,
-        |situation, report, code, session, output| {
+        |situation, _, code, session, output| {
             told = true;
             match preparation.after() {
                 SecureBootPrepared::Firmware(settings) => {
@@ -177,7 +178,10 @@ fn apply_first(
                     write_numbered(output, styles, &after_restart(preparation))?;
                 }
             }
-            finish(situation, Some(report), code, session, output)
+            match preparation.end() {
+                Some(end) => finish(situation, &end, code, session, output),
+                None => Ok(()),
+            }
         },
     )?;
     match applied {

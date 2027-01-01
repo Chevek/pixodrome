@@ -8,7 +8,6 @@ use std::io::ErrorKind;
 
 use fake_computer::fake_machine::FakeMachine;
 use fake_computer::{Control, Execution, FakeComputer};
-use pixodrome_application::session::{self, Ending};
 use pixodrome_application::update::last::STATE;
 use pixodrome_application::update::scheduled::SCHEDULED;
 use pixodrome_application::{Outcome, RefusalReason};
@@ -106,12 +105,9 @@ fn without_module(version: &str) -> FakeMachine {
 
 /// Why the helper refuses this list, after which nothing may have run.
 fn refused(computer: &FakeComputer, ids: &[&str]) -> Value {
-    let ending = session::apply(computer, ids, None, &computer.in_session(&[]), &mut |_| {});
+    let reasons = computer.ask_root(ids).expect_err("accepted");
     assert_eq!(computer.executed(), [""; 0]);
-    match ending {
-        Ending::Refused(reasons) => serde_json::to_value(reasons).unwrap(),
-        other => panic!("{ids:?}: {other:?}"),
-    }
+    serde_json::to_value(reasons).unwrap()
 }
 
 #[test]
@@ -177,16 +173,7 @@ fn a_prerequisite_already_applied_is_checked_as_the_user() {
             "remove intel-tool",
             Execution::succeeds().changing("check intel-tool", 1),
         );
-    let ending = session::apply(
-        &computer,
-        &["current", "intel-tool"],
-        None,
-        &computer.in_session(&[]),
-        &mut |_| {},
-    );
-    let Ending::Finished(report) = ending else {
-        panic!("{ending:?}");
-    };
+    let report = computer.ask_root(&["current", "intel-tool"]).unwrap();
     let mut steps = report.steps.iter();
     assert!(steps.all(|step| step.outcome == Outcome::Applied));
     assert_eq!(
@@ -254,11 +241,7 @@ fn the_modifications_of_every_installed_desktop_are_accepted() {
             .when_run("add terra", applied("check terra"))
             .when_run("install extension", applied("check extension"))
             .when_run("install applet", applied("check applet"));
-        let in_session = computer.in_session(&[]);
-        let ending = session::apply(&computer, ids, None, &in_session, &mut |_| {});
-        let Ending::Finished(report) = ending else {
-            panic!("{installed:?}: {ending:?}");
-        };
+        let report = computer.ask_root(ids).unwrap();
         let applied = report
             .steps
             .iter()

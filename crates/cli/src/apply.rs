@@ -85,8 +85,8 @@ pub fn confirm_and_apply(
         output,
         errors,
         |situation, report, code, session, output| {
-            write_rest(situation, output)?;
-            finish(situation, Some(report), code, session, output)
+            let end = end(situation, Some(report));
+            finish(situation, &end, code, session, output)
         },
     )?;
     match applied {
@@ -182,7 +182,7 @@ fn nothing_to_apply(
     let nothing = situation.styles.paint(Style::Done, "Nothing to apply.");
     writeln!(output, "\n{nothing}")?;
     // A key set aside, or a restart, may be all that remains.
-    finish(situation, None, None, session, output)?;
+    finish(situation, &end(situation, None), None, session, output)?;
     Ok(Exit::Success)
 }
 
@@ -575,25 +575,28 @@ fn write_report(
     Ok(())
 }
 
-/// The last part: what waits, what to do in the firmware, then the proposal to
-/// restart. The user must know all that a restart needs before the question.
-pub fn finish(
-    situation: &Situation,
-    report: Option<&Report>,
-    mok_code: Option<&Secret>,
-    session: Session,
-    output: &mut dyn Write,
-) -> io::Result<()> {
-    let styles = situation.styles;
+/// Once nothing more is to be applied. This saves the choices.
+fn end(situation: &Situation, report: Option<&Report>) -> End {
     let inputs = EndInputs {
         plan: situation.plan,
         report,
         choices: situation.choices,
         catalogue: situation.catalogue,
         is_resumed: situation.is_resumed,
-        before_secure_boot: situation.before_secure_boot,
     };
-    let end = End::new(situation.machine, &inputs);
+    End::new(situation.machine, &inputs)
+}
+
+/// The last part: what waits, what to do in the firmware, then the proposal to
+/// restart. The user must know all that a restart needs before the question.
+pub fn finish(
+    situation: &Situation,
+    end: &End,
+    mok_code: Option<&Secret>,
+    session: Session,
+    output: &mut dyn Write,
+) -> io::Result<()> {
+    let styles = situation.styles;
     for remaining in &end.remaining {
         write_remaining(output, situation, mok_code, remaining)?;
     }
@@ -637,6 +640,7 @@ fn write_remaining(
     let warning = |about: &Warning| warning(about, situation.desktop);
     let step = styles.paint(Style::Action, "Remaining step");
     let told = match remaining {
+        Remaining::OtherChoicesLater => return write_rest(output, styles),
         Remaining::ChoicesNotForgotten { reason } => {
             return resume::write_not_forgotten(output, styles, reason);
         }

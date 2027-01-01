@@ -9,7 +9,8 @@ use crate::rules::{needs, outcome_without_running};
 use crate::{GivenFiles, Outcome, StepReport};
 
 /// What this plan would run, but not without what is missing, in its order. Each one with what the
-/// report will say of it. To give to [`crate::InSession`], so that nobody runs it.
+/// report will say of it. The application computes it
+/// again by itself: this is only for an interface that shows it while the user answers.
 pub fn left_out(plan: &Plan, files: &GivenFiles) -> Vec<StepReport> {
     let steps = plan.steps_to_run();
     let is_applied = |id: &str| state(plan, id).is_some_and(State::is_applied);
@@ -35,7 +36,7 @@ pub fn left_out(plan: &Plan, files: &GivenFiles) -> Vec<StepReport> {
 }
 
 /// What an application of this plan runs, without what is left out.
-pub fn still_to_run<'a>(plan: &Plan<'a>, files: &GivenFiles) -> Vec<Step<'a>> {
+pub(super) fn still_to_run<'a>(plan: &Plan<'a>, files: &GivenFiles) -> Vec<Step<'a>> {
     let left_out = left_out(plan, files);
     let mut steps = plan.steps_to_run();
     steps.retain(|step| !left_out.iter().any(|report| report.id == step.id()));
@@ -43,7 +44,7 @@ pub fn still_to_run<'a>(plan: &Plan<'a>, files: &GivenFiles) -> Vec<Step<'a>> {
 }
 
 /// Whether one of them needs root: only then are there a password and a preliminary update.
-pub fn still_needs_root(plan: &Plan, files: &GivenFiles) -> bool {
+pub(super) fn still_needs_root(plan: &Plan, files: &GivenFiles) -> bool {
     still_to_run(plan, files).iter().any(Step::needs_root)
 }
 

@@ -5,9 +5,9 @@ mod fake_computer;
 
 use fake_computer::fake_machine::FakeMachine;
 use fake_computer::{Execution, FakeComputer};
-use pixodrome_application::session::{self, Ending, Helper, LogCopy};
+use pixodrome_application::session::{Ending, Helper, LogCopy};
 use pixodrome_application::{Event, Log, Outcome, RefusalReason, helper};
-use pixodrome_engine::{INSTALLED_CATALOGUE, Step, load_catalogue};
+use pixodrome_engine::{Choices, INSTALLED_CATALOGUE};
 
 const CATALOGUE: &str = r#"
 format = 1
@@ -43,18 +43,22 @@ fn computer() -> FakeComputer {
         .when_run("dnf upgrade -y", Execution::fails(1))
 }
 
+/// The plan for this, and nothing else of the catalogue.
+fn only(ids: &[&str]) -> Choices {
+    let others = ["fonts", "update"].into_iter();
+    let refused = others.filter(|id| !ids.contains(id));
+    Choices {
+        refused: refused.map(str::to_owned).collect(),
+        ..Choices::default()
+    }
+}
+
 fn apply(computer: &FakeComputer, ids: &[&str]) -> (Ending, Vec<Event>) {
     let copy = LogCopy::create(&computer.machine).unwrap();
     let mut events = Vec::new();
-    let ending = session::apply(
-        computer,
-        ids,
-        Some(copy),
-        &computer.in_session(&[]),
-        &mut |event| {
-            events.push(event.clone());
-        },
-    );
+    let ending = computer.apply(&only(ids), computer, Some(copy), &mut |event| {
+        events.push(event.clone());
+    });
     (ending, events)
 }
 
@@ -196,11 +200,10 @@ fn a_secret_reaches_the_interface_but_no_log() {
     let computer = computer();
     let copy = LogCopy::create(&computer.machine).unwrap();
     let mut events = Vec::new();
-    session::apply(
+    computer.apply(
+        &only(&["fonts"]),
         &Sending(sent),
-        &["fonts"],
         Some(copy),
-        &computer.in_session(&[]),
         &mut |event| {
             events.push(event.clone());
         },
@@ -223,19 +226,11 @@ fn the_copy_also_has_what_ran_in_the_session() {
     let computer = FakeComputer::new(machine)
         .when_run("dnf upgrade -y", Execution::succeeds())
         .when_run_in_session("notify", Execution::succeeds().printing("told"));
-    let catalogue = load_catalogue(&source).unwrap();
     let copy = LogCopy::create(&computer.machine).unwrap();
-    let in_session = computer.in_session(&[Step::Modification(&catalogue.modifications[1])]);
     let mut last = None;
-    let ending = session::apply(
-        &computer,
-        &["update"],
-        Some(copy),
-        &in_session,
-        &mut |event| {
-            last = Some(event.clone());
-        },
-    );
+    let ending = computer.apply(&only(&["update"]), &computer, Some(copy), &mut |event| {
+        last = Some(event.clone());
+    });
 
     // Only one report, with the final results.
     let Ending::Finished(report) = ending else {

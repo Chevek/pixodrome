@@ -28,7 +28,7 @@ La source est `crates/application/src/event.rs`. `crates/application/tests/event
 | `pkexec /usr/libexec/pixodrome/pixodrome-helper --update-system` | la **mise à jour préalable**, sans autre argument |
 | `pkexec /usr/libexec/pixodrome/pixodrome-helper --uninstall ID…` | la **désinstallation** de ces logiciels, et de rien d'autre : voir [Désinstallation](#désinstallation) |
 
-**Seulement s'il a quelque chose à faire** (`Plan::needs_root`, ou `flow::still_to_run` une fois les [fichiers](#fichier-à-télécharger) demandés, `Uninstallation::needs_root`) : voir [Sans root](#étapes-sans-root). Il ne reçoit jamais l'identifiant d'une étape qui n'a que des commandes de session, et la refuse (`nothing-for-root`).
+**Seulement s'il a quelque chose à faire** (`Plan::needs_root`, `ApplyAuthorisation::needs_root` une fois les [fichiers](#fichier-à-télécharger) demandés, `Uninstallation::needs_root`) : voir [Sans root](#étapes-sans-root). Il ne reçoit jamais l'identifiant d'une étape qui n'a que des commandes de session, et la refuse (`nothing-for-root`).
 
 L'assistant ne reçoit rien d'autre : l'utilisateur vient de `pkexec`, et les commandes du catalogue installé. Il cherche lui-même les bureaux installés, refait les détections, et refuse toute la liste si elle ne convient pas à la machine. Il accepte tout plan calculé sur la même machine : un refus vient d'une interface boguée, ou d'une machine qui a changé depuis l'analyse. Montrer la raison et proposer une nouvelle analyse.
 
@@ -76,7 +76,7 @@ Pour la mise à jour préalable, `UpdateEnding` est `Finished`, avec `update-rep
 2. `session-not-left`, si l'assistant n'a pas pu quitter la session de l'utilisateur, puis `sleep-not-blocked`, si la veille n'a pas pu être bloquée.
 3. Pour chaque étape : `step-started`, puis `mok-code` la première fois qu'il en faut un, puis des `output` et des `transaction`, puis `step-finished`, puis parfois `restart-not-remembered`.
 4. `waiting-for-build`, si un pilote se compile encore.
-5. Avec `session::apply` : pour chaque étape de root qui a aussi des commandes de session, `session-step-started`, des `output`, puis un second `step-finished`. Ensuite, pour chaque [étape sans root](#étapes-sans-root) : `step-started`, des `output`, `step-finished`.
+5. Donné par la bibliothèque, une fois l'assistant terminé : pour chaque étape de root qui a aussi des commandes de session, `session-step-started`, des `output`, puis un second `step-finished`. Ensuite, pour chaque [étape sans root](#étapes-sans-root) : `step-started`, des `output`, `step-finished`.
 6. `report`, toujours en dernier.
 
 `stop-requested` et `log-incomplete` peuvent venir à tout moment entre `started` et `report`. Une étape sautée, sans son fichier, inutile sans un autre ou non commencée n'a ni `step-started` ni `step-finished` : seul le bilan la cite. Des commandes qui échouent parce que la base des clés de RPM est occupée sont relancées, trois fois au plus : leurs `output` et leurs `transaction` peuvent donc se répéter.
@@ -86,7 +86,7 @@ Pour la mise à jour préalable, `UpdateEnding` est `Finished`, avec `update-rep
 | `event` | Champs | Sens et conduite |
 |---|---|---|
 | `refused` | `format`, `reasons` | toute la liste est refusée, aucune commande n'a été lancée. Voir [Refus](#refus) |
-| `started` | `format`, `steps` : identifiants | la liste est acceptée. `session::apply` y ajoute les étapes sans root et celles qui sont laissées de côté, à la fin, et les compte dans `total` |
+| `started` | `format`, `steps` : identifiants | la liste est acceptée. La bibliothèque y ajoute les étapes sans root et celles qui sont laissées de côté, à la fin, et les compte dans `total` |
 | `session-not-left` | `detail` : message du système | l'assistant n'a pas pu se placer dans sa propre unité systemd : fermer la session de force pourrait le tuer pendant une transaction. L'application continue : demander à l'utilisateur de ne pas fermer sa session avant le bilan |
 | `sleep-not-blocked` | `detail` : message du système | la veille et l'extinction n'ont pas pu être bloquées. L'application continue : demander à l'utilisateur d'y veiller jusqu'au bilan |
 | `step-started` | `id`, `position` à partir de 1, `total` | le tour de cette modification, ou de ce reste, commence : ses commandes, ou d'abord sa vérification si seul root peut la faire |
@@ -96,9 +96,9 @@ Pour la mise à jour préalable, `UpdateEnding` est `Finished`, avec `update-rep
 | `step-finished` | `id`, `outcome` | l'étape est finie, et sa vérification faite. Voir [Résultats](#résultats-dune-étape) |
 | `restart-not-remembered` | aucun | le redémarrage attendu n'a pas pu être noté : s'il est refusé, rien ne le rappellera. L'application continue. Au plus une fois |
 | `stop-requested` | aucun | l'arrêt est demandé. L'étape commencée se termine, et aucune autre ne démarre. Au plus une fois |
-| `log-incomplete` | aucun | un journal ne peut plus être écrit, le disque est peut-être plein : la suite y manquera. L'application continue. `session::apply` le donne aussi pour la copie de l'utilisateur |
+| `log-incomplete` | aucun | un journal ne peut plus être écrit, le disque est peut-être plein : la suite y manquera. L'application continue. La bibliothèque le donne aussi pour la copie de l'utilisateur |
 | `waiting-for-build` | aucun | tout est fini, mais un pilote se compile encore en arrière-plan : le bilan attend sa fin, 20 minutes au plus. Dire de ne pas redémarrer |
-| `session-step-started` | `id` | **donné par `session::apply`, jamais par l'assistant** : voir [Commandes de session](#commandes-de-session) |
+| `session-step-started` | `id` | **donné par la bibliothèque, jamais par l'assistant** : voir [Commandes de session](#commandes-de-session) |
 | `report` | `steps`, `driver_build`, `kept_kernel`, `mok_screen` | le bilan |
 
 Champs de `report` :
@@ -185,15 +185,15 @@ Les codes de `outcome`, dans `step-finished` et dans `report`.
 | `parts-missing` (`parts`) | appliquée, mais sans ces parties, comme un greffon : les nommer. Ce qui la requiert continue. Tout n'est pourtant pas appliqué : une nouvelle application les réessaie |
 | `already-done` | seul root pouvait le savoir : déjà faite, ses commandes n'ont pas été lancées |
 | `awaiting-restart` | commandes réussies et demande enregistrée, mais rien n'est appliqué avant le redémarrage, où l'utilisateur confirme à l'écran MOK. Ni un échec, ni « appliquée » |
-| `extensions-off` | appliquée, mais sans effet : l'utilisateur a désactivé toutes les extensions GNOME, et Pixodrome ne change pas ce choix. Une réussite, à expliquer : elle sera active à la session qui suit leur réactivation. Seul `session::apply` le donne |
+| `extensions-off` | appliquée, mais sans effet : l'utilisateur a désactivé toutes les extensions GNOME, et Pixodrome ne change pas ce choix. Une réussite, à expliquer : elle sera active à la session qui suit leur réactivation. Seule la bibliothèque le donne, jamais l'assistant |
 | `unconfirmed` (`reason`) | commandes réussies, mais la vérification n'a pas répondu. `reason` a les codes de [`state.reason`](plan-json.md#état-dune-modification) ; `tool` n'y est pas filtré |
 | `session-pending` | commandes root réussies ; restent celles de la session, puis la vérification. Dans le bilan final, elles n'ont pas été lancées |
 | `failed` (`reason`, `messages`) | échec. `messages` : les dix dernières lignes non vides de sa sortie, la plus ancienne d'abord ; vide si elle n'a rien écrit |
 | `skipped` (`failed`) | pas lancée, car ce qu'elle requiert a échoué, ou n'a pas eu son fichier ou l'accord à sa licence (les trois lignes suivantes). `failed` nomme les causes de départ, même si elles ont d'abord fait sauter une autre modification |
-| `file-not-given` | pas lancée : il lui faut un [fichier à télécharger](#fichier-à-télécharger), que l'utilisateur n'a pas donné. Pour une mise à jour, la version en place reste, et ce qui en dépend est appliqué. Ni un échec, ni une réussite. Seul `session::apply` le donne |
-| `license-not-accepted` | pas lancée : l'utilisateur a donné le fichier, mais n'a pas accepté la [licence](#licence-à-accepter) qui s'y trouve. Ni un échec, ni une réussite. Seul `session::apply` le donne |
-| `license-not-shown` (`reason`) | pas lancée : la licence n'a pas pu être montrée, donc personne n'a pu l'accepter. `reason.code` : `no-space`, avec `needed` et `free`, en octets ; `not-prepared`, le fichier n'a pas pu être préparé ; `unreadable`, sa licence manque, est vide ou n'est pas un texte. Seul `session::apply` le donne |
-| `not-needed` (`left_out`) | pas lancée : elle ne vient que [sur demande](../GLOSSARY.md), et tout ce qui la requiert est laissé de côté ; ou elle accompagne un logiciel laissé de côté (`accompanies`), et l'utilisateur ne l'a pas ajoutée. `left_out` nomme les logiciels en cause : fichier non donné, licence non acceptée ou non montrée. Root ne l'a pas reçue. Ni un échec, ni une réussite. Seul `session::apply` le donne |
+| `file-not-given` | pas lancée : il lui faut un [fichier à télécharger](#fichier-à-télécharger), que l'utilisateur n'a pas donné. Pour une mise à jour, la version en place reste, et ce qui en dépend est appliqué. Ni un échec, ni une réussite. Seule la bibliothèque le donne, jamais l'assistant |
+| `license-not-accepted` | pas lancée : l'utilisateur a donné le fichier, mais n'a pas accepté la [licence](#licence-à-accepter) qui s'y trouve. Ni un échec, ni une réussite. Seule la bibliothèque le donne, jamais l'assistant |
+| `license-not-shown` (`reason`) | pas lancée : la licence n'a pas pu être montrée, donc personne n'a pu l'accepter. `reason.code` : `no-space`, avec `needed` et `free`, en octets ; `not-prepared`, le fichier n'a pas pu être préparé ; `unreadable`, sa licence manque, est vide ou n'est pas un texte. Seule la bibliothèque le donne, jamais l'assistant |
+| `not-needed` (`left_out`) | pas lancée : elle ne vient que [sur demande](../GLOSSARY.md), et tout ce qui la requiert est laissé de côté ; ou elle accompagne un logiciel laissé de côté (`accompanies`), et l'utilisateur ne l'a pas ajoutée. `left_out` nomme les logiciels en cause : fichier non donné, licence non acceptée ou non montrée. Root ne l'a pas reçue. Ni un échec, ni une réussite. Seule la bibliothèque le donne, jamais l'assistant |
 | `not-started` | l'application s'est arrêtée avant, sur demande ou après l'échec d'une indispensable |
 
 Un échec n'arrête que ce qui en dépend, et celui d'une modification indispensable arrête tout. Quand une modification requise parmi plusieurs suffit, celle qui vient d'échouer ne compte pas, même si une ancienne version reste installée (décision du mainteneur, 25/12/2026).
@@ -214,20 +214,20 @@ Les codes de `reason`, dans `failed`, pour une étape comme pour la mise à jour
 
 ## Commandes de session
 
-Certains réglages appartiennent à l'utilisateur, comme les extensions GNOME actives : l'assistant ne peut pas les changer. Il rend alors `session-pending`. Une fois l'assistant terminé, `session::apply` exécute ces commandes (`user_commands`) sans root, dans l'ordre du bilan, puis la vérification, et remplace `session-pending` par le vrai résultat. Il ne donne `report` qu'ensuite : c'est toujours le dernier événement, et le seul bilan.
+Certains réglages appartiennent à l'utilisateur, comme les extensions GNOME actives : l'assistant ne peut pas les changer. Il rend alors `session-pending`. Une fois l'assistant terminé, `ApplyAuthorisation::send` exécute ces commandes (`user_commands`) sans root, dans l'ordre du bilan, puis la vérification, et remplace `session-pending` par le vrai résultat. Il ne donne `report` qu'ensuite : c'est toujours le dernier événement, et le seul bilan.
 
 - Seules les modifications en `session-pending` sont concernées : leurs commandes root ont réussi. Un arrêt demandé laisse un bilan, donc elles sont finies aussi.
 - Sans bilan (`Ending::Interrupted`), rien n'est exécuté dans la session. Rien n'est mémorisé non plus : la vérification répond encore « à faire », et relancer Pixodrome repasse les commandes root, sans effet, puis celles de session. Il en va de même si l'interface s'arrête entre les deux. Le mot de passe est redemandé.
 - `Stop::request` répond `true` jusqu'au bilan. Un arrêt demandé pendant ces commandes les laisse finir, comme en root, et empêche seulement les étapes sans root qui suivent. Dans le terminal, Ctrl+C n'atteint pas la commande en cours.
-- Un programme qui lit l'assistant sans `session::apply` doit les exécuter lui-même.
+- Un programme qui lit l'assistant sans cette bibliothèque doit les exécuter lui-même.
 
 ### Étapes sans root
 
-Une étape peut n'avoir que des commandes de session (`commands` vaut `null`). `session::apply`, que l'[autorisation](#laccord-et-lautorisation) appelle avec tous les identifiants du plan, l'exécute alors en entier, sans que root la voie : il fait le tri.
+Une étape peut n'avoir que des commandes de session (`commands` vaut `null`). L'[autorisation](#laccord-et-lautorisation) l'exécute alors en entier, sans que root la voie : elle fait le tri.
 
 | Le plan | Ce qui se passe |
 |---|---|
-| aucune étape de root | ni `pkexec`, ni mise à jour préalable, ni refus à cause d'une mise à jour programmée. `started` vient de `session::apply` |
+| aucune étape de root | ni `pkexec`, ni mise à jour préalable, ni refus à cause d'une mise à jour programmée. `started` vient de la bibliothèque |
 | des deux sortes | mise à jour préalable et mot de passe comme d'habitude. Root passe en premier, puis les étapes sans root, dans l'ordre du plan. Sans mot de passe, ou si root refuse sa liste, rien n'est exécuté, même dans la session |
 
 - **Mêmes règles des deux côtés** (`crates/application/src/in_order.rs`) : un échec ne fait sauter que ce qui en dépend, où que ce soit exécuté ; celui d'une indispensable arrête tout ; un arrêt laisse finir l'étape en cours.
@@ -245,11 +245,9 @@ Une étape de session peut avoir besoin d'un fichier que seul l'utilisateur peut
 | `FileQuestion::look(machine)` | le fichier à proposer : le plus récent du dossier Téléchargements qui porte un tel nom, sauf s'il vient d'être refusé et n'a pas changé. À rappeler chaque fois que la question est montrée |
 | `FileQuestion::can_open_page(machine)`, puis `open_page(executor)` | si l'utilisateur a un navigateur devant lui (un bureau, et pas à distance), puis l'ouvre. `false` : la page n'a pas pu s'ouvrir. L'adresse, `file.page`, se montre toujours |
 | `FileQuestion::answer(machine, réponse, files)` | `FileAnswer::File`, un chemin complet, est jugé sans rien changer, et retenu dans `files`. `FileAnswer::Without`, la valeur par défaut, continue sans. Une erreur (`FileRefusal`) dit pourquoi le fichier ne va pas : la montrer, puis reposer la question |
-| `flow::without_declined(catalogue, analyse, choix, offered, files)` | une fois toutes les réponses et les licences données : le plan sans les mises à jour de `offered` que l'utilisateur a laissées, ni ce qui ne venait que pour elles. C'est lui qu'il faut alors compter et appliquer : le bilan n'en dit rien. `None` : le plan ne change pas |
-| `flow::left_out(plan, files)` | ce qui ne sera pas exécuté, dans l'ordre du plan, avec le résultat que le bilan donnera : sans fichier, ce qui en dépend, et ce qui ne vient que pour eux. À montrer, puis à donner à `InSession` : ni root ni la session ne l'exécutent |
-| `flow::still_to_run(plan, files)` | le reste : à compter dans la question « Appliquer ». `flow::still_needs_root(plan, files)` : si aucune de ces étapes n'a besoin de root, il n'y a pas de mot de passe |
+| `flow::left_out(plan, files)` | ce qui ne sera pas exécuté, dans l'ordre du plan, avec le résultat que le bilan donnera : sans fichier, ce qui en dépend, et ce qui ne vient que pour eux. Seulement à montrer, à mesure que l'utilisateur répond : les préalables le calculent de nouveau, et ni root ni la session ne l'exécutent |
 
-`files` commence par `GivenFiles::for_plan(plan)`, qui sait quels fichiers sont déjà à leur place, puis va dans `InSession`. Sans aucune réponse, comme avec `--yes`, ces étapes finissent en `file-not-given`, ce qui ne vient que pour elles en `not-needed`, et le reste continue. Une interface qui se trompe de liste ne fait rien exécuter de plus : root en reçoit seulement moins, et la refuse s'il y manque un prérequis. Le chemin n'est donné qu'aux commandes de session de cette étape, dans `$DOWNLOADED_FILE` : ni l'assistant root, ni un événement, ni les choix retenus ne l'ont, et Pixodrome ne l'écrit dans aucun journal. Après un redémarrage, la question revient donc.
+`files` commence par `GivenFiles::for_plan(plan)`, qui sait quels fichiers sont déjà à leur place, puis va dans `Preliminaries::given`. Les préalables retirent alors eux-mêmes du plan les mises à jour proposées que l'utilisateur a laissées, avec ce qui ne venait que pour elles : le bilan n'en dit rien. `Preliminaries::plan` est donc celui qu'il faut suivre ensuite. Sans aucune réponse, comme avec `--yes`, ces étapes finissent en `file-not-given`, ce qui ne vient que pour elles en `not-needed`, et le reste continue. Le chemin n'est donné qu'aux commandes de session de cette étape, dans `$DOWNLOADED_FILE` : ni l'assistant root, ni un événement, ni les choix retenus ne l'ont, et Pixodrome ne l'écrit dans aucun journal. Après un redémarrage, la question revient donc.
 
 | `FileRefusal` | Sens |
 |---|---|
@@ -270,7 +268,7 @@ Le fichier donné peut contenir une licence (`guided_step.license` dans le [plan
 | `Preparation::run(machine, executor, files, on_line)` | prépare le fichier, parfois en plusieurs minutes, donc hors du fil de l'écran. `on_line` reçoit ce qui s'affiche, qui peut nommer le fichier : jamais dans un journal. Puis `LicenseStatus::ToAccept`, la question, ou `LicenseStatus::AlreadyAccepted`, si ce même texte a déjà été accepté |
 | `LicenseQuestion::answer(réponse, files)` | `LicenseAnswer::Accepted`, ou `Refused`, la valeur par défaut. `text` est le texte entier, tel que dans le fichier : en retirer les caractères de contrôle avant de l'afficher |
 
-`files` garde le dossier préparé, donné aux commandes de session de cette étape dans `$PREPARED_FOLDER`, et le supprime en disparaissant : **le lâcher avant de proposer un redémarrage**, donc lâcher `InSession` dès que `session::apply` a répondu. Si l'interface est arrêtée ou tuée, un petit shell, lancé avec la préparation, le supprime à sa place. Ni le fichier, ni ce dossier ne vont à root, à un événement ou à un journal.
+`files` garde le dossier préparé, donné aux commandes de session de cette étape dans `$PREPARED_FOLDER`, et le supprime en disparaissant : **il doit disparaître avant qu'un redémarrage soit proposé**. Rendu à `given`, il passe des préalables à l'autorisation, et `send` le supprime avant de répondre. Si l'application ne commence pas, lâcher les préalables et l'autorisation suffit. Si l'interface est arrêtée ou tuée, un petit shell, lancé avec la préparation, le supprime à sa place. Ni le fichier, ni ce dossier ne vont à root, à un événement ou à un journal.
 
 ## Désinstallation
 
@@ -282,7 +280,7 @@ L'utilisateur désinstalle un **logiciel** (`GLOSSARY.md`) par une action à par
 |---|---|
 | `flow::uninstall(machine, catalogue, id)` | `Uninstallation` : `software`, la liste de ce qui part, le logiciel nommé d'abord, puis ceux qui l'accompagnent (`accompanies`) et sont là, chacun avec `uninstall` (ses commandes et les paquets qui partent), `kept`, ce qui reste, et `data`, où sont les données de l'utilisateur, et `notices`, ce qu'il doit savoir de plus. Dure quelques secondes au plus : une taille trop longue à calculer est inconnue. Ou les raisons du refus, avec les codes de [Refus](#refus), avant toute question et tout mot de passe |
 | `Uninstallation::request(answers)` | la demande, si `Answers::uninstall` vaut `true`. Sinon `None` : la touche Entrée, une fenêtre fermée ou une absence de réponse ne désinstallent rien |
-| `UninstallRequest::send(…)` | lance l'assistant s'il y a quelque chose à faire en root, donne chaque événement, puis une fin (`Ending`), comme `session::apply` |
+| `UninstallRequest::send(…)` | lance l'assistant s'il y a quelque chose à faire en root, donne chaque événement, puis une fin (`Ending`), comme `ApplyAuthorisation::send` |
 
 **La demande est jugée de nouveau**, par l'assistant pour ce qu'il retire, et avant lui par `UninstallRequest::send` pour ce que la session retire seule : une interface qui se trompe, ou un logiciel ouvert entre-temps, ne change rien. Un autre paquet qui a besoin du logiciel se voit plus tard, quand DNF calcule la transaction : elle est bloquée (`failed`, `unexpected-removal`), et `packages` le nomme.
 
@@ -364,9 +362,9 @@ Exception : avec [`driver-module-missing`](plan-json.md#module-nvidia-manquant),
 
 ### L'accord et l'autorisation
 
-`Ready` ne lance rien. `Preliminaries::authorise` donne alors un `flow::ApplyAuthorisation`, que rien d'autre ne fabrique, et dont `send` lance l'application. À utiliser aussitôt : elle ne sert qu'une fois, et seulement pour la liste acceptée.
+`Ready` ne lance rien. `Preliminaries::authorise` donne alors un `flow::ApplyAuthorisation`, que rien d'autre ne fabrique, et dont `send` lance l'application. À utiliser aussitôt : elle ne sert qu'une fois, et seulement pour la liste acceptée. Elle emprunte les préalables : la prendre dans le fil qui appelle `send`. **Aucun autre chemin de la bibliothèque n'applique une liste.** Un programme peut lancer lui-même l'assistant, qui juge alors seul ce qu'il reçoit, mais pas si le système est à jour ([ADR 0012](adr/0012-un-parcours-commun-que-chaque-interface-mene.md)).
 
-**Le clic sur « Appliquer » est déjà un accord** si l'interface donne dans `agreed_on` la liste qu'elle montrait (`Plan::ids_to_run`). Il suffit si rien n'a été demandé depuis et si c'est toujours la liste à exécuter. Ce qui est seulement annoncé, comme un firmware ou des paquets en attente, n'y change rien. Une question sans rapport avec la liste, une étape inachevée qui passe avant les mises à jour, un code MOK à redonner, une mise à jour que la réparation du pilote annule ou un logiciel laissé de côté demandent un nouvel accord : `FinalAgreement`. Sans bouton, comme `pixodrome-cli`, `agreed_on` vaut `None` et l'accord est toujours demandé.
+**Le clic sur « Appliquer » est déjà un accord** si l'interface donne dans `agreed_on` la liste qu'elle montrait au moment du clic (`Plan::ids_to_run`), et non celle du plan en main : c'est ce qui révèle un plan changé entre-temps. Il suffit si rien n'a été demandé depuis et si c'est toujours la liste à exécuter. Ce qui est seulement annoncé, comme un firmware ou des paquets en attente, n'y change rien. Une question sans rapport avec la liste, une étape inachevée qui passe avant les mises à jour, un code MOK à redonner, une mise à jour que la réparation du pilote annule ou un logiciel laissé de côté demandent un nouvel accord : `FinalAgreement`. Sans bouton, comme `pixodrome-cli`, `agreed_on` vaut `None` et l'accord est toujours demandé.
 
 - `changes` : ce qui serait exécuté, dans l'ordre, sans ce qui est laissé de côté. Un accord sur une autre liste n'autorise rien.
 - Liste vide, mais quelque chose est laissé de côté : aucun accord n'est demandé, et l'application ne donne que le bilan.
@@ -384,7 +382,7 @@ Exception : avec [`driver-module-missing`](plan-json.md#module-nvidia-manquant),
 
 ### La recherche
 
-Les préalables la donnent, et disent seuls ce que sa réponse permet. L'interface n'appelle donc pas `system_updates`, `last_update`, `changed_since_start` ni `firmware_updates`.
+Les préalables la donnent, et disent seuls ce que sa réponse permet. Aucune autre fonction de la bibliothèque ne donne cette recherche, ni ce qui est déjà programmé.
 
 - Elle commence à « Appliquer » et **vaut pour cette tentative**. Revenir aux choix abandonne les préalables, et le prochain « Appliquer » cherche de nouveau. Aucune limite en heures. Le résultat d'une recherche précédente est refusé.
 - `SearchInProgress::run` demande toujours aux dépôts, sans root et sans télécharger de paquet : 5 minutes au plus. L'abandonner ne change rien.
@@ -395,14 +393,15 @@ Les préalables la donnent, et disent seuls ce que sa réponse permet. L'interfa
 
 ### Mise à jour déjà programmée
 
-Une seule peut l'être à la fois. Les préalables le regardent avant toute recherche, et après elle si l'application peut commencer sans notre mise à jour préalable. L'[autorisation](#laccord-et-lautorisation) le regarde de nouveau, après l'accord sur l'application. Ce que disent les fonctions :
+Une seule peut l'être à la fois. Les préalables le regardent avant toute recherche, et après elle si l'application peut commencer sans notre mise à jour préalable. L'[autorisation](#laccord-et-lautorisation) le regarde de nouveau, après l'accord sur l'application. `flow::ScheduledUpdate` dit de qui elle est :
 
-| Fonction | Réponse | Conduite |
-|---|---|---|
-| `update::scheduled::scheduled` | `PackageKit` (Discover), `FedoraUpgrade` (changement de version de Fedora par DNF) ou `Other` | ne rien préparer ni appliquer, même si le système est à jour : une transaction ordinaire annulerait celle de Discover. Proposer de redémarrer ; sans accord, ne rien faire. Au retour, chercher de nouveau |
-| | `Updates` : des mises à jour que DNF garde, de GNOME Software, d'un autre outil ou de Pixodrome | regarder `waits_for_restart`. S'il répond `false`, chercher d'abord : notre mise à jour préalable les remplace, sans rien demander de plus. Mais si l'application commencerait sans elle (système à jour, paquets en attente d'un module, ou nôtre de moins de 24 heures), même conduite que pour `PackageKit` |
-| | `None` | rien n'est programmé, même si DNF a téléchargé quelque chose |
-| `update::last::waits_for_restart` | `true` | des mises à jour déjà acceptées n'attendent que leur redémarrage : proposer seulement celui-ci |
+| De qui | Ce que font les préalables |
+|---|---|
+| `OfOther` : `PackageKit` (Discover), `FedoraUpgrade` (changement de version de Fedora par DNF) ou `Other` | rien n'est préparé ni appliqué, même si le système est à jour : une transaction ordinaire annulerait celle de Discover. Ils donnent le redémarrage ; sans accord, rien. Au retour, chercher de nouveau |
+| `Ours` : des mises à jour déjà acceptées, qui n'attendent que leur redémarrage | ils donnent seulement ce redémarrage |
+| `OfOther` : `Updates`, d'autres mises à jour que DNF garde, de GNOME Software par exemple | la recherche vient d'abord : notre mise à jour préalable les remplace, sans rien demander de plus. Mais si l'application commencerait sans elle (système à jour, paquets en attente d'un module, ou nôtre de moins de 24 heures), même conduite que pour `PackageKit` |
+
+Rien n'est programmé tant que DNF a seulement téléchargé quelque chose.
 
 La réparation du pilote NVIDIA reste possible, mais annule ce qui est programmé : le dire avant l'accord.
 
@@ -511,7 +510,7 @@ Un nouveau noyau ou un nouveau pilote est laissé de côté si le module NVIDIA 
 | `kernel` | le noyau de la compilation |
 | `log` | chemin du journal de la compilation, lisible par un administrateur. Absent si elle n'en a pas laissé, faute de place par exemple |
 
-`packages` nomme tous les paquets qui ne viennent pas à cause de cela, chacun en un seul texte : le nom, une espace, la version. La même liste reste dans `/var/lib/pixodrome/held-back`, lue sans root par `update::held::held_back`. Rien n'est verrouillé : chaque mise à jour préalable réessaie tout.
+`packages` nomme tous les paquets qui ne viennent pas à cause de cela, chacun en un seul texte : le nom, une espace, la version. La même liste reste dans `/var/lib/pixodrome/held-back`, lue sans root par les préalables, qui la donnent dans `HeldBack`. Rien n'est verrouillé : chaque mise à jour préalable réessaie tout.
 
 ## Le code MOK
 
@@ -553,14 +552,13 @@ Les phrases et les étapes de l'écran sont dans `crates/cli/src/apply.rs`, fonc
 
 `flow::End::new` (`crates/application/src/flow/end.rs`) construit la fin : ce qui reste, dans l'ordre à montrer, puis les questions à poser. **Une interface ne le décide pas elle-même.** Exemple : `finish` et `write_remaining`, dans `crates/cli/src/apply.rs`.
 
-L'appeler une fois le bilan reçu, et aussi quand le plan n'a rien à exécuter. Jamais après une [application finie sans bilan](#le-code-mok) : la fin pourrait oublier les choix et proposer un redémarrage. `EndInputs` est le même dans les deux cas :
+L'appeler une fois le bilan reçu, et aussi quand le plan n'a rien à exécuter. Jamais après une [application finie sans bilan](#le-code-mok) : la fin pourrait oublier les choix et proposer un redémarrage. Après une préparation pour [activer Secure Boot](#changer-secure-boot), `SecureBootPreparation::end` à la place. `EndInputs` est le même dans les deux cas :
 
 | Champ | Contenu |
 |---|---|
 | `plan`, `choices`, `catalogue` | le plan calculé avant l'application, et les choix qu'il suit |
 | `report` | le bilan. `None` veut seulement dire qu'il n'y avait rien à appliquer : le redémarrage est alors proposé de nouveau s'il est attendu, sauf si un pilote se compile encore ou si sa compilation a échoué |
 | `is_resumed` | si les choix sont ceux d'une [reprise](#la-reprise) |
-| `before_secure_boot` | si le plan ne faisait que préparer l'activation de Secure Boot : celui de `SecureBootPreparation` |
 
 **La construire enregistre** : le choix du noyau Fedora par défaut, puis les [choix](#choix-retenus), retenus ou oubliés. L'interface n'a rien à écrire. L'abandonner, par exemple en fermant la fenêtre, ne fait rien de plus : les choix sont déjà retenus, et rien ne redémarre.
 
@@ -568,6 +566,7 @@ L'appeler une fois le bilan reçu, et aussi quand le plan n'a rien à exécuter.
 
 | Élément | Ce que l'interface en fait |
 |---|---|
+| `OtherChoicesLater` | cette application ne faisait que réparer le pilote NVIDIA, réussie ou non : dire de relancer Pixodrome avec les autres choix une fois le pilote en marche. Sans ce cas, un oubli laisserait croire que tout a été appliqué |
 | `ChoicesNotForgotten` | les choix retenus ont servi, mais n'ont pas pu être supprimés : dire pourquoi (`reason`) |
 | `KernelChoiceNotSaved` | le choix du noyau par défaut n'a pas pu être enregistré : dire pourquoi, et de le redonner au prochain plan |
 | `RestartExpected` | des applications précédentes attendaient déjà un redémarrage : dire tout ce qui l'attend maintenant (`ids`) |
@@ -616,7 +615,7 @@ En Setup Mode, si quelque chose attend le redémarrage, seul le redémarrage nor
 
 ### Une étape inachevée avant les mises à jour
 
-Installer des mises à jour redémarre l'ordinateur. Si une application précédente attend un redémarrage et que ce dont le démarrage a besoin n'a pas abouti, la fin a dit de ne pas redémarrer (`Unfinished`) : les mises à jour ne doivent pas le faire non plus (décision du mainteneur, 01/01/2027). `flow::UnfinishedBeforeUpdates::new` (`crates/application/src/flow/unfinished.rs`) le dit. Les [préalables](#les-préalables) l'appellent chaque fois que des mises à jour passent avant le plan, à installer ou déjà programmées, avant tout téléchargement et **avant** [`CodeBeforeUpdates`](#le-code-mok-avant-les-mises-à-jour) : aucun redémarrage ne suit, donc la question sur le code ne se pose pas. `None` : les mises à jour passent d'abord, comme d'habitude. C'est le cas d'un échec isolé, sans rien qui attend un redémarrage.
+Installer des mises à jour redémarre l'ordinateur. Si une application précédente attend un redémarrage et que ce dont le démarrage a besoin n'a pas abouti, la fin a dit de ne pas redémarrer (`Unfinished`) : les mises à jour ne doivent pas le faire non plus (décision du mainteneur, 01/01/2027). `flow::UnfinishedBeforeUpdates` (`crates/application/src/flow/unfinished.rs`) le dit. Les [préalables](#les-préalables) le regardent chaque fois que des mises à jour passent avant le plan, à installer ou déjà programmées, avant tout téléchargement et **avant** [`CodeBeforeUpdates`](#le-code-mok-avant-les-mises-à-jour) : aucun redémarrage ne suit, donc la question sur le code ne se pose pas. Cette étape ne vient pas pour un échec isolé, sans rien qui attend un redémarrage : les mises à jour passent alors d'abord, comme d'habitude.
 
 | `UnfinishedBeforeUpdates` | Quand | Ce que fait l'interface |
 |---|---|---|
@@ -626,21 +625,21 @@ Installer des mises à jour redémarre l'ordinateur. Si une application précéd
 
 ### Le code MOK avant les mises à jour
 
-Installer des mises à jour redémarre l'ordinateur : si une demande de clé d'une application précédente attend encore, l'écran MOK vient à ce moment. `flow::CodeBeforeUpdates::new` (`crates/application/src/flow/before_updates.rs`) le dit. Les [préalables](#les-préalables) l'appellent chaque fois que des mises à jour passent avant le plan, à installer ou déjà programmées, et avant tout téléchargement. `None` : rien n'attend.
+Installer des mises à jour redémarre l'ordinateur : si une demande de clé d'une application précédente attend encore, l'écran MOK vient à ce moment. `flow::CodeBeforeUpdates` (`crates/application/src/flow/before_updates.rs`) le dit. Les [préalables](#les-préalables) le donnent chaque fois que des mises à jour passent avant le plan, à installer ou déjà programmées, et avant tout téléchargement, si une demande attend.
 
-`advice` est `Find` : montrer les étapes, puis demander si l'utilisateur a encore le code. `AskAgain` : ne rien demander, car aucune réponse ne permet ce redémarrage. `LeaveScreen` : le montrer, puis continuer. `asks_presence`, à appeler avec la réponse sur le code, dit s'il faut demander aussi si l'utilisateur sera devant l'ordinateur. `needs_presence` : la session est à distance et le prochain démarrage peut s'arrêter sur cet écran, même avec `AskAgain` ; le dire à quelqu'un qui devra redémarrer sans Pixodrome. `next` reçoit les réponses, dans `Answers` comme à la fin, et dit la suite. Si le code est demandé et que l'interface ne donne aucune réponse aux préalables, rien ne suit, pas même ce plan :
+`advice` est `Find` : montrer les étapes, puis demander si l'utilisateur a encore le code. `AskAgain` : ne rien demander, car aucune réponse ne permet ce redémarrage. `LeaveScreen` : le montrer, puis continuer. `asks_presence`, à appeler avec la réponse sur le code, dit s'il faut demander aussi si l'utilisateur sera devant l'ordinateur. `needs_presence` : la session est à distance et le prochain démarrage peut s'arrêter sur cet écran, même avec `AskAgain` ; le dire à quelqu'un qui devra redémarrer sans Pixodrome. `asks_code` dit laquelle de ces conduites suivre pour la question. `next` reçoit les réponses, dans `Answers` comme à la fin, et dit la suite. Si le code est demandé et que l'interface ne donne aucune réponse aux préalables, rien ne suit, pas même ce plan :
 
 | `UpdatesNext` | Quand | Ce que fait l'interface |
 |---|---|---|
 | `Updates` | il a le code, ou `LeaveScreen` | continuer comme d'habitude |
 | `OnceInFront` | à distance, il ne sera pas devant l'ordinateur | s'arrêter sans rien changer, et dire de relancer Pixodrome quand il pourra y être : la demande attend toujours. Ce plan ne passe pas avant : il ne donnerait qu'un autre code, pour le même écran |
 | `ApplyFirst` | pas de code sûr, et ce plan en redonne un | appliquer ce plan avant les mises à jour, cette fois seulement. Sinon l'utilisateur serait bloqué : un nouveau code demande une application, et les mises à jour passent toujours avant (décision du mainteneur, 31/12/2026) |
-| `CancelScheduled` | pas de code sûr, une application en redonnerait un, mais une mise à jour est déjà programmée | s'arrêter, et dire de l'annuler avant de relancer : l'assistant root refuse toute application d'ici là |
+| `CancelScheduled` | pas de code sûr, une application en redonnerait un, mais une mise à jour est déjà programmée, par l'outil qu'il donne | s'arrêter, et dire comment l'annuler avant de relancer : l'assistant root refuse toute application d'ici là |
 | `FollowAdvice` | pas de code sûr, et ce plan n'en redonne pas | s'arrêter, et renvoyer au conseil de `advice` |
 
 ### Un pilote se compile avant les mises à jour
 
-`flow::BuildBeforeRestart::new` (`crates/application/src/flow/background_build.rs`) dit si le pilote NVIDIA empêche un redémarrage. Les [préalables](#les-préalables) l'appellent sans root, avant tout téléchargement et avant de proposer le redémarrage, avec le `UpdateRestart` concerné : `ToInstall`, `Scheduled` ou `ChangedPackages`. `None` : rien ne l'empêche. Pour les mises à jour, après [`UnfinishedBeforeUpdates`](#une-étape-inachevée-avant-les-mises-à-jour), car la réparation n'attend pas, et avant la question sur le code MOK.
+`flow::BuildBeforeRestart` (`crates/application/src/flow/background_build.rs`) dit pourquoi le pilote NVIDIA empêche un redémarrage. Les [préalables](#les-préalables) le donnent sans root, avant tout téléchargement et avant de proposer le redémarrage, avec le `UpdateRestart` concerné : `ToInstall`, `Scheduled` ou `ChangedPackages`. Pour les mises à jour, après [`UnfinishedBeforeUpdates`](#une-étape-inachevée-avant-les-mises-à-jour), car la réparation n'attend pas, et avant la question sur le code MOK.
 
 - `InProgress` : il se compile, ou rien ne permet de le savoir. Proposer d'attendre. Après un oui, appeler `wait`, hors du fil de l'interface, jusqu'à ce qu'il ne rende plus `None` : chaque appel dure 10 secondes au plus, et le tout 30 minutes. Ne plus l'appeler suffit pour abandonner.
 - `Failed` : une compilation précédente a échoué, et le module manque toujours.
@@ -660,7 +659,7 @@ Sans personne pour répondre (`--yes`), n'attendre jamais : avertir seulement.
 Action séparée, `flow::SecureBootChange` (`crates/application/src/flow/secure_boot.rs`) : l'interface l'offre quand elle veut, à côté d'un plan qui n'est alors pas appliqué. Seul l'utilisateur change Secure Boot, dans les réglages du firmware. **Le parcours ne donne ce redémarrage que si l'ordinateur est prêt.** Exemple : `crates/cli/src/change.rs`.
 
 1. `SecureBootTurn::new` dit, sans rien lancer, si le changement est à offrir et dans quel sens : `On` ou `Off`.
-2. Si l'utilisateur le demande, `SecureBootChange::new` vérifie de nouveau, regarde aussi les compilations, et donne ce qu'il faut montrer, puis `next`.
+2. Si l'utilisateur le demande, `SecureBootChange::new` vérifie de nouveau, regarde aussi les compilations, et donne ce qu'il faut montrer, puis `next`. Il interroge systemd et `akmods` : hors du fil de l'interface.
 3. Suivre `next`.
 
 Les deux premières étapes refusent avec leur raison, `SecureBootRefusal`. Rien n'est changé ni retenu :
@@ -683,15 +682,17 @@ Les deux premières étapes refusent avec leur raison, `SecureBootRefusal`. Rien
 | `Prepare` | montrer `plan`, à appliquer avant, et non le plan déjà vu. Si `restart_first`, dire qu'il faudra ensuite redémarrer normalement, avec une clé à confirmer à l'écran MOK si `asks_for_key`. Puis mener ses `preliminaries`, comme pour [toute application](#les-préalables), et lancer ce qu'ils [autorisent](#laccord-et-lautorisation) |
 | `Firmware` | rien n'est à préparer : montrer les étapes dans le firmware |
 
-`SecureBootPreparation::after` dit ce qui suit la préparation, d'après le bilan que le parcours a lui-même reçu. Une interface ne peut donc pas annoncer une réussite :
+`SecureBootPreparation::after` dit ce qui suit la préparation, d'après le bilan que le parcours a lui-même reçu, par l'autorisation de cette préparation : une application lancée autrement donne `NotDone`, même réussie. Une interface ne peut donc pas annoncer une réussite :
 
 | `after` | Conduite |
 |---|---|
 | `NotDone` | rien n'a été appliqué, ou aucun bilan ne le dit. Ne pas activer Secure Boot |
-| `Incomplete` | le bilan dit ce qui a échoué. Ne pas l'activer ; une fois le problème réglé, redemander le changement. Puis [la fin](#après-le-bilan) |
+| `Incomplete` | le bilan dit ce qui a échoué. Ne pas l'activer ; une fois le problème réglé, redemander le changement. Puis la fin |
 | `DriverNotBuilt` | le prochain démarrage pourrait se faire sans le pilote NVIDIA. De même |
 | `RestartFirst` | redémarrer d'abord normalement, ce que la fin propose, puis redemander le changement. Ne pas encore activer Secure Boot |
 | `Firmware` | l'ordinateur est prêt : montrer les étapes dans le firmware |
+
+**La fin**, pour `Incomplete`, `DriverNotBuilt` et `RestartFirst`, est celle de `SecureBootPreparation::end`, à montrer comme [toute autre](#après-le-bilan) : le parcours y tient compte de ce que l'utilisateur allait faire. Elle retient les choix, donc l'appeler une seule fois. `None` : aucun bilan n'est arrivé, suivre [le code MOK](#le-code-mok), « Application finie sans bilan ».
 
 `FirmwareSettings`, dans les deux cas `Firmware` : `has_personal_key` dit de ne jamais restaurer les clés d'usine. `restart`, à appeler quand on montre les étapes, retient les choix, puis donne `Proposed`, la [demande](#demander-le-redémarrage) à proposer, ou, à distance, `OnSite` : rien à proposer, les étapes sont à suivre devant l'ordinateur. Ne plus s'en servir si autre chose a été appliqué entre-temps : refaire un `SecureBootChange`.
 
@@ -749,7 +750,7 @@ Les choix de l'utilisateur, gardés avant un redémarrage pour les reprendre apr
 
 | Fonction | Usage |
 |---|---|
-| `flow::End::new` | après une application, ou sans rien à appliquer : retient les choix à la place des précédents, si un redémarrage est proposé et qu'il reste quelque chose à faire ou à confirmer. Les oublie s'ils ont servi, sauf après la seule réparation du pilote NVIDIA. Sans demander l'accord. Voir [Après le bilan](#après-le-bilan) |
+| `flow::End::new`, `SecureBootPreparation::end` | après une application, ou sans rien à appliquer : retient les choix à la place des précédents, si un redémarrage est proposé et qu'il reste quelque chose à faire ou à confirmer. Les oublie s'ils ont servi, sauf après la seule réparation du pilote NVIDIA. Sans demander l'accord. Voir [Après le bilan](#après-le-bilan) |
 | `flow::Preliminaries` | retient les choix juste avant la question, pour une mise à jour déjà programmée ; seulement après le oui, pour des paquets changés depuis le démarrage. Voir [Les préalables](#les-préalables) |
 | `flow::FirmwareSettings::restart` | avant de changer Secure Boot : retient les choix, avec ce que le plan a encore à faire ensuite. Voir [Changer Secure Boot](#changer-secure-boot) |
 | `flow::plan` | le plan, à partir de choix donnés ; pour des choix retenus, `SavedChoices::resume`. Ne pas appeler `compute_plan`, du moteur, qui oublierait le choix du noyau. Y ajoute le noyau Fedora par défaut, s'il a été choisi avant. La rappeler à chaque choix changé, avec la même analyse. Donner ensuite au parcours les `choices` qu'elle rend |
@@ -801,7 +802,7 @@ Ni commande ni code MOK. L'utilisateur, ou un programme à lui, peut modifier ce
 
 L'assistant écrit un fichier par application, **par mise à jour préalable et par désinstallation**, si root y a quelque chose à faire, dans `/var/log/pixodrome/`, au fil de l'eau : les événements, et les commandes root de chaque étape. Dossier `0700` et fichiers `0600`, à root. Une demande refusée n'en laisse pas. Si le fichier ne peut pas être créé, la demande est refusée avec `log-not-writable`.
 
-`session::LogCopy` garde ce que l'interface reçoit dans `$XDG_STATE_HOME/pixodrome/` (par défaut `~/.local/state/pixodrome/`), pour l'utilisateur seul. La créer avant `session::apply` ou `update::session::update`, dire à l'utilisateur si c'est impossible, et donner son chemin (`path`) avec le bilan. Si l'assistant n'a pas commencé, elle est supprimée.
+`session::LogCopy` garde ce que l'interface reçoit dans `$XDG_STATE_HOME/pixodrome/` (par défaut `~/.local/state/pixodrome/`), pour l'utilisateur seul. La créer avant `ApplyAuthorisation::send`, `UninstallRequest::send` ou `UpdatePreparation::run`, qui la reçoivent, dire à l'utilisateur si c'est impossible, et donner son chemin (`path`) avec le bilan. Si l'assistant n'a pas commencé, elle est supprimée.
 
 - Nom : date et heure UTC, `2026-12-25_011211.042.log`. Les dix derniers sont gardés dans chaque dossier.
 - Texte : les secondes depuis le début, puis l'événement. `|` précède une ligne de sortie, `$` une commande. Un événement nouveau s'écrit de lui-même, avec ses champs en JSON. La première ligne donne la version et la date, sans dire l'action : `started` ouvre une application ou une désinstallation, dont les résultats sont `uninstalled`, et `update-started` une mise à jour préalable.

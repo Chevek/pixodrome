@@ -5,7 +5,8 @@ use pixodrome_engine::Machine;
 
 use super::task::Task;
 use crate::update::last::{LastResult, LastUpdate};
-use crate::{SystemUpdates, UpdateSearch, system_updates};
+use crate::updates::system_updates;
+use crate::{SystemUpdates, UpdateSearch};
 
 /// A search that the interface leads. To abandon it changes nothing.
 #[derive(Debug, Clone, PartialEq, Eq)]

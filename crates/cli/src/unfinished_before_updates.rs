@@ -47,7 +47,7 @@ pub fn write(
             output,
             "{not_yet}. Nothing was changed. To finish it first, cancel the scheduled update, then \
              run this command again{without_yes}. {}",
-            how_to_cancel(Some(*scheduled))
+            how_to_cancel(*scheduled)
         ),
         NotAppliedAgain { .. } => writeln!(
             output,

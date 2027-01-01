@@ -8,6 +8,8 @@ use pixodrome_engine::{Analysis, Catalogue, Choices, Machine, Plan, Warning};
 use super::background_build::{
     AfterFailedBuild, BuildBeforeRestart, BuildEnd, BuildInProgress, FailedBuild, UpdateRestart,
 };
+use super::left_out::{still_needs_root, still_to_run};
+use super::plan::without_declined;
 use super::search::{SearchInProgress, is_recent, is_worth_telling};
 use super::secure_boot::BeforeSecureBoot;
 use super::updates_first::{
@@ -16,17 +18,15 @@ use super::updates_first::{
 use super::{
     Answers, ApplyAuthorisation, AuthorisationRefusal, CodeBeforeUpdates, OnSite, RestartReason,
     RestartRequest, ScheduledUpdate, UnfinishedBeforeUpdates, UpdatesNext, file_questions,
-    still_needs_root, still_to_run, without_declined,
 };
+use crate::firmware::firmware_updates;
 use crate::update::conditions::{UpdateNeeds, is_metered};
 use crate::update::flatpaks::are_installed;
 use crate::update::held::HeldBack;
 use crate::update::last::{LastUpdate, last_update};
 use crate::update::scheduled::{Scheduled, downloaded_version};
-use crate::{
-    FirmwareUpdate, GivenFiles, SystemUpdates, UnknownUpdates, UpdateSearch, changed_since_start,
-    firmware_updates,
-};
+use crate::updates::changed_since_start;
+use crate::{FirmwareUpdate, GivenFiles, SystemUpdates, UnknownUpdates, UpdateSearch};
 
 /// What the preliminaries start from, once the user has chosen "Apply".
 #[derive(Debug, Clone, Copy)]
@@ -358,7 +358,7 @@ impl RestartFor {
 
 /// Whether only the repair of the NVIDIA driver may be applied. It then comes before the system
 /// updates, which could bring another kernel without the module.
-pub fn only_repairs_driver(plan: &Plan) -> bool {
+pub(super) fn only_repairs_driver(plan: &Plan) -> bool {
     let first = plan.warnings.first();
     matches!(first, Some(Warning::DriverModuleMissing { .. }))
 }
@@ -453,7 +453,7 @@ impl<'a> Preliminaries<'a> {
                 match next {
                     UpdatesNext::Updates => self.restart(scheduled),
                     UpdatesNext::ApplyFirst
-                    | UpdatesNext::CancelScheduled
+                    | UpdatesNext::CancelScheduled(_)
                     | UpdatesNext::OnceInFront
                     | UpdatesNext::FollowAdvice => (PreliminaryStep::Stopped, Stage::Stopped),
                 }
@@ -863,9 +863,9 @@ impl<'a> Preliminaries<'a> {
         match code.next(answers.unwrap_or_default()) {
             UpdatesNext::Updates => self.calculate(code.needs_presence),
             UpdatesNext::ApplyFirst => self.updates_settled(),
-            UpdatesNext::CancelScheduled | UpdatesNext::OnceInFront | UpdatesNext::FollowAdvice => {
-                (PreliminaryStep::Stopped, Stage::Stopped)
-            }
+            UpdatesNext::CancelScheduled(_)
+            | UpdatesNext::OnceInFront
+            | UpdatesNext::FollowAdvice => (PreliminaryStep::Stopped, Stage::Stopped),
         }
     }
 

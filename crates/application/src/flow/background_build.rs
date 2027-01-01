@@ -125,7 +125,7 @@ pub enum AfterFailedBuild {
 impl BuildBeforeRestart {
     /// To ask for before each of these restarts is proposed. `None` if the driver does not prevent
     /// it. Needs no root.
-    pub fn new(machine: &dyn Machine, plan: &Plan, restart: UpdateRestart) -> Option<Self> {
+    pub(super) fn new(machine: &dyn Machine, plan: &Plan, restart: UpdateRestart) -> Option<Self> {
         let explained = plan.warnings.iter().find_map(|warning| match warning {
             Warning::KernelKept { kept, .. } => Some(kept.newest.clone()),
             _ => None,
@@ -214,7 +214,7 @@ fn not_built(machine: &dyn Machine, explained: &[String]) -> Vec<String> {
 /// The same, if the next start may be on one of them: no restart is then to be proposed, at the end
 /// of an application or to change Secure Boot. Without an application, its report is empty. Needs no
 /// root.
-pub fn may_start_without_driver(
+pub(super) fn may_start_without_driver(
     machine: &dyn Machine,
     plan: &Plan,
     report: &Report,

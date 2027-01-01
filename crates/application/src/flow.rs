@@ -34,17 +34,17 @@ pub use crate::saved_choices::{Awaited, SavedChoices};
 pub use authorisation::{ApplyAuthorisation, AuthorisationRefusal};
 pub use background_build::{
     AfterFailedBuild, BuildBeforeRestart, BuildEnd, BuildInProgress, DEFAULT_HAS_MODULE,
-    FAILED_BUILDS, FailedBuild, UpdateRestart, WITHOUT_MODULE, may_start_without_driver,
+    FAILED_BUILDS, FailedBuild, UpdateRestart, WITHOUT_MODULE,
 };
 pub use before_updates::{CodeBeforeUpdates, UpdatesNext};
 pub use code::{CodeAdvice, LostCode};
 pub use downloaded_file::{FileAnswer, FileQuestion, file_questions};
 pub use end::{Answers, End, EndInputs, Question, Remaining, RestartRefusal};
-pub use left_out::{left_out, still_needs_root, still_to_run};
+pub use left_out::left_out;
 pub use license::{LicenseAnswer, LicenseQuestion, LicenseStatus, Preparation};
 pub use pixodrome_engine::is_remote_session;
-pub use plan::{Planned, plan, without_declined};
-pub use preliminaries::{Preliminaries, PreliminaryInputs, PreliminaryStep, only_repairs_driver};
+pub use plan::{Planned, plan};
+pub use preliminaries::{Preliminaries, PreliminaryInputs, PreliminaryStep};
 pub use remote::OnSite;
 pub use restart::{
     ChoicesOutcome, During, RestartReason, RestartRequest, RestartingDesktop, Screen,

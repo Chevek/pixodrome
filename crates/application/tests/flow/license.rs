@@ -1,12 +1,15 @@
 //! The license of a downloaded file, for an interface that forgets a part of the flow: nothing may
 //! be installed without an agreement. What a user sees is tried in `crates/cli/tests/license.rs`.
 
-use pixodrome_application::flow::{FileAnswer, LicenseAnswer, LicenseStatus, file_questions, plan};
-use pixodrome_application::session::{self, Ending};
-use pixodrome_application::{GivenFiles, InSession, Outcome};
-use pixodrome_engine::{analyse, load_catalogue};
+use pixodrome_application::flow::{
+    FileAnswer, LicenseAnswer, LicenseStatus, PreliminaryStep as Step, file_questions,
+};
+use pixodrome_application::session::Ending;
+use pixodrome_application::{GivenFiles, Outcome};
+use pixodrome_engine::INSTALLED_CATALOGUE;
 
 use crate::fake_computer::{Execution, FakeComputer};
+use crate::preliminaries::lead;
 use crate::support::{choices, computer};
 
 const CATALOGUE: &str = r#"
@@ -30,7 +33,7 @@ check = "check editor"
 user_commands = "install editor"
 "#;
 
-/// Where the interface stops, before it applies the whole plan all the same.
+/// Where the interface stops, before it gives these files and applies the plan all the same.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Forgets {
     TheLicense,
@@ -40,46 +43,37 @@ enum Forgets {
 }
 
 fn apply(computer: &FakeComputer, forgets: Forgets) -> Outcome {
-    let catalogue = load_catalogue(CATALOGUE).unwrap();
-    let mut analysis = analyse(&computer.machine).unwrap();
-    analysis.check_states(&computer.machine, &catalogue);
     let added = choices(&["editor"], &[]);
-    let plan = plan(&computer.machine, &catalogue, &analysis, added).unwrap();
-    let plan = plan.plan;
-    let mut files = GivenFiles::for_plan(&plan);
-    let mut question = file_questions(&plan).remove(0);
-    let file = FileAnswer::File("/file".into());
-    question
-        .answer(&computer.machine, file, &mut files)
-        .unwrap();
-    if forgets != Forgets::TheLicense {
-        let preparation = question.license(&computer.machine, &mut files).unwrap();
-        let preparation = preparation.unwrap();
-        if forgets != Forgets::ThePreparation {
-            let license = preparation.run(&computer.machine, computer, &mut files, &mut |_| {});
-            let Ok(LicenseStatus::ToAccept(license)) = license else {
-                panic!("nothing to ask");
-            };
-            if forgets != Forgets::TheQuestion {
-                license.answer(LicenseAnswer::Accepted, &mut files);
+    lead(computer, &added, true, |preliminaries| {
+        assert_eq!(preliminaries.next_step(), Step::Files);
+        let mut files = GivenFiles::for_plan(preliminaries.plan());
+        let mut question = file_questions(preliminaries.plan()).remove(0);
+        let file = FileAnswer::File("/file".into());
+        question
+            .answer(&computer.machine, file, &mut files)
+            .unwrap();
+        if forgets != Forgets::TheLicense {
+            let preparation = question.license(&computer.machine, &mut files).unwrap();
+            let preparation = preparation.unwrap();
+            if forgets != Forgets::ThePreparation {
+                let license = preparation.run(&computer.machine, computer, &mut files, &mut |_| {});
+                let Ok(LicenseStatus::ToAccept(license)) = license else {
+                    panic!("nothing to ask");
+                };
+                if forgets != Forgets::TheQuestion {
+                    license.answer(LicenseAnswer::Accepted, &mut files);
+                }
             }
         }
-    }
-    let in_session = InSession {
-        steps: plan.steps_to_run(),
-        modifications: &catalogue.modifications,
-        machine: &computer.machine,
-        executor: computer,
-        files,
-        // It forgets `left_out` too.
-        left_out: Vec::new(),
-    };
-    let ids = plan.ids_to_run();
-    let ending = session::apply(computer, &ids, None, &in_session, &mut |_| {});
-    let Ending::Finished(report) = ending else {
-        panic!("{ending:?}");
-    };
-    report.steps[0].outcome.clone()
+        preliminaries.given(files);
+        computer.agree_to_all(preliminaries);
+        let authorisation = preliminaries.authorise().ok().unwrap();
+        let ending = authorisation.send(computer, computer, None, &mut |_| {});
+        let Ending::Finished(report) = ending else {
+            panic!("{ending:?}");
+        };
+        report.steps[0].outcome.clone()
+    })
 }
 
 #[test]
@@ -93,6 +87,7 @@ fn nothing_is_installed_without_the_answer_of_the_user() {
         let script = "/usr/libexec/pixodrome/pixodrome-downloaded-file";
         let mut computer = computer("GNOME").with_home();
         computer.machine = std::mem::take(&mut computer.machine)
+            .file(INSTALLED_CATALOGUE, CATALOGUE)
             .command("check editor", 1, "")
             .command(&format!("{script} judge '/file'"), 0, "")
             .command("export DOWNLOADED_FILE='/file'\ncheck file", 0, "")

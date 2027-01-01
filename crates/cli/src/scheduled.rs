@@ -38,13 +38,11 @@ pub fn told(scheduled: ScheduledUpdate) -> &'static str {
     }
 }
 
-/// How the user does without it. `None` if nothing tells any more which tool scheduled it.
-pub fn how_to_cancel(scheduled: Option<Scheduled>) -> &'static str {
+/// How the user does without it.
+pub fn how_to_cancel(scheduled: Scheduled) -> &'static str {
     match scheduled {
-        Some(Scheduled::Updates | Scheduled::FedoraUpgrade) => {
-            "To cancel it: sudo dnf offline clean"
-        }
-        _ => "To cancel it, use the tool that scheduled it.",
+        Scheduled::Updates | Scheduled::FedoraUpgrade => "To cancel it: sudo dnf offline clean",
+        Scheduled::PackageKit | Scheduled::Other => "To cancel it, use the tool that scheduled it.",
     }
 }
 

@@ -10,14 +10,16 @@ use std::time::{Duration, SystemTime};
 use pixodrome_application::background::{BUILDING, BUILDING_ENDS};
 use pixodrome_application::flow::{
     AfterFailedBuild, BuildBeforeRestart, BuildEnd, BuildInProgress, FAILED_BUILDS, FailedBuild,
-    UpdateRestart, WITHOUT_MODULE, plan,
+    PreliminaryStep as Step, UpdateRestart, WITHOUT_MODULE,
 };
-use pixodrome_engine::{
-    CommandOutput, INSTALLED_CATALOGUE, KEPT_KERNEL_CHECK, Machine, analyse, load_catalogue,
-};
+use pixodrome_application::update::scheduled::SCHEDULED;
+use pixodrome_application::{CHANGED_SINCE_START, CHECK_UPDATES};
+use pixodrome_engine::{CommandOutput, KEPT_KERNEL_CHECK, Machine};
 
 use crate::fake_computer::fake_machine::FakeMachine;
 use crate::fake_computer::{Build, FakeComputer, Other, TestDirectory};
+use crate::preliminaries::lead;
+use crate::search::search;
 use crate::support::{choices, ids, saved};
 
 const CATALOGUE: &str = r#"
@@ -35,6 +37,15 @@ takes_effect = "restart"
 needed_to_start = true
 check = "check performance"
 commands = "install performance"
+
+[[modification]]
+id = "fonts"
+mode = "auto"
+title = "Fonts"
+windows = "Fonts"
+summary = "Installs fonts."
+check = "check fonts"
+commands = "install fonts"
 "#;
 
 /// The kernels of this computer: the driver was never built for the oldest one, and another one is
@@ -42,16 +53,20 @@ commands = "install performance"
 const NEW: &str = "7.4.0-300.fc45.x86_64";
 const OLD: &str = "7.1.2-300.fc45.x86_64";
 
+/// What `/system-update` names then.
+const OF_DISCOVER: &str = "/var/lib/PackageKit/prepared-update\n";
+
 use UpdateRestart::{ChangedPackages, Scheduled, ToInstall};
 const RESTARTS: [UpdateRestart; 3] = [ToInstall, Scheduled, ChangedPackages];
 
-/// An NVIDIA card with its driver.
+/// An NVIDIA card with its driver. Root has the fonts to install.
 fn computer() -> FakeComputer {
     let machine = FakeMachine::fedora("45", "GNOME")
         .with_roles(CATALOGUE, &[("performance", "performance-driver")])
         .pci(&[("0x10de", "0x2b85", "0x030000")])
         .secure_boot(false, None)
-        .command("check performance", 0, "");
+        .command("check performance", 0, "")
+        .command("check fonts", 1, "");
     FakeComputer::new(machine).without_module_for(&[OLD])
 }
 
@@ -61,13 +76,33 @@ fn building(end: Build) -> FakeComputer {
     computer.without_module_for(&[NEW, OLD])
 }
 
+/// Something leads to this restart. What comes then, before it is proposed?
 fn before(computer: &FakeComputer, restart: UpdateRestart) -> Option<BuildBeforeRestart> {
     let machine = &computer.machine;
-    let catalogue = load_catalogue(&machine.read_file(INSTALLED_CATALOGUE).unwrap()).unwrap();
-    let mut analysis = analyse(machine).unwrap();
-    analysis.check_states(machine, &catalogue);
-    let planned = plan(machine, &catalogue, &analysis, choices(&[], &[])).unwrap();
-    BuildBeforeRestart::new(machine, &planned.plan, restart)
+    match restart {
+        ToInstall => machine.change_command(CHECK_UPDATES, 100, ""),
+        Scheduled => machine.change_output(SCHEDULED, OF_DISCOVER),
+        ChangedPackages => machine.change_output(CHANGED_SINCE_START, "glibc\n"),
+    }
+    let step = lead(computer, &choices(&[], &[]), true, |preliminaries| {
+        if restart == Scheduled {
+            let step = preliminaries.next_step();
+            assert!(matches!(step, Step::ScheduledUpdate(_)), "{step:?}");
+        } else {
+            search(computer, preliminaries);
+        }
+        if restart == ToInstall {
+            assert_eq!(preliminaries.next_step(), Step::UpdatesFirst);
+        }
+        preliminaries.next_step()
+    });
+    match (step, restart) {
+        (Step::Build { build, restart: of }, _) if of == restart => Some(build),
+        (Step::CalculateNeeds { .. }, ToInstall)
+        | (Step::ScheduledRestart { .. }, Scheduled)
+        | (Step::ChangedPackages { .. }, ChangedPackages) => None,
+        (other, _) => panic!("{restart:?}: {other:?}"),
+    }
 }
 
 fn in_progress(computer: &FakeComputer, restart: UpdateRestart) -> BuildInProgress {
@@ -187,15 +222,24 @@ fn the_wait_ends_by_itself_after_30_minutes() {
 /// Refused, or interrupted after a while.
 #[test]
 fn a_wait_that_is_abandoned_changes_nothing() {
-    for restart in RESTARTS {
+    // The updates to install may take the place of those that DNF keeps, but not yet.
+    for (restart, scheduled) in [
+        (ToInstall, Some(Other::Software)),
+        (Scheduled, Some(Other::Discover)),
+        (ChangedPackages, None),
+    ] {
         for turns in [0, 3] {
-            let computer = building(Build::NeverEnds).with_an_update_of(Other::Discover);
+            let computer = building(Build::NeverEnds);
+            let computer = match scheduled {
+                Some(other) => computer.with_an_update_of(other),
+                None => computer,
+            };
             let mut build = in_progress(&computer, restart);
             for _ in 0..turns {
                 assert_eq!(build.wait(&computer.machine), None);
             }
             drop(build);
-            assert!(computer.has_an_update_of(Other::Discover));
+            assert!(scheduled.is_none_or(|other| computer.has_an_update_of(other)));
             assert_eq!(computer.executed(), [""; 0]);
             assert_eq!(computer.restarts(), []);
             assert_eq!(saved(&computer), None);

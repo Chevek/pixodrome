@@ -7,7 +7,7 @@ use pixodrome_application::flow::{
 use pixodrome_application::session::Restart;
 use pixodrome_engine::INSTALLED_CATALOGUE;
 
-use crate::end::{YES, assert_proposes_no_restart, end, end_before_secure_boot};
+use crate::end::{YES, assert_proposes_no_restart, end};
 use crate::fake_computer::fake_machine::FakeMachine;
 use crate::fake_computer::{Build, Execution, FakeComputer};
 use crate::support::{DESKTOPS, choices, saved};
@@ -208,7 +208,8 @@ fn without_any_request_there_is_no_code() {
 
 #[test]
 fn a_lost_code_can_be_left_out_while_secure_boot_is_off() {
-    // The driver works without its key, and nothing would ask for it again.
+    // The driver works without its key, and nothing would ask for it again. Unless the user is about
+    // to turn Secure Boot on: secure_boot.rs.
     let if_lost = |end: &End| match advice(end) {
         Some(CodeAdvice::WriteDown { if_lost, .. } | CodeAdvice::Find { if_lost, .. }) => *if_lost,
         other => panic!("{other:?}"),
@@ -217,10 +218,6 @@ fn a_lost_code_can_be_left_out_while_secure_boot_is_off() {
     let computer = with_secure_boot(false, "GNOME");
     assert_eq!(if_lost(&end(&computer, &choices)), LostCode::KeyLater);
     assert_eq!(if_lost(&end(&computer, &choices)), LostCode::KeyLater);
-
-    let computer = with_secure_boot(false, "GNOME");
-    let before = end_before_secure_boot(&computer, &choices);
-    assert_eq!(if_lost(&before), LostCode::KeyBeforeSecureBoot);
 }
 
 #[test]

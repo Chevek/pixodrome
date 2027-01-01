@@ -16,7 +16,7 @@ pub enum ScheduledUpdate {
 
 impl ScheduledUpdate {
     /// Needs no root.
-    pub fn now(machine: &dyn Machine) -> Option<Self> {
+    pub(super) fn now(machine: &dyn Machine) -> Option<Self> {
         match scheduled(machine)? {
             Scheduled::Updates if waits_for_restart(machine) => Some(Self::Ours),
             other => Some(Self::OfOther(other)),

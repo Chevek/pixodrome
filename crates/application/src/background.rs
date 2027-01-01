@@ -54,7 +54,7 @@ pub(crate) fn wait(machine: &dyn Machine, on_wait: &mut dyn FnMut()) -> Option<D
 }
 
 /// The same without waiting. Needs no root.
-pub fn now(machine: &dyn Machine) -> Option<DriverBuild> {
+pub(crate) fn now(machine: &dyn Machine) -> Option<DriverBuild> {
     if is_building(machine) {
         return Some(DriverBuild::Unfinished);
     }

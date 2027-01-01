@@ -85,7 +85,6 @@ fn the_end_shows_the_steps_in_the_firmware_but_never_restarts_into_it() {
 fn a_normal_restart_never_opens_the_firmware_from_there() {
     let request = |computer: &FakeComputer| {
         let request = ordinary_restart(computer, &Choices::default());
-        assert!(!request.is_out_of_reach());
         request.send(computer)
     };
     let undone = by_ssh(end::computer("GNOME")).opening_firmware_next();

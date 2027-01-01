@@ -4,7 +4,6 @@
 use std::io::{self, Write};
 
 use pixodrome_application::flow::{Answers, CodeAdvice, CodeBeforeUpdates, UpdatesNext};
-use pixodrome_application::update::scheduled::scheduled;
 
 use crate::Session;
 use crate::apply::{Situation, confirm_code, write_code_advice, write_code_not_noted};
@@ -20,8 +19,7 @@ pub fn ask(
     session: &mut Session,
     output: &mut dyn Write,
 ) -> io::Result<Answers> {
-    let (machine, plan) = (situation.machine, situation.plan);
-    let styles = situation.styles;
+    let (styles, plan) = (situation.styles, situation.plan);
     let code_is_noted = match &code.advice {
         CodeAdvice::AskAgain { .. } => {
             writeln!(
@@ -38,8 +36,7 @@ pub fn ask(
                 "\nSystem updates are waiting, and this computer restarts to install them."
             )?;
             write_code_advice(output, styles, plan, None, advice)?;
-            matches!(advice, CodeAdvice::Find { .. })
-                && confirm_code(None, session.input, output, styles)?
+            code.asks_code() && confirm_code(None, session.input, output, styles)?
         }
     };
     let is_in_front = code.asks_presence(code_is_noted)
@@ -58,8 +55,8 @@ pub fn ask(
              code. Run this command again after the restart to install the updates.",
             styles.paint(Style::Action, "This time, your changes come first")
         )?,
-        UpdatesNext::CancelScheduled => {
-            let how = how_to_cancel(scheduled(machine));
+        UpdatesNext::CancelScheduled(scheduled) => {
+            let how = how_to_cancel(scheduled);
             writeln!(
                 output,
                 "\nNot restarted. {}: cancel the scheduled update, then run this command again \
