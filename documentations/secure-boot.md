@@ -324,7 +324,7 @@ Dans chacun de ces cas, le redémarrage dans le firmware **n'est pas** proposé 
 - une réponse manque sur la présence d'un noyau, d'un pilote ou sur sa signature ;
 - une précaution échoue, est refusée ou ne peut pas être établie ;
 - un pilote est en cours de compilation ;
-- un redémarrage normal doit venir d'abord : demande à l'écran MOK, pilote qui vient d'être remplacé, ou toute autre modification en attente que le noyau par défaut ;
+- un redémarrage normal doit venir d'abord : demande à l'écran MOK, même si rien n'est à préparer (02/01/2027), pilote qui vient d'être remplacé, ou toute autre modification en attente que le noyau par défaut ;
 - une application précédente n'a pas abouti, et ce qui manque n'est pas une précaution : appliquer d'abord le plan habituel.
 
 Relancer Pixodrome et répondre de nouveau « changer » ne refait que ce qui manque. Le rappel de réactiver Secure Boot suit les mêmes règles (`not-ready-for-secure-boot`). Un pilote que le plan remplace ne compte plus, même signé par une autre clé ; si son remplacement échoue, aucun redémarrage n'est proposé.
