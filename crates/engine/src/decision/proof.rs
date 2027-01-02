@@ -208,6 +208,9 @@ fn prove(facts: &Facts, wishes: &[Wish], tell: &dyn Fn(&str, &dyn Debug)) {
     let possibilities = possibilities(facts);
     for wish in wishes {
         let Ok(decision) = decide(facts, wish) else {
+            if let Err(rule) = stays_possible(facts, wish) {
+                tell(rule, wish);
+            }
             continue;
         };
         if !proved.contains(&decision.now) {
@@ -236,6 +239,7 @@ fn prove(facts: &Facts, wishes: &[Wish], tell: &dyn Fn(&str, &dyn Debug)) {
         let mut rules = vec![
             follows_rules(facts, wish, &decision),
             completes_driver(facts, wish, &decision),
+            completes_driver_next(facts, &possibilities, wish, &decision),
             is_careful(facts, &possibilities, wish, &decision),
         ];
         if !goes_further(facts, wish) {
@@ -360,8 +364,13 @@ fn follows_rules(facts: &Facts, wish: &Wish, decision: &Decision) -> Result<(), 
             wish.driver,
             Some(DriverWish::Install(Driver::Performance(_)))
         );
-    if !asks_for_key && now.contains(&Step::EnrolLocalKey) {
-        return Err("nobody asked for the local key");
+    let brings_key = !asks_for_key && brings_local_key(facts, wish, decision);
+    if !asks_for_key && now.contains(&Step::EnrolLocalKey) != brings_key {
+        return Err(if brings_key {
+            "the driver to complete never gets its key"
+        } else {
+            "nobody asked for the local key"
+        });
     }
     let new_driver = steps().find_map(|step| {
         if let Step::InstallDriver(driver) = step {
@@ -431,6 +440,75 @@ fn follows_rules(facts: &Facts, wish: &Wish, decision: &Decision) -> Result<(), 
     Ok(())
 }
 
+/// Whether the local key comes although this request does not ask for it: the user chose "Performance"
+/// before, something is left to do to it, and an unknown key is perhaps the one that signs it. Never next
+/// to the personal key, nor for a driver that is refused.
+fn brings_local_key(facts: &Facts, wish: &Wish, decision: &Decision) -> bool {
+    let keys = &facts.keys;
+    let has_unknown_key = match keys.local {
+        // Perhaps the local one, the one of before, or a list that nobody can read.
+        LocalKey::Unverified | LocalKey::Replaced | LocalKey::Unknown => true,
+        LocalKey::Absent => keys.other != Answer::No,
+        // Asked for, accepted, or the user wants it to leave.
+        LocalKey::Requested | LocalKey::Enrolled | LocalKey::Leaving => false,
+    };
+    let InstalledDriver::Ours { driver, module } = facts.driver else {
+        return false;
+    };
+    has_unknown_key
+        && keys.personal != Answer::Yes
+        && (facts.firmware == Firmware::On || is_setup(facts))
+        && is_built(driver)
+        && !matches!(module, Module::Refused | Module::Missing)
+        && facts.driver_to_complete != Answer::No
+        && decision.goal.driver() == Some(driver)
+        && !wish.refused.installed_driver
+        && !wish.refused.local_key
+}
+
+/// What is left to do to the driver never makes something else impossible. One that the user asks for
+/// needs its key: to refuse it is to refuse the driver.
+fn stays_possible(facts: &Facts, wish: &Wish) -> Result<(), &'static str> {
+    let whole = Facts {
+        driver_to_complete: Answer::No,
+        ..*facts
+    };
+    let InstalledDriver::Ours { driver, .. } = facts.driver else {
+        return Ok(());
+    };
+    let needs_refused = wish.refused.local_key && wish.driver == Some(DriverWish::Install(driver));
+    if !needs_refused && decide(&whole, wish).is_ok() {
+        return Err("the key of the driver to complete makes a request impossible");
+    }
+    Ok(())
+}
+
+/// The key that comes for the driver is of use: once it is confirmed, the same request completes it,
+/// whatever this computer turns out to be.
+fn completes_driver_next(
+    facts: &Facts,
+    possibilities: &[Facts],
+    wish: &Wish,
+    decision: &Decision,
+) -> Result<(), &'static str> {
+    let InstalledDriver::Ours { driver, .. } = facts.driver else {
+        return Ok(());
+    };
+    let step = Step::InstallDriver(driver);
+    if !decision.now.contains(&Step::EnrolLocalKey) || !decision.later.contains(&step) {
+        return Ok(());
+    }
+    for computer in possibilities {
+        let next = next_start(computer, &decision.now, true);
+        let is_whole = next.driver_to_complete == Answer::No;
+        let comes = decide(&next, wish).is_ok_and(|next| next.now.contains(&step));
+        if !is_whole && !comes {
+            return Err("the key is confirmed, and the driver is not completed");
+        }
+    }
+    Ok(())
+}
+
 /// What is left to do to the driver that is there comes now, or is announced: never both done and left,
 /// and never at the price of the one that works.
 fn completes_driver(facts: &Facts, wish: &Wish, decision: &Decision) -> Result<(), &'static str> {
@@ -483,6 +561,11 @@ fn completes_driver(facts: &Facts, wish: &Wish, decision: &Decision) -> Result<(
     if is_built(driver) && is_coming && !is_now && !is_later {
         return Err("nothing says that the driver is completed next");
     }
+    // Whatever signed it until now.
+    let is_asked = wish.driver == Some(DriverWish::Install(driver));
+    if is_built(driver) && is_asked && !is_now && !is_later {
+        return Err("the driver that is asked for is not completed");
+    }
     Ok(())
 }
 
@@ -507,7 +590,10 @@ fn is_careful(
             // Only its commands can look for the update of this driver, which stays.
             let looks_again = facts.driver_to_complete == Answer::Undetermined
                 && matches!((step, facts.driver), (Step::InstallDriver(driver), InstalledDriver::Ours { driver: there, .. }) if *driver == there);
-            if !is_safe && !looks_again && !known.now.contains(step) {
+            // The unknown key is perhaps the one that signs this driver: only root can compare them.
+            let is_its_key =
+                *step == Step::EnrolLocalKey && brings_local_key(facts, wish, decision);
+            if !is_safe && !looks_again && !is_its_key && !known.now.contains(step) {
                 return Err("a doubt brings something by itself");
             }
         }
@@ -629,6 +715,11 @@ fn ends(facts: &Facts, wish: &Wish, first: &Decision) -> Result<(), &'static str
         // come next, nothing is left of it.
         let updates_protected = matches!(facts.driver, InstalledDriver::Ours { driver, .. }
             if !is_built(driver) && decision.now.contains(&Step::InstallDriver(driver)));
+        // The local key leaves, another unknown one stays, and the kernel does not say whether it still
+        // accepts the driver: nothing says before the restart that this driver asks for its key again.
+        let is_doubtful = facts.keys.local == LocalKey::Leaving
+            && facts.keys.other != Answer::No
+            && matches!(facts.driver, InstalledDriver::Ours { module, .. } if module == Module::Unknown);
         facts = next_start(&facts, &decision.now, true);
         if updates_protected && facts.default_kernel == DefaultKernel::Fedora {
             announced.retain(|step| *step != Step::FedoraByDefault);
@@ -636,6 +727,14 @@ fn ends(facts: &Facts, wish: &Wish, first: &Decision) -> Result<(), &'static str
         let Ok(following) = decide(&facts, wish) else {
             return Err("the request becomes impossible");
         };
+        // This is then another request, which also ends.
+        if is_doubtful
+            && announced.is_empty()
+            && following.now.contains(&Step::EnrolLocalKey)
+            && brings_local_key(&facts, wish, &following)
+        {
+            return ends(&facts, wish, &following);
+        }
         if [&following.now[..], &following.later].concat() != announced {
             return Err("the next steps are not those that were announced");
         }

@@ -1,7 +1,11 @@
-//! Which kernel, which NVIDIA driver and which key: the whole decision, from what is known of the
-//! computer and from what the user asks for. The plan follows [`decide`], in `decided.rs`, and the root
-//! helper judges every list with [`check`], in `review.rs`. Nothing else decides of them. See
-//! docs/adr/0011.
+//! Which kernel, which NVIDIA driver and which key: the decision, from what is known of the computer
+//! and from what the user asks for. The plan follows [`decide`], in `decided.rs`, and the root helper
+//! judges every list with [`check`], in `review.rs`. See docs/adr/0011.
+//!
+//! Every step comes from [`decide`], also what completes the driver that is there and the key that this
+//! takes: the plan adds none. It still works out a few things by itself, which the proof does not see:
+//! all the steps in a single pass before Secure Boot is turned on, what each step of later waits for, and
+//! why a kernel or a driver is refused or not ready for Secure Boot.
 //!
 //! Two pure functions, which share only the types of this file:
 //!
@@ -280,7 +284,7 @@ pub(crate) struct Wish {
     pub(crate) driver: Option<DriverWish>,
     pub(crate) kernel: Option<KernelWish>,
     pub(crate) protected_games: Option<GamesWish>,
-    /// The local key, also for what is already there.
+    /// The local key, also for what is already there. [`decide`] brings it by itself for what needs it.
     pub(crate) local_key: bool,
     /// The user names the place by default of the CachyOS kernel, and not only this kernel: it comes
     /// even if the one of Fedora has just taken it and waits for the restart.

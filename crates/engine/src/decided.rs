@@ -7,8 +7,8 @@ mod explained;
 mod readiness;
 
 use crate::decision::{
-    Contradiction, Decision, Driver, Entries, Facts, Followed, InstalledDriver, LocalKey, Module,
-    Note, Obstacle, Part, Series, Step, Wish, follow,
+    Contradiction, Decision, Driver, Entries, Facts, Followed, InstalledDriver, Module, Note,
+    Obstacle, Part, Series, Step, Wish, follow,
 };
 use crate::driver_module::{is_driver, repair as repair_of_driver};
 use crate::local_key_first::NextPass;
@@ -25,8 +25,8 @@ use crate::suitability::{
 use explained::{DRIVERS, Explained};
 
 use crate::{
-    Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, ExcludedReason, Modification,
-    State, cachyos,
+    Analysis, Catalogue, ChoiceError, Choices, Detection, ExcludedReason, Modification, State,
+    cachyos,
 };
 
 /// When what waits for a key is to come.
@@ -209,52 +209,7 @@ impl<'a, 'i> Follower<'a, 'i> {
             refused: refused.to_vec(),
         };
         let wish = Wish::new(self.entries, &self.facts, &choices)?;
-        let followed = follow(&self.facts, &wish)?;
-        if wish.local_key {
-            return Ok(followed);
-        }
-        // The driver built here that is there is to complete: it needs the key that will sign it.
-        let Some(driver) = self.driver_to_sign_anew() else {
-            return Ok(followed);
-        };
-        let id = self.id(driver);
-        let is_asked = asked.iter().any(|asked| asked.entry.id == id);
-        let with_key = Wish {
-            local_key: true,
-            ..wish
-        };
-        let with_key = if is_asked && !followed.decision.now.contains(&driver) {
-            follow(&self.facts, &with_key)?
-        } else if self.may_have_its_key() {
-            // The user chose this driver before, with what it needs.
-            match follow(&self.facts, &with_key) {
-                Ok(with_key) if with_key.decision.later.contains(&driver) => with_key,
-                Ok(_) | Err(_) => return Ok(followed),
-            }
-        } else {
-            return Ok(followed);
-        };
-        let is_possible = with_key.left_out.len() == followed.left_out.len();
-        Ok(if is_possible { with_key } else { followed })
-    }
-
-    fn driver_to_sign_anew(&self) -> Option<Step> {
-        let step = self.installed_driver()?;
-        let is_built_here = step.driver().is_some_and(Driver::is_built_here);
-        (is_built_here && self.facts.driver_to_complete != Answer::No).then_some(step)
-    }
-
-    /// Whether an unknown key is enrolled, or perhaps: it is the local one, or was, or signed this
-    /// driver. It already keeps the protected games out, and root asks for nothing if it finds that it is
-    /// the one of today. Next to the personal key, a warning says what to ask for, one step at a time.
-    fn may_have_its_key(&self) -> bool {
-        let keys = &self.facts.keys;
-        let is_perhaps_there = match keys.local {
-            LocalKey::Unverified | LocalKey::Replaced | LocalKey::Unknown => true,
-            LocalKey::Absent => keys.other != Answer::No,
-            LocalKey::Requested | LocalKey::Enrolled | LocalKey::Leaving => false,
-        };
-        is_perhaps_there && keys.personal != Answer::Yes
+        follow(&self.facts, &wish)
     }
 
     fn has(&self, steps: &[Step], entry: &Modification) -> bool {
