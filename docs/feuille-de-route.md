@@ -87,7 +87,11 @@ Spec : [ticket nº 214](https://github.com/Chevek/pixodrome/issues/214), avec le
 
 **La caméra virtuelle d'OBS** (décisions du mainteneur, 31/12/2026) vient aussi ici, avec le module d'Universal Blue : avec « Protected Games », avec le noyau OGC, et avec le noyau Fedora quand Secure Boot est actif sans clé locale. Sa clé est alors à confirmer une fois à l'écran MOK. Le noyau n'est pas verrouillé pour elle : après une mise à jour du noyau, elle peut manquer jusqu'à ce que Pixodrome installe le nouveau module. La notification quotidienne l'annonce, comme les mises à jour des logiciels.
 
-Quatre réorganisations du code proposées, pas encore décidées ([raisons et preuves](../documentations/recherche-architecture.md)) : toute la décision derrière `decide`, avant cette étape ; un seul endroit qui reconnaît un noyau, au début ; l'image d'Universal Blue à part du pilote, au premier ticket du noyau OGC ; connaître l'ordinateur sans calculer un plan, avec les notifications.
+**Toute la décision derrière `decide`** : spécifiée le 02/01/2027, [ticket nº 290](https://github.com/Chevek/pixodrome/issues/290). À faire maintenant, et à finir avant la spec de cette étape (décision du mainteneur, 02/01/2027).
+
+**Une fois ce ticket fusionné, alléger `crates/engine/tests/real_catalogue.rs`**, qui redit une partie de ces règles (décision du mainteneur, 02/01/2027). Jamais avant : c'est le filet le plus large pendant ce travail.
+
+Trois autres réorganisations du code proposées, pas encore décidées ([raisons et preuves](../documentations/recherche-architecture.md)) : un seul endroit qui reconnaît un noyau, au début ; l'image d'Universal Blue à part du pilote, au premier ticket du noyau OGC ; connaître l'ordinateur sans calculer un plan, avec les notifications.
 
 **Le noyau** (raisons : [ADR 0009](adr/0009-noyaux-reconnus-ogc-oui-cachyos-eac-non.md))
 

@@ -2,12 +2,12 @@
 
 **Question :** quelles parties du code gêneront les étapes 5 à 8 de la [feuille de route](../docs/feuille-de-route.md), et quand les réorganiser ? À lire avant la spec d'une de ces étapes, et avant toute nouvelle revue d'architecture.
 
-Revue du 30/12/2026, par lecture seule du code, sans essai. **Ce sont des propositions : le mainteneur n'a décidé que la première et la cinquième.** Une fois choisie, chacune se discute, puis reçoit sa spec. Le code bouge : revérifier les preuves avant d'agir. Elles nomment des fichiers et des fonctions, pas des lignes.
+Revue du 30/12/2026, par lecture seule du code, sans essai. **Ce sont des propositions : le mainteneur n'a décidé que la première, la deuxième et la cinquième.** Une fois choisie, chacune se discute, puis reçoit sa spec. Le code bouge : revérifier les preuves avant d'agir. Elles nomment des fichiers et des fonctions, pas des lignes.
 
 | Proposition | Conseil | Quand |
 |---|---|---|
 | 1. Un parcours commun aux interfaces | décidée | [spec nº 186](https://github.com/Chevek/pixodrome/issues/186), puis tranche 2, [spec nº 269](https://github.com/Chevek/pixodrome/issues/269) |
-| [2. Toute la décision derrière `decide`](#2-toute-la-décision-derrière-decide) | fort | avant l'étape 6, possible dès maintenant |
+| [2. Toute la décision derrière `decide`](#2-toute-la-décision-derrière-decide) | décidée | [spec nº 290](https://github.com/Chevek/pixodrome/issues/290), avant la spec de l'étape 6 |
 | [3. Un seul endroit qui reconnaît un noyau](#3-un-seul-endroit-qui-reconnaît-un-noyau) | fort | début de l'étape 6 |
 | [4. L'image d'Universal Blue à part du pilote](#4-limage-duniversal-blue-à-part-du-pilote) | à étudier | premier ticket du noyau OGC, étape 6 |
 | [5. Une étape sans root à part entière](#5-une-étape-sans-root-à-part-entière) | faite, sauf l'étape guidée | [ticket nº 218](https://github.com/Chevek/pixodrome/issues/218) |
