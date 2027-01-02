@@ -12,8 +12,8 @@ use super::{
 use crate::Answer;
 use computers::{
     Doubts, ORDINARY, SETUP_MODE, all_drivers, all_kernels, all_keys, apply, awaits_restart,
-    count_doubts, displays, exists, has_key_of, is_built, is_setup, next_start, possibilities,
-    secure, starts, variant,
+    count_doubts, displays, exists, has_key_of, has_known_card_and_firmware, is_built, is_setup,
+    next_start, possibilities, secure, starts, variant,
 };
 use std::collections::BTreeMap;
 use std::fmt::Debug;
@@ -121,9 +121,7 @@ fn with_driver_to_complete(facts: Facts) -> impl Iterator<Item = Facts> {
     let is_for_here = match facts.driver {
         InstalledDriver::Ours { driver, .. } => {
             let is_available = is_built(driver) || facts.firmware != Firmware::NoSecureBoot;
-            is_available
-                && facts.firmware != Firmware::Unknown
-                && !matches!(facts.card, Card::Unlisted | Card::Unknown)
+            is_available && has_known_card_and_firmware(&facts)
         }
         InstalledDriver::None | InstalledDriver::RpmFusion { .. } | InstalledDriver::Unknown => {
             false
@@ -236,31 +234,20 @@ fn prove(facts: &Facts, wishes: &[Wish], tell: &dyn Fn(&str, &dyn Debug)) {
             }
             proved.push(decision.now.clone());
         }
-        let mut rules = vec![
+        let rules = [
             follows_rules(facts, wish, &decision),
             completes_driver(facts, wish, &decision),
             completes_driver_next(facts, &possibilities, wish, &decision),
             is_careful(facts, &possibilities, wish, &decision),
+            waits_for_restart(facts, wish, &decision),
+            ends(facts, wish, &decision),
         ];
-        if !goes_further(facts, wish) {
-            rules.push(waits_for_restart(facts, wish, &decision));
-            rules.push(ends(facts, wish, &decision));
-        }
         for rule in rules {
             if let Err(rule) = rule {
                 tell(rule, &(wish, &decision));
             }
         }
     }
-}
-
-/// Without a file for the CachyOS kernels, two requests go further than what they announce, which
-/// breaks nothing: the kernel that is asked for only takes the default place at the next request, once
-/// it has a file, and nobody looks for the files any more once the local key is gone.
-fn goes_further(facts: &Facts, wish: &Wish) -> bool {
-    facts.has_no_kernel_to_sign
-        && (wish.kernel == Some(KernelWish::Cachyos)
-            || wish.protected_games == Some(GamesWish::Play))
 }
 
 /// What nobody may lose, after each step and whatever becomes of the MOK screen.
@@ -398,9 +385,7 @@ fn follows_rules(facts: &Facts, wish: &Wish, decision: &Decision) -> Result<(), 
         if !is_free {
             return Err("nobody asked to replace the driver");
         }
-        if matches!(facts.card, Card::Unlisted | Card::Unknown)
-            || facts.firmware == Firmware::Unknown
-        {
+        if !has_known_card_and_firmware(facts) {
             return Err("a driver comes in doubt");
         }
         let next = next_start(facts, now, true);
@@ -617,7 +602,10 @@ fn waits_for_restart(facts: &Facts, wish: &Wish, decision: &Decision) -> Result<
     if others.any(|step| decision.now.contains(step)) {
         return Err("something is asked for twice");
     }
-    if again.goal != decision.goal {
+    let is_same = again.goal == decision.goal
+        || brings_kernel_file(facts, wish, decision)
+            && again.goal == with_cachyos_by_default(decision.goal);
+    if !is_same {
         return Err("the goal changes before the restart");
     }
     Ok(())
@@ -650,12 +638,13 @@ fn is_reached(facts: &Facts, wish: &Wish, last: &Decision) -> Result<(), &'stati
     }
     let has_cachyos_first = facts.default_kernel == DefaultKernel::Cachyos;
     let is_told = last.notes.contains(&Note::KernelWithoutDriver) || wish.refused.fedora_by_default;
-    if starts_cachyos != has_cachyos_first && !is_told {
+    let lacks_file = lacks_file_of_wanted_kernel(facts, wish);
+    if starts_cachyos != has_cachyos_first && !is_told && !lacks_file {
         return Err("the default kernel is not the one of the goal");
     }
     let is_kernel_right = match wish.kernel {
         Some(KernelWish::Cachyos) => {
-            starts_cachyos || wish.refused.cachyos_by_default || wish.refused.signing
+            starts_cachyos || wish.refused.cachyos_by_default || wish.refused.signing || lacks_file
         }
         Some(KernelWish::Fedora) => !starts_cachyos && !has_cachyos_first,
         Some(KernelWish::CachyosNextToFedora) => {
@@ -689,14 +678,91 @@ fn is_reached(facts: &Facts, wish: &Wish, last: &Decision) -> Result<(), &'stati
     Ok(())
 }
 
-/// The same request leads to its goal, in two restarts at most.
+/// What `is_reached` does not ask for: the kernel that the user wants is there, but without a file in
+/// /boot. Nothing installs it again, and the one of Fedora starts.
+fn lacks_file_of_wanted_kernel(facts: &Facts, wish: &Wish) -> bool {
+    facts.has_no_kernel_to_sign
+        && wish.kernel == Some(KernelWish::Cachyos)
+        && matches!(facts.cachyos, InstalledCachyos::Ours { variant: there, .. }
+            if there == variant(facts.processor, facts.card))
+}
+
+/// What the announcement does not say, 1: the kernel that the user wants replaces one without a file,
+/// and only then can take the default place, at the next request. Where the driver is first repaired,
+/// this is a third restart.
+fn brings_kernel_file(facts: &Facts, wish: &Wish, decision: &Decision) -> bool {
+    let brings_kernel = decision
+        .now
+        .iter()
+        .any(|step| matches!(step, Step::InstallCachyos(_)));
+    facts.has_no_kernel_to_sign && wish.kernel == Some(KernelWish::Cachyos) && brings_kernel
+}
+
+/// What the announcement does not say, 2: once the local key is gone, nobody looks for the files any
+/// more. Without Secure Boot, the kernel of CachyOS then seems ready for the default place.
+fn forgets_missing_file(facts: &Facts, wish: &Wish, decision: &Decision) -> bool {
+    facts.has_no_kernel_to_sign
+        && facts.firmware == Firmware::Off
+        && wish.kernel.is_none()
+        && wish.protected_games == Some(GamesWish::Play)
+        && decision.now.contains(&Step::RemoveLocalKey)
+}
+
+/// What the announcement says for nothing: the update of "Protected Games" chooses the kernel of Fedora
+/// by itself, while the local key that was asked for is still to come, then to leave. `decide` only adds
+/// this update once the kernel is chosen. Not to announce it would change what the plan tells.
+fn update_chooses_fedora(facts: &Facts, decision: &Decision) -> bool {
+    facts.keys.local == LocalKey::Requested
+        && facts.driver_to_complete != Answer::No
+        && matches!(facts.driver, InstalledDriver::Ours { driver, .. }
+            if !is_built(driver) && decision.now.contains(&Step::InstallDriver(driver)))
+}
+
+/// What the announcement does not say, 3: the local key leaves, another unknown one stays, and the
+/// kernel does not say whether it still accepts the driver. Nothing says before the restart that this
+/// driver asks for its key again. `next`, `following`: after this restart.
+fn asks_for_key_again(
+    facts: &Facts,
+    wish: &Wish,
+    decision: &Decision,
+    next: &Facts,
+    following: &Decision,
+) -> bool {
+    facts.keys.local == LocalKey::Leaving
+        && facts.keys.other != Answer::No
+        && matches!(facts.driver, InstalledDriver::Ours { module, .. } if module == Module::Unknown)
+        && decision.later.is_empty()
+        && following.now.contains(&Step::EnrolLocalKey)
+        && brings_local_key(next, wish, following)
+}
+
+/// The same driver, on the kernel of CachyOS.
+fn with_cachyos_by_default(goal: Startup) -> Startup {
+    match goal {
+        Startup::Fedora {
+            driver: Some(Driver::Performance(series)),
+        } => Startup::Cachyos {
+            performance: Some(series),
+        },
+        Startup::Fedora { driver: None } => Startup::Cachyos { performance: None },
+        Startup::Fedora {
+            driver: Some(Driver::Protected(_)),
+        }
+        | Startup::Cachyos { .. } => goal,
+    }
+}
+
+/// The same request leads to its goal, in two restarts at most, and each pass announces the next one.
+/// The functions above name all that is not asked of it.
 fn ends(facts: &Facts, wish: &Wish, first: &Decision) -> Result<(), &'static str> {
     let mut facts = *facts;
+    let mut goal = first.goal;
     let mut next = None;
     let mut restarts = 0;
+    let mut most = 2;
     loop {
         let decision: &Decision = next.as_ref().unwrap_or(first);
-        if decision.goal != first.goal {
+        if decision.goal != goal {
             return Err("the goal changes");
         }
         if comes_alone(&decision.now) && !awaits_restart(&facts) {
@@ -707,37 +773,35 @@ fn ends(facts: &Facts, wish: &Wish, first: &Decision) -> Result<(), &'static str
         }
         // What an earlier application waits for is not counted.
         restarts += usize::from(!comes_alone(&decision.now));
-        if restarts > 2 {
+        if restarts > most {
             return Err("asks for a third restart");
         }
         let mut announced = decision.later.clone();
-        // An update of "Protected Games" may choose the kernel of Fedora by itself: where this was to
-        // come next, nothing is left of it.
-        let updates_protected = matches!(facts.driver, InstalledDriver::Ours { driver, .. }
-            if !is_built(driver) && decision.now.contains(&Step::InstallDriver(driver)));
-        // The local key leaves, another unknown one stays, and the kernel does not say whether it still
-        // accepts the driver: nothing says before the restart that this driver asks for its key again.
-        let is_doubtful = facts.keys.local == LocalKey::Leaving
-            && facts.keys.other != Answer::No
-            && matches!(facts.driver, InstalledDriver::Ours { module, .. } if module == Module::Unknown);
-        facts = next_start(&facts, &decision.now, true);
-        if updates_protected && facts.default_kernel == DefaultKernel::Fedora {
+        if update_chooses_fedora(&facts, decision) {
             announced.retain(|step| *step != Step::FedoraByDefault);
         }
-        let Ok(following) = decide(&facts, wish) else {
+        let after = next_start(&facts, &decision.now, true);
+        let Ok(following) = decide(&after, wish) else {
             return Err("the request becomes impossible");
         };
         // This is then another request, which also ends.
-        if is_doubtful
-            && announced.is_empty()
-            && following.now.contains(&Step::EnrolLocalKey)
-            && brings_local_key(&facts, wish, &following)
-        {
-            return ends(&facts, wish, &following);
+        if asks_for_key_again(&facts, wish, decision, &after, &following) {
+            return ends(&after, wish, &following);
         }
-        if [&following.now[..], &following.later].concat() != announced {
+        let mut coming = [&following.now[..], &following.later].concat();
+        let brings_file = brings_kernel_file(&facts, wish, decision);
+        if brings_file && first.notes.contains(&Note::DriverModuleMissing) {
+            most = 3;
+        }
+        let has_file_now = brings_file || forgets_missing_file(&facts, wish, decision);
+        if has_file_now && following.goal == with_cachyos_by_default(goal) {
+            goal = following.goal;
+            coming.retain(|step| *step != Step::CachyosByDefault);
+        }
+        if coming != announced {
             return Err("the next steps are not those that were announced");
         }
+        facts = after;
         next = Some(following);
     }
 }

@@ -198,6 +198,11 @@ pub(super) fn exists(facts: &Facts) -> bool {
     }
 }
 
+/// Without both, no driver of Pixodrome is for this computer.
+pub(in crate::decision) fn has_known_card_and_firmware(facts: &Facts) -> bool {
+    facts.firmware != Firmware::Unknown && !matches!(facts.card, Card::Unlisted | Card::Unknown)
+}
+
 /// Whether the key that signs this driver is accepted, or nothing checks it. An unknown key keeps
 /// "Protected Games" from being touched.
 pub(super) fn has_key_of(facts: &Facts, driver: Driver) -> bool {

@@ -6,7 +6,9 @@
 mod fake_machine;
 
 use super::proof;
-use super::proof::computers::{Doubts, ORDINARY, SETUP_MODE, awaits_restart, is_setup};
+use super::proof::computers::{
+    Doubts, ORDINARY, SETUP_MODE, awaits_restart, has_known_card_and_firmware, is_setup,
+};
 use super::{
     Card, DefaultKernel, Driver, EacEntry, Entries, Facts, Firmware, InstalledCachyos,
     InstalledDriver, Keys, LocalKey, Module, OlderKernel, Processor, Series, Signed, Step,
@@ -121,8 +123,7 @@ pub(super) fn can_be_found(facts: &Facts) -> bool {
             // fact. Only "Protected Games" looks for updates, and for who can read the keys.
             Answer::Yes | Answer::Undetermined => {
                 module != Module::Missing
-                    && facts.firmware != Firmware::Unknown
-                    && !matches!(facts.card, Card::Unlisted | Card::Unknown)
+                    && has_known_card_and_firmware(facts)
                     && if is_protected {
                         keys.local != LocalKey::Unknown
                     } else {
