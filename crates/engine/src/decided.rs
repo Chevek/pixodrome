@@ -7,8 +7,8 @@ mod explained;
 mod readiness;
 
 use crate::decision::{
-    Contradiction, Decision, Driver, Entries, Facts, Followed, InstalledCachyos, InstalledDriver,
-    LocalKey, Note, Obstacle, Part, Series, Signed, Step, Wish, follow,
+    Contradiction, Decision, Driver, Entries, Facts, Followed, InstalledDriver, LocalKey, Note,
+    Obstacle, Part, Series, Step, Wish, follow,
 };
 use crate::driver_module::{is_driver, repair as repair_of_driver};
 use crate::local_key_first::NextPass;
@@ -207,8 +207,7 @@ impl<'a, 'i> Follower<'a, 'i> {
             added: asked.iter().map(|asked| asked.entry.id.clone()).collect(),
             refused: refused.to_vec(),
         };
-        let mut wish = Wish::new(self.entries, &self.facts, &choices)?;
-        wish.has_no_kernel_to_sign = self.has_no_kernel_to_sign();
+        let wish = Wish::new(self.entries, &self.facts, &choices)?;
         let followed = follow(&self.facts, &wish)?;
         if wish.local_key {
             return Ok(followed);
@@ -254,18 +253,6 @@ impl<'a, 'i> Follower<'a, 'i> {
             LocalKey::Requested | LocalKey::Enrolled | LocalKey::Leaving => false,
         };
         is_perhaps_there && keys.personal != Answer::Yes
-    }
-
-    fn has_no_kernel_to_sign(&self) -> bool {
-        self.facts.keys.local == LocalKey::Enrolled
-            && self.analysis.detection(Detection::CachyosWithLocalKey) == Answer::No
-            && matches!(
-                self.facts.cachyos,
-                InstalledCachyos::Ours {
-                    signed: Signed::No,
-                    ..
-                } | InstalledCachyos::Other { signed: Signed::No }
-            )
     }
 
     fn has(&self, steps: &[Step], entry: &Modification) -> bool {

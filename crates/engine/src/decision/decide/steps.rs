@@ -275,7 +275,7 @@ impl<'a> Steps<'a> {
             && will_have_key
             && !self.drops_local_key
             && !self.request.wish.refused.signing
-            && !self.request.wish.has_no_kernel_to_sign
+            && !self.request.facts.has_no_kernel_to_sign
             && self.request.signatures != Signatures::Unknown;
         if is_to_sign && self.has_local_key() {
             self.now.push(Step::SignCachyos);
@@ -352,7 +352,7 @@ impl<'a> Steps<'a> {
     /// or it would never start.
     fn leaves_default_kernel(&self) -> bool {
         self.stays_unsigned()
-            || self.request.wish.has_no_kernel_to_sign
+            || self.request.facts.has_no_kernel_to_sign
             || self.request.wish.refused.cachyos_by_default
                 && (!self.is_cachyos_by_default() || self.gives_way())
     }

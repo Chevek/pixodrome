@@ -326,6 +326,7 @@ const ALL_GOES_WITH_AN_UNKNOWN_CARD: Facts = Facts {
         module: Module::Accepted,
     },
     cachyos: InstalledCachyos::None,
+    has_no_kernel_to_sign: false,
     accepts_other_kernels: Answer::Yes,
     default_kernel: DefaultKernel::Fedora,
     older_kernel: OlderKernel::NotPossible,

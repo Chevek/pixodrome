@@ -70,6 +70,10 @@ pub(crate) struct Facts {
     pub(crate) keys: Keys,
     pub(crate) driver: InstalledDriver,
     pub(crate) cachyos: InstalledCachyos,
+    /// The CachyOS kernels that are there have no file in /boot, for certain: nothing can sign them,
+    /// and none can start by default. Only looked for once the local key could sign them. [`check`]
+    /// does not count on it: the root helper only sees that they are not signed.
+    pub(crate) has_no_kernel_to_sign: bool,
     /// Whether Secure Boot would start the kernels that are neither of Fedora nor signed by Pixodrome.
     /// Yes without any, and only asked in Setup Mode.
     pub(crate) accepts_other_kernels: Answer,
@@ -277,9 +281,6 @@ pub(crate) struct Wish {
     /// The user names the place by default of the CachyOS kernel, and not only this kernel: it comes
     /// even if the one of Fedora has just taken it and waits for the restart.
     pub(crate) names_cachyos_default: bool,
-    /// Not a wish: the CachyOS kernels that are there have no file in /boot. Nothing can sign them,
-    /// and none can start by default. The root helper only sees that they are not signed.
-    pub(crate) has_no_kernel_to_sign: bool,
     pub(crate) refused: Refused,
 }
 

@@ -20,13 +20,15 @@ impl Facts {
     pub(crate) fn new(entries: &Entries, analysis: &Analysis) -> Self {
         let source = Source { entries, analysis };
         let keys = source.keys();
+        let cachyos = source.cachyos(keys.local);
         Self {
             processor: source.processor(),
             card: source.card(),
             firmware: source.firmware(),
             keys,
             driver: source.driver(),
-            cachyos: source.cachyos(keys.local),
+            cachyos,
+            has_no_kernel_to_sign: source.has_no_kernel_to_sign(keys.local, cachyos),
             accepts_other_kernels: analysis.accepts_other_kernels,
             default_kernel: source.default_kernel(),
             older_kernel: source.older_kernel(),
@@ -297,6 +299,18 @@ impl Source<'_> {
         } else {
             InstalledCachyos::Unknown
         }
+    }
+
+    fn has_no_kernel_to_sign(&self, local_key: LocalKey, cachyos: InstalledCachyos) -> bool {
+        let is_unsigned = match cachyos {
+            InstalledCachyos::Ours { signed, .. } | InstalledCachyos::Other { signed } => {
+                signed == Signed::No
+            }
+            InstalledCachyos::None | InstalledCachyos::Unknown => false,
+        };
+        is_unsigned
+            && local_key == LocalKey::Enrolled
+            && self.is(Detection::CachyosWithLocalKey) == Answer::No
     }
 
     fn signed(&self, local_key: LocalKey) -> Signed {

@@ -85,6 +85,20 @@ fn all_computers(
                             continue;
                         }
                         all.push(facts);
+                        // Their files are perhaps no longer in /boot.
+                        let is_unsigned = matches!(
+                            cachyos,
+                            InstalledCachyos::Ours {
+                                signed: Signed::No,
+                                ..
+                            } | InstalledCachyos::Other { signed: Signed::No }
+                        );
+                        if is_unsigned && keys.local == LocalKey::Enrolled {
+                            all.push(Facts {
+                                has_no_kernel_to_sign: true,
+                                ..facts
+                            });
+                        }
                         // It perhaps starts one of another program.
                         if is_setup(&facts) && default_kernel == DefaultKernel::Unknown {
                             all.push(Facts {
@@ -195,17 +209,29 @@ fn prove(facts: &Facts, wishes: &[Wish], tell: &dyn Fn(&str, &dyn Debug)) {
             }
             proved.push(decision.now.clone());
         }
-        for rule in [
+        let mut rules = vec![
             follows_rules(facts, wish, &decision),
             is_careful(&possibilities, wish, &decision),
-            waits_for_restart(facts, wish, &decision),
-            ends(facts, wish, &decision),
-        ] {
+        ];
+        if !goes_further(facts, wish) {
+            rules.push(waits_for_restart(facts, wish, &decision));
+            rules.push(ends(facts, wish, &decision));
+        }
+        for rule in rules {
             if let Err(rule) = rule {
                 tell(rule, &(wish, &decision));
             }
         }
     }
+}
+
+/// Without a file for the CachyOS kernels, two requests go further than what they announce, which
+/// breaks nothing: the kernel that is asked for only takes the default place at the next request, once
+/// it has a file, and nobody looks for the files any more once the local key is gone.
+fn goes_further(facts: &Facts, wish: &Wish) -> bool {
+    facts.has_no_kernel_to_sign
+        && (wish.kernel == Some(KernelWish::Cachyos)
+            || wish.protected_games == Some(GamesWish::Play))
 }
 
 /// What nobody may lose, after each step and whatever becomes of the MOK screen.
@@ -284,6 +310,12 @@ fn follows_rules(facts: &Facts, wish: &Wish, decision: &Decision) -> Result<(), 
         .any(|step| matches!(step, Step::InstallCachyos(_)));
     if installs_kernel && is_checked && facts.keys.local != LocalKey::Enrolled {
         return Err("a kernel comes before its key");
+    }
+
+    if facts.has_no_kernel_to_sign
+        && steps().any(|step| matches!(step, Step::SignCachyos | Step::CachyosByDefault))
+    {
+        return Err("a kernel without a file is to be signed, or to start by default");
     }
 
     let relies_on_local_key = facts.keys.local == LocalKey::Enrolled

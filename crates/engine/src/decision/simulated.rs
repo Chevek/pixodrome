@@ -228,7 +228,9 @@ pub(super) fn machine(facts: &Facts) -> FakeMachine {
         }
     };
     if let Some(signed) = signed {
-        machine = machine.dir("/boot", &["vmlinuz-7.4.0-1.cachyos1.fc45.x86_64"]);
+        if !facts.has_no_kernel_to_sign {
+            machine = machine.dir("/boot", &["vmlinuz-7.4.0-1.cachyos1.fc45.x86_64"]);
+        }
         machine = match signed {
             Signed::No => machine,
             Signed::LocalKey => machine.command(check(Step::SignCachyos), 0, ""),

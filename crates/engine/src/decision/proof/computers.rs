@@ -21,6 +21,7 @@ pub(in crate::decision) const ORDINARY: Facts = Facts {
     },
     driver: InstalledDriver::None,
     cachyos: InstalledCachyos::None,
+    has_no_kernel_to_sign: false,
     accepts_other_kernels: Answer::Yes,
     default_kernel: DefaultKernel::Fedora,
     older_kernel: OlderKernel::NotPossible,
@@ -396,6 +397,8 @@ pub(super) fn apply(facts: &Facts, steps: &[Step]) -> Facts {
                 }
             }
             Step::FedoraByDefault => facts.default_kernel = DefaultKernel::FedoraSinceThisStart,
+            // Its commands sign the files that they find in /boot.
+            Step::SignCachyos if facts.has_no_kernel_to_sign => {}
             Step::SignCachyos => {
                 if let Some(signed) = signed_mut(&mut facts) {
                     *signed = Signed::LocalKey;
@@ -408,6 +411,7 @@ pub(super) fn apply(facts: &Facts, steps: &[Step]) -> Facts {
                     Signed::No
                 };
                 facts.cachyos = InstalledCachyos::Ours { variant, signed };
+                facts.has_no_kernel_to_sign = false;
             }
             Step::CachyosByDefault => facts.default_kernel = DefaultKernel::Cachyos,
             Step::RemoveLocalKey => {
@@ -481,6 +485,8 @@ fn restart(facts: &Facts, is_confirmed: bool) -> Facts {
     if facts.default_kernel == DefaultKernel::FedoraSinceThisStart {
         next.default_kernel = DefaultKernel::Fedora;
     }
+    // Nobody looks for their files any more.
+    next.has_no_kernel_to_sign &= next.keys.local == LocalKey::Enrolled;
     settle_module(&mut next);
     next
 }
@@ -549,6 +555,8 @@ pub(in crate::decision) fn starts(facts: &Facts) -> bool {
         default,
         DefaultKernel::Fedora | DefaultKernel::FedoraSinceThisStart
     ) || facts.firmware != Firmware::On
+        // Without a file, none is chosen: the one of Fedora starts.
+        || facts.has_no_kernel_to_sign
     {
         return true;
     }
@@ -584,7 +592,8 @@ pub(super) fn displays(facts: &Facts) -> bool {
     let on_fedora = matches!(
         facts.default_kernel,
         DefaultKernel::Fedora | DefaultKernel::FedoraSinceThisStart
-    ) || facts.cachyos == InstalledCachyos::None;
+    ) || facts.cachyos == InstalledCachyos::None
+        || facts.has_no_kernel_to_sign;
     if module == Module::Missing || !on_fedora && !is_built {
         return false;
     }

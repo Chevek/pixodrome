@@ -74,7 +74,6 @@ impl Wish {
             protected_games,
             local_key: asks(Step::EnrolLocalKey),
             names_cachyos_default: asks(Step::CachyosByDefault),
-            has_no_kernel_to_sign: false,
             refused: Refused {
                 cachyos: refused_kernel.is_some() && !is_kernel(&added),
                 ..Refused::new(&refused)
