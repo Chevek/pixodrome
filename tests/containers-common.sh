@@ -74,6 +74,20 @@ shortcuts() { (cache="$work/cache"; export GITHUB_ACTIONS="$1" PIXODROME_NO_SHOR
 [[ $(shortcuts "" "") != 0 && -d $work/cache/compiled/ccache ]] || fail "this computer does not have the shortcuts"
 ok "GitHub makes everything again, without the shortcuts"
 
+# Terra answers or not: no request leaves.
+terra() {
+    local broken="$1"
+    curl() { echo "${@: -1}" >> "$work/asked"; [[ ${*: -1} != *"$broken"* ]] || { echo "curl: (22) error: 525" >&2; return 22; }; }
+    (ask_terra terra44 terra44-nvidia terra45; echo "goes on")
+}
+[[ $(terra nothing) == "goes on" && $(grep -c . "$work/asked") == 6 ]] || fail "Terra answers, and the trial does not start"
+for broken in "repos.fyralabs.com/terra45/" "tetsudou.fyralabs.com/metalink?repo=terra44-nvidia&"; do
+    [[ $(terra "$broken") =~ ^"NOT TRIED terra"4[45a-z-]+": Terra does not answer, https://$broken"[^$'\n']*": curl: (22) error: 525"$ ]] ||
+        fail "without $broken: $(terra "$broken")"
+done
+if (curl() { return 7; }; ask_terra terra45 > /dev/null); then fail "a trial that is not tried succeeds"; fi
+ok "a trial is not tried, and does not fail either, when Terra does not answer"
+
 processors="$(grep -c ^processor /proc/cpuinfo)"
 [[ $(few_processors 1 | grep -c processor) == 1 ]] || fail "one processor is not shown alone"
 [[ $(few_processors 999 | grep -c processor) == "$processors" ]] || fail "all the processors are not shown"

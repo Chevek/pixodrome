@@ -34,6 +34,13 @@
 #                                           another one, 120 s at most
 #   machine.sh mok MACHINE CODE             waits for the blue MOK screen, 120 s at most, then
 #                                           chooses "Enroll MOK" and restarts
+#   machine.sh age MACHINE                  makes updates wait, with one of the kernel: the kernel and
+#                                           a few packages become those of the day Fedora came out
+#   machine.sh local-repository MACHINE     installs pixodrome-one, -two and -three from a repository in
+#                                           the machine. There, as root, "publish pixodrome-one" brings
+#                                           an update of it; that of -three fails as long as /fails exists
+#   machine.sh secure-boot MACHINE on|off   turns it on or off in the settings of the firmware, and
+#                                           restarts. Closes what is open
 #   machine.sh selinux MACHINE              what SELinux refused since the start
 #   machine.sh reset MACHINE                forgets all that was done in it
 #   machine.sh list
@@ -643,9 +650,9 @@ boot() {
     echo "$now"
 }
 
-# Whether most of the screen is of the blue of MokManager. Keys pressed before it would be lost,
-# and the system would start without the key.
-is_blue() {
+# How much of the screen is black, of the blue of the firmware and of MokManager, and of the grey
+# of the firmware, for 1000: these screens have no other way to say that they are there.
+colours() {
     monitor "screendump $files/screen.ppm" > /dev/null
     python3 -I - "$files/screen.ppm" <<'END'
 import sys
@@ -653,10 +660,25 @@ with open(sys.argv[1], "rb") as screen:
     for _ in range(3):  # its header: the format, the size, the number of colours
         screen.readline()
     pixels = screen.read()
-some = [pixels[at : at + 3] for at in range(0, len(pixels) - 2, 3 * 997)]
-found = sum(red < 40 and green < 40 and 100 < blue < 220 for red, green, blue in some)
-sys.exit(not some or found < len(some) * 0.8)
+some = [pixels[at : at + 3] for at in range(0, len(pixels) - 2, 3 * 97)]
+black = sum(max(pixel) < 20 for pixel in some)
+blue = sum(red < 40 and green < 40 and 100 < blue < 220 for red, green, blue in some)
+grey = sum(min(pixel) > 140 and max(pixel) < 170 for pixel in some)
+print(*(1000 * found // max(len(some), 1) for found in (black, blue, grey)))
 END
+    rm -f "$files/screen.ppm"
+}
+# Waits until these colours, as an arithmetic condition, are on the screen. Keys pressed before it
+# would be lost.
+# shellcheck disable=SC2034  # the condition reads them
+wait_screen() {
+    local condition="$1" end=$((SECONDS + $2)) black blue grey
+    while true; do
+        read -r black blue grey <<< "$(colours)"
+        ((condition)) && break
+        ((SECONDS < end)) || die "$3 does not come: look at a screenshot"
+        sleep 0.5
+    done
 }
 
 # The code only has what every keyboard has at the same place: this screen knows no other one.
@@ -664,12 +686,9 @@ mok() {
     parse "${1:-}"
     [[ ${2:-} =~ ^[a-z0-9]+$ ]] || usage
     is_running || die "$machine is not running"
-    local letters=() i end=$((SECONDS + 120))
-    until is_blue; do
-        ((SECONDS < end)) || die "the MOK screen does not come: look at a screenshot"
-        sleep 1
-    done
-    rm -f "$files/screen.ppm"
+    local letters=() i
+    # Before it, the system would start without the key.
+    wait_screen "blue >= 800" 120 "the MOK screen"
     sleep 1
     for ((i = 0; i < ${#2}; i++)); do letters+=("${2:i:1}"); done
     # Any key opens the menu, within 10 seconds. If it is already open, this one does nothing.
@@ -683,6 +702,140 @@ mok() {
     key "$machine" "${letters[@]}" ret
     sleep 1.5
     key "$machine" ret
+}
+
+# on, off, or what prevents any change.
+secure_boot_state() {
+    local said
+    said="$(remote root "mokutil --sb-state 2>&1" < /dev/null)" || true
+    case $said in
+        *"Setup Mode"*) echo "in Setup Mode, without keys" ;;
+        *"SecureBoot enabled"*) echo on ;;
+        *"SecureBoot disabled"*) echo off ;;
+        *) echo "unknown: $said" ;;
+    esac
+}
+# The box "Attempt Secure Boot", which follows the present state once there are keys.
+secure_boot() {
+    parse "${1:-}"
+    [[ $# -eq 2 && $2 =~ ^(on|off)$ ]] || usage
+    is_running || die "$machine is not running"
+    local state before some
+    state="$(secure_boot_state)"
+    [[ $state != "$2" ]] || { echo "Secure Boot is already $2"; return; }
+    [[ $state =~ ^(on|off)$ ]] || die "Secure Boot cannot be turned $2: it is $state"
+    before="$(boot "$machine")"
+    remote root systemctl reboot --firmware-setup < /dev/null || true
+    wait_screen "blue > 50 && blue < 200 && black > 750" 90 "the menu of the firmware"
+    key "$machine" down ret # "EFI Firmware Setup"
+    wait_screen "grey > 600 && blue < 60" 20 "the first page of the firmware"
+    sleep 1
+    key "$machine" down ret # "Device Manager"
+    wait_screen "grey > 600 && blue > 60" 20 "the list of the devices"
+    sleep 1
+    key "$machine" down down ret # "Secure Boot Configuration"
+    sleep 1.5
+    key "$machine" down
+    sleep 0.5
+    some="$(colours)" some="${some#* }" some="${some% *}"
+    key "$machine" spc
+    # Its message may come late. Enter or Space would close it, then change the box again.
+    wait_screen "blue > $some + 10" 15 "the message of the firmware"
+    sleep 0.5
+    key "$machine" a
+    wait_screen "blue < $some + 5" 15 "the box"
+    key "$machine" esc
+    sleep 1
+    key "$machine" esc
+    wait_screen "grey > 600 && blue < 60" 20 "the first page of the firmware"
+    sleep 0.5
+    key "$machine" down down down down ret # "Reset"
+    boot "$machine" "$before" 180 > /dev/null
+    state="$(secure_boot_state)"
+    [[ $state == "$2" ]] || die "Secure Boot is still not $2: $state"
+    echo "Secure Boot is $2"
+}
+
+# Runs the script of its input in the machine, as root, where "quietly COMMAND" shows what a
+# command writes only if it fails.
+as_root() {
+    { declare -f quietly; cat; } | remote root bash -euo pipefail -s
+}
+quietly() {
+    "$@" > /root/trial.log 2>&1 < /dev/null || { tail -n 20 /root/trial.log >&2; return 1; }
+}
+
+# The kernel and the packages of the repository "fedora", which never changes: a clean Fedora has
+# the updates, and nothing would wait.
+age() {
+    parse "${1:-}"
+    [[ $# -eq 1 ]] || usage
+    is_running || die "$machine is not running"
+    local before
+    before="$(boot "$machine")"
+    echo "Installing the kernel of the first day, then restarting: a few minutes"
+    as_root <<'END' || die "the older packages cannot be installed"
+version="$(dnf -q --repo=fedora repoquery --latest-limit=1 --qf '%{version}-%{release}.%{arch}\n' kernel-core < /dev/null | tail -n 1)"
+[[ -n $version ]]
+if [[ $(rpm -q kernel-core | sort -V | tail -n 1) == "kernel-core-$version" ]]; then
+    echo "the newest kernel here is already that of the first day: $version" >&2
+    exit 1
+fi
+rpm -q "kernel-core-$version" > /dev/null || quietly dnf --repo=fedora install -y kernel{,-core,-modules,-modules-core,-modules-extra}-"$version"
+quietly grubby --set-default "/boot/vmlinuz-$version"
+# One that has had no update since stays as it is.
+quietly dnf --repo=fedora downgrade -y firefox firefox-langpacks vim-minimal vim-data curl libcurl
+END
+    remote root systemctl reboot < /dev/null || true
+    boot "$machine" "$before" 180 > /dev/null
+    as_root <<'END' || die "the newer kernels cannot be removed"
+for version in $(rpm -q --qf '%{version}-%{release}.%{arch}\n' kernel-core); do
+    [[ $version != "$(uname -r)" ]] || continue
+    mapfile -t packages < <(rpm -qa --qf '%{nevra}\n' 'kernel*' | grep -F -e "-$version")
+    quietly dnf remove -y --no-autoremove "${packages[@]}"
+done
+waiting="$(dnf -q --refresh check-upgrade < /dev/null)" || [[ $? == 100 ]]
+grep '^kernel-core' <<< "$waiting" || { echo "no update of the kernel waits" >&2; exit 1; }
+echo "The kernel is $(uname -r), alone, and $(grep -cE '^[^ ]+\.(x86_64|noarch|i686) ' <<< "$waiting") updates wait"
+END
+}
+
+local_repository() {
+    parse "${1:-}"
+    [[ $# -eq 1 ]] || usage
+    is_running || die "$machine is not running"
+    as_root <<'END' || die "the local repository cannot be made"
+quietly dnf install -y rpm-build createrepo_c
+rm -rf /root/local-packages
+mkdir -p /root/local-packages /srv/local
+make() { # NAME VERSION [LINE]...
+    printf '%s\n' "Name: $1" "Version: $2" "Release: 1" "Summary: Test" "License: MIT" "BuildArch: noarch" \
+        "${@:3}" "%description" "Test" "%files" > /root/local-packages/one.spec
+    quietly rpmbuild -bb --define "_rpmdir /root/local-packages" /root/local-packages/one.spec
+}
+for version in 1 2; do
+    make pixodrome-one $version
+    make pixodrome-two $version
+done
+make pixodrome-three 1
+make pixodrome-three 2 %pre '[ ! -e /fails ]'
+cat > /usr/local/bin/publish <<'P'
+#!/usr/bin/bash
+# publish NAME...: the version 2 of these packages comes out.
+set -euo pipefail
+for name; do cp /root/local-packages/noarch/"$name"-2-1.noarch.rpm /srv/local/; done
+createrepo_c -q /srv/local
+restorecon -R /srv/local
+P
+chmod +x /usr/local/bin/publish
+rm -f /srv/local/*.rpm
+cp /root/local-packages/noarch/*-1-1.noarch.rpm /srv/local/
+publish
+printf '%s\n' '[local]' 'name=Local' 'baseurl=file:///srv/local' 'gpgcheck=0' 'metadata_expire=1' > /etc/yum.repos.d/local.repo
+restorecon /etc/yum.repos.d/local.repo
+quietly dnf install -y pixodrome-one-1 pixodrome-two-1 pixodrome-three-1
+rpm -q pixodrome-one pixodrome-two pixodrome-three
+END
 }
 
 selinux() {
@@ -787,7 +940,7 @@ case $action in
     ssh) connect "$@" ;;
     type) type_text "$@" ;;
     wait) wait_login "$@" ;;
-    ssh-open | ssh-type | ssh-read | terminal-open | terminal-read) "${action/-/_}" "$@" ;;
-    update | start | pixodrome | card | screenshot | boot | mok | selinux | key | click | login | terminal | reset | list | delete) "$action" "$@" ;;
+    secure-boot | local-repository | ssh-open | ssh-type | ssh-read | terminal-open | terminal-read) "${action/-/_}" "$@" ;;
+    update | start | pixodrome | card | screenshot | boot | mok | age | selinux | key | click | login | terminal | reset | list | delete) "$action" "$@" ;;
     *) usage ;;
 esac

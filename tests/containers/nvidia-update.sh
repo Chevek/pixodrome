@@ -27,6 +27,8 @@
 # that the modules load. The older driver is made of empty packages, except for its module,
 # which is a real one. The kernel in use is a fake answer of uname and of /proc.
 #
+# "NOT TRIED", with the code 1 too: Terra did not answer at the start.
+#
 # Never try this outside a container: it arms an update for the next start.
 # shellcheck disable=SC2016  # expanded in the container
 set -euo pipefail
@@ -495,6 +497,8 @@ tasks=()
 for case in "${cases[@]}"; do for version in "${versions[@]}"; do tasks+=("$version $case"); done; done
 if [[ -n $list ]]; then printf '%s\n' "${tasks[@]}"; exit; fi
 [[ $EUID -ne 0 ]] || { echo "Not as root: the containers must be rootless." >&2; exit 2; }
+terra=("${versions[@]/#/terra}")
+ask_terra "${terra[@]}" "${terra[@]/%/-nvidia}"
 
 cargo build --locked --quiet --manifest-path "$here/Cargo.toml" --package pixodrome-application \
     --package pixodrome-cli --target-dir "$here/target"

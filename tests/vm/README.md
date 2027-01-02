@@ -82,7 +82,7 @@ Pixodrome y fonctionne aussi. Essai complet : [AE](../../documentations/essai-ma
 
 **Ouvrir ses réglages** : `systemctl reboot --firmware-setup`, ou « EFI Firmware Setup » dans le menu bleu « Please select boot device ». Tout se fait au clavier, dans « Device Manager », « Secure Boot Configuration ». Pour finir : `Échap` jusqu'au premier écran, puis « Reset ».
 
-**Activer ou désactiver Secure Boot** : « Attempt Secure Boot », sans toucher aux clés (vérifié le 26/12/2026). Un message apparaît ensuite, parfois en retard : le fermer par une lettre, car Entrée ou Espace peut inverser la case de nouveau (vu le 29/12/2026). Relire la case avant de quitter.
+**Activer ou désactiver Secure Boot** : `machine.sh secure-boot MACHINE on` ou `off`, une demi-minute, redémarrage et contrôle compris (vérifié le 02/01/2027, Fedora 44 KDE et 45 GNOME, `edk2-ovmf` 20261117-3). À la main : « Attempt Secure Boot », sans toucher aux clés (vérifié le 26/12/2026). Un message apparaît ensuite, parfois en retard : le fermer par une lettre, car Entrée ou Espace peut inverser la case de nouveau (vu le 29/12/2026). Relire la case avant de quitter.
 
 **Passer en Setup Mode** (vérifié le 25/12/2026, `edk2-ovmf` 20261117-3) :
 
@@ -107,9 +107,9 @@ Pixodrome y fonctionne aussi. Essai complet : [AE](../../documentations/essai-ma
 | Situation | Comment |
 |---|---|
 | Carte AMD, NVIDIA ou Intel | `machine.sh card MACHINE amd`, `nvidia` (série actuelle), `nvidia-580` ou `intel`. Fausse carte, sans pilote, perdue à chaque redémarrage : la relancer. Celle d'AMD ne fait pas venir ROCm, qui dépend de ce que dit son pilote. Celle d'Intel suffit pour que DaVinci Resolve soit proposé |
-| Des mises à jour en attente, noyau compris | Une Fedora neuve est à jour, donc la vieillir. En root : démarrer sur le noyau du dépôt `fedora` (`grubby --set-default`), retirer le plus récent (`dnf remove --no-autoremove`), puis `dnf --repo=fedora downgrade` de quelques paquets |
-| Des mises à jour à volonté | Un dépôt local dans la machine, avec de petits paquets dont on publie une version plus récente |
-| Une mise à jour qui échoue au redémarrage | Dans ce dépôt, un paquet dont `%pre` échoue tant que `/fails` existe ; `touch /fails` |
+| Des mises à jour en attente, noyau compris | `machine.sh age MACHINE`, une minute : une Fedora neuve est à jour, donc elle reprend le noyau et quelques paquets du dépôt `fedora`, et redémarre |
+| Des mises à jour à volonté | `machine.sh local-repository MACHINE`, puis en root dans la machine : `publish pixodrome-one`, ou `pixodrome-two` |
+| Une mise à jour qui échoue au redémarrage | Dans ce dépôt : `touch /fails; publish pixodrome-three`. Ce paquet échoue tant que `/fails` existe |
 | Un ancien pilote NVIDIA de Terra, ou un noyau pour lequel il ne se compile pas | Comme `tests/containers/nvidia-update.sh`, cas `current-fedora` et `current-held` |
 | Un ancien Pixodrome, pour essayer le passage au nouveau | `dnf downgrade ./ANCIEN.rpm` ; `rpm -U` le refuse, car il n'est pas signé |
 | Une application courte et sans danger | Remplacer `/usr/share/pixodrome/modifications.toml` par une seule modification, avec `takes_effect = "restart"` |

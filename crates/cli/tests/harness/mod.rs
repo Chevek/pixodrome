@@ -1,9 +1,13 @@
-//! `pixodrome-cli apply` with the real root helper, on a simulated computer.
+//! `pixodrome-cli apply` with the real root helper, on a simulated computer. With the variable
+//! PIXODROME_RECORD, a directory, each test also writes there what it shows and does:
+//! tools/compare-output.sh compares two versions with that.
 
 #[path = "../../../application/tests/fake_computer/mod.rs"]
 pub mod fake_computer;
 
-use std::io::{self, BufRead, Read};
+use std::fs::File;
+use std::io::{self, BufRead, Read, Write};
+use std::path::Path;
 
 use fake_computer::FakeComputer;
 use pixodrome_cli::{Exit, Session, Terminal, run};
@@ -50,7 +54,33 @@ pub fn run_command(
         &mut errors,
     );
     let text = |bytes| String::from_utf8(bytes).unwrap();
-    (exit.unwrap(), text(output), text(errors))
+    let (exit, output, errors) = (exit.unwrap(), text(output), text(errors));
+    if let Some(directory) = std::env::var_os("PIXODROME_RECORD") {
+        let heading = format!("=== {arguments:?}, answers {answers:?}");
+        let ran = format!(
+            "--- {exit:?}, restarts {:?}\n--- by root {:#?}\n--- in the session {:#?}\n--- choices kept {:?}",
+            computer.asked_to_restart(),
+            computer.executed(),
+            computer.executed_in_session(),
+            std::fs::read_to_string(computer.saved_choices()).ok(),
+        );
+        let text = format!("{heading}\n{output}--- errors\n{errors}{ran}\n");
+        record(directory.as_ref(), &text);
+    }
+    (exit, output, errors)
+}
+
+/// At the end of the file of this test, which may run several commands.
+fn record(directory: &Path, text: &str) {
+    let program = std::env::current_exe().unwrap();
+    let program = program.file_name().unwrap().to_str().unwrap();
+    // Without the number that cargo adds, which changes with the code.
+    let program = program.rsplit_once('-').map_or(program, |(name, _)| name);
+    let thread = std::thread::current();
+    let test = thread.name().unwrap().replace("::", "-");
+    let path = directory.join(format!("{program}-{test}.txt"));
+    let file = File::options().create(true).append(true).open(path);
+    file.unwrap().write_all(text.as_bytes()).unwrap();
 }
 
 /// Time passes before each answer.
