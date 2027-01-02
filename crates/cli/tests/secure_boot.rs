@@ -11,11 +11,12 @@ use harness::fake_computer::fake_machine::{
 };
 use harness::fake_computer::{Build, Execution, FakeComputer};
 use harness::{run_apply, run_command};
+use pixodrome_application::background::BUILDING;
 use pixodrome_application::flow::DEFAULT_HAS_MODULE;
 use pixodrome_application::session::Restart;
 use pixodrome_cli::Exit;
 use pixodrome_engine::{
-    Answer, Catalogue, DRIVER_ELSEWHERE_CHECK, DRIVER_SIGNATURE_CHECK, Detection,
+    Answer, Catalogue, DRIVER_ELSEWHERE_CHECK, DRIVER_SIGNATURE_CHECK, Detection, EXPECTED_RESTART,
     FORMER_KEY_KERNELS_CHECK, FORMER_LOCAL_KEY, INSTALLED_CATALOGUE, LOCAL_KEY, Modification,
     analyse, load_catalogue,
 };
@@ -661,6 +662,49 @@ fn a_build_that_fails_during_the_precautions_closes_the_way_to_the_firmware() {
     assert_eq!(safe.restarts(), [Restart::FirmwareSettings]);
 }
 
+/// Nobody knows how far an interrupted application went. Without the password, it did not even start.
+#[test]
+fn without_a_report_the_precautions_are_not_said_to_be_undone() {
+    for (computer, expected) in [
+        (computer_with(off, KERNEL).killed_after(2), Exit::Incomplete),
+        (
+            computer_with(off, KERNEL).not_authorised(126),
+            Exit::NothingApplied,
+        ),
+    ] {
+        let (exit, output, _) = run_apply(None, &computer, &[], "c\ny\ny\n");
+        assert_eq!(exit, expected);
+        let why =
+            "\nDo not turn Secure Boot on: nothing confirms that what must come before was done.\n";
+        assert!(output.ends_with(why), "{output}");
+        assert_eq!(computer.restarts(), []);
+    }
+}
+
+/// Something else may start one once the precautions are applied.
+#[test]
+fn a_build_that_starts_after_the_precautions_closes_the_way_to_the_firmware() {
+    let computer = computer_with(off, KERNEL)
+        .building_a_driver(Build::Succeeds)
+        .when_run(
+            "set fedora-default",
+            Execution::succeeds()
+                .changing("check fedora-default", 0)
+                .changing(BUILDING, 0),
+        );
+    computer.machine.change_command(BUILDING, 1, "");
+    let (exit, output) = apply(&computer, &[], "c\ny\ny\n");
+    assert_eq!(exit, Exit::Success);
+    let (_, end) = output.split_once(AGREE).unwrap();
+    assert!(end.contains("(fedora-default): applied"), "{end}");
+    let told = "\nDo not restart yet: the build of a driver";
+    assert!(end.contains(told), "{end}");
+    assert!(!end.contains("othing was changed"), "{end}");
+    assert!(!end.contains("To turn Secure Boot on:"), "{end}");
+    assert!(!end.contains("Restart"), "{end}");
+    assert_eq!(computer.restarts(), []);
+}
+
 #[test]
 fn protected_games_then_its_key_come_before_secure_boot() {
     let applied = ["check fonts", "check fast-kernel", "check fast-driver"];
@@ -1088,6 +1132,37 @@ fn resuming_does_not_open_the_firmware_before_the_restart_of_a_new_driver() {
     );
     assert!(!output.contains("firmware settings?"), "{output}");
     assert_eq!(computer.restarts(), [Restart::Normal]);
+}
+
+/// An earlier application failed after its request: only the blue screen waits.
+#[test]
+fn what_waits_for_the_blue_screen_comes_before_the_firmware() {
+    let asked = |is_certain: bool| {
+        let computer = computer_with(off, &["check fonts"]);
+        let restart = format!(
+            r#"{{"modifications":[],
+                "mok_screen":{{"requests":["enroll"],"code_is_certain":{is_certain}}}}}"#
+        );
+        let restart = Ok(restart.as_bytes());
+        computer.machine.change_file(EXPECTED_RESTART, restart);
+        let (exit, output) = apply(&computer, &[], "c\n");
+        assert_eq!(exit, Exit::NothingApplied, "{output}");
+        assert_eq!(computer.executed(), [""; 0]);
+        assert_eq!(computer.restarts(), []);
+        let (_, end) = output.split_once("Your answer [K/c]: ").unwrap();
+        assert!(!end.contains("To turn Secure Boot on:"), "{end}");
+        assert!(!end.contains("firmware settings?"), "{end}");
+        let not_yet = "\nDo not turn Secure Boot on yet: a request of an earlier application";
+        let then = "\nThen restart normally, not into the firmware settings.";
+        let (before, advice) = end.split_once(not_yet).unwrap();
+        assert!(!before.contains("blue screen"), "{end}");
+        advice.split_once(then).unwrap().0.to_owned()
+    };
+    let steps = asked(true);
+    assert!(steps.contains("Choose \"Enroll MOK\""), "{steps}");
+    let steps = asked(false);
+    assert!(steps.contains("choose \"Continue boot\""), "{steps}");
+    assert!(!steps.contains("Enroll MOK"), "{steps}");
 }
 
 /// The same order as for any other plan.

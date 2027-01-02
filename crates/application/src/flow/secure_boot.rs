@@ -11,7 +11,8 @@ use pixodrome_engine::{
 use super::background_build::may_start_without_driver;
 use super::preliminaries::only_repairs_driver;
 use super::{
-    ChoicesOutcome, End, EndInputs, Preliminaries, PreliminaryInputs, RestartReason, RestartRequest,
+    ChoicesOutcome, CodeAdvice, CodeBeforeUpdates, End, EndInputs, Preliminaries,
+    PreliminaryInputs, RestartReason, RestartRequest,
 };
 use crate::{DriverBuild, Report, background};
 
@@ -50,7 +51,8 @@ pub enum SecureBootRefusal {
     /// turn it on again after a preparation that failed: only this change tries it again.
     RestartExpected,
     /// A driver is still being built, or its build failed: a restart now could leave no display, and
-    /// the settings of the firmware end with one. Only once asked: [`SecureBootChange::new`].
+    /// the settings of the firmware end with one. Only once asked: [`SecureBootChange::new`], then
+    /// [`FirmwareSettings::restart`].
     DriverBuild(DriverBuild),
     /// The NVIDIA driver could not be built for these installed kernels, one of which may start next,
     /// although systemd calls it a success. The same.
@@ -111,6 +113,16 @@ pub enum SecureBootNext<'a> {
     Prevented(Obstacle),
     /// This must be applied first.
     Prepare(SecureBootPreparation<'a>),
+    /// Nothing is to be applied, but a request of an earlier application waits for the MOK screen, and
+    /// is lost if the user cannot confirm it there. To restart normally first, without the settings of
+    /// the firmware, then to ask for the change again. No restart is given here.
+    RestartFirst {
+        /// What to do with the code of that application, before or during that restart.
+        advice: CodeAdvice,
+        /// The session is remote, and the next start waits on that screen for someone in front of the
+        /// computer.
+        needs_presence: bool,
+    },
     /// Nothing: the user can change it now.
     Firmware(FirmwareSettings<'a>),
 }
@@ -146,7 +158,7 @@ pub enum SecureBootPrepared<'a> {
     /// [`SecureBootPreparation::end`] proposes it. Then the user has to ask for the change again.
     RestartFirst,
     /// The user can turn Secure Boot on now.
-    Firmware(&'a FirmwareSettings<'a>),
+    Firmware(FirmwareSettings<'a>),
 }
 
 /// How the last application of the preparation ended, as only [`super::ApplyAuthorisation::send`]
@@ -221,7 +233,11 @@ impl SecureBootPreparation<'_> {
         if self.restart_first {
             return SecureBootPrepared::RestartFirst;
         }
-        SecureBootPrepared::Firmware(&self.settings)
+        SecureBootPrepared::Firmware(FirmwareSettings {
+            plan: &self.plan,
+            report,
+            ..self.settings.clone()
+        })
     }
 
     /// The end of its application, unless [`Self::after`] gives the settings of the firmware. It saves
@@ -245,11 +261,32 @@ impl SecureBootPreparation<'_> {
     }
 }
 
+/// Whether every kernel that may start next has its driver, after this plan and its report. The
+/// settings of the firmware end with a restart.
+fn check_drivers(
+    machine: &dyn Machine,
+    plan: &Plan,
+    report: &Report,
+) -> Result<(), SecureBootRefusal> {
+    if let Some(build) = background::now(machine) {
+        return Err(SecureBootRefusal::DriverBuild(build));
+    }
+    let kernels = may_start_without_driver(machine, plan, report);
+    if !kernels.is_empty() {
+        return Err(SecureBootRefusal::DriverNotBuilt { kernels });
+    }
+    Ok(())
+}
+
 /// The computer is ready for the change, in the settings of its firmware: to show the steps to follow
-/// there, then [`Self::restart`]. Once anything else is applied, this is no longer known: to make
-/// another [`SecureBootChange`].
+/// there, with [`Self::restart`]. Once anything else is applied, that only looks at the drivers again:
+/// to make another [`SecureBootChange`].
+#[derive(Clone)]
 pub struct FirmwareSettings<'a> {
     machine: &'a dyn Machine,
+    /// The last one that was applied, with its report. Without any, the one that the user saw.
+    plan: &'a Plan<'a>,
+    report: Report,
     choices: &'a Choices,
     /// What is still to do after the change, by identifier.
     remaining: Vec<String>,
@@ -269,16 +306,20 @@ pub enum FirmwareRestart {
 }
 
 impl FirmwareSettings<'_> {
-    /// **To call only to show it**: this saves the choices, so that no answer loses them.
-    pub fn restart(&self) -> FirmwareRestart {
+    /// **To call only to show it**: this saves the choices, so that no answer loses them. Something
+    /// else may have been applied since: refused, and nothing is saved, if a driver is not ready any
+    /// more. To ask for the change again then. It asks systemd and `akmods`: a window calls it from a
+    /// thread of its own.
+    pub fn restart(&self) -> Result<FirmwareRestart, SecureBootRefusal> {
+        check_drivers(self.machine, self.plan, &self.report)?;
         let reason = RestartReason::SecureBoot;
         let remaining = self.remaining.clone();
         let request = RestartRequest::new(self.machine, reason, self.choices, remaining);
-        if request.is_out_of_reach() {
+        Ok(if request.is_out_of_reach() {
             FirmwareRestart::OnSite(request.choices)
         } else {
             FirmwareRestart::Proposed(request)
-        }
+        })
     }
 }
 
@@ -289,16 +330,13 @@ impl<'a> SecureBootChange<'a> {
         inputs: SecureBootInputs<'a>,
     ) -> Result<Self, SecureBootRefusal> {
         let turn = SecureBootTurn::new(inputs.plan, inputs.analysis)?;
-        if let Some(build) = background::now(machine) {
-            return Err(SecureBootRefusal::DriverBuild(build));
-        }
-        let kernels = may_start_without_driver(machine, inputs.plan, &Report::default());
-        if !kernels.is_empty() {
-            return Err(SecureBootRefusal::DriverNotBuilt { kernels });
-        }
+        let report = Report::default();
+        check_drivers(machine, inputs.plan, &report)?;
         let remaining = inputs.plan.ids_to_run();
         let settings = FirmwareSettings {
             machine,
+            plan: inputs.plan,
+            report,
             choices: inputs.choices,
             remaining: remaining.into_iter().map(str::to_owned).collect(),
             has_personal_key: inputs.analysis.detection(Detection::PersonalKey) == Answer::Yes,
@@ -331,7 +369,14 @@ impl<'a> SecureBootChange<'a> {
                 let ignored = ignored.cloned();
                 let first = before.plan.ids_to_run();
                 let next = if first.is_empty() {
-                    SecureBootNext::Firmware(settings)
+                    // What Secure Boot needs does not wait there: it would be to prepare.
+                    match CodeBeforeUpdates::new(settings.machine, plan, false) {
+                        Some(code) => SecureBootNext::RestartFirst {
+                            advice: code.advice,
+                            needs_presence: code.needs_presence,
+                        },
+                        None => SecureBootNext::Firmware(settings),
+                    }
                 } else {
                     let is_later = |id: &String| !first.contains(&id.as_str());
                     settings.remaining.retain(is_later);

@@ -9,9 +9,7 @@ use pixodrome_application::flow::{
     RestartRefusal, UpdatesNext, is_remote_session, plan,
 };
 use pixodrome_application::session::{NotRestarted, Restart};
-use pixodrome_engine::{
-    Choices, INSTALLED_CATALOGUE, Machine, REMOTE_SESSION_CHECK, analyse, load_catalogue,
-};
+use pixodrome_engine::{Choices, REMOTE_SESSION_CHECK};
 
 use crate::before_updates::{before_updates, make_uncertain};
 use crate::code;
@@ -245,10 +243,7 @@ fn an_uncertain_code_needs_someone_in_front_but_asks_nothing() {
 /// What an interface says before the application.
 fn on_site(computer: &FakeComputer, choices: &Choices) -> OnSite {
     let machine = &computer.machine;
-    let catalogue = machine.read_file(INSTALLED_CATALOGUE).unwrap();
-    let catalogue = load_catalogue(&catalogue).unwrap();
-    let mut analysis = analyse(machine).unwrap();
-    analysis.check_states(machine, &catalogue);
+    let (catalogue, analysis) = computer.read();
     let planned = plan(machine, &catalogue, &analysis, choices.clone()).unwrap();
     OnSite::new(machine, &planned.plan)
 }

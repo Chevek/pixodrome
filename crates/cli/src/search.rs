@@ -4,7 +4,6 @@
 use std::io::{self, Write};
 
 use pixodrome_application::UnknownUpdates;
-use pixodrome_application::flow::RestartRequest;
 use pixodrome_application::update::held::HeldBack;
 use pixodrome_application::update::last::{LastResult, LastUpdate};
 
@@ -12,7 +11,6 @@ use crate::Session;
 use crate::apply::{Situation, printable};
 use crate::held_back::write_held_back;
 use crate::restart;
-use crate::resume::write_outcome;
 use crate::style::Style;
 use crate::update::asks;
 
@@ -190,15 +188,4 @@ pub fn asks_restart(
     let closing = restart::closing(situation.machine);
     let question = format!("Restart now? Save your work before{closing}. [y/N]");
     asks(output, situation.styles, &question, session.input)
-}
-
-/// The user has just agreed to it.
-pub fn restart(
-    situation: &Situation,
-    request: &RestartRequest,
-    session: &mut Session,
-    output: &mut dyn Write,
-) -> io::Result<()> {
-    write_outcome(&request.choices, situation.styles, output)?;
-    restart::restart(situation, session.restarter, request, output)
 }

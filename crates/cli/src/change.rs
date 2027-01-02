@@ -11,8 +11,8 @@ use pixodrome_application::flow::{
 use pixodrome_engine::{KernelRefusal, Obstacle, RefusedKernels, StoppedSoftware};
 
 use crate::apply::{
-    Applied, Situation, apply_after, finish, propose_restart, read_answer, write_driver_build,
-    write_numbered,
+    Applied, Situation, apply_after, finish, propose_restart, read_answer, write_code_advice,
+    write_driver_build, write_numbered,
 };
 use crate::background_build::write_not_built;
 use crate::commands::Display;
@@ -69,7 +69,7 @@ pub fn prepare(
     let change = match SecureBootChange::new(situation.machine, inputs) {
         Ok(change) => change,
         Err(refusal) => {
-            write_refusal(situation, &refusal, output)?;
+            write_refusal(situation, &refusal, false, output)?;
             return Ok(Exit::NothingApplied);
         }
     };
@@ -88,6 +88,31 @@ pub fn prepare(
             write_not_on(situation, output, &why)?;
             Ok(Exit::NothingApplied)
         }
+        SecureBootNext::RestartFirst {
+            advice,
+            needs_presence,
+        } => {
+            let styles = situation.styles;
+            let not_yet = styles.paint(Style::Warning, "Do not turn Secure Boot on yet");
+            writeln!(
+                output,
+                "\n{not_yet}: a request of an earlier application still waits for a blue screen, \
+                 called the MOK screen, and could be lost. Nothing was changed."
+            )?;
+            write_code_advice(output, styles, situation.plan, None, &advice)?;
+            if needs_presence {
+                remote::write_screen_waits(output, styles)?;
+            }
+            writeln!(
+                output,
+                "\n{}. Back in Fedora, run pixodrome-cli apply again and answer c again.",
+                styles.paint(
+                    Style::Action,
+                    "Then restart normally, not into the firmware settings"
+                )
+            )?;
+            Ok(Exit::NothingApplied)
+        }
         SecureBootNext::Firmware(settings) => {
             show_steps(situation, change.turn, false, &settings, session, output)?;
             Ok(Exit::NothingApplied)
@@ -98,9 +123,11 @@ pub fn prepare(
     }
 }
 
+/// `is_prepared`: what comes first has just been applied.
 fn write_refusal(
     situation: &Situation,
     refusal: &SecureBootRefusal,
+    is_prepared: bool,
     output: &mut dyn Write,
 ) -> io::Result<()> {
     match refusal {
@@ -116,6 +143,9 @@ fn write_refusal(
         | SecureBootRefusal::Unsupported
         | SecureBootRefusal::DriverModuleMissing
         | SecureBootRefusal::RestartExpected => {}
+    }
+    if is_prepared {
+        return Ok(());
     }
     writeln!(output, "Nothing was changed.")
 }
@@ -146,7 +176,8 @@ fn apply_first(
         write_numbered(output, styles, &after_restart(preparation))?;
     }
     const AGAIN: &str = "Once it is solved, run pixodrome-cli apply again and answer c again.";
-    const NOT_DONE: &str = "what must come before was not done.";
+    // After an interruption, a part of it may be done, or all of it.
+    const NOT_KNOWN: &str = "nothing confirms that what must come before was done.";
     let mut told = false;
     let applied = apply_after(
         &mut preparation.preliminaries(None),
@@ -160,9 +191,9 @@ fn apply_first(
             match preparation.after() {
                 SecureBootPrepared::Firmware(settings) => {
                     let turn = SecureBootTurn::On;
-                    return show_steps(situation, turn, true, settings, session, output);
+                    return show_steps(situation, turn, true, &settings, session, output);
                 }
-                SecureBootPrepared::NotDone => write_not_on(situation, output, NOT_DONE)?,
+                SecureBootPrepared::NotDone => write_not_on(situation, output, NOT_KNOWN)?,
                 SecureBootPrepared::Incomplete => {
                     let why = "what must come before is not done, as the report says";
                     write_not_on(situation, output, &format!("{why}. {AGAIN}"))?;
@@ -188,7 +219,7 @@ fn apply_first(
         Applied::NotSent(exit) => Ok(exit),
         Applied::Sent(exit) => {
             if !told {
-                write_not_on(situation, output, NOT_DONE)?;
+                write_not_on(situation, output, NOT_KNOWN)?;
             }
             Ok(exit)
         }
@@ -219,7 +250,10 @@ fn show_steps(
     output: &mut dyn Write,
 ) -> io::Result<()> {
     let styles = situation.styles;
-    let restart = settings.restart();
+    let restart = match settings.restart() {
+        Ok(restart) => restart,
+        Err(refusal) => return write_refusal(situation, &refusal, is_prepared, output),
+    };
     let change = ChangeSteps {
         turn,
         is_prepared,

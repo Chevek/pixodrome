@@ -9,13 +9,14 @@ use pixodrome_application::flow::{
 use pixodrome_application::session::{Interrupted, NotRestarted, Restarter};
 use pixodrome_engine::{Desktop, Machine};
 
-use crate::Terminal;
 use crate::apply::Situation;
 use crate::remote::FORGET_FIRMWARE;
+use crate::resume::write_outcome;
 use crate::style::Style;
 use crate::text::desktop;
 use crate::update::UNDO;
 use crate::wrap::Wrapped;
+use crate::{Session, Terminal};
 
 /// What the user must also know, in whole sentences. All can be empty.
 #[derive(Default)]
@@ -114,6 +115,18 @@ fn what_the_desktop_does(asked: RestartingDesktop) -> String {
         _ => "",
     };
     sentences(&[&place, locked, asks, without_answer, own_terminal])
+}
+
+/// The user has just agreed to this one, after updates: what became of the choices, then
+/// [`restart`].
+pub fn restart_as_agreed(
+    situation: &Situation,
+    request: &RestartRequest,
+    session: &mut Session,
+    output: &mut dyn Write,
+) -> io::Result<()> {
+    write_outcome(&request.choices, situation.styles, output)?;
+    restart(situation, session.restarter, request, output)
 }
 
 /// Asks the desktop or systemd to restart, and says so if it does not.
