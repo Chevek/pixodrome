@@ -8,6 +8,7 @@ use harness::fake_computer::fake_machine::{
 };
 use harness::fake_computer::{Build, Execution, FakeComputer};
 use harness::{run_apply, run_command};
+use pixodrome_application::background::BUILDING;
 use pixodrome_application::flow::DEFAULT_HAS_MODULE;
 use pixodrome_application::session::Restart;
 use pixodrome_cli::Exit;
@@ -633,6 +634,30 @@ fn a_build_that_fails_during_the_precautions_closes_the_way_to_the_firmware() {
     let (_, output) = apply(&safe, &[], "c\ny\ny\n");
     assert!(output.contains(FIRMWARE_QUESTION), "{output}");
     assert_eq!(safe.restarts(), [Restart::FirmwareSettings]);
+}
+
+/// Something else may start one once the precautions are applied.
+#[test]
+fn a_build_that_starts_after_the_precautions_closes_the_way_to_the_firmware() {
+    let computer = computer_with(off, KERNEL)
+        .building_a_driver(Build::Succeeds)
+        .when_run(
+            "set fedora-default",
+            Execution::succeeds()
+                .changing("check fedora-default", 0)
+                .changing(BUILDING, 0),
+        );
+    computer.machine.change_command(BUILDING, 1, "");
+    let (exit, output) = apply(&computer, &[], "c\ny\ny\n");
+    assert_eq!(exit, Exit::Success);
+    let (_, end) = output.split_once(AGREE).unwrap();
+    assert!(end.contains("(fedora-default): applied"), "{end}");
+    let told = "\nDo not restart yet: the build of a driver";
+    assert!(end.contains(told), "{end}");
+    assert!(!end.contains("othing was changed"), "{end}");
+    assert!(!end.contains("To turn Secure Boot on:"), "{end}");
+    assert!(!end.contains("Restart"), "{end}");
+    assert_eq!(computer.restarts(), []);
 }
 
 #[test]

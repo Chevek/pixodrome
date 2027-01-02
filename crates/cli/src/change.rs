@@ -69,7 +69,7 @@ pub fn prepare(
     let change = match SecureBootChange::new(situation.machine, inputs) {
         Ok(change) => change,
         Err(refusal) => {
-            write_refusal(situation, &refusal, output)?;
+            write_refusal(situation, &refusal, false, output)?;
             return Ok(Exit::NothingApplied);
         }
     };
@@ -98,9 +98,11 @@ pub fn prepare(
     }
 }
 
+/// `is_prepared`: what comes first has just been applied.
 fn write_refusal(
     situation: &Situation,
     refusal: &SecureBootRefusal,
+    is_prepared: bool,
     output: &mut dyn Write,
 ) -> io::Result<()> {
     match refusal {
@@ -116,6 +118,9 @@ fn write_refusal(
         | SecureBootRefusal::Unsupported
         | SecureBootRefusal::DriverModuleMissing
         | SecureBootRefusal::RestartExpected => {}
+    }
+    if is_prepared {
+        return Ok(());
     }
     writeln!(output, "Nothing was changed.")
 }
@@ -160,7 +165,7 @@ fn apply_first(
             match preparation.after() {
                 SecureBootPrepared::Firmware(settings) => {
                     let turn = SecureBootTurn::On;
-                    return show_steps(situation, turn, true, settings, session, output);
+                    return show_steps(situation, turn, true, &settings, session, output);
                 }
                 SecureBootPrepared::NotDone => write_not_on(situation, output, NOT_DONE)?,
                 SecureBootPrepared::Incomplete => {
@@ -219,7 +224,10 @@ fn show_steps(
     output: &mut dyn Write,
 ) -> io::Result<()> {
     let styles = situation.styles;
-    let restart = settings.restart();
+    let restart = match settings.restart() {
+        Ok(restart) => restart,
+        Err(refusal) => return write_refusal(situation, &refusal, is_prepared, output),
+    };
     let change = ChangeSteps {
         turn,
         is_prepared,

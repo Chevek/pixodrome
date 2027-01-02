@@ -671,8 +671,8 @@ Les deux premières étapes refusent avec leur raison, `SecureBootRefusal`. Rien
 | `Unsupported` | ce firmware n'a pas Secure Boot, ou l'ordinateur a démarré en BIOS ancien |
 | `DriverModuleMissing` | le pilote NVIDIA est à réparer d'abord |
 | `RestartExpected` | un redémarrage est attendu. Sauf pour reprendre une préparation en échec : activer est alors la seule façon de la relancer |
-| `DriverBuild` | un pilote se compile encore, ou sa compilation a échoué. Seulement à l'étape 2 |
-| `DriverNotBuilt` | le pilote NVIDIA n'a pas pu être compilé pour ces noyaux (`kernels`), dont l'un peut démarrer. Seulement à l'étape 2 |
+| `DriverBuild` | un pilote se compile encore, ou sa compilation a échoué. Seulement à l'étape 2, puis par `FirmwareSettings::restart` |
+| `DriverNotBuilt` | le pilote NVIDIA n'a pas pu être compilé pour ces noyaux (`kernels`), dont l'un peut démarrer. De même |
 
 À montrer avant toute autre question, pour activer seulement : `refused_kernels`, les noyaux que Secure Boot refuserait ; `stopped_software`, les logiciels qu'il arrêterait, à coup sûr ou non (`is_certain`) ; `default_kernel_ignored`, le menu de démarrage qui ignore le noyau par défaut.
 
@@ -694,7 +694,7 @@ Les deux premières étapes refusent avec leur raison, `SecureBootRefusal`. Rien
 
 **La fin**, pour `Incomplete`, `DriverNotBuilt` et `RestartFirst`, est celle de `SecureBootPreparation::end`, à montrer comme [toute autre](#après-le-bilan) : le parcours y tient compte de ce que l'utilisateur allait faire. Elle retient les choix, donc l'appeler une seule fois. `None` : aucun bilan n'est arrivé, suivre [le code MOK](#le-code-mok), « Application finie sans bilan ».
 
-`FirmwareSettings`, dans les deux cas `Firmware` : `has_personal_key` dit de ne jamais restaurer les clés d'usine. `restart`, à appeler quand on montre les étapes, retient les choix, puis donne `Proposed`, la [demande](#demander-le-redémarrage) à proposer, ou, à distance, `OnSite` : rien à proposer, les étapes sont à suivre devant l'ordinateur. Ne plus s'en servir si autre chose a été appliqué entre-temps : refaire un `SecureBootChange`.
+`FirmwareSettings`, dans les deux cas `Firmware` : `has_personal_key` dit de ne jamais restaurer les clés d'usine. `restart`, à appeler quand on montre les étapes, vérifie de nouveau les pilotes, car autre chose a pu être appliqué entre-temps. Si l'un n'est plus prêt, il refuse avec `DriverBuild` ou `DriverNotBuilt`, sans rien retenir : ne pas montrer les étapes, et dire pourquoi. Sinon, il retient les choix, puis donne `Proposed`, la [demande](#demander-le-redémarrage) à proposer, ou, à distance, `OnSite` : rien à proposer, les étapes sont à suivre devant l'ordinateur. Il interroge systemd et `akmods` : hors du fil de l'interface. Il ne revoit que les pilotes : si l'interface sait qu'autre chose a été appliqué, refaire un `SecureBootChange`.
 
 ### Demander le redémarrage
 
@@ -752,7 +752,7 @@ Les choix de l'utilisateur, gardés avant un redémarrage pour les reprendre apr
 |---|---|
 | `flow::End::new`, `SecureBootPreparation::end` | après une application, ou sans rien à appliquer : retient les choix à la place des précédents, si un redémarrage est proposé et qu'il reste quelque chose à faire ou à confirmer. Les oublie s'ils ont servi, sauf après la seule réparation du pilote NVIDIA. Sans demander l'accord. Voir [Après le bilan](#après-le-bilan) |
 | `flow::Preliminaries` | retient les choix juste avant la question, pour une mise à jour déjà programmée ; seulement après le oui, pour des paquets changés depuis le démarrage. Voir [Les préalables](#les-préalables) |
-| `flow::FirmwareSettings::restart` | avant de changer Secure Boot : retient les choix, avec ce que le plan a encore à faire ensuite. Voir [Changer Secure Boot](#changer-secure-boot) |
+| `flow::FirmwareSettings::restart` | avant de changer Secure Boot, si aucun pilote ne l'empêche : retient les choix, avec ce que le plan a encore à faire ensuite. Voir [Changer Secure Boot](#changer-secure-boot) |
 | `flow::plan` | le plan, à partir de choix donnés ; pour des choix retenus, `SavedChoices::resume`. Ne pas appeler `compute_plan`, du moteur, qui oublierait le choix du noyau. Y ajoute le noyau Fedora par défaut, s'il a été choisi avant. La rappeler à chaque choix changé, avec la même analyse. Donner ensuite au parcours les `choices` qu'elle rend |
 | `flow::SavedChoices::left_unused` | si l'utilisateur donne d'autres choix à appliquer : les choix retenus, s'il y en a. L'appeler avant de montrer le plan, et dire qu'ils existent, que cette application ne s'en sert pas et comment les reprendre. Ne les oublie pas |
 | `flow::SavedChoices::read` | les choix retenus, à proposer à la reprise. Rend aussi `date`, le jour en UTC, et `has_restarted`, `None` si c'est inconnu. Rend `None` si le fichier manque, a plus de 30 jours, ou n'est pas exactement ce que Pixodrome écrit |
