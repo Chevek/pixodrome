@@ -189,8 +189,41 @@ accepted 'sleep "$pause"'
 accepted "podman run --rm fedora sleep 600"
 background=1
 accepted "gh pr checks 115 --watch"
-accepted "until [[ -e done ]]; do sleep 60; done"
+# A wait that may never end: on 02/01/2027, the first of these loops found itself for 6 hours.
+refused "while pgrep -f ticket-277/old-all.sh >/dev/null; do sleep 5; done; cat diff.txt"
+refused "until [[ -e done ]]; do sleep 60; done"
+refused "while true; do grep -q passed trial.log && break; sleep 5; done"
+refused "bash -c 'until [[ -e done ]]; do sleep 5; done'"
+accepted "timeout 1800 bash -c 'until [[ -e done ]]; do sleep 60; done'; cat done"
+accepted 'until [[ -e done ]] || ((SECONDS > 600)); do sleep 5; done'
+accepted "for i in {1..100}; do [[ ! -e done ]] || break; sleep 5; done"
+accepted 'while read -r name; do tests/containers/leftovers.sh 45 "$name"; done < names'
+accepted 'while IFS= read -r name; do podman rm "$name"; sleep 1; done < names'
+accepted "timeout 600 tail --pid=1234 -f /dev/null"
+accepted "until grep -q 'a \` alone' log; do sleep 1; ((SECONDS < 60)) || break; done"
+accepted "podman exec here bash -c 'until [[ -e done ]]; do sleep 5; done'"
 background=""
+refused "while pgrep -f old-all.sh > /dev/null; do sleep 5; done"
+refused "until ! pgrep -af old-all.sh; do :; done"
+refused 'while [[ -n $(pgrep -f old-all.sh) ]]; do sleep 5; done'
+refused "while true; do pgrep -f old-all.sh || break; sleep 5; done"
+refused "timeout 600 bash -c 'while pgrep -f old-all.sh; do sleep 5; done'"
+accepted "while pgrep -x rustc; do sleep 5; done"
+accepted "until [[ -e done ]]; do sleep 5; done"
+accepted "pgrep -af old-all.sh; while read -r line; do echo x; done < list"
+accepted $'cat > wait.sh <<E\nwhile pgrep -f x; do sleep 5; done\nE'
+
+# The code of another command: a failure of tools/check.sh was read as 0.
+refused 'tools/check.sh > log; echo "$d $(git log -1 --format=%h) check: $?"'
+refused 'tools/check.sh; printf "%s %s\n" "$(date)" $?'
+refused 'tools/check.sh; echo `date` ${?}'
+refused 'for v in 44 45; do x $v; echo "$(date +%T) $v $?"; done'
+accepted 'tools/check.sh; code=$?; echo "$(date) $code"'
+accepted 'tools/check.sh; echo "$? $(date)"'
+accepted 'tools/check.sh; echo "$((SECONDS / 60)) min, $?"'
+accepted 'echo "$(tools/check.sh > log; echo $?) at $(date)"'
+accepted "echo 'no \$? here' \"\$(date)\""
+accepted "echo 'a \` alone' \$?"
 
 # What others read.
 submitted "gh issue create --repo CachyOS/copr-linux-cachyos --title x --body y"

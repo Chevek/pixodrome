@@ -370,6 +370,95 @@ def slow(words, in_background):
         )
 
 
+def searches_command_lines(words):
+    """pgrep -f, as a command or in a substitution."""
+    found = simple(list(words))
+    for word in words:
+        try:
+            found += [command for inner in substitutions(word) for command in simple(inner)]
+        except ValueError:  # a text in quotes, with a single `
+            pass
+    return any(name_of(c.words[0]) == "pgrep" and has_flag(c.words[1:], "f", "--full") for c in found)
+
+
+def script_of(words):
+    """What "bash -c" runs here, and whether "timeout" ends it. Not in a container or a machine."""
+    limited = False
+    words = [w for w in words if w not in KEYWORDS and not ASSIGNMENT.match(w)]
+    if words and name_of(words[0]) not in {*WRAPPERS, "bash", "sh"}:
+        return None, False
+    for i, word in enumerate(words):
+        limited = limited or name_of(word) == "timeout"
+        if name_of(word) in {"bash", "sh"}:
+            options = [j for j in range(i + 1, len(words) - 1) if re.fullmatch(r"-[a-z]*c", words[j])]
+            return (words[options[0] + 1] if options else None), limited
+    return None, False
+
+
+def loops(text, limited=False):
+    """Each "while" and "until", with those of "bash -c": its condition, all its commands, and
+    whether "timeout" ends it."""
+    opened = []
+    for words in commands(text):
+        words = list(words)
+        script, ends = script_of(words)
+        if script:
+            yield from loops(script, limited or ends)
+        while words and words[0] in KEYWORDS | {"for", "select", "done"}:
+            word = words.pop(0)
+            if word in {"while", "until", "for", "select"}:
+                opened.append((word, [], []))
+            elif word == "do" and opened:
+                opened[-1] = (*opened[-1][:2], opened[-1][2] or [["do"]])
+            elif word == "done" and opened:
+                kind, condition, body = opened.pop()
+                if kind in {"while", "until"}:
+                    yield condition, condition + body, limited
+        if words:
+            for _, condition, body in opened:
+                (body or condition).append(words)
+
+
+def waits_without_end(text, in_background):
+    for condition, every, limited in loops(text):
+        sleeps = any(name_of(command.words[0]) == "sleep" for words in every for command in simple(list(words)))
+        if any(map(searches_command_lines, every if sleeps else condition)):
+            refuse(
+                "pgrep -f also finds the shell of this very loop, which then never ends: one waited for 6 hours. Keep "
+                "the number of what you start ($!) and use: wait NUMBER, or timeout 600 tail --pid=NUMBER -f /dev/null. "
+                "The end of a background task is announced: nothing has to wait for it."
+            )
+        reads = any(name_of(command.words[0]) == "read" for words in condition for command in simple(list(words)))
+        counts = re.search(r"\bSECONDS\b", text)
+        if in_background and sleeps and not (limited or reads or counts):
+            refuse(
+                "If what this loop waits for never comes, nobody will know. Give it a limit: timeout 1800 bash -c "
+                "'until ...; do sleep 5; done'. Or use Monitor, which has one. The end of a background task is "
+                "announced: nothing has to wait for it."
+            )
+
+
+def shows_another_code(words):
+    """echo "$(date) $?": the code is the one of date."""
+    if name_of(words[0]) not in {"echo", "printf"}:
+        return
+    text, i, substituted = "\n".join(words[1:]), 0, False
+    while i < len(text):
+        if text.startswith("$((", i):
+            i = end_of_substitution(text, i + 2)
+        elif text.startswith("$(", i):
+            i, substituted = end_of_substitution(text, i + 2), True
+        elif text[i] == "`" and "`" in text[i + 1 :]:
+            i, substituted = text.index("`", i + 1) + 1, True
+        elif substituted and re.match(r"\$(\?|\{\?\})", text[i:]):
+            refuse(
+                "This $? is the code of the $(...) before it, not of the command before this line: a failure was read "
+                "as 0. Write: COMMAND; code=$?; echo \"$(...) $code\""
+            )
+        else:
+            i += 1
+
+
 def run(*command, cwd):
     result = subprocess.run(command, cwd=cwd, capture_output=True, text=True, timeout=20)
     return result.stdout.strip() if result.returncode == 0 else ""
@@ -600,12 +689,14 @@ def judge(call):
         return  # bash will say what is wrong
     kills(all_commands, text)
     builds_in_memory(text)
+    waits_without_end(text, bool(call["tool_input"].get("run_in_background")))
     branch = None
     for i, (words, _, has_input) in enumerate(all_commands):
         place = directory_after(words, all_commands[:i], text, place)
         cwd = place or repository
         computer(words)
         waits_for_an_answer(words, has_input)
+        shows_another_code(words)
         slow(words, bool(call["tool_input"].get("run_in_background")))
         if name_of(words[0]) == "git":
             push(words, cwd, branch)
