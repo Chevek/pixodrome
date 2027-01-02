@@ -236,7 +236,12 @@ impl SecureBootPreparation<'_> {
             catalogue: self.catalogue,
             is_resumed: self.is_resumed,
         };
-        Some(End::before_secure_boot(self.settings.machine, &inputs))
+        let later = &self.settings.remaining;
+        Some(End::before_secure_boot(
+            self.settings.machine,
+            &inputs,
+            later,
+        ))
     }
 }
 

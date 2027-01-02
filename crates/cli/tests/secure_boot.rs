@@ -3,6 +3,9 @@
 
 mod harness;
 
+use std::fs;
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use harness::fake_computer::fake_machine::{
     FakeMachine, LOCAL_CERTIFICATE, enrolled_local_key, unknown_mok,
 };
@@ -602,24 +605,47 @@ fn a_kernel_left_without_its_driver_closes_the_way_to_the_firmware() {
     }
 }
 
-/// What came before Secure Boot may be what leaves a kernel without its driver.
+/// What came before Secure Boot may be what leaves the default kernel without its driver. This check
+/// of it ends with that code then.
+fn building_nothing_for_the_default_kernel(default_has_module: i32) -> FakeComputer {
+    let followed =
+        |machine: FakeMachine| off(machine).file("/etc/default/grub", "GRUB_DEFAULT=saved\n");
+    let computer = computer_with(followed, KERNEL)
+        .having_silently_failed_to_build_for(&[NEW])
+        .when_run(
+            "set fedora-default",
+            Execution::succeeds()
+                .changing("check fedora-default", 0)
+                .changing(DEFAULT_HAS_MODULE, default_has_module),
+        );
+    computer.machine.change_command(DEFAULT_HAS_MODULE, 0, "");
+    computer
+}
+
+/// The user repairs the driver first, then resumes what these choices still give.
+#[test]
+fn resumed_choices_stay_saved_if_only_the_preparation_was_applied() {
+    let computer = building_nothing_for_the_default_kernel(1);
+    computer.machine.change_command("check fonts", 1, "");
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let choices = json!({
+        "format": 1, "saved_at": now.as_secs(), "boot_id": "before", "awaited": "restart",
+        "remaining": ["fonts"], "added": [], "refused": [],
+    });
+    let file = computer.saved_choices();
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, choices.to_string()).unwrap();
+    let (exit, output) = apply(&computer, &["--resume"], "c\ny\n");
+    assert_eq!(exit, Exit::Success, "{output}");
+    assert_eq!(computer.executed(), ["set fedora-default"]);
+    assert!(output.contains(NOT_BUILT), "{output}");
+    let kept: Value = serde_json::from_str(&fs::read_to_string(file).unwrap()).unwrap();
+    assert_eq!(kept, choices);
+}
+
 #[test]
 fn a_build_that_fails_during_the_precautions_closes_the_way_to_the_firmware() {
-    let computer = |default_has_module: i32| {
-        let followed =
-            |machine: FakeMachine| off(machine).file("/etc/default/grub", "GRUB_DEFAULT=saved\n");
-        let computer = computer_with(followed, KERNEL)
-            .having_silently_failed_to_build_for(&[NEW])
-            .when_run(
-                "set fedora-default",
-                Execution::succeeds()
-                    .changing("check fedora-default", 0)
-                    .changing(DEFAULT_HAS_MODULE, default_has_module),
-            );
-        computer.machine.change_command(DEFAULT_HAS_MODULE, 0, "");
-        computer
-    };
-    let broken = computer(1);
+    let broken = building_nothing_for_the_default_kernel(1);
     let (exit, output) = apply(&broken, &[], "c\ny\ny\n");
     assert_eq!(exit, Exit::Success);
     let (_, end) = output.split_once(AGREE).unwrap();
@@ -629,7 +655,7 @@ fn a_build_that_fails_during_the_precautions_closes_the_way_to_the_firmware() {
     assert_eq!(broken.restarts(), []);
 
     // A kernel that has the driver still starts by default.
-    let safe = computer(0);
+    let safe = building_nothing_for_the_default_kernel(0);
     let (_, output) = apply(&safe, &[], "c\ny\ny\n");
     assert!(output.contains(FIRMWARE_QUESTION), "{output}");
     assert_eq!(safe.restarts(), [Restart::FirmwareSettings]);
