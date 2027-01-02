@@ -2,12 +2,12 @@
 
 **Question :** quelles parties du code gêneront les étapes 5 à 8 de la [feuille de route](../docs/feuille-de-route.md), et quand les réorganiser ? À lire avant la spec d'une de ces étapes, et avant toute nouvelle revue d'architecture.
 
-Revue du 30/12/2026, par lecture seule du code, sans essai. **Ce sont des propositions : le mainteneur n'a décidé que la première et la cinquième.** Une fois choisie, chacune se discute, puis reçoit sa spec. Le code bouge : revérifier les preuves avant d'agir. Elles nomment des fichiers et des fonctions, pas des lignes.
+Revue du 30/12/2026, par lecture seule du code, sans essai. **Ce sont des propositions : le mainteneur n'a décidé que la première, la deuxième et la cinquième.** Une fois choisie, chacune se discute, puis reçoit sa spec. Le code bouge : revérifier les preuves avant d'agir. Elles nomment des fichiers et des fonctions, pas des lignes.
 
 | Proposition | Conseil | Quand |
 |---|---|---|
 | 1. Un parcours commun aux interfaces | décidée | [spec nº 186](https://github.com/Chevek/pixodrome/issues/186), puis tranche 2, [spec nº 269](https://github.com/Chevek/pixodrome/issues/269) |
-| [2. Toute la décision derrière `decide`](#2-toute-la-décision-derrière-decide) | fort | avant l'étape 6, possible dès maintenant |
+| [2. Toute la décision derrière `decide`](#2-toute-la-décision-derrière-decide) | décidée | [spec nº 290](https://github.com/Chevek/pixodrome/issues/290), avant la spec de l'étape 6 |
 | [3. Un seul endroit qui reconnaît un noyau](#3-un-seul-endroit-qui-reconnaît-un-noyau) | fort | début de l'étape 6 |
 | [4. L'image d'Universal Blue à part du pilote](#4-limage-duniversal-blue-à-part-du-pilote) | à étudier | premier ticket du noyau OGC, étape 6 |
 | [5. Une étape sans root à part entière](#5-une-étape-sans-root-à-part-entière) | faite, sauf l'étape guidée | [ticket nº 218](https://github.com/Chevek/pixodrome/issues/218) |
@@ -17,15 +17,16 @@ Revue du 30/12/2026, par lecture seule du code, sans essai. **Ce sont des propos
 
 ## 2. Toute la décision derrière `decide`
 
-**Problème.** `crates/engine/src/decision.rs` annonce que rien d'autre ne décide du noyau, du pilote et de la clé. Mais `crates/engine/src/decided.rs` corrige la décision après coup, là où la preuve (`crates/engine/src/decision/proof.rs`) ne regarde pas.
+**Problème.** `crates/engine/src/decision.rs` annonçait que rien d'autre ne décide du noyau, du pilote et de la clé. Mais `crates/engine/src/decided.rs` corrigeait la décision après coup, là où la preuve (`crates/engine/src/decision/proof.rs`) ne regarde pas.
 
 **Idée.** Les faits donnés à `decide` disent aussi que le pilote a une mise à jour à recevoir, et chaque refus garde sa cause. `decided.rs` ne fait plus que traduire.
 
 **Preuves**
 
-- `postpone_update` réécrit une décision déjà rendue ; `follow_with` ajoute la clé locale à ce qui est demandé.
+- Fait : « aucun noyau à signer » est un fait ([ticket nº 291](https://github.com/Chevek/pixodrome/issues/291)) ; compléter le pilote est une étape de `decide` ([nº 292](https://github.com/Chevek/pixodrome/issues/292)), qui demande aussi la clé locale qu'il lui faut ([nº 293](https://github.com/Chevek/pixodrome/issues/293)). Le plan n'ajoute plus rien à la demande.
+- Reste : avant d'activer Secure Boot, `settle` (`crates/engine/src/decided.rs`) ramène toutes les étapes en un seul passage, et `next_steps` devine ce que chacune attend. `Follower::later`, dans le même fichier, tait aussi une étape que `decide` a remise à plus tard : compléter le pilote déjà là, s'il est refusé par Secure Boot ou si c'est « Protected Games ». Avant d'activer Secure Boot, cette étape peut donc manquer dans la liste appliquée.
 - `kernels_not_ready` (`crates/engine/src/decided/readiness.rs`) refait la table « qui a signé, quelle clé est là », déjà dans `crates/engine/src/decision/decide/steps.rs`.
-- Seuls `acceptance.rs` et `told.rs` couvrent ces corrections, sur un ordinateur simulé sur 211.
+- Seuls `acceptance.rs` et `told.rs` couvrent ce qui reste, sur un ordinateur simulé sur 211.
 
 **Gain.** La preuve couvre toute la décision. Le noyau OGC devient une table à compléter, et le compilateur réclame chaque cas.
 

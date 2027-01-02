@@ -279,6 +279,11 @@ _Avoid_: pilote
 **Module** du **pilote de Terra** qu'`akmods` seul, sans Pixodrome, a laissé coupé, ou n'a pas pu compiler faute de place. Le noyau concerné attend, et un plus ancien démarre. Pixodrome le compile de nouveau, sur le disque s'il le faut. Pas un **noyau gardé** : là, le pilote ne se compile pas.
 _En anglais_: unfinished driver
 
+**Pilote à compléter**:
+Pilote NVIDIA de Pixodrome, en place, dont les commandes ont encore quelque chose à faire : une partie manque, ou une mise à jour existe. Il peut très bien marcher. Pas un **module inachevé**, ni un pilote sans son **module**, qui demande une **réparation du pilote**.
+_En anglais_: driver to complete
+_Avoid_: pilote inachevé, pilote cassé, pilote à réparer
+
 **Module compilé d'avance**:
 Module du pilote de Terra, compilé avant que la mise à jour préalable ou un changement de pilote soit installé, pour que le premier démarrage l'ait déjà.
 _En anglais_: module built before the updates

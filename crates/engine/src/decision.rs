@@ -1,7 +1,12 @@
-//! Which kernel, which NVIDIA driver and which key: the whole decision, from what is known of the
-//! computer and from what the user asks for. The plan follows [`decide`], in `decided.rs`, and the root
-//! helper judges every list with [`check`], in `review.rs`. Nothing else decides of them. See
-//! docs/adr/0011.
+//! Which kernel, which NVIDIA driver and which key: the decision, from what is known of the computer
+//! and from what the user asks for. The plan follows [`decide`], in `decided.rs`, and the root helper
+//! judges every list with [`check`], in `review.rs`. See docs/adr/0011.
+//!
+//! Every step comes from [`decide`], also what completes the driver that is there and the key that this
+//! takes: the plan adds none. It still works out a few things by itself, which the proof does not see:
+//! all the steps in a single pass before Secure Boot is turned on, what each step of later waits for,
+//! whether it tells what is left to do later to the driver that is there, or does it in this single pass
+//! (`Follower::later`), and why a kernel or a driver is refused or not ready for Secure Boot.
 //!
 //! Two pure functions, which share only the types of this file:
 //!
@@ -69,7 +74,15 @@ pub(crate) struct Facts {
     pub(crate) firmware: Firmware,
     pub(crate) keys: Keys,
     pub(crate) driver: InstalledDriver,
+    /// Whether something is left to do to the driver of Pixodrome that is there: a part that lacks, or
+    /// an update. Without an answer, its commands look for it again. Never one whose entry is no longer
+    /// for this computer, and a missing module is another fact. Only [`decide`] counts on it.
+    pub(crate) driver_to_complete: Answer,
     pub(crate) cachyos: InstalledCachyos,
+    /// The CachyOS kernels that are there have no file in /boot, for certain: nothing can sign them,
+    /// and none can start by default. Only looked for once the local key could sign them. [`check`]
+    /// does not count on it: the root helper only sees that they are not signed.
+    pub(crate) has_no_kernel_to_sign: bool,
     /// Whether Secure Boot would start the kernels that are neither of Fedora nor signed by Pixodrome.
     /// Yes without any, and only asked in Setup Mode.
     pub(crate) accepts_other_kernels: Answer,
@@ -272,14 +285,11 @@ pub(crate) struct Wish {
     pub(crate) driver: Option<DriverWish>,
     pub(crate) kernel: Option<KernelWish>,
     pub(crate) protected_games: Option<GamesWish>,
-    /// The local key, also for what is already there.
+    /// The local key, also for what is already there. [`decide`] brings it by itself for what needs it.
     pub(crate) local_key: bool,
     /// The user names the place by default of the CachyOS kernel, and not only this kernel: it comes
     /// even if the one of Fedora has just taken it and waits for the restart.
     pub(crate) names_cachyos_default: bool,
-    /// Not a wish: the CachyOS kernels that are there have no file in /boot. Nothing can sign them,
-    /// and none can start by default. The root helper only sees that they are not signed.
-    pub(crate) has_no_kernel_to_sign: bool,
     pub(crate) refused: Refused,
 }
 
@@ -459,11 +469,12 @@ pub(crate) struct Decision {
     pub(crate) now: Vec<Step>,
     /// All that the same request still does after, in order, if the MOK screen is confirmed.
     pub(crate) later: Vec<Step>,
-    /// What is already there and that this goal is made of. Its entry may still have an update, or
-    /// be incomplete: only its state tells.
+    /// What is already there and that this goal is made of. The entry of a kernel may still have an
+    /// update: only its state tells. What is left to do to a driver is a step, now or later.
     pub(crate) kept: Vec<Step>,
-    /// The driver that is there, but whose key is perhaps not enrolled: it stays as it is, and its
-    /// commands never run. One that is surely refused is in neither list.
+    /// The driver that is there, but whose key is perhaps not enrolled: it stays as it is, and nothing
+    /// is left to do to it. One that is surely refused, or to complete without any key to come, is in
+    /// neither list.
     pub(crate) stays_as_is: Option<Driver>,
     /// One cause, one note.
     pub(crate) notes: Vec<Note>,

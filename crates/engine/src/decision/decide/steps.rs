@@ -68,11 +68,16 @@ impl<'a> Steps<'a> {
         }
         if self.is_repair() {
             self.repair_first();
+        } else {
+            self.complete_driver();
         }
         self.now.sort_by_key(Step::place);
         self.later.sort_by_key(Step::place);
         let (kept, notes) = (self.kept(goal), self.notes(goal));
-        let stays_as_is = self.driver.filter(|_| self.keeps_driver_as_is());
+        let is_whole = self.request.facts.driver_to_complete == Answer::No;
+        let stays_as_is = self
+            .driver
+            .filter(|_| is_whole && self.keeps_driver_as_is());
         Ok(Decision {
             goal,
             now: self.now,
@@ -106,7 +111,7 @@ impl<'a> Steps<'a> {
         self.request.facts.keys.local == LocalKey::Enrolled
     }
 
-    /// Only for what the user asks for, now or before.
+    /// Only for what the user asks for, now or before: see docs/adr/0011.
     fn needs_local_key(&self) -> bool {
         if !self.is_checked() || self.has_local_key() {
             return false;
@@ -120,7 +125,9 @@ impl<'a> Steps<'a> {
     fn asks_for_local_key(&self) -> bool {
         let for_driver = match self.request.wish.driver {
             Some(DriverWish::Install(driver)) => {
-                driver.is_built_here() && !self.request.is_signed_by_personal_key(driver)
+                driver.is_built_here()
+                    && (!self.request.is_signed_by_personal_key(driver)
+                        || self.is_to_complete(driver))
             }
             Some(DriverWish::Unchanged) | None => false,
         };
@@ -130,7 +137,38 @@ impl<'a> Steps<'a> {
                     self.request.verdict(signed, false) != KernelVerdict::Usable
                 })
         });
-        self.request.wish.local_key || for_driver || for_kernel
+        self.request.wish.local_key || for_driver || for_kernel || self.brings_key_to_complete()
+    }
+
+    /// Whether the key of the driver to complete comes without being asked for: the user chose this
+    /// driver before, and an unknown key is enrolled, or perhaps. It is the local one, or was, or signed
+    /// this driver. It already keeps the protected games out, and root asks for nothing if it finds that
+    /// it is the one of today. Next to the personal key, a warning says what to ask for, one step at a
+    /// time. A driver that Secure Boot refuses has its own note.
+    fn brings_key_to_complete(&self) -> bool {
+        let keys = &self.request.facts.keys;
+        let is_perhaps_there = match keys.local {
+            LocalKey::Unverified | LocalKey::Replaced | LocalKey::Unknown => true,
+            LocalKey::Absent => keys.other != Answer::No,
+            LocalKey::Requested | LocalKey::Enrolled | LocalKey::Leaving => false,
+        };
+        is_perhaps_there
+            && keys.personal != Answer::Yes
+            && self.is_checked()
+            && !self.request.wish.refused.local_key
+            && self.request.installed_module() != Some(Module::Refused)
+            && self
+                .driver
+                .is_some_and(|driver| driver.is_built_here() && self.is_to_complete(driver))
+    }
+
+    /// An update that cannot be looked for is not one that is there: the commands look again.
+    fn is_to_complete(&self, driver: Driver) -> bool {
+        let has_work = match self.request.facts.driver_to_complete {
+            Answer::Yes | Answer::Undetermined => true,
+            Answer::No => false,
+        };
+        has_work && self.is_driver_there(driver)
     }
 
     fn has_to_install(&self, wanted: Variant) -> bool {
@@ -275,7 +313,7 @@ impl<'a> Steps<'a> {
             && will_have_key
             && !self.drops_local_key
             && !self.request.wish.refused.signing
-            && !self.request.wish.has_no_kernel_to_sign
+            && !self.request.facts.has_no_kernel_to_sign
             && self.request.signatures != Signatures::Unknown;
         if is_to_sign && self.has_local_key() {
             self.now.push(Step::SignCachyos);
@@ -352,7 +390,7 @@ impl<'a> Steps<'a> {
     /// or it would never start.
     fn leaves_default_kernel(&self) -> bool {
         self.stays_unsigned()
-            || self.request.wish.has_no_kernel_to_sign
+            || self.request.facts.has_no_kernel_to_sign
             || self.request.wish.refused.cachyos_by_default
                 && (!self.is_cachyos_by_default() || self.gives_way())
     }
@@ -457,6 +495,40 @@ impl<'a> Steps<'a> {
         }
     }
 
+    /// What is left to do to the driver that stays. The commands of one that is built here sign it
+    /// anew: one that works, or perhaps, waits until the key that comes is accepted. Without such a
+    /// key, nothing is done to it.
+    fn complete_driver(&mut self) {
+        let Some(driver) = self.driver.filter(|driver| self.is_to_complete(*driver)) else {
+            return;
+        };
+        let step = Step::InstallDriver(driver);
+        // While the local key leaves, it still rules "Protected Games" out.
+        let is_ruled_out = !driver.is_built_here()
+            && self.request.facts.keys.local == LocalKey::Leaving
+            && !self.drops_local_key;
+        if self.keeps_driver() && !is_ruled_out {
+            self.now.push(step);
+        } else if self.will_have_key_of(driver) {
+            // One that Secure Boot refuses has nothing to lose: its own note says it.
+            self.waits_for_key |= self.keeps_driver_as_is();
+            self.later.push(step);
+        }
+    }
+
+    /// Of this driver, which is there, once the next start has confirmed what it asks for.
+    fn will_have_key_of(&self, driver: Driver) -> bool {
+        if driver.is_built_here() {
+            return self.relies_on_local_key;
+        }
+        // The local one that comes rules this driver out.
+        let is_coming = self.request.unknown_key == UnknownKey::Coming && !self.drops_local_key;
+        self.is_free_for_games()
+            && !is_coming
+            && (self.keeps_driver()
+                || self.request.facts.keys.universal_blue == UniversalBlueKey::Requested)
+    }
+
     /// The card displays nothing with its driver: the rest waits until it works.
     fn repair_first(&mut self) {
         let repair = self.now.iter().find_map(|step| step.driver());
@@ -559,8 +631,12 @@ impl<'a> Steps<'a> {
         match facts.older_kernel {
             OlderKernel::Kept => tell(!is_protected(self.driver), Note::OlderKernelKept),
             OlderKernel::Possible => {
-                let mut drivers = self.now.iter().filter_map(|step| step.driver());
-                let builds = drivers.any(Driver::is_built_here);
+                // To complete the one that works brings no other kernel.
+                let is_new = |driver: &Driver| {
+                    self.is_repair() || request.installed_driver() != Some(*driver)
+                };
+                let drivers = self.now.iter().filter_map(|step| step.driver());
+                let builds = drivers.filter(is_new).any(Driver::is_built_here);
                 tell(builds, Note::OlderKernelPossible);
             }
             OlderKernel::NotPossible => {}
@@ -663,9 +739,11 @@ impl<'a> Steps<'a> {
         }
     }
 
+    /// Next to all that this request asks for: also the key that the driver to complete brings.
     fn wish_to_play(&self) -> Wish {
         Wish {
             protected_games: Some(GamesWish::Play),
+            local_key: self.request.wish.local_key || self.brings_key_to_complete(),
             ..*self.request.wish
         }
     }

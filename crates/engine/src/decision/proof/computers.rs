@@ -20,7 +20,9 @@ pub(in crate::decision) const ORDINARY: Facts = Facts {
         personal: Answer::No,
     },
     driver: InstalledDriver::None,
+    driver_to_complete: Answer::No,
     cachyos: InstalledCachyos::None,
+    has_no_kernel_to_sign: false,
     accepts_other_kernels: Answer::Yes,
     default_kernel: DefaultKernel::Fedora,
     older_kernel: OlderKernel::NotPossible,
@@ -196,6 +198,24 @@ pub(super) fn exists(facts: &Facts) -> bool {
     }
 }
 
+/// Without both, no driver of Pixodrome is for this computer.
+pub(in crate::decision) fn has_known_card_and_firmware(facts: &Facts) -> bool {
+    facts.firmware != Firmware::Unknown && !matches!(facts.card, Card::Unlisted | Card::Unknown)
+}
+
+/// Whether the key that signs this driver is accepted, or nothing checks it. An unknown key keeps
+/// "Protected Games" from being touched.
+pub(super) fn has_key_of(facts: &Facts, driver: Driver) -> bool {
+    let keys = &facts.keys;
+    let is_checked = facts.firmware == Firmware::On || is_setup(facts);
+    if is_built(driver) {
+        return !is_checked || keys.local == LocalKey::Enrolled;
+    }
+    let has_no_other =
+        keys.other == Answer::No && matches!(keys.local, LocalKey::Absent | LocalKey::Requested);
+    has_no_other && (!is_checked || keys.universal_blue == UniversalBlueKey::Enrolled)
+}
+
 /// Something waits for the next start, or for its MOK screen.
 pub(in crate::decision) fn awaits_restart(facts: &Facts) -> bool {
     facts.awaits_restart
@@ -203,7 +223,7 @@ pub(in crate::decision) fn awaits_restart(facts: &Facts) -> bool {
         || facts.keys.universal_blue == UniversalBlueKey::Requested
 }
 
-fn is_built(driver: Driver) -> bool {
+pub(super) fn is_built(driver: Driver) -> bool {
     matches!(driver, Driver::Performance(_))
 }
 
@@ -299,6 +319,11 @@ pub(in crate::decision) fn possibilities(facts: &Facts) -> Vec<Facts> {
             *module_mut(facts).unwrap() = value;
         });
     }
+    if facts.driver_to_complete == Answer::Undetermined {
+        split(&mut all, &answers, |facts, value| {
+            facts.driver_to_complete = value;
+        });
+    }
     if facts.cachyos == InstalledCachyos::Unknown {
         let kernels = [
             InstalledCachyos::None,
@@ -385,7 +410,11 @@ pub(super) fn apply(facts: &Facts, steps: &[Step]) -> Facts {
                     | LocalKey::Unknown => LocalKey::Requested,
                 };
             }
+            // The commands of this one look for an update first. Those of the other one always sign anew.
+            Step::InstallDriver(driver) if !is_built(driver) && is_whole(&facts, driver) => {}
             Step::InstallDriver(driver) => {
+                // What they look for is then known.
+                facts.driver_to_complete = Answer::No;
                 facts.driver = InstalledDriver::Ours {
                     driver,
                     module: Module::NotYetUsed,
@@ -396,6 +425,8 @@ pub(super) fn apply(facts: &Facts, steps: &[Step]) -> Facts {
                 }
             }
             Step::FedoraByDefault => facts.default_kernel = DefaultKernel::FedoraSinceThisStart,
+            // Its commands sign the files that they find in /boot.
+            Step::SignCachyos if facts.has_no_kernel_to_sign => {}
             Step::SignCachyos => {
                 if let Some(signed) = signed_mut(&mut facts) {
                     *signed = Signed::LocalKey;
@@ -408,6 +439,7 @@ pub(super) fn apply(facts: &Facts, steps: &[Step]) -> Facts {
                     Signed::No
                 };
                 facts.cachyos = InstalledCachyos::Ours { variant, signed };
+                facts.has_no_kernel_to_sign = false;
             }
             Step::CachyosByDefault => facts.default_kernel = DefaultKernel::Cachyos,
             Step::RemoveLocalKey => {
@@ -424,6 +456,13 @@ pub(super) fn apply(facts: &Facts, steps: &[Step]) -> Facts {
     }
     facts.awaits_restart |= steps.iter().any(|step| *step != Step::AddEacEntry);
     facts
+}
+
+/// This driver is there, and nothing of it lacks.
+fn is_whole(facts: &Facts, driver: Driver) -> bool {
+    let is_there = matches!(facts.driver, InstalledDriver::Ours { driver: there, module }
+        if there == driver && module != Module::Missing);
+    is_there && facts.driver_to_complete == Answer::No
 }
 
 /// These steps, then the next start, whose MOK screen is confirmed or missed.
@@ -481,6 +520,8 @@ fn restart(facts: &Facts, is_confirmed: bool) -> Facts {
     if facts.default_kernel == DefaultKernel::FedoraSinceThisStart {
         next.default_kernel = DefaultKernel::Fedora;
     }
+    // Nobody looks for their files any more.
+    next.has_no_kernel_to_sign &= next.keys.local == LocalKey::Enrolled;
     settle_module(&mut next);
     next
 }
@@ -549,6 +590,8 @@ pub(in crate::decision) fn starts(facts: &Facts) -> bool {
         default,
         DefaultKernel::Fedora | DefaultKernel::FedoraSinceThisStart
     ) || facts.firmware != Firmware::On
+        // Without a file, none is chosen: the one of Fedora starts.
+        || facts.has_no_kernel_to_sign
     {
         return true;
     }
@@ -584,7 +627,8 @@ pub(super) fn displays(facts: &Facts) -> bool {
     let on_fedora = matches!(
         facts.default_kernel,
         DefaultKernel::Fedora | DefaultKernel::FedoraSinceThisStart
-    ) || facts.cachyos == InstalledCachyos::None;
+    ) || facts.cachyos == InstalledCachyos::None
+        || facts.has_no_kernel_to_sign;
     if module == Module::Missing || !on_fedora && !is_built {
         return false;
     }

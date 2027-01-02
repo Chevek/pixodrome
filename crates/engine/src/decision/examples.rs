@@ -27,7 +27,6 @@ const NOTHING: Wish = Wish {
     protected_games: None,
     local_key: false,
     names_cachyos_default: false,
-    has_no_kernel_to_sign: false,
     refused: Refused::NOTHING,
 };
 const CACHYOS: Wish = Wish {
@@ -428,4 +427,97 @@ fn what_contradicts_itself_or_this_computer_has_a_reason() {
     not_here(ORDINARY, install(PERFORMANCE), Obstacle::NoSuchCard);
     not_here(with_other_key, GAMES, Obstacle::OtherUnknownKey);
     not_here(off, key, Obstacle::NothingToSign);
+}
+
+/// A part of "Performance" lacks: its commands sign it anew, which waits for the key that the screen
+/// confirms. Until then, the one that works stays as it is.
+#[test]
+fn a_driver_is_completed_once_its_key_is_accepted() {
+    let with = |local, driver_to_complete| Facts {
+        driver: with_driver(PERFORMANCE, Module::Accepted),
+        driver_to_complete,
+        ..with_key(NVIDIA, local)
+    };
+    let goal = fedora(PERFORMANCE);
+    let itself = InstallDriver(PERFORMANCE);
+    for left in [Answer::Yes, Answer::Undetermined] {
+        let enrolled = with(LocalKey::Enrolled, left);
+        assert_leads_to(&enrolled, &NOTHING, goal, &[itself], &[]);
+        let off = Facts {
+            firmware: Firmware::Off,
+            ..with(LocalKey::Absent, left)
+        };
+        assert_leads_to(&off, &NOTHING, goal, &[itself], &[]);
+        let replaced = with(LocalKey::Replaced, left);
+        let asked = install(PERFORMANCE);
+        assert_leads_to(&replaced, &asked, goal, &[EnrolLocalKey], &[itself]);
+        let decision = decide(&replaced, &asked).unwrap();
+        assert!(decision.notes.contains(&Note::KeyFirst));
+        assert_eq!(decision.stays_as_is, None);
+    }
+    let whole = with(LocalKey::Enrolled, Answer::No);
+    assert_leads_to(&whole, &NOTHING, goal, &[], &[]);
+    let whole = decide(&with(LocalKey::Replaced, Answer::No), &install(PERFORMANCE)).unwrap();
+    assert_eq!(whole.stays_as_is, Some(PERFORMANCE));
+    assert_eq!(whole.later, []);
+}
+
+/// The user chose this driver before, and the unknown key is perhaps the one that signs it: it already
+/// keeps the protected games out. Otherwise, no key comes that nobody asked for.
+#[test]
+fn a_driver_to_complete_asks_for_its_key_where_an_unknown_one_is_there() {
+    let with = |local, other, personal| Facts {
+        driver: with_driver(PERFORMANCE, Module::Accepted),
+        driver_to_complete: Answer::Yes,
+        keys: Keys {
+            local,
+            other,
+            personal,
+            ..NVIDIA.keys
+        },
+        ..NVIDIA
+    };
+    let goal = fedora(PERFORMANCE);
+    let itself = InstallDriver(PERFORMANCE);
+    for (local, other) in [
+        (LocalKey::Unverified, Answer::Undetermined),
+        (LocalKey::Replaced, Answer::No),
+        (LocalKey::Absent, Answer::Yes),
+    ] {
+        let facts = with(local, other, Answer::No);
+        assert_leads_to(&facts, &NOTHING, goal, &[EnrolLocalKey], &[itself]);
+        // While this key comes, nothing proposes to go back to the protected games.
+        let notes = decide(&facts, &NOTHING).unwrap().notes;
+        assert_eq!(notes, [Note::KeyFirst], "{local:?}");
+        // A warning about the personal key already says what to ask for.
+        let former = with(local, other, Answer::Yes);
+        assert_leads_to(&former, &NOTHING, goal, &[], &[]);
+        let refuses = Wish {
+            refused: Refused {
+                local_key: true,
+                ..Refused::NOTHING
+            },
+            ..NOTHING
+        };
+        assert_leads_to(&facts, &refuses, goal, &[], &[]);
+        // The protected games take the driver and the key away.
+        let playing = decide(&facts, &GAMES);
+        assert!(playing.is_err() || !playing.unwrap().now.contains(&EnrolLocalKey));
+    }
+    let without = with(LocalKey::Absent, Answer::No, Answer::No);
+    assert!(
+        !decide(&without, &NOTHING)
+            .unwrap()
+            .now
+            .contains(&EnrolLocalKey)
+    );
+    // Asked for, it needs the local key, even where the personal one signed it.
+    let former = with(LocalKey::Absent, Answer::No, Answer::Yes);
+    assert_leads_to(
+        &former,
+        &install(PERFORMANCE),
+        goal,
+        &[EnrolLocalKey],
+        &[itself],
+    );
 }

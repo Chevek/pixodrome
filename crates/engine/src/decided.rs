@@ -7,8 +7,8 @@ mod explained;
 mod readiness;
 
 use crate::decision::{
-    Contradiction, Decision, Driver, Entries, Facts, Followed, InstalledCachyos, InstalledDriver,
-    LocalKey, Note, Obstacle, Part, Series, Signed, Step, Wish, follow,
+    Contradiction, Decision, Driver, Entries, Facts, Followed, InstalledDriver, Module, Note,
+    Obstacle, Part, Series, Step, Wish, follow,
 };
 use crate::driver_module::{is_driver, repair as repair_of_driver};
 use crate::local_key_first::NextPass;
@@ -25,8 +25,8 @@ use crate::suitability::{
 use explained::{DRIVERS, Explained};
 
 use crate::{
-    Analysis, Answer, Catalogue, ChoiceError, Choices, Detection, ExcludedReason, Modification,
-    State, cachyos,
+    Analysis, Catalogue, ChoiceError, Choices, Detection, ExcludedReason, Modification, State,
+    cachyos,
 };
 
 /// When what waits for a key is to come.
@@ -54,7 +54,8 @@ pub(crate) fn settle<'a>(
     if passes == Passes::AllAtOnce {
         let decision = &mut followed.decision;
         decision.notes.retain(|note| *note != Note::KeyFirst);
-        decision.now.append(&mut decision.later);
+        decision.now.extend(follower.later(decision).told());
+        decision.later.clear();
     }
     follower.settle(followed)
 }
@@ -67,6 +68,21 @@ pub(crate) type LeftOut = (String, Vec<ExcludedReason>);
 pub(crate) struct Asked<'a> {
     choice: &'a Modification,
     entry: &'a Modification,
+}
+
+/// The steps that the decision leaves for later.
+struct Later {
+    /// Those that a choice brings.
+    brought: Vec<Step>,
+    /// What is left to do to the driver that is there, if the plan says it.
+    driver: Option<Step>,
+}
+
+impl Later {
+    /// What the plan says of them, in the order of application.
+    fn told(self) -> Vec<Step> {
+        sorted(self.brought.into_iter().chain(self.driver))
+    }
 }
 
 pub(crate) struct Follower<'a, 'i> {
@@ -116,7 +132,7 @@ impl<'a, 'i> Follower<'a, 'i> {
         loop {
             let all: Vec<_> = follower.asked.iter().collect();
             let steps = follower.follow(&all).map(|followed| {
-                let mut steps = all_steps(&followed);
+                let mut steps = follower.all_steps(&followed);
                 steps.extend(follower.left_as_is(&followed.decision));
                 steps
             });
@@ -207,65 +223,8 @@ impl<'a, 'i> Follower<'a, 'i> {
             added: asked.iter().map(|asked| asked.entry.id.clone()).collect(),
             refused: refused.to_vec(),
         };
-        let mut wish = Wish::new(self.entries, &self.facts, &choices)?;
-        wish.has_no_kernel_to_sign = self.has_no_kernel_to_sign();
-        let followed = follow(&self.facts, &wish)?;
-        if wish.local_key {
-            return Ok(followed);
-        }
-        // The driver that stays as it is has something to run: it needs the key that will sign it.
-        let is_to_finish = |followed: &Followed| {
-            followed.decision.stays_as_is.is_some_and(|driver| {
-                let entry = self.entries.get(Step::InstallDriver(driver));
-                suits(entry, self.analysis) && self.analysis.state(entry).to_run()
-            })
-        };
-        let is_asked = followed.decision.stays_as_is.is_some_and(|driver| {
-            let entry = self.entries.get(Step::InstallDriver(driver));
-            asked.iter().any(|asked| asked.entry.id == entry.id)
-        });
-        let with_key = Wish {
-            local_key: true,
-            ..wish
-        };
-        let with_key = if is_asked && is_to_finish(&followed) {
-            follow(&self.facts, &with_key)?
-        } else if self.may_have_its_key() {
-            // The user chose this driver before, with what it needs.
-            match follow(&self.facts, &with_key) {
-                Ok(with_key) if is_to_finish(&with_key) => with_key,
-                Ok(_) | Err(_) => return Ok(followed),
-            }
-        } else {
-            return Ok(followed);
-        };
-        let is_possible = with_key.left_out.len() == followed.left_out.len();
-        Ok(if is_possible { with_key } else { followed })
-    }
-
-    /// Whether an unknown key is enrolled, or perhaps: it is the local one, or was, or signed this
-    /// driver. It already keeps the protected games out, and root asks for nothing if it finds that it is
-    /// the one of today. Next to the personal key, a warning says what to ask for, one step at a time.
-    fn may_have_its_key(&self) -> bool {
-        let keys = &self.facts.keys;
-        let is_perhaps_there = match keys.local {
-            LocalKey::Unverified | LocalKey::Replaced | LocalKey::Unknown => true,
-            LocalKey::Absent => keys.other != Answer::No,
-            LocalKey::Requested | LocalKey::Enrolled | LocalKey::Leaving => false,
-        };
-        is_perhaps_there && keys.personal != Answer::Yes
-    }
-
-    fn has_no_kernel_to_sign(&self) -> bool {
-        self.facts.keys.local == LocalKey::Enrolled
-            && self.analysis.detection(Detection::CachyosWithLocalKey) == Answer::No
-            && matches!(
-                self.facts.cachyos,
-                InstalledCachyos::Ours {
-                    signed: Signed::No,
-                    ..
-                } | InstalledCachyos::Other { signed: Signed::No }
-            )
+        let wish = Wish::new(self.entries, &self.facts, &choices)?;
+        follow(&self.facts, &wish)
     }
 
     fn has(&self, steps: &[Step], entry: &Modification) -> bool {
@@ -306,7 +265,7 @@ impl<'a, 'i> Follower<'a, 'i> {
     /// Which of what they bring cannot be together: themselves, if nothing else is.
     fn incompatible(&self, first: &Asked<'a>, second: &Asked<'a>) -> ChoiceError {
         let brought = |asked: &Asked<'a>| {
-            let steps = self.follow(&[asked]).map(|f| all_steps(&f));
+            let steps = self.follow(&[asked]).map(|f| self.all_steps(&f));
             let steps = steps.unwrap_or_default().into_iter();
             let entries = steps.map(|step| self.entries.get(step));
             Vec::from_iter([asked.entry].into_iter().chain(entries))
@@ -350,9 +309,9 @@ impl<'a, 'i> Follower<'a, 'i> {
         }
     }
 
-    fn settle(&self, mut followed: Followed) -> Result<Settled<'a>, ChoiceError> {
-        self.postpone_update(&mut followed.decision);
-        let steps = all_steps(&followed);
+    fn settle(&self, followed: Followed) -> Result<Settled<'a>, ChoiceError> {
+        let waiting = self.later(&followed.decision).driver;
+        let steps = sorted(self.all_steps(&followed).into_iter().chain(waiting));
         let (choices, left_out) = self.without_impossible(&followed, &steps);
         let resolution = Resolution::around_decision(self.catalogue, self.analysis, &choices);
         let essentials = &resolution.essentials;
@@ -395,13 +354,13 @@ impl<'a, 'i> Follower<'a, 'i> {
         let nothing_asked = self.follow(&[]).map_err(|reason| self.error(reason))?;
         let alone = essentials
             .clone()
-            .with_entries(&entries(&all_steps(&nothing_asked)));
+            .with_entries(&entries(&self.all_steps(&nothing_asked)));
         let (without_additions, _) = resolution.preselect(alone);
 
         let mut first = entries(&next);
         first.extend(self.software_for_later(&selection, &first));
         let next_pass = (!first.is_empty() && !is_repair)
-            .then(|| self.next_pass(&resolution, &followed, &first, &selection));
+            .then(|| self.next_pass(&resolution, decision, &steps, &first, &selection));
         let wanted = match &next_pass {
             Some(next) => selection.keeping(|m| !next.has(m)),
             None => selection.clone(),
@@ -457,13 +416,10 @@ impl<'a, 'i> Follower<'a, 'i> {
         })
     }
 
-    /// The driver that is there, if it has nothing to run: its commands would sign it with a key that
-    /// Secure Boot perhaps does not have.
+    /// The driver that is there, if it stays as it is. Without a known card, nothing asks for it.
     fn left_as_is(&self, decision: &Decision) -> Option<Step> {
         let step = decision.stays_as_is.map(Step::InstallDriver)?;
-        let entry = self.entries.get(step);
-        let is_done = suits(entry, self.analysis) && !self.analysis.state(entry).to_run();
-        is_done.then_some(step)
+        suits(self.entries.get(step), self.analysis).then_some(step)
     }
 
     /// The driver built here that the user asks for and that is there, where only its next signature is
@@ -504,19 +460,34 @@ impl<'a, 'i> Follower<'a, 'i> {
         postponed.into_iter().collect()
     }
 
-    /// The update of a driver that is built here signs it anew: the one that is there, and that
-    /// works or perhaps, stays as it is until the key that comes is confirmed.
-    fn postpone_update(&self, decision: &mut Decision) {
-        let is_coming = decision.now.contains(&Step::EnrolLocalKey)
-            || self.facts.keys.local == LocalKey::Requested;
-        let Some(driver) = decision.stays_as_is.filter(|_| is_coming) else {
-            return;
+    /// What the decision is made of, whether it is there or not, in the order of application. What is
+    /// left to do to the driver that is there is not something that a choice brings.
+    fn all_steps(&self, followed: &Followed) -> Vec<Step> {
+        let decision = &followed.decision;
+        let brought = self.later(decision).brought;
+        let steps = decision.kept.iter().chain(&decision.now).chain(&brought);
+        sorted(steps.copied())
+    }
+
+    /// The only place that sets the driver that is there apart. The plan only says what is left to do to
+    /// one that is built here and that Secure Boot does not refuse. For the others, it only says the key:
+    /// once it is accepted, the rest comes by itself.
+    fn later(&self, decision: &Decision) -> Later {
+        let (installed, is_told) = match self.facts.driver {
+            InstalledDriver::Ours { driver, module } => (
+                Some(Step::InstallDriver(driver)),
+                driver.is_built_here() && module != Module::Refused,
+            ),
+            InstalledDriver::None
+            | InstalledDriver::RpmFusion { .. }
+            | InstalledDriver::Unknown => (None, false),
         };
-        let entry = self.entries.get(Step::InstallDriver(driver));
-        if suits(entry, self.analysis) && self.analysis.state(entry).to_run() {
-            decision.stays_as_is = None;
-            decision.later.push(Step::InstallDriver(driver));
-            decision.notes.push(Note::KeyFirst);
+        let later = decision.later.iter().copied();
+        let (of_driver, brought): (Vec<_>, Vec<_>) =
+            later.partition(|step| Some(*step) == installed);
+        Later {
+            brought,
+            driver: of_driver.into_iter().find(|_| is_told),
         }
     }
 
@@ -529,8 +500,9 @@ impl<'a, 'i> Follower<'a, 'i> {
         }
         let leaves = decision.later.contains(&Step::RemoveLocalKey)
             || decision.now.contains(&Step::RemoveLocalKey);
-        let is_next = |step: &&Step| **step != Step::AddEacEntry || !leaves;
-        decision.later.iter().filter(is_next).copied().collect()
+        let is_next = |step: &Step| *step != Step::AddEacEntry || !leaves;
+        let later = self.later(decision).told().into_iter();
+        later.filter(is_next).collect()
     }
 
     /// The software that also waits for this key: it is to sign its module, or the driver that keeps it
@@ -557,11 +529,11 @@ impl<'a, 'i> Follower<'a, 'i> {
     fn next_pass(
         &self,
         resolution: &Resolution<'a, '_>,
-        followed: &Followed,
+        decision: &Decision,
+        steps: &[Step],
         first: &[&'a Modification],
         selection: &Selection<'a>,
     ) -> NextPass<'a> {
-        let decision = &followed.decision;
         let brings_protected = first.iter().any(|m| m.is_driver_for_secure_boot());
         let key = if brings_protected && !decision.now.contains(&Step::EnrolLocalKey) {
             Step::EnrolUniversalBlueKey
@@ -599,8 +571,7 @@ impl<'a, 'i> Follower<'a, 'i> {
         }) {
             waiting.push(held);
         }
-        let steps = all_steps(followed);
-        let mut order = self.in_order(selection, &steps);
+        let mut order = self.in_order(selection, steps);
         order.retain(|m| waiting.iter().any(|w| w.id == m.id));
         NextPass {
             key: self.entries.get(key),
@@ -681,7 +652,7 @@ impl<'a, 'i> Follower<'a, 'i> {
             .asked
             .iter()
             .map(|asked| {
-                let steps = self.follow(&[asked]).map(|f| all_steps(&f));
+                let steps = self.follow(&[asked]).map(|f| self.all_steps(&f));
                 (asked, steps.unwrap_or_default())
             })
             .collect();
@@ -897,11 +868,10 @@ fn missing(obstacle: Obstacle) -> ExcludedReason {
     }
 }
 
-/// What the decision is made of, whether it is there or not, in the order of application.
-fn all_steps(followed: &Followed) -> Vec<Step> {
-    let decision = &followed.decision;
-    let mut steps = [&decision.kept[..], &decision.now, &decision.later].concat();
-    steps.sort_by_key(|step| step.place());
+/// In the order of application.
+fn sorted(steps: impl Iterator<Item = Step>) -> Vec<Step> {
+    let mut steps = Vec::from_iter(steps);
+    steps.sort_by_key(Step::place);
     steps
 }
 
