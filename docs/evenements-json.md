@@ -650,7 +650,7 @@ Installer des mises à jour redémarre l'ordinateur : si une demande de clé d'u
 | `Failed`, `next` vaut `Restart` (à installer, ou déjà programmée) | le dire, avec `kernels`, et proposer quand même la mise à jour ou son redémarrage |
 | `Failed`, `next` vaut `WithoutRestart` (système à jour, échec déjà là) | le dire, ne pas proposer de redémarrer, et continuer : ce plan connaît l'échec |
 | `Failed`, `next` vaut `RunAgain` (système à jour, échec pendant l'attente) | le dire, ne pas proposer de redémarrer, s'arrêter et dire de relancer : un nouveau plan peut réparer |
-| `BuildEnd::Unfinished`, refus ou abandon | s'arrêter sans rien changer, et dire de relancer plus tard. Une mise à jour déjà programmée le reste |
+| `BuildEnd::Unfinished`, refus, abandon, ou attente d'une tentative précédente rendue à `waited` | s'arrêter sans rien changer, et dire de relancer plus tard. Une mise à jour déjà programmée le reste |
 
 Sans personne pour répondre (`--yes`), n'attendre jamais : avertir seulement.
 

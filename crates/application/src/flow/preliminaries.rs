@@ -275,7 +275,10 @@ enum Stage {
     /// The user knows that this update comes first.
     Scheduled(ScheduledUpdate),
     /// Until [`Preliminaries::waited`].
-    Building(RestartFor),
+    Building {
+        build: BuildInProgress,
+        purpose: RestartFor,
+    },
     /// The driver does not prevent the restart.
     Built(RestartFor),
     /// It does, but not the application.
@@ -439,7 +442,7 @@ impl<'a> Preliminaries<'a> {
             Stage::Start => self.start(),
             Stage::BeforeUpdates => self.before_updates(),
             Stage::Scheduled(scheduled) => self.before_restart(RestartFor::Scheduled(scheduled)),
-            Stage::Building(purpose) if !self.inputs.is_attended => {
+            Stage::Building { purpose, .. } if !self.inputs.is_attended => {
                 self.restart_step(purpose, false)
             }
             Stage::Built(purpose) => self.restart_step(purpose, true),
@@ -498,7 +501,7 @@ impl<'a> Preliminaries<'a> {
             }
             Stage::NothingToApply => (PreliminaryStep::NothingToApply, Stage::NothingToApply),
             Stage::Ready => (PreliminaryStep::Ready, Stage::Ready),
-            Stage::Building(_)
+            Stage::Building { .. }
             | Stage::Code { .. }
             | Stage::CodeBeforeUpdates { .. }
             | Stage::Calculating { .. }
@@ -516,15 +519,18 @@ impl<'a> Preliminaries<'a> {
     }
 
     /// The build of [`PreliminaryStep::Build`], once [`BuildInProgress::wait`] has told how it
-    /// ended. If it has not, this changes nothing: no restart comes next.
-    pub fn waited(&mut self, build: BuildInProgress) {
-        let Some(ended) = build.ended() else { return };
+    /// ended. If it has not, or with the one of an earlier attempt, this changes nothing: no restart
+    /// comes next.
+    pub fn waited(&mut self, given: BuildInProgress) {
         self.stage = match mem::replace(&mut self.stage, Stage::Stopped) {
-            Stage::Building(purpose) => match ended {
-                BuildEnd::Ready => Stage::Built(purpose),
-                BuildEnd::Failed(failed) => after_failed_build(failed, purpose),
-                BuildEnd::Unfinished => Stage::Stopped,
-            },
+            Stage::Building { build, purpose } => {
+                match build.task.result_of(given.task).flatten() {
+                    Some(BuildEnd::Ready) => Stage::Built(purpose),
+                    Some(BuildEnd::Failed(failed)) => after_failed_build(&failed, purpose),
+                    Some(BuildEnd::Unfinished) => Stage::Stopped,
+                    None => Stage::Building { build, purpose },
+                }
+            }
             other => other,
         };
     }
@@ -937,7 +943,10 @@ impl<'a> Preliminaries<'a> {
             None => self.restart_step(purpose, true),
             Some(build) => {
                 let stage = match &build {
-                    BuildBeforeRestart::InProgress(_) => Stage::Building(purpose),
+                    BuildBeforeRestart::InProgress(build) => Stage::Building {
+                        build: build.clone(),
+                        purpose,
+                    },
                     BuildBeforeRestart::Failed(failed) => after_failed_build(failed, purpose),
                 };
                 (PreliminaryStep::Build { build, restart }, stage)
