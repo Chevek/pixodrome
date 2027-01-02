@@ -179,6 +179,19 @@ fn an_update_scheduled_meanwhile_does_not_prevent_what_is_left_without_root() {
     );
 }
 
+/// The last question came after that, and the user is not told otherwise.
+#[test]
+fn an_update_scheduled_before_the_last_question_is_not_said_to_be_newer() {
+    let computer = computer().with_an_update_before_the_answer_of(Other::Discover);
+    let (exit, output) = apply(&computer, &["launcher", "editor"], "\ny\n");
+    assert_eq!(exit, Exit::NothingApplied);
+    let (_, after) = output.split_once("to this computer? [y/N]").unwrap();
+    let told = "PackageKit. Pixodrome has only found this out since the question was asked. Nothing \
+                was changed.";
+    assert!(after.contains(told), "{after}");
+    assert!(computer.has_an_update_of(Other::Discover));
+}
+
 /// Root did not say it: the interface looks by itself.
 #[test]
 fn no_restart_is_proposed_while_a_driver_is_being_built() {

@@ -151,7 +151,8 @@ fn apply_first(
         write_numbered(output, styles, &after_restart(preparation))?;
     }
     const AGAIN: &str = "Once it is solved, run pixodrome-cli apply again and answer c again.";
-    const NOT_DONE: &str = "what must come before was not done.";
+    // After an interruption, a part of it may be done, or all of it.
+    const NOT_KNOWN: &str = "nothing confirms that what must come before was done.";
     let mut told = false;
     let applied = apply_after(
         &mut preparation.preliminaries(None),
@@ -167,7 +168,7 @@ fn apply_first(
                     let turn = SecureBootTurn::On;
                     return show_steps(situation, turn, true, &settings, session, output);
                 }
-                SecureBootPrepared::NotDone => write_not_on(situation, output, NOT_DONE)?,
+                SecureBootPrepared::NotDone => write_not_on(situation, output, NOT_KNOWN)?,
                 SecureBootPrepared::Incomplete => {
                     let why = "what must come before is not done, as the report says";
                     write_not_on(situation, output, &format!("{why}. {AGAIN}"))?;
@@ -193,7 +194,7 @@ fn apply_first(
         Applied::NotSent(exit) => Ok(exit),
         Applied::Sent(exit) => {
             if !told {
-                write_not_on(situation, output, NOT_DONE)?;
+                write_not_on(situation, output, NOT_KNOWN)?;
             }
             Ok(exit)
         }

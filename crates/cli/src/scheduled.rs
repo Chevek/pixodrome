@@ -70,7 +70,8 @@ pub fn warn_of_loss(
     Ok(())
 }
 
-/// The application would cancel it, and the user did not know of it. With `--yes`, nothing was asked.
+/// The application would cancel it, and the user did not know of it. It may be older than the last
+/// question, as others come before that one. With `--yes`, nothing was asked.
 pub fn write_scheduled_meanwhile(
     situation: &Situation,
     scheduled: ScheduledUpdate,
@@ -82,7 +83,7 @@ pub fn write_scheduled_meanwhile(
     let since = if confirmed {
         ""
     } else {
-        ", since the question was asked"
+        ". Pixodrome has only found this out since the question was asked"
     };
     writeln!(
         output,

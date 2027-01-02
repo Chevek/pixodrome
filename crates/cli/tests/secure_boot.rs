@@ -636,6 +636,25 @@ fn a_build_that_fails_during_the_precautions_closes_the_way_to_the_firmware() {
     assert_eq!(safe.restarts(), [Restart::FirmwareSettings]);
 }
 
+/// Nobody knows how far an interrupted application went. Without the password, it did not even start.
+#[test]
+fn without_a_report_the_precautions_are_not_said_to_be_undone() {
+    for (computer, expected) in [
+        (computer_with(off, KERNEL).killed_after(2), Exit::Incomplete),
+        (
+            computer_with(off, KERNEL).not_authorised(126),
+            Exit::NothingApplied,
+        ),
+    ] {
+        let (exit, output, _) = run_apply(None, &computer, &[], "c\ny\ny\n");
+        assert_eq!(exit, expected);
+        let why =
+            "\nDo not turn Secure Boot on: nothing confirms that what must come before was done.\n";
+        assert!(output.ends_with(why), "{output}");
+        assert_eq!(computer.restarts(), []);
+    }
+}
+
 /// Something else may start one once the precautions are applied.
 #[test]
 fn a_build_that_starts_after_the_precautions_closes_the_way_to_the_firmware() {
