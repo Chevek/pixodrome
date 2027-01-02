@@ -12,21 +12,25 @@ use super::{
 use crate::driver_module::DriverSignature;
 use crate::role::LeftoverRole;
 use crate::states::{Presence, Signer};
-use crate::suitability::{may_have_its_hardware, suits};
-use crate::{Analysis, Answer, Detection, State, UndeterminedReason, UnfinishedDriver};
+use crate::suitability::{may_have_its_hardware, suits, unsuited_reasons};
+use crate::{
+    Analysis, Answer, Detection, ExcludedReason, State, UndeterminedReason, UnfinishedDriver,
+};
 
 impl Facts {
     /// Of an analysis whose states are checked.
     pub(crate) fn new(entries: &Entries, analysis: &Analysis) -> Self {
         let source = Source { entries, analysis };
         let keys = source.keys();
+        let driver = source.driver();
         let cachyos = source.cachyos(keys.local);
         Self {
             processor: source.processor(),
             card: source.card(),
             firmware: source.firmware(),
             keys,
-            driver: source.driver(),
+            driver,
+            driver_to_complete: source.driver_to_complete(driver),
             cachyos,
             has_no_kernel_to_sign: source.has_no_kernel_to_sign(keys.local, cachyos),
             accepts_other_kernels: analysis.accepts_other_kernels,
@@ -225,6 +229,29 @@ impl Source<'_> {
             InstalledDriver::Unknown
         } else {
             InstalledDriver::None
+        }
+    }
+
+    /// An unknown key only rules "Protected Games" out while it is there: the decision knows whether it
+    /// leaves.
+    fn driver_to_complete(&self, driver: InstalledDriver) -> Answer {
+        let driver = match driver {
+            InstalledDriver::Ours { driver, module } if module != Module::Missing => driver,
+            InstalledDriver::None
+            | InstalledDriver::Ours { .. }
+            | InstalledDriver::RpmFusion { .. }
+            | InstalledDriver::Unknown => return Answer::No,
+        };
+        let step = Step::InstallDriver(driver);
+        let reasons = unsuited_reasons(self.entries.get(step), self.analysis);
+        let is_ruled_out = |reason: &_| matches!(reason, ExcludedReason::RuledOut { .. });
+        if !reasons.iter().all(is_ruled_out) {
+            return Answer::No;
+        }
+        match self.state(step) {
+            State::Done => Answer::No,
+            State::ToDo | State::UpdateAvailable | State::PartsMissing { .. } => Answer::Yes,
+            State::Undetermined { .. } => Answer::Undetermined,
         }
     }
 

@@ -69,6 +69,10 @@ pub(crate) struct Facts {
     pub(crate) firmware: Firmware,
     pub(crate) keys: Keys,
     pub(crate) driver: InstalledDriver,
+    /// Whether something is left to do to the driver of Pixodrome that is there: a part that lacks, or
+    /// an update. Without an answer, its commands look for it again. Never one whose entry is no longer
+    /// for this computer, and a missing module is another fact. Only [`decide`] counts on it.
+    pub(crate) driver_to_complete: Answer,
     pub(crate) cachyos: InstalledCachyos,
     /// The CachyOS kernels that are there have no file in /boot, for certain: nothing can sign them,
     /// and none can start by default. Only looked for once the local key could sign them. [`check`]
@@ -460,11 +464,12 @@ pub(crate) struct Decision {
     pub(crate) now: Vec<Step>,
     /// All that the same request still does after, in order, if the MOK screen is confirmed.
     pub(crate) later: Vec<Step>,
-    /// What is already there and that this goal is made of. Its entry may still have an update, or
-    /// be incomplete: only its state tells.
+    /// What is already there and that this goal is made of. The entry of a kernel may still have an
+    /// update: only its state tells. What is left to do to a driver is a step, now or later.
     pub(crate) kept: Vec<Step>,
-    /// The driver that is there, but whose key is perhaps not enrolled: it stays as it is, and its
-    /// commands never run. One that is surely refused is in neither list.
+    /// The driver that is there, but whose key is perhaps not enrolled: it stays as it is, and nothing
+    /// is left to do to it. One that is surely refused, or to complete without any key to come, is in
+    /// neither list.
     pub(crate) stays_as_is: Option<Driver>,
     /// One cause, one note.
     pub(crate) notes: Vec<Note>,

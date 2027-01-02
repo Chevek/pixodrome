@@ -20,6 +20,7 @@ pub(in crate::decision) const ORDINARY: Facts = Facts {
         personal: Answer::No,
     },
     driver: InstalledDriver::None,
+    driver_to_complete: Answer::No,
     cachyos: InstalledCachyos::None,
     has_no_kernel_to_sign: false,
     accepts_other_kernels: Answer::Yes,
@@ -197,6 +198,19 @@ pub(super) fn exists(facts: &Facts) -> bool {
     }
 }
 
+/// Whether the key that signs this driver is accepted, or nothing checks it. An unknown key keeps
+/// "Protected Games" from being touched.
+pub(super) fn has_key_of(facts: &Facts, driver: Driver) -> bool {
+    let keys = &facts.keys;
+    let is_checked = facts.firmware == Firmware::On || is_setup(facts);
+    if is_built(driver) {
+        return !is_checked || keys.local == LocalKey::Enrolled;
+    }
+    let has_no_other =
+        keys.other == Answer::No && matches!(keys.local, LocalKey::Absent | LocalKey::Requested);
+    has_no_other && (!is_checked || keys.universal_blue == UniversalBlueKey::Enrolled)
+}
+
 /// Something waits for the next start, or for its MOK screen.
 pub(in crate::decision) fn awaits_restart(facts: &Facts) -> bool {
     facts.awaits_restart
@@ -204,7 +218,7 @@ pub(in crate::decision) fn awaits_restart(facts: &Facts) -> bool {
         || facts.keys.universal_blue == UniversalBlueKey::Requested
 }
 
-fn is_built(driver: Driver) -> bool {
+pub(super) fn is_built(driver: Driver) -> bool {
     matches!(driver, Driver::Performance(_))
 }
 
@@ -300,6 +314,11 @@ pub(in crate::decision) fn possibilities(facts: &Facts) -> Vec<Facts> {
             *module_mut(facts).unwrap() = value;
         });
     }
+    if facts.driver_to_complete == Answer::Undetermined {
+        split(&mut all, &answers, |facts, value| {
+            facts.driver_to_complete = value;
+        });
+    }
     if facts.cachyos == InstalledCachyos::Unknown {
         let kernels = [
             InstalledCachyos::None,
@@ -386,7 +405,11 @@ pub(super) fn apply(facts: &Facts, steps: &[Step]) -> Facts {
                     | LocalKey::Unknown => LocalKey::Requested,
                 };
             }
+            // The commands of this one look for an update first. Those of the other one always sign anew.
+            Step::InstallDriver(driver) if !is_built(driver) && is_whole(&facts, driver) => {}
             Step::InstallDriver(driver) => {
+                // What they look for is then known.
+                facts.driver_to_complete = Answer::No;
                 facts.driver = InstalledDriver::Ours {
                     driver,
                     module: Module::NotYetUsed,
@@ -428,6 +451,13 @@ pub(super) fn apply(facts: &Facts, steps: &[Step]) -> Facts {
     }
     facts.awaits_restart |= steps.iter().any(|step| *step != Step::AddEacEntry);
     facts
+}
+
+/// This driver is there, and nothing of it lacks.
+fn is_whole(facts: &Facts, driver: Driver) -> bool {
+    let is_there = matches!(facts.driver, InstalledDriver::Ours { driver: there, module }
+        if there == driver && module != Module::Missing);
+    is_there && facts.driver_to_complete == Answer::No
 }
 
 /// These steps, then the next start, whose MOK screen is confirmed or missed.

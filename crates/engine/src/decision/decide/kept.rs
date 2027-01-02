@@ -67,7 +67,7 @@ impl Steps<'_> {
     }
 
     /// The one of the goal, with a key that Secure Boot has, or that this pass asks for.
-    fn keeps_driver(&self) -> bool {
+    pub(super) fn keeps_driver(&self) -> bool {
         let Some(driver) = self.driver else {
             return false;
         };
@@ -94,7 +94,7 @@ impl Steps<'_> {
 
     /// It works, or is to complete. Without its module, nothing of it is left to do but its repair, if
     /// this pass has one. The signed one is whole all the same: only its own kernel has its module.
-    fn is_driver_there(&self, driver: Driver) -> bool {
+    pub(super) fn is_driver_there(&self, driver: Driver) -> bool {
         self.request.installed_driver() == Some(driver)
             && (is_protected(Some(driver)) || !self.is_repair())
             && !self.request.wish.refused.installed_driver

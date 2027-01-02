@@ -428,3 +428,36 @@ fn what_contradicts_itself_or_this_computer_has_a_reason() {
     not_here(with_other_key, GAMES, Obstacle::OtherUnknownKey);
     not_here(off, key, Obstacle::NothingToSign);
 }
+
+/// A part of "Performance" lacks: its commands sign it anew, which waits for the key that the screen
+/// confirms. Until then, the one that works stays as it is.
+#[test]
+fn a_driver_is_completed_once_its_key_is_accepted() {
+    let with = |local, driver_to_complete| Facts {
+        driver: with_driver(PERFORMANCE, Module::Accepted),
+        driver_to_complete,
+        ..with_key(NVIDIA, local)
+    };
+    let goal = fedora(PERFORMANCE);
+    let itself = InstallDriver(PERFORMANCE);
+    for left in [Answer::Yes, Answer::Undetermined] {
+        let enrolled = with(LocalKey::Enrolled, left);
+        assert_leads_to(&enrolled, &NOTHING, goal, &[itself], &[]);
+        let off = Facts {
+            firmware: Firmware::Off,
+            ..with(LocalKey::Absent, left)
+        };
+        assert_leads_to(&off, &NOTHING, goal, &[itself], &[]);
+        let replaced = with(LocalKey::Replaced, left);
+        let asked = install(PERFORMANCE);
+        assert_leads_to(&replaced, &asked, goal, &[EnrolLocalKey], &[itself]);
+        let decision = decide(&replaced, &asked).unwrap();
+        assert!(decision.notes.contains(&Note::KeyFirst));
+        assert_eq!(decision.stays_as_is, None);
+    }
+    let whole = with(LocalKey::Enrolled, Answer::No);
+    assert_leads_to(&whole, &NOTHING, goal, &[], &[]);
+    let whole = decide(&with(LocalKey::Replaced, Answer::No), &install(PERFORMANCE)).unwrap();
+    assert_eq!(whole.stays_as_is, Some(PERFORMANCE));
+    assert_eq!(whole.later, []);
+}

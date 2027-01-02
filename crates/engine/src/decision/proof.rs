@@ -12,7 +12,8 @@ use super::{
 use crate::Answer;
 use computers::{
     Doubts, ORDINARY, SETUP_MODE, all_drivers, all_kernels, all_keys, apply, awaits_restart,
-    count_doubts, displays, exists, is_setup, next_start, possibilities, secure, starts, variant,
+    count_doubts, displays, exists, has_key_of, is_built, is_setup, next_start, possibilities,
+    secure, starts, variant,
 };
 use std::collections::BTreeMap;
 use std::fmt::Debug;
@@ -111,7 +112,30 @@ fn all_computers(
             }
         }
     }
-    all
+    all.into_iter().flat_map(with_driver_to_complete).collect()
+}
+
+/// As it is, then with something left to do to its driver of Pixodrome, and perhaps. Without a known
+/// card or firmware, its entry is not for this computer: nothing is.
+fn with_driver_to_complete(facts: Facts) -> impl Iterator<Item = Facts> {
+    let is_for_here = match facts.driver {
+        InstalledDriver::Ours { driver, .. } => {
+            let is_available = is_built(driver) || facts.firmware != Firmware::NoSecureBoot;
+            is_available
+                && facts.firmware != Firmware::Unknown
+                && !matches!(facts.card, Card::Unlisted | Card::Unknown)
+        }
+        InstalledDriver::None | InstalledDriver::RpmFusion { .. } | InstalledDriver::Unknown => {
+            false
+        }
+    };
+    let others = [Answer::Yes, Answer::Undetermined].into_iter();
+    let others = others.filter(move |_| is_for_here);
+    let others = others.map(move |driver_to_complete| Facts {
+        driver_to_complete,
+        ..facts
+    });
+    std::iter::once(facts).chain(others)
 }
 
 /// The computers of all the tests below.
@@ -211,7 +235,8 @@ fn prove(facts: &Facts, wishes: &[Wish], tell: &dyn Fn(&str, &dyn Debug)) {
         }
         let mut rules = vec![
             follows_rules(facts, wish, &decision),
-            is_careful(&possibilities, wish, &decision),
+            completes_driver(facts, wish, &decision),
+            is_careful(facts, &possibilities, wish, &decision),
         ];
         if !goes_further(facts, wish) {
             rules.push(waits_for_restart(facts, wish, &decision));
@@ -355,7 +380,10 @@ fn follows_rules(facts: &Facts, wish: &Wish, decision: &Decision) -> Result<(), 
             InstalledDriver::Ours {
                 driver: installed,
                 module,
-            } => installed == driver && module == Module::Missing,
+            } => {
+                let is_to_complete = facts.driver_to_complete != Answer::No;
+                installed == driver && (module == Module::Missing || is_to_complete)
+            }
             InstalledDriver::RpmFusion { .. } | InstalledDriver::Unknown => false,
         };
         if !is_free {
@@ -403,8 +431,64 @@ fn follows_rules(facts: &Facts, wish: &Wish, decision: &Decision) -> Result<(), 
     Ok(())
 }
 
+/// What is left to do to the driver that is there comes now, or is announced: never both done and left,
+/// and never at the price of the one that works.
+fn completes_driver(facts: &Facts, wish: &Wish, decision: &Decision) -> Result<(), &'static str> {
+    let InstalledDriver::Ours { driver, module } = facts.driver else {
+        return Ok(());
+    };
+    let step = Step::InstallDriver(driver);
+    let (is_now, is_later) = (decision.now.contains(&step), decision.later.contains(&step));
+    if module == Module::Missing {
+        let without = Facts {
+            driver_to_complete: Answer::No,
+            ..*facts
+        };
+        return if decide(&without, wish).as_ref() == Ok(decision) {
+            Ok(())
+        } else {
+            Err("a missing module is not all that matters")
+        };
+    }
+    if facts.driver_to_complete == Answer::No {
+        return if is_now || is_later {
+            Err("a driver that is whole is applied again")
+        } else {
+            Ok(())
+        };
+    }
+    if decision.stays_as_is.is_some() || decision.kept.contains(&step) && !is_later {
+        return Err("a driver to complete has nothing left to do");
+    }
+    let stays = match decision.goal {
+        Startup::Fedora { driver: goal } => goal == Some(driver),
+        Startup::Cachyos { performance } => performance.map(Driver::Performance) == Some(driver),
+    };
+    if !stays || wish.refused.installed_driver {
+        return if is_now || is_later {
+            Err("a driver that leaves, or that the user refuses, is completed")
+        } else {
+            Ok(())
+        };
+    }
+    if has_key_of(facts, driver) && !is_now {
+        return Err("the key is accepted, and the driver is not completed");
+    }
+    let works = module != Module::Refused || facts.keys.local == LocalKey::Leaving;
+    if is_now && is_built(driver) && works && !has_key_of(facts, driver) {
+        return Err("the driver is signed anew before its key is accepted");
+    }
+    let is_coming =
+        facts.keys.local == LocalKey::Requested || decision.now.contains(&Step::EnrolLocalKey);
+    if is_built(driver) && is_coming && !is_now && !is_later {
+        return Err("nothing says that the driver is completed next");
+    }
+    Ok(())
+}
+
 /// A doubt brings nothing by itself: what comes would come whatever the answer is.
 fn is_careful(
+    facts: &Facts,
     possibilities: &[Facts],
     wish: &Wish,
     decision: &Decision,
@@ -420,7 +504,10 @@ fn is_careful(
                 step,
                 Step::FedoraByDefault | Step::SignCachyos | Step::EnrolUniversalBlueKey
             );
-            if !is_safe && !known.now.contains(step) {
+            // Only its commands can look for the update of this driver, which stays.
+            let looks_again = facts.driver_to_complete == Answer::Undetermined
+                && matches!((step, facts.driver), (Step::InstallDriver(driver), InstalledDriver::Ours { driver: there, .. }) if *driver == there);
+            if !is_safe && !looks_again && !known.now.contains(step) {
                 return Err("a doubt brings something by itself");
             }
         }
@@ -467,6 +554,13 @@ fn is_reached(facts: &Facts, wish: &Wish, last: &Decision) -> Result<(), &'stati
     };
     if installed != driver {
         return Err("the driver is not the one of the goal");
+    }
+    if let Some(driver) = installed
+        && facts.driver_to_complete != Answer::No
+        && has_key_of(facts, driver)
+        && !wish.refused.installed_driver
+    {
+        return Err("the driver is never completed");
     }
     let has_cachyos_first = facts.default_kernel == DefaultKernel::Cachyos;
     let is_told = last.notes.contains(&Note::KernelWithoutDriver) || wish.refused.fedora_by_default;
@@ -530,11 +624,19 @@ fn ends(facts: &Facts, wish: &Wish, first: &Decision) -> Result<(), &'static str
         if restarts > 2 {
             return Err("asks for a third restart");
         }
+        let mut announced = decision.later.clone();
+        // An update of "Protected Games" may choose the kernel of Fedora by itself: where this was to
+        // come next, nothing is left of it.
+        let updates_protected = matches!(facts.driver, InstalledDriver::Ours { driver, .. }
+            if !is_built(driver) && decision.now.contains(&Step::InstallDriver(driver)));
         facts = next_start(&facts, &decision.now, true);
+        if updates_protected && facts.default_kernel == DefaultKernel::Fedora {
+            announced.retain(|step| *step != Step::FedoraByDefault);
+        }
         let Ok(following) = decide(&facts, wish) else {
             return Err("the request becomes impossible");
         };
-        if [&following.now[..], &following.later].concat() != decision.later {
+        if [&following.now[..], &following.later].concat() != announced {
             return Err("the next steps are not those that were announced");
         }
         next = Some(following);

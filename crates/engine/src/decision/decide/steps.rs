@@ -68,11 +68,16 @@ impl<'a> Steps<'a> {
         }
         if self.is_repair() {
             self.repair_first();
+        } else {
+            self.complete_driver();
         }
         self.now.sort_by_key(Step::place);
         self.later.sort_by_key(Step::place);
         let (kept, notes) = (self.kept(goal), self.notes(goal));
-        let stays_as_is = self.driver.filter(|_| self.keeps_driver_as_is());
+        let is_whole = self.request.facts.driver_to_complete == Answer::No;
+        let stays_as_is = self
+            .driver
+            .filter(|_| is_whole && self.keeps_driver_as_is());
         Ok(Decision {
             goal,
             now: self.now,
@@ -457,6 +462,46 @@ impl<'a> Steps<'a> {
         }
     }
 
+    /// What is left to do to the driver that stays. The commands of one that is built here sign it
+    /// anew: one that works, or perhaps, waits until the key that comes is accepted. Without such a
+    /// key, nothing is done to it.
+    fn complete_driver(&mut self) {
+        // An update that cannot be looked for is not one that is there: the commands look again.
+        let has_work = match self.request.facts.driver_to_complete {
+            Answer::Yes | Answer::Undetermined => true,
+            Answer::No => false,
+        };
+        let stays = |driver: &Driver| has_work && self.is_driver_there(*driver);
+        let Some(driver) = self.driver.filter(stays) else {
+            return;
+        };
+        let step = Step::InstallDriver(driver);
+        // While the local key leaves, it still rules "Protected Games" out.
+        let is_ruled_out = !driver.is_built_here()
+            && self.request.facts.keys.local == LocalKey::Leaving
+            && !self.drops_local_key;
+        if self.keeps_driver() && !is_ruled_out {
+            self.now.push(step);
+        } else if self.will_have_key_of(driver) {
+            // One that Secure Boot refuses has nothing to lose: its own note says it.
+            self.waits_for_key |= self.keeps_driver_as_is();
+            self.later.push(step);
+        }
+    }
+
+    /// Of this driver, which is there, once the next start has confirmed what it asks for.
+    fn will_have_key_of(&self, driver: Driver) -> bool {
+        if driver.is_built_here() {
+            return self.relies_on_local_key;
+        }
+        // The local one that comes rules this driver out.
+        let is_coming = self.request.unknown_key == UnknownKey::Coming && !self.drops_local_key;
+        self.is_free_for_games()
+            && !is_coming
+            && (self.keeps_driver()
+                || self.request.facts.keys.universal_blue == UniversalBlueKey::Requested)
+    }
+
     /// The card displays nothing with its driver: the rest waits until it works.
     fn repair_first(&mut self) {
         let repair = self.now.iter().find_map(|step| step.driver());
@@ -559,8 +604,12 @@ impl<'a> Steps<'a> {
         match facts.older_kernel {
             OlderKernel::Kept => tell(!is_protected(self.driver), Note::OlderKernelKept),
             OlderKernel::Possible => {
-                let mut drivers = self.now.iter().filter_map(|step| step.driver());
-                let builds = drivers.any(Driver::is_built_here);
+                // To complete the one that works brings no other kernel.
+                let is_new = |driver: &Driver| {
+                    self.is_repair() || request.installed_driver() != Some(*driver)
+                };
+                let drivers = self.now.iter().filter_map(|step| step.driver());
+                let builds = drivers.filter(is_new).any(Driver::is_built_here);
                 tell(builds, Note::OlderKernelPossible);
             }
             OlderKernel::NotPossible => {}

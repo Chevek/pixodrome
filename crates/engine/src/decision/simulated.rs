@@ -53,8 +53,10 @@ pub(super) fn every_computer(doubts: Doubts) -> impl Iterator<Item = Facts> {
 /// prime number. `PIXODROME_COMPUTERS=all` goes through all of them.
 const ONE_IN: usize = 211;
 
+/// Nothing is left to do to their driver: each test says what it adds.
 pub(super) fn on_each_computer(prove: impl Fn(usize, &Facts) + Sync) {
     let all = every_computer(Doubts::None).chain(every_computer(Doubts::Some));
+    let all = all.filter(|facts| facts.driver_to_complete == Answer::No);
     let is_complete = std::env::var("PIXODROME_COMPUTERS").is_ok_and(|asked| asked == "all");
     let one_in = if is_complete { 1 } else { ONE_IN };
     let all: Vec<_> = all.step_by(one_in).collect();
@@ -75,7 +77,7 @@ pub(super) fn on_each_computer(prove: impl Fn(usize, &Facts) + Sync) {
     });
 }
 
-fn can_be_found(facts: &Facts) -> bool {
+pub(super) fn can_be_found(facts: &Facts) -> bool {
     let keys = &facts.keys;
     let is_checked = facts.firmware == Firmware::On || is_setup(facts);
     let has_shim = is_checked || facts.firmware == Firmware::Off;
@@ -113,6 +115,21 @@ fn can_be_found(facts: &Facts) -> bool {
         InstalledCachyos::None | InstalledCachyos::Unknown => None,
     };
     are_keys_readable
+        && match facts.driver_to_complete {
+            Answer::No => true,
+            // Its entry is for a card and a firmware that are known, and a module that lacks is another
+            // fact. Only "Protected Games" looks for updates, and for who can read the keys.
+            Answer::Yes | Answer::Undetermined => {
+                module != Module::Missing
+                    && facts.firmware != Firmware::Unknown
+                    && !matches!(facts.card, Card::Unlisted | Card::Unknown)
+                    && if is_protected {
+                        keys.local != LocalKey::Unknown
+                    } else {
+                        facts.driver_to_complete == Answer::Yes
+                    }
+            }
+        }
         // The factory keys come back, and erase it.
         && !(is_setup(facts) && keys.personal != Answer::No)
         // Only asked where Secure Boot checks what starts.
@@ -181,9 +198,15 @@ pub(super) fn machine(facts: &Facts) -> FakeMachine {
         InstalledDriver::Ours { driver, module } => {
             let entry = entries.get(Step::InstallDriver(driver));
             // Its check also looks at the module, except for the driver that comes with its kernel.
+            let is_to_do = module == Module::Missing || facts.driver_to_complete == Answer::Yes;
+            let code = match facts.driver_to_complete {
+                Answer::No => 0,
+                Answer::Yes => 10,
+                Answer::Undetermined => 11,
+            };
             machine = match &entry.check_in_place {
-                Some(in_place) if module == Module::Missing => machine.command(in_place, 0, ""),
-                Some(_) | None => machine.command(check(Step::InstallDriver(driver)), 0, ""),
+                Some(in_place) if is_to_do => machine.command(in_place, 0, ""),
+                Some(_) | None => machine.command(check(Step::InstallDriver(driver)), code, ""),
             };
             // The firmware also takes the former key, that a CachyOS kernel does not.
             let code = match module {

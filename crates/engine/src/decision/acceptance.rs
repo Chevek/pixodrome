@@ -4,9 +4,9 @@
 use super::proof::computers::possibilities;
 use super::proof::{all_lists, all_wishes, keeps_working, may_be_together};
 use super::requests::REQUESTS;
-use super::simulated::{CATALOGUE, FakeMachine, analysis, machine, on_each_computer};
+use super::simulated::{CATALOGUE, FakeMachine, analysis, can_be_found, machine, on_each_computer};
 use super::{Driver, Entries, Facts, InstalledDriver, LocalKey, Module, Series, Step, decide};
-use crate::{Analysis, Machine, Objection, analyse, compute_plan, objections};
+use crate::{Analysis, Answer, Machine, Objection, analyse, compute_plan, objections};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// What the plan sends: these steps, without what is already done, and with the repository that
@@ -73,7 +73,7 @@ fn the_root_helper_accepts_the_list_of_every_decision() {
     let entries = Entries::new(&CATALOGUE).unwrap();
     let wishes = all_wishes(&[Series::Current, Series::Legacy580]);
     let lists = AtomicUsize::new(0);
-    on_each_computer(|_, facts| {
+    let prove = |facts: &Facts| {
         let analysis = analysis(facts);
         let seen = Facts::new(&entries, &analysis);
         let mut decisions = Vec::new();
@@ -99,6 +99,18 @@ fn the_root_helper_accepts_the_list_of_every_decision() {
                 };
                 assert!(is_right, "{refused:?}\n{ids:?}\n{seen:?}\n{found:?}");
                 lists.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    };
+    on_each_computer(|_, facts| {
+        // Also with something left to do to the driver, or perhaps.
+        for driver_to_complete in [Answer::No, Answer::Yes, Answer::Undetermined] {
+            let facts = Facts {
+                driver_to_complete,
+                ..*facts
+            };
+            if can_be_found(&facts) {
+                prove(&facts);
             }
         }
     });
