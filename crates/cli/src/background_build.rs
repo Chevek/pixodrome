@@ -13,49 +13,35 @@ use crate::apply::{Situation, printable, write_driver_build};
 use crate::style::{Style, Styles};
 use crate::update::asks;
 
-/// What comes after the build.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum AfterBuild {
-    /// The restart is proposed as usual.
-    Restart,
-    /// It is not, and the application goes on.
-    WithoutRestart,
-    /// The command ends there, and the user knows why. With `--yes`, this restart has to wait for
-    /// the end of the build.
-    Ends,
-}
-
-/// Says what prevents this restart, if something does, and proposes to wait for a build. With
-/// `--yes`, only says it: nothing is asked nor waited for.
-pub fn check(
+/// Says what prevents this restart, and proposes to wait for a build, which then knows how it ended.
+/// With `--yes`, only says it: nothing is asked nor waited for.
+pub fn show(
     situation: &Situation,
     restart: UpdateRestart,
+    build: &mut BuildBeforeRestart,
     confirmed: bool,
     session: &mut Session,
     output: &mut dyn Write,
-) -> io::Result<AfterBuild> {
-    let (machine, styles) = (situation.machine, situation.styles);
-    let build = match BuildBeforeRestart::new(machine, situation.plan, restart) {
-        None => return Ok(AfterBuild::Restart),
-        Some(BuildBeforeRestart::Failed(failed)) => {
-            return write_failed(situation, restart, &failed, output);
+) -> io::Result<()> {
+    let styles = situation.styles;
+    let build = match build {
+        BuildBeforeRestart::Failed(failed) => {
+            return write_failed(situation, restart, failed, output);
         }
-        Some(BuildBeforeRestart::InProgress(build)) => build,
+        BuildBeforeRestart::InProgress(build) => build,
     };
     write_driver_build(output, styles, &DriverBuild::Unfinished)?;
     if confirmed {
-        return Ok(AfterBuild::Ends);
+        return Ok(());
     }
     let question = "Wait for its end, for 30 minutes at most? [y/N]";
     if !asks(output, styles, question, session.input)? {
-        write_later(restart, output)?;
-        return Ok(AfterBuild::Ends);
+        return write_later(restart, output);
     }
     match wait(situation, build, output)? {
         BuildEnd::Ready => {
             let ended = styles.paint(Style::Done, "The build has ended.");
-            writeln!(output, "{ended}")?;
-            Ok(AfterBuild::Restart)
+            writeln!(output, "{ended}")
         }
         BuildEnd::Failed(failed) => write_failed(situation, restart, &failed, output),
         BuildEnd::Unfinished => {
@@ -64,8 +50,7 @@ pub fn check(
                 "{}: the build did not end in time, or Pixodrome could not find out how it ended.",
                 styles.paint(Style::Warning, "Do not restart yet")
             )?;
-            write_later(restart, output)?;
-            Ok(AfterBuild::Ends)
+            write_later(restart, output)
         }
     }
 }
@@ -73,7 +58,7 @@ pub fn check(
 /// Ctrl+C ends this command as usual: what it means is said before.
 fn wait(
     situation: &Situation,
-    mut build: BuildInProgress,
+    build: &mut BuildInProgress,
     output: &mut dyn Write,
 ) -> io::Result<BuildEnd> {
     writeln!(
@@ -105,25 +90,17 @@ fn write_failed(
     restart: UpdateRestart,
     failed: &FailedBuild,
     output: &mut dyn Write,
-) -> io::Result<AfterBuild> {
-    let (next, after) = match (failed.next, restart) {
-        (AfterFailedBuild::Restart, UpdateRestart::Scheduled) => (
-            "The scheduled update may build it again. Without a restart, it stays scheduled.",
-            AfterBuild::Restart,
-        ),
-        (AfterFailedBuild::Restart, _) => (
-            "The system updates may build it again.",
-            AfterBuild::Restart,
-        ),
-        (AfterFailedBuild::WithoutRestart, _) => (
-            "It is better not to restart for now.",
-            AfterBuild::WithoutRestart,
-        ),
-        (AfterFailedBuild::RunAgain, _) => (
+) -> io::Result<()> {
+    let next = match (failed.next, restart) {
+        (AfterFailedBuild::Restart, UpdateRestart::Scheduled) => {
+            "The scheduled update may build it again. Without a restart, it stays scheduled."
+        }
+        (AfterFailedBuild::Restart, _) => "The system updates may build it again.",
+        (AfterFailedBuild::WithoutRestart, _) => "It is better not to restart for now.",
+        (AfterFailedBuild::RunAgain, _) => {
             "Do not restart for now. Nothing was changed. Run this command again: its new plan \
-             repairs the driver if it can.",
-            AfterBuild::Ends,
-        ),
+             repairs the driver if it can."
+        }
     };
     writeln!(
         output,
@@ -131,8 +108,7 @@ fn write_failed(
          of the system: {}. The display may not work with it. {next}",
         situation.styles.paint(Style::Warning, "Warning"),
         printable(&failed.kernels.join(", "))
-    )?;
-    Ok(after)
+    )
 }
 
 /// At the end of an application or before a change of Secure Boot: no restart is then proposed.

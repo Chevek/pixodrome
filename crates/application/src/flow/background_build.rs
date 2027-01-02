@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use pixodrome_engine::{Answer, Machine, Plan, Warning, default_kernel_followed};
 
+use super::task::Task;
 use crate::Report;
 use crate::background::{BUILDING_ENDS, is_building};
 
@@ -88,6 +89,8 @@ pub struct BuildInProgress {
     /// The plan already says that the driver cannot be built for this one.
     explained: Option<String>,
     turns_left: u32,
+    /// What the last [`Self::wait`] told. `None` inside: it goes on.
+    pub(super) task: Task<Option<BuildEnd>>,
 }
 
 /// How the wait ended.
@@ -124,7 +127,7 @@ pub enum AfterFailedBuild {
 impl BuildBeforeRestart {
     /// To ask for before each of these restarts is proposed. `None` if the driver does not prevent
     /// it. Needs no root.
-    pub fn new(machine: &dyn Machine, plan: &Plan, restart: UpdateRestart) -> Option<Self> {
+    pub(super) fn new(machine: &dyn Machine, plan: &Plan, restart: UpdateRestart) -> Option<Self> {
         let explained = plan.warnings.iter().find_map(|warning| match warning {
             Warning::KernelKept { kept, .. } => Some(kept.newest.clone()),
             _ => None,
@@ -136,6 +139,7 @@ impl BuildBeforeRestart {
                 awaited,
                 explained,
                 turns_left: TURNS,
+                task: Task::new(),
             }));
         }
         let kernels = not_built(machine, explained.as_slice());
@@ -152,11 +156,13 @@ impl BuildInProgress {
     /// up. It ends by itself after 30 minutes. A window calls it from a thread of its own.
     pub fn wait(&mut self, machine: &dyn Machine) -> Option<BuildEnd> {
         self.turns_left = self.turns_left.saturating_sub(1);
-        match machine.run(BUILDING_ENDS, TURN) {
+        let ended = match machine.run(BUILDING_ENDS, TURN) {
             Ok(output) if output.code == Some(0) => Some(self.end(machine)),
             Err(error) if error.kind() == ErrorKind::TimedOut && self.turns_left > 0 => None,
             _ => Some(BuildEnd::Unfinished),
-        }
+        };
+        self.task.end(ended.clone());
+        ended
     }
 
     /// Only the module counts: `akmods` also succeeds without it.
@@ -206,7 +212,7 @@ fn not_built(machine: &dyn Machine, explained: &[String]) -> Vec<String> {
 /// The same, if the next start may be on one of them: no restart is then to be proposed, at the end
 /// of an application or to change Secure Boot. Without an application, its report is empty. Needs no
 /// root.
-pub fn may_start_without_driver(
+pub(super) fn may_start_without_driver(
     machine: &dyn Machine,
     plan: &Plan,
     report: &Report,

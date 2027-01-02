@@ -41,7 +41,7 @@ pub struct Shortage {
 }
 
 /// To call as the user, before the agreement. It may take a while. `None`: not known.
-pub fn update_needs(machine: &dyn Machine) -> Option<UpdateNeeds> {
+pub(crate) fn update_needs(machine: &dyn Machine) -> Option<UpdateNeeds> {
     let output = machine.run(NEEDS, NEEDS_LIMIT).ok()?;
     (output.code == Some(0)).then_some(())?;
     let mut lines = output.stdout.lines();
@@ -75,13 +75,14 @@ pub fn update_needs(machine: &dyn Machine) -> Option<UpdateNeeds> {
 
 /// Whether the connection is limited, or probably is, as that of a phone. Not if this is
 /// not known.
-pub fn is_metered(machine: &dyn Machine) -> bool {
+pub(crate) fn is_metered(machine: &dyn Machine) -> bool {
     const YES: &str = "u 1";
     const PROBABLY: &str = "u 3";
     matches!(answer(machine, METERED).as_deref(), Some(YES | PROBABLY))
 }
 
-/// Whether the computer runs on its battery. Not if this is not known.
+/// Whether the computer runs on its battery. Not if this is not known. Only to say: the flow decides
+/// nothing from it.
 pub fn is_on_battery(machine: &dyn Machine) -> bool {
     answer(machine, ON_BATTERY).as_deref() == Some("b true")
 }

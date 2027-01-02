@@ -5,16 +5,16 @@ use std::io::{self, BufRead, Write};
 use std::path::Path;
 
 use pixodrome_application::flow::{
-    self, Answers, CodeAdvice, During, End, EndInputs, LostCode, NextPass, NextPassStart, Question,
-    Remaining, RestartRefusal, RestartRequest,
+    Answers, ApplyAuthorisation, AuthorisationRefusal, CodeAdvice, During, End, EndInputs,
+    LostCode, NextPass, NextPassStart, Preliminaries, Question, Remaining, RestartRefusal,
+    RestartRequest,
 };
-use pixodrome_application::session::{self, Ending, LogCopy};
+use pixodrome_application::session::{Ending, LogCopy};
 use pixodrome_application::transaction::{
     Package, RemovalCause, Removed, Transaction, UpdateChange,
 };
 use pixodrome_application::{
-    DriverBuild, Event, FailureReason, GivenFiles, InSession, LOGS, MokRequest, Outcome,
-    RefusalReason, Report, Secret,
+    DriverBuild, Event, FailureReason, LOGS, MokRequest, Outcome, RefusalReason, Report, Secret,
 };
 use pixodrome_engine::{
     Afterwards, Analysis, Brand, Catalogue, Choices, Desktop, Machine, Objection, Plan,
@@ -22,22 +22,21 @@ use pixodrome_engine::{
 };
 
 use crate::background_build;
-use crate::downloaded_file;
-use crate::driver_module::{is_missing, write_nothing_allowed, write_rest};
+use crate::driver_module::write_rest;
 use crate::end_of_life;
 use crate::flatpaks::Flatpaks;
 use crate::follow::{Followed, write_why};
 use crate::license;
+use crate::preliminaries::{self, Reached, follow};
 use crate::remote;
 use crate::restart;
 use crate::resume;
-use crate::scheduled::{is_unchanged, waiting, warn_of_loss};
+use crate::scheduled::write_scheduled_meanwhile;
 use crate::style::{Style, Styles};
 use crate::text::{
     additions, are, desktop, detection_names, key_of, not_known, not_yet, parts_missing,
     starts_with, undetermined_reason, version_too_recent, warning,
 };
-use crate::update::{Before, come_first};
 use crate::wrap::TO_COPY;
 use crate::{Exit, Session};
 
@@ -62,8 +61,6 @@ pub struct Situation<'a> {
     pub error_styles: Styles,
     /// Whether the plan only prepares the computer for Secure Boot, off for now.
     pub before_secure_boot: bool,
-    /// What only comes with Secure Boot, once this plan is applied. Often empty.
-    pub later: &'a [String],
 }
 
 impl Situation<'_> {
@@ -71,98 +68,110 @@ impl Situation<'_> {
     pub fn title<'a>(&'a self, id: &'a str) -> &'a str {
         title(self.catalogue, id)
     }
-
-    /// All that the user expects of Pixodrome: this plan, then what comes later.
-    pub fn ids_to_run(&self) -> Vec<String> {
-        let ids = self.plan.ids_to_run();
-        let ids = ids.iter().map(|id| id.to_string());
-        ids.chain(self.later.iter().cloned()).collect()
-    }
 }
 
 pub fn confirm_and_apply(
     situation: &Situation,
     confirmed: bool,
-    mut session: Session,
+    session: Session,
     output: &mut dyn Write,
     errors: &mut dyn Write,
 ) -> io::Result<Exit> {
-    let (plan, styles) = (situation.plan, situation.styles);
-    let ids = plan.ids_to_run();
-    if ids.is_empty() && is_missing(plan) {
-        write_nothing_allowed(situation, output)?;
-        return Ok(Exit::NothingApplied);
-    }
-    if ids.is_empty() {
-        return nothing_to_apply(situation, session, output);
-    }
-    // The repair of the NVIDIA driver waits for nothing.
-    let (flatpaks, scheduled) = if is_missing(plan) {
-        let scheduled = waiting(situation.machine);
-        if let Some(waiting) = scheduled
-            && !warn_of_loss(situation, waiting, confirmed, output)?
-        {
-            return Ok(Exit::UpdatesFirst);
-        }
-        (Flatpaks::default(), scheduled)
-    } else {
-        match come_first(situation, confirmed, &mut session, output, errors)? {
-            Before::GoesOn(flatpaks) => (flatpaks, None),
-            Before::Ends(exit) => return Ok(exit),
-        }
-    };
-    let unchanged = flatpaks.nothing_was("changed");
-    let files = if confirmed {
-        downloaded_file::leave_out(situation, output)?
-    } else {
-        downloaded_file::ask(situation, &unchanged, &mut session, output)?
-    };
-    let accepted = flow::without_declined(
-        situation.catalogue,
-        situation.analysis,
-        situation.choices,
-        situation.offered,
-        &files,
-    );
-    let without = accepted.as_ref().map(|plan| Situation {
-        plan,
-        offered: &[],
-        ..*situation
-    });
-    let situation = without.as_ref().unwrap_or(situation);
-    if situation.plan.ids_to_run().is_empty() {
-        return nothing_to_apply(situation, session, output);
-    }
-    let to_run = flow::still_to_run(situation.plan, &files);
-    remote::warn_of_mok_screen(situation, output)?;
-    // Without anything to run, only the report remains.
-    if !confirmed && !to_run.is_empty() {
-        let count = counted(to_run.len());
-        let question = format!("Apply {count} to this computer? [y/N]");
-        write!(output, "\n{} ", styles.paint(Style::Question, &question))?;
-        output.flush()?;
-        if !is_yes(&read_answer(session.input)?) {
-            writeln!(output, "\n{unchanged}")?;
-            return Ok(Exit::NothingApplied);
-        }
-        if flow::still_needs_root(situation.plan, &files)
-            && !is_unchanged(situation, scheduled, &unchanged, output)?
-        {
-            return Ok(Exit::NothingApplied);
-        }
-    }
-    run_application(
+    let applied = apply_after(
+        &mut preliminaries::start(situation, confirmed),
         situation,
-        files,
+        confirmed,
+        session,
+        output,
+        errors,
+        |situation, report, code, session, output| {
+            let end = end(situation, Some(report));
+            finish(situation, &end, code, session, output)
+        },
+    )?;
+    match applied {
+        Applied::Sent(exit) | Applied::NotSent(exit) => Ok(exit),
+    }
+}
+
+/// Whether the application was asked for, and how the command ends.
+pub enum Applied {
+    Sent(Exit),
+    /// The user knows why.
+    NotSent(Exit),
+}
+
+/// Leads the preliminaries of the plan of `situation`, then applies what they authorise. `then` comes
+/// last, with what was applied, if there is a report: nothing can be read after a restart.
+pub fn apply_after(
+    preliminaries: &mut Preliminaries,
+    situation: &Situation,
+    confirmed: bool,
+    mut session: Session,
+    output: &mut dyn Write,
+    errors: &mut dyn Write,
+    then: impl FnOnce(&Situation, &Report, Option<&Secret>, Session, &mut dyn Write) -> io::Result<()>,
+) -> io::Result<Applied> {
+    let reached = follow(
+        preliminaries,
+        situation,
+        confirmed,
+        &mut session,
+        output,
+        errors,
+    )?;
+    match reached {
+        Reached::Ready => {}
+        Reached::NothingToApply => {
+            let situation = &Situation {
+                plan: preliminaries.plan(),
+                ..*situation
+            };
+            return nothing_to_apply(situation, session, output).map(Applied::NotSent);
+        }
+        Reached::Ends(exit) => return Ok(Applied::NotSent(exit)),
+    }
+    let unchanged = Flatpaks::of(preliminaries).nothing_was("changed");
+    let authorisation = match preliminaries.authorise() {
+        Ok(authorisation) => authorisation,
+        Err(refusal) => {
+            write_not_authorised(situation, refusal, confirmed, &unchanged, output)?;
+            return Ok(Applied::NotSent(Exit::NothingApplied));
+        }
+    };
+    let situation = &Situation {
+        plan: authorisation.plan(),
+        ..*situation
+    };
+    show_application(
+        situation,
+        authorisation,
         &unchanged,
         session,
         output,
         errors,
-        |report, code, session, output| {
-            write_rest(situation, output)?;
-            finish(situation, Some(report), code, session, output)
-        },
+        then,
     )
+    .map(Applied::Sent)
+}
+
+fn write_not_authorised(
+    situation: &Situation,
+    refusal: AuthorisationRefusal,
+    confirmed: bool,
+    unchanged: &str,
+    output: &mut dyn Write,
+) -> io::Result<()> {
+    match refusal {
+        AuthorisationRefusal::UpdateScheduled(scheduled) => {
+            write_scheduled_meanwhile(situation, scheduled, confirmed, unchanged, output)
+        }
+        // Never once the last step is reached.
+        AuthorisationRefusal::NothingToApply
+        | AuthorisationRefusal::UpdatesNotSettled
+        | AuthorisationRefusal::NotAgreed
+        | AuthorisationRefusal::OtherList => writeln!(output, "\n{unchanged}"),
+    }
 }
 
 fn nothing_to_apply(
@@ -173,25 +182,23 @@ fn nothing_to_apply(
     let nothing = situation.styles.paint(Style::Done, "Nothing to apply.");
     writeln!(output, "\n{nothing}")?;
     // A key set aside, or a restart, may be all that remains.
-    finish(situation, None, None, session, output)?;
+    finish(situation, &end(situation, None), None, session, output)?;
     Ok(Exit::Success)
 }
 
-/// Applies the plan, which the user has confirmed, then shows the report and the logs.
-/// `files`: those that the user gave for it. `then` comes last, if there is a report: nothing can be read after a restart. `unchanged`
-/// says what is true if the application does not start.
-pub fn run_application(
+/// Applies the plan, then shows the report and the logs. `unchanged` says what is true if the
+/// application does not start.
+fn show_application(
     situation: &Situation,
-    files: GivenFiles,
+    authorisation: ApplyAuthorisation,
     unchanged: &str,
     session: Session,
     output: &mut dyn Write,
     errors: &mut dyn Write,
-    then: impl FnOnce(&Report, Option<&Secret>, Session, &mut dyn Write) -> io::Result<()>,
+    then: impl FnOnce(&Situation, &Report, Option<&Secret>, Session, &mut dyn Write) -> io::Result<()>,
 ) -> io::Result<Exit> {
     let (plan, styles) = (situation.plan, situation.styles);
-    let ids = plan.ids_to_run();
-    let needs_root = flow::still_needs_root(plan, &files);
+    let needs_root = authorisation.needs_root();
     let copy = create_copy(
         situation.machine,
         situation.error_styles,
@@ -202,16 +209,10 @@ pub fn run_application(
     writeln!(output)?;
     output.flush()?;
 
-    let in_session = InSession {
-        steps: plan.steps_to_run(),
-        modifications: &situation.catalogue.modifications,
-        machine: situation.machine,
-        executor: session.executor,
-        left_out: flow::left_out(plan, &files),
-        files,
-    };
     let (mut followed, mut mok_code) = (Followed::new(output), None);
-    let ending = session::apply(session.helper, &ids, copy, &in_session, &mut |event| {
+    // What was prepared from a file is gone once it has ended, before a restart can be proposed.
+    let (helper, executor) = (session.helper, session.executor);
+    let ending = authorisation.send(helper, executor, copy, &mut |event| {
         if let Event::MokCode { code } = event {
             mok_code = Some(code.clone());
         }
@@ -219,8 +220,6 @@ pub fn run_application(
             write_progress(output, styles, situation.catalogue, event, in_progress)
         });
     });
-    // What was prepared from a file goes before a restart can be proposed.
-    drop(in_session);
     let written = followed.written();
     let exit = exit_after(&ending);
     // The exit code matters more than an output that cannot be written.
@@ -239,7 +238,9 @@ pub fn run_application(
             "Log of this application",
         );
         let _ = told.and_then(|()| match (&ending, &mok_code) {
-            (Ending::Finished(report), code) => then(report, code.as_ref(), session, output),
+            (Ending::Finished(report), code) => {
+                then(situation, report, code.as_ref(), session, output)
+            }
             (_, code) => match CodeAdvice::without_report(code.is_some()) {
                 Some(advice) => write_code_advice(output, styles, plan, code.as_ref(), &advice),
                 None => Ok(()),
@@ -574,25 +575,28 @@ fn write_report(
     Ok(())
 }
 
-/// The last part: what waits, what to do in the firmware, then the proposal to
-/// restart. The user must know all that a restart needs before the question.
-pub fn finish(
-    situation: &Situation,
-    report: Option<&Report>,
-    mok_code: Option<&Secret>,
-    session: Session,
-    output: &mut dyn Write,
-) -> io::Result<()> {
-    let styles = situation.styles;
+/// Once nothing more is to be applied. This saves the choices.
+fn end(situation: &Situation, report: Option<&Report>) -> End {
     let inputs = EndInputs {
         plan: situation.plan,
         report,
         choices: situation.choices,
         catalogue: situation.catalogue,
         is_resumed: situation.is_resumed,
-        before_secure_boot: situation.before_secure_boot,
     };
-    let end = End::new(situation.machine, &inputs);
+    End::new(situation.machine, &inputs)
+}
+
+/// The last part: what waits, what to do in the firmware, then the proposal to
+/// restart. The user must know all that a restart needs before the question.
+pub fn finish(
+    situation: &Situation,
+    end: &End,
+    mok_code: Option<&Secret>,
+    session: Session,
+    output: &mut dyn Write,
+) -> io::Result<()> {
+    let styles = situation.styles;
     for remaining in &end.remaining {
         write_remaining(output, situation, mok_code, remaining)?;
     }
@@ -636,6 +640,7 @@ fn write_remaining(
     let warning = |about: &Warning| warning(about, situation.desktop);
     let step = styles.paint(Style::Action, "Remaining step");
     let told = match remaining {
+        Remaining::OtherChoicesLater => return write_rest(output, styles),
         Remaining::ChoicesNotForgotten { reason } => {
             return resume::write_not_forgotten(output, styles, reason);
         }

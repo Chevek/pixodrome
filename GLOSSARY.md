@@ -383,6 +383,11 @@ Partie du **parcours** qui va de « Appliquer » à la première commande : tout
 _En anglais_: preliminaries
 _Avoid_: prérequis, préparation, vérifications
 
+**Autorisation d'appliquer**:
+Ce que donnent les **préalables** une fois tout réglé et la liste finale acceptée, et que demande le lancement d'une **application**. Elle ne vaut que pour cette liste, et une seule fois. Sans rapport avec le mot de passe d'un administrateur.
+_En anglais_: authorisation to apply
+_Avoid_: permission, jeton, confirmation
+
 **Fin**:
 Partie du **parcours** qui suit une application, ou un plan sans rien à appliquer : ce qui reste, puis le redémarrage à proposer. Sans rapport avec la **fin de vie** de Fedora.
 _En anglais_: end

@@ -2,6 +2,7 @@
 //! simulates their successes, their failures and what they change. It never
 //! touches the real system.
 
+mod askers;
 mod conditions;
 #[path = "../../../engine/tests/fake_machine/mod.rs"]
 pub mod fake_machine;
@@ -34,12 +35,12 @@ use pixodrome_application::update::last::{ARMED_UPDATE, STATE};
 use pixodrome_application::update::module::NEEDED;
 use pixodrome_application::update::scheduled::SCHEDULED;
 use pixodrome_application::{
-    CHANGED_SINCE_START, CHECK_UPDATES, Commands, Executor, FIRMWARE_UPDATES, GivenFiles, HISTORY,
-    Hold, InSession, LogFile, Output, PROOF, Secret, SessionExecutor, StepFile, Stop, User, helper,
+    CHANGED_SINCE_START, CHECK_UPDATES, Commands, Executor, FIRMWARE_UPDATES, HISTORY, Hold,
+    LogFile, Output, PROOF, Secret, SessionExecutor, StepFile, Stop, User, helper,
 };
 use pixodrome_engine::{
     CommandOutput, EXPECTED_RESTART, FORMER_LOCAL_KEY, LOCAL_KEY, Machine, Modification,
-    NO_LOCAL_KEY, Step,
+    NO_LOCAL_KEY,
 };
 use restarts::Restarts;
 use serde_json::{Value, json};
@@ -450,18 +451,6 @@ impl FakeComputer {
         self.session_executions
             .insert(script.trim().into(), execution);
         self
-    }
-
-    /// The side of alice, for these steps.
-    pub fn in_session<'a>(&'a self, steps: &[Step<'a>]) -> InSession<'a> {
-        InSession {
-            steps: steps.to_vec(),
-            modifications: &[],
-            machine: &self.machine,
-            executor: self,
-            files: GivenFiles::default(),
-            left_out: Vec::new(),
-        }
     }
 
     /// The commands that have run in the session of alice, in order.

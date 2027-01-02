@@ -5,7 +5,6 @@ mod fake_computer;
 
 use fake_computer::fake_machine::FakeMachine;
 use fake_computer::{Execution, FakeComputer};
-use pixodrome_application::session::{self, Ending};
 use pixodrome_application::{Outcome, Report};
 use pixodrome_engine::INSTALLED_CATALOGUE;
 
@@ -81,10 +80,7 @@ commands = "apply older-tool"
 }
 
 fn apply(computer: &FakeComputer, ids: &[&str]) -> Report {
-    match session::apply(computer, ids, None, &computer.in_session(&[]), &mut |_| ()) {
-        Ending::Finished(report) => report,
-        other => panic!("no report: {other:?}"),
-    }
+    computer.ask_root(ids).unwrap()
 }
 
 /// Each step in a few words: its code, then the failures that made it skipped.

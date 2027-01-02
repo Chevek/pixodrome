@@ -100,7 +100,7 @@ pub(crate) fn state_directory(machine: &dyn Machine) -> io::Result<PathBuf> {
 pub struct LogCopy(Log<LogFile>);
 
 impl LogCopy {
-    /// To create before [`apply`], and to tell the user if it is impossible. That
+    /// To create before the application, and to tell the user if it is impossible. That
     /// prevents nothing: the log of root exists.
     pub fn create(machine: &dyn Machine) -> io::Result<Self> {
         let file = LogFile::create(&state_directory(machine)?)?;
@@ -131,22 +131,14 @@ pub enum Ending {
     Interrupted,
 }
 
-/// Applies these identifiers, from [`pixodrome_engine::Plan::ids_to_run`], and
-/// gives each event as it comes. The helper receives those where root has something to do, and
-/// is not even started without any. The rest comes then in the session of the user: only after
-/// the report of the helper, which a stopped application has too. The copy only stays if the
-/// application started.
-pub fn apply(
-    helper: &dyn Helper,
-    ids: &[&str],
-    copy: Option<LogCopy>,
-    in_session: &InSession,
-    on_event: &mut dyn FnMut(&Event),
-) -> Ending {
-    run(helper, None, ids, copy, in_session, on_event)
-}
-
-/// The same with another action of the helper: `action` comes before the identifiers.
+/// Runs these identifiers, from [`pixodrome_engine::Plan::ids_to_run`], and gives each event as it
+/// comes. The helper receives those where root has something to do, and is not even started without
+/// any. The rest comes then in the session of the user: only after the report of the helper, which a
+/// stopped application has too. The copy only stays if the application started. `action` comes
+/// before the identifiers: without one, the helper applies them.
+///
+/// For [`crate::flow::ApplyAuthorisation::send`] and [`crate::flow::UninstallRequest::send`] only: the
+/// user has accepted these.
 pub(crate) fn run(
     helper: &dyn Helper,
     action: Option<&str>,

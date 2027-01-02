@@ -5,13 +5,14 @@ use std::fs;
 use std::io::ErrorKind;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use pixodrome_application::flow::{
-    Changes, LeftOut, RestartReason, RestartRequest, Resumed, SavedChoices,
+use pixodrome_application::flow::{Changes, LeftOut, Resumed, SavedChoices};
+use pixodrome_engine::{
+    Analysis, Catalogue, ChoiceError, INSTALLED_CATALOGUE, analyse, load_catalogue,
 };
-use pixodrome_engine::{Analysis, Catalogue, ChoiceError, analyse, load_catalogue};
 use serde_json::{Value, json};
 
 use crate::fake_computer::FakeComputer;
+use crate::search::ordinary_restart;
 use crate::support::{REAL_CATALOGUE, choices, computer, ids, keep_fedora, prevent_saving, saved};
 
 /// `essential` and `fonts` come by themselves. `game` needs `store`, and cannot be with `tool`.
@@ -77,6 +78,8 @@ fn catalogue() -> Catalogue {
 /// Only what is essential is there.
 fn ready() -> FakeComputer {
     let computer = computer("GNOME");
+    let machine = &computer.machine;
+    machine.change_file(INSTALLED_CATALOGUE, Ok(CATALOGUE.as_bytes()));
     for check in ["check store", "check tool", "check game", "check fonts"] {
         computer.machine.change_command(check, 1, "");
     }
@@ -192,10 +195,7 @@ fn resumes_after_the_restart_what_was_saved_before_it() {
     let computer = ready();
     let catalogue = catalogue();
     let given = choices(&["tool"], &["fonts"]);
-    let reason = RestartReason::PreparedUpdates;
-    let remaining = ids(&["tool"]);
-    let machine = &computer.machine;
-    let request = RestartRequest::new(machine, reason, &given, remaining);
+    let request = ordinary_restart(&computer, &given);
     // The session is only opened again, or the user goes on without restarting.
     let found = saved(&computer).unwrap();
     assert_eq!(found.has_restarted, Some(false));
@@ -220,10 +220,8 @@ fn says_that_choices_are_saved_when_the_user_gives_others() {
 
     // Even before the restart that they wait for.
     let given = choices(&["tool"], &["fonts"]);
-    let reason = RestartReason::PreparedUpdates;
-    let machine = &computer.machine;
-    RestartRequest::new(machine, reason, &given, ids(&["tool"]));
-    let unused = SavedChoices::left_unused(machine).unwrap();
+    ordinary_restart(&computer, &given);
+    let unused = SavedChoices::left_unused(&computer.machine).unwrap();
     assert_eq!(unused.choices, given);
     // They can still be resumed instead.
     assert_eq!(saved(&computer), Some(unused));

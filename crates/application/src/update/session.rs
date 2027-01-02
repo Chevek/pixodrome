@@ -32,8 +32,8 @@ pub enum UpdateEnding {
 
 /// Prepares the updates of the system with the helper, and arms them if the user agrees.
 /// Those of the Flatpaks of the user come before, without root. The copy only stays if the
-/// helper accepted.
-pub fn update(
+/// helper accepted. For [`crate::flow::UpdatePreparation::run`] only.
+pub(crate) fn update(
     helper: &dyn Helper,
     copy: Option<LogCopy>,
     flatpaks: &UserFlatpaks,

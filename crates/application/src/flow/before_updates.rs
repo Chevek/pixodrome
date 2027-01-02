@@ -6,13 +6,14 @@ use pixodrome_engine::{Machine, Plan, is_remote_session};
 use super::{Answers, CodeAdvice};
 use crate::Report;
 use crate::next_steps::{NextSteps, without_root};
-use crate::update::scheduled::scheduled;
+use crate::update::scheduled::{Scheduled, scheduled};
 
 /// The code of an earlier application, to have before the restart that installs updates.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct CodeBeforeUpdates {
-    /// [`CodeAdvice::Find`]: to show, then to ask whether the user has this code.
+    /// [`CodeAdvice::Find`]: to show, then to ask whether the user has this code, as
+    /// [`Self::asks_code`] says.
     /// [`CodeAdvice::AskAgain`]: nothing to ask, as no answer allows this restart.
     /// [`CodeAdvice::LeaveScreen`]: only to show.
     pub advice: CodeAdvice,
@@ -23,7 +24,7 @@ pub struct CodeBeforeUpdates {
     /// Whether this plan asks for what waits again, with a new code.
     will_ask: bool,
     can_ask_again: bool,
-    is_scheduled: bool,
+    scheduled: Option<Scheduled>,
 }
 
 /// What comes after the question about the code.
@@ -34,9 +35,9 @@ pub enum UpdatesNext {
     /// This plan comes first, this time only: it cancels what waits for the MOK screen, and gives
     /// a new code. Otherwise, nothing would ever give one, as the updates always come first.
     ApplyFirst,
-    /// Neither: root refuses any application while an update is scheduled. The user has to cancel
+    /// Neither: root refuses any application while this update is scheduled. The user has to cancel
     /// it, then to run Pixodrome again.
-    CancelScheduled,
+    CancelScheduled(Scheduled),
     /// Neither, for now: nobody would be in front of the computer, which waits on the MOK screen.
     /// What waits for that screen is not lost. To run Pixodrome again once someone can be there.
     OnceInFront,
@@ -47,7 +48,11 @@ pub enum UpdatesNext {
 impl CodeBeforeUpdates {
     /// To ask for each time that updates come before this plan, before anything is downloaded or
     /// restarted. `None` if nothing waits for the MOK screen.
-    pub fn new(machine: &dyn Machine, plan: &Plan, before_secure_boot: bool) -> Option<Self> {
+    pub(super) fn new(
+        machine: &dyn Machine,
+        plan: &Plan,
+        before_secure_boot: bool,
+    ) -> Option<Self> {
         let report = without_root(plan, machine, Report::default());
         let steps = NextSteps::new(plan, &report);
         let screen = steps.earlier_mok_screen?;
@@ -73,13 +78,19 @@ impl CodeBeforeUpdates {
             needs_presence,
             will_ask,
             can_ask_again,
-            is_scheduled: scheduled(machine).is_some(),
+            scheduled: scheduled(machine),
         })
     }
 
     /// Whether the updates can come next, as far as the code is concerned.
     fn is_ready(&self, code_is_noted: bool) -> bool {
         self.advice.allows_restart() && (!self.advice.holds_restart() || code_is_noted)
+    }
+
+    /// Whether to ask if the user has the code: [`Answers::code_is_noted`]. Otherwise, no answer
+    /// about it changes what comes next.
+    pub fn asks_code(&self) -> bool {
+        self.advice.holds_restart()
     }
 
     /// Whether to ask if the user will be in front of the computer: [`Answers::is_in_front`]. To
@@ -97,8 +108,8 @@ impl CodeBeforeUpdates {
             } else {
                 UpdatesNext::Updates
             }
-        } else if self.is_scheduled && self.can_ask_again {
-            UpdatesNext::CancelScheduled
+        } else if let Some(scheduled) = self.scheduled.filter(|_| self.can_ask_again) {
+            UpdatesNext::CancelScheduled(scheduled)
         } else if self.will_ask {
             UpdatesNext::ApplyFirst
         } else {

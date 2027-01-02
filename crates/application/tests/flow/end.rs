@@ -6,9 +6,10 @@ use std::path::PathBuf;
 
 use pixodrome_application::flow::{
     Answers, Awaited, ChoicesOutcome, DEFAULT_HAS_MODULE, During, End, EndInputs, NextPass,
-    NextPassStart, Question, Remaining, RestartReason, RestartRefusal, RestartRequest, plan,
+    NextPassStart, Preliminaries, PreliminaryInputs, PreliminaryStep, Question, Remaining,
+    RestartRefusal, plan,
 };
-use pixodrome_application::session::{self, Ending, NotRestarted, Restart};
+use pixodrome_application::session::{Ending, NotRestarted, Restart};
 use pixodrome_application::{DriverBuild, Outcome, Report, StepReport};
 use pixodrome_engine::{
     Choices, ExpectedRestart, INSTALLED_CATALOGUE, KeptKernel, Machine, NotReady, NotReadyReason,
@@ -19,7 +20,9 @@ use rustix::process::geteuid;
 use crate::fake_computer::fake_machine::FakeMachine;
 use crate::fake_computer::restarts::DesktopAnswer;
 use crate::fake_computer::{Build, Execution, FakeComputer};
+use crate::preliminaries::without_its_module;
 use crate::support::{DESKTOPS, choices, ids, prevent_saving, saved};
+use crate::updates_first::prepared_restart;
 
 const CATALOGUE: &str = r#"
 format = 1
@@ -113,25 +116,16 @@ pub const YES: Answers = Answers {
 
 /// Applies the plan of these choices, if it has something to run, then builds the end.
 pub fn end(computer: &FakeComputer, choices: &Choices) -> End {
-    end_of(computer, Some(choices), false).unwrap()
-}
-
-/// The same, for what only prepares the computer before the user turns Secure Boot on.
-pub fn end_before_secure_boot(computer: &FakeComputer, choices: &Choices) -> End {
-    end_of(computer, Some(choices), true).unwrap()
+    end_of(computer, Some(choices)).unwrap()
 }
 
 /// The same, for the choices that were saved.
 fn end_of_resumption(computer: &FakeComputer) -> End {
-    end_of(computer, None, false).unwrap()
+    end_of(computer, None).unwrap()
 }
 
 /// `None` if the application ends without a report.
-fn end_of(
-    computer: &FakeComputer,
-    given: Option<&Choices>,
-    before_secure_boot: bool,
-) -> Option<End> {
+fn end_of(computer: &FakeComputer, given: Option<&Choices>) -> Option<End> {
     let machine = &computer.machine;
     let catalogue = machine.read_file(INSTALLED_CATALOGUE).unwrap();
     let catalogue = load_catalogue(&catalogue).unwrap();
@@ -145,13 +139,23 @@ fn end_of(
             resumed.unwrap().planned
         }
     };
-    let plan = planned.plan;
-    let to_run = plan.ids_to_run();
-    let in_session = computer.in_session(&plan.steps_to_run());
-    let report = if to_run.is_empty() {
+    let inputs = PreliminaryInputs {
+        plan: &planned.plan,
+        choices: &planned.choices,
+        offered: &planned.offered,
+        catalogue: &catalogue,
+        analysis: &analysis,
+        agreed_on: None,
+        is_attended: true,
+    };
+    let mut preliminaries = Preliminaries::new(machine, inputs);
+    let report = if planned.plan.ids_to_run().is_empty() {
+        assert_eq!(preliminaries.next_step(), PreliminaryStep::NothingToApply);
         None
     } else {
-        match session::apply(computer, &to_run, None, &in_session, &mut |_| ()) {
+        computer.agree_to_all(&mut preliminaries);
+        let authorisation = preliminaries.authorise().ok().unwrap();
+        match authorisation.send(computer, computer, None, &mut |_| ()) {
             Ending::Finished(report) => Some(report),
             // An interface builds no end without a report.
             Ending::Interrupted => return None,
@@ -159,12 +163,11 @@ fn end_of(
         }
     };
     let inputs = EndInputs {
-        plan: &plan,
+        plan: &planned.plan,
         report: report.as_ref(),
         choices: &planned.choices,
         catalogue: &catalogue,
         is_resumed: given.is_none(),
-        before_secure_boot,
     };
     Some(End::new(machine, &inputs))
 }
@@ -332,7 +335,6 @@ fn a_failed_build_for_which_an_older_kernel_is_kept_prevents_nothing() {
             choices: &Choices::default(),
             catalogue: &load_catalogue(&catalogue).unwrap(),
             is_resumed: false,
-            before_secure_boot: false,
         };
         End::new(&computer.machine, &inputs)
     };
@@ -357,6 +359,22 @@ fn without_anything_to_apply_the_expected_restart_is_proposed_again() {
         assert_eq!(last.remaining, []);
         assert_proposes_no_restart(&last);
     }
+}
+
+/// Whatever became of the repair. The other choices were left out of its plan.
+#[test]
+fn after_the_repair_of_the_driver_the_other_choices_come_later() {
+    for (execution, outcome) in [
+        (Execution::succeeds().changing("check performance", 0), true),
+        (Execution::fails(1), false),
+    ] {
+        let computer = without_its_module().when_run("install performance", execution);
+        let end = end(&computer, &choices(&[], &[]));
+        assert_eq!(end.remaining.first(), Some(&Remaining::OtherChoicesLater));
+        assert_eq!(end.questions.is_empty(), !outcome);
+    }
+    let end = end(&computer("GNOME"), &choices(&[], &[]));
+    assert!(!end.remaining.contains(&Remaining::OtherChoicesLater));
 }
 
 #[test]
@@ -415,7 +433,7 @@ fn a_resumption_that_ends_without_a_report_keeps_the_choices() {
 
     // Killed during the first step.
     let computer = computer.killed_after(2);
-    assert!(end_of(&computer, None, false).is_none());
+    assert!(end_of(&computer, None).is_none());
     assert_eq!(computer.asked_to_restart(), [""; 0]);
     assert_eq!(saved(&computer), earlier);
 }
@@ -493,12 +511,9 @@ fn choices_that_cannot_be_forgotten_are_told_too() {
     let computer = computer("GNOME");
     computer.machine.change_command("check key", 0, "");
     end(&computer, &choices(&["key"], &["fonts"]));
-    RestartRequest::new(
-        &computer.machine,
-        RestartReason::ChangedPackages,
-        &choices(&["key"], &["fonts"]),
-        ids(&["key"]),
-    );
+    computer.machine.change_command("check key", 1, "");
+    prepared_restart(&computer, &choices(&["key"], &["fonts"]));
+    computer.machine.change_command("check key", 0, "");
     let directory = computer.saved_choices().parent().unwrap().to_owned();
     fs::set_permissions(&directory, fs::Permissions::from_mode(0o500)).unwrap();
     let end = end_of_resumption(&computer);
@@ -700,7 +715,6 @@ fn what_remains_is_always_in_the_same_order() {
         choices: &Choices::default(),
         catalogue: &load_catalogue(&catalogue).unwrap(),
         is_resumed: false,
-        before_secure_boot: false,
     };
     let end = End::new(&computer.machine, &inputs);
     let next_pass = NextPass {

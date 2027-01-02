@@ -3,86 +3,58 @@
 
 use std::io::{self, Write};
 
-use pixodrome_application::flow::{RestartReason, UpdateRestart, UpdatesNext};
-use pixodrome_application::update::last::waits_for_restart;
-use pixodrome_application::update::scheduled::{Scheduled, scheduled};
-use pixodrome_engine::Machine;
+use pixodrome_application::flow::{CodeBeforeUpdates, RestartRequest, ScheduledUpdate};
+use pixodrome_application::update::scheduled::Scheduled;
 
+use crate::Session;
 use crate::apply::Situation;
-use crate::background_build::{self, AfterBuild};
-use crate::code_before_updates::{check, code_before_updates};
 use crate::remote;
-use crate::requirement::Requirement;
 use crate::restart;
+use crate::resume::write_outcome;
 use crate::style::Style;
-use crate::unfinished_before_updates;
 use crate::update::asks;
 use crate::update_conditions::warn_if_on_battery;
-use crate::{Exit, Session};
 
-/// What the next restart installs.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Waiting {
-    OfOther(Scheduled),
-    /// Prepared here, or by a tool that took the place of ours meanwhile: the user agreed to
-    /// it, and only the restart is missing.
-    Ours,
-}
-
-impl Waiting {
-    fn told(self) -> &'static str {
-        match self {
-            Self::OfOther(Scheduled::PackageKit) => {
-                "an update is already scheduled for the next restart, by Discover or another tool \
-                 that uses PackageKit"
-            }
-            Self::OfOther(Scheduled::FedoraUpgrade) => {
-                "the change to another version of Fedora is already scheduled for the next restart"
-            }
-            Self::OfOther(Scheduled::Updates) => {
-                "an update is already scheduled for the next restart, by GNOME Software, another tool \
-                 that uses DNF, or Pixodrome before other changes"
-            }
-            Self::OfOther(Scheduled::Other) => {
-                "an update is already scheduled for the next restart, by another tool"
-            }
-            Self::Ours => "system updates are already prepared and scheduled for the next restart",
-        }
-    }
-}
-
-/// How the user does without it. `None` if nothing tells any more which tool scheduled it.
-pub fn how_to_cancel(scheduled: Option<Scheduled>) -> &'static str {
+/// Which update the next restart installs, as the beginning of a sentence.
+pub fn told(scheduled: ScheduledUpdate) -> &'static str {
     match scheduled {
-        Some(Scheduled::Updates | Scheduled::FedoraUpgrade) => {
-            "To cancel it: sudo dnf offline clean"
+        ScheduledUpdate::OfOther(Scheduled::PackageKit) => {
+            "an update is already scheduled for the next restart, by Discover or another tool \
+             that uses PackageKit"
         }
-        _ => "To cancel it, use the tool that scheduled it.",
+        ScheduledUpdate::OfOther(Scheduled::FedoraUpgrade) => {
+            "the change to another version of Fedora is already scheduled for the next restart"
+        }
+        ScheduledUpdate::OfOther(Scheduled::Updates) => {
+            "an update is already scheduled for the next restart, by GNOME Software, another tool \
+             that uses DNF, or Pixodrome before other changes"
+        }
+        ScheduledUpdate::OfOther(Scheduled::Other) => {
+            "an update is already scheduled for the next restart, by another tool"
+        }
+        ScheduledUpdate::Ours => {
+            "system updates are already prepared and scheduled for the next restart"
+        }
     }
 }
 
-/// What an application would cancel.
-pub fn waiting(machine: &dyn Machine) -> Option<Waiting> {
-    match scheduled(machine)? {
-        Scheduled::Updates if waits_for_restart(machine) => Some(Waiting::Ours),
-        other => Some(Waiting::OfOther(other)),
+/// How the user does without it.
+pub fn how_to_cancel(scheduled: Scheduled) -> &'static str {
+    match scheduled {
+        Scheduled::Updates | Scheduled::FedoraUpgrade => "To cancel it: sudo dnf offline clean",
+        Scheduled::PackageKit | Scheduled::Other => "To cancel it, use the tool that scheduled it.",
     }
 }
 
-/// The same, without what the preliminary update replaces.
-pub fn waiting_that_blocks_an_update(machine: &dyn Machine) -> Option<Waiting> {
-    waiting(machine).filter(|waiting| *waiting != Waiting::OfOther(Scheduled::Updates))
-}
-
-/// Before the repair of the NVIDIA driver, which the update must not prevent. With `--yes`,
-/// returns `false`: that does not accept to lose the update.
+/// Before the repair of the NVIDIA driver, which the update must not prevent. `--yes` does not
+/// accept to lose the update.
 pub fn warn_of_loss(
     situation: &Situation,
-    waiting: Waiting,
+    scheduled: ScheduledUpdate,
     confirmed: bool,
     output: &mut dyn Write,
-) -> io::Result<bool> {
-    let what = waiting.told();
+) -> io::Result<()> {
+    let what = told(scheduled);
     writeln!(
         output,
         "\n{}: {what}. The repair of the NVIDIA driver cancels it: schedule it again once the \
@@ -95,74 +67,76 @@ pub fn warn_of_loss(
             "Nothing was changed. Run this command without --yes to repair the driver anyway."
         )?;
     }
-    Ok(!confirmed)
+    Ok(())
 }
 
-/// Whether nothing else was scheduled while the user was asked, which the application would
-/// cancel. `before` is what the user knows of. Without root, the application cancels nothing.
-pub fn is_unchanged(
+/// The application would cancel it, and the user did not know of it. It may be older than the last
+/// question, as others come before that one. With `--yes`, nothing was asked.
+pub fn write_scheduled_meanwhile(
     situation: &Situation,
-    before: Option<Waiting>,
+    scheduled: ScheduledUpdate,
+    confirmed: bool,
     unchanged: &str,
     output: &mut dyn Write,
-) -> io::Result<bool> {
-    if !situation.plan.needs_root() {
-        return Ok(true);
-    }
-    let now = waiting(situation.machine);
-    let Some(waiting) = now.filter(|_| now != before) else {
-        return Ok(true);
+) -> io::Result<()> {
+    let what = told(scheduled);
+    let since = if confirmed {
+        ""
+    } else {
+        ". Pixodrome has only found this out since the question was asked"
     };
-    let what = waiting.told();
     writeln!(
         output,
-        "\n{}: {what}, since the question was asked. {unchanged} Run this command again.",
+        "\n{}: {what}{since}. {unchanged} Run this command again.",
         situation.styles.paint(Style::Warning, "Warning")
-    )?;
-    Ok(false)
+    )
 }
 
-/// Proposes to restart for this update. Without it, nothing is applied.
-pub fn comes_first(
+pub fn write_comes_first(
     situation: &Situation,
-    waiting: Waiting,
-    confirmed: bool,
-    session: &mut Session,
+    scheduled: ScheduledUpdate,
     output: &mut dyn Write,
-) -> io::Result<Requirement> {
-    let styles = situation.styles;
-    let what = waiting.told();
-    let before = unfinished_before_updates::come_before;
-    if let Some(next) = before(situation, what, confirmed, output)? {
-        return Ok(next);
-    }
+) -> io::Result<()> {
     writeln!(
         output,
-        "\n{}: {what}. It must be installed first, as a change made before could cancel it. \
+        "\n{}: {}. It must be installed first, as a change made before could cancel it. \
          Pixodrome leaves it as it is.",
-        styles.paint(Style::Warning, "Warning")
+        situation.styles.paint(Style::Warning, "Warning"),
+        told(scheduled)
+    )
+}
+
+/// With `--yes`, the user restarts without Pixodrome.
+pub fn write_own_restart(
+    situation: &Situation,
+    code: Option<&CodeBeforeUpdates>,
+    is_building: bool,
+    output: &mut dyn Write,
+) -> io::Result<()> {
+    let restart = if is_building {
+        "Once the build has ended, restart"
+    } else {
+        "Restart"
+    };
+    writeln!(
+        output,
+        "Nothing was changed. {restart} this computer, then run this command again."
     )?;
-    let restart = UpdateRestart::Scheduled;
-    let after = background_build::check(situation, restart, confirmed, session, output)?;
-    let code = code_before_updates(situation);
-    if confirmed {
-        let restart = match after {
-            AfterBuild::Ends => "Once the build has ended, restart",
-            AfterBuild::Restart | AfterBuild::WithoutRestart => "Restart",
-        };
-        writeln!(
-            output,
-            "Nothing was changed. {restart} this computer, then run this command again."
-        )?;
-        remote::warn_of_own_restart(code.as_ref(), output, styles)?;
-        return Ok(Requirement::Ends(Exit::UpdatesFirst));
+    match code {
+        Some(code) => remote::warn_of_own_restart(code, output, situation.styles),
+        None => Ok(()),
     }
-    if after == AfterBuild::Ends {
-        return Ok(Requirement::Ends(Exit::NothingApplied));
-    }
+}
+
+/// What the restart does, before any question about it.
+pub fn write_restart(
+    situation: &Situation,
+    scheduled: ScheduledUpdate,
+    output: &mut dyn Write,
+) -> io::Result<()> {
     // DNF refuses it then, without an error at the start.
-    let unless = match waiting {
-        Waiting::OfOther(Scheduled::Updates) => ", unless other packages changed since",
+    let unless = match scheduled {
+        ScheduledUpdate::OfOther(Scheduled::Updates) => ", unless other packages changed since",
         _ => "",
     };
     let closing = restart::closing(situation.machine);
@@ -171,23 +145,25 @@ pub fn comes_first(
         "It is installed while the computer restarts{unless}. This can take several minutes. Save \
          your work before{closing}. Then run this command again: Pixodrome looks at what remains."
     )?;
-    warn_if_on_battery(situation.machine, styles, output)?;
-    if check(situation, code.as_ref(), session, output)? != UpdatesNext::Updates {
-        return Ok(Requirement::Ends(Exit::NothingApplied));
-    }
-    // Before the question: this update comes first, even if the user restarts later.
-    let is_ours = waiting == Waiting::Ours;
-    let reason = RestartReason::ScheduledUpdate { is_ours };
-    let request = restart::prepare(situation, reason, situation.ids_to_run(), output)?;
+    warn_if_on_battery(situation.machine, situation.styles, output)
+}
+
+/// Without this restart, nothing is applied.
+pub fn propose_restart(
+    situation: &Situation,
+    request: &RestartRequest,
+    session: &mut Session,
+    output: &mut dyn Write,
+) -> io::Result<()> {
+    let styles = situation.styles;
+    write_outcome(&request.choices, styles, output)?;
     let question = "Restart now to install it? [y/N]";
     if !asks(output, styles, question, session.input)? {
-        writeln!(
+        return writeln!(
             output,
             "\nNothing was changed. The update stays scheduled for the next restart, and your \
              changes can be applied once it is installed."
-        )?;
-        return Ok(Requirement::Ends(Exit::NothingApplied));
+        );
     }
-    restart::restart(situation, session.restarter, &request, output)?;
-    Ok(Requirement::Ends(Exit::NothingApplied))
+    restart::restart(situation, session.restarter, request, output)
 }

@@ -5,9 +5,9 @@ mod fake_computer;
 
 use fake_computer::fake_machine::FakeMachine;
 use fake_computer::{Execution, FakeComputer};
-use pixodrome_application::session::{self, Ending, LogCopy};
+use pixodrome_application::session::{Ending, LogCopy};
 use pixodrome_application::{Event, MokRequest, MokScreen, Outcome, Report};
-use pixodrome_engine::{EXPECTED_RESTART, ExpectedRestart, INSTALLED_CATALOGUE, Machine};
+use pixodrome_engine::{Choices, EXPECTED_RESTART, ExpectedRestart, INSTALLED_CATALOGUE, Machine};
 
 const CATALOGUE: &str = r#"
 format = 1
@@ -64,9 +64,8 @@ fn computer() -> FakeComputer {
 fn apply(computer: &FakeComputer) -> (Vec<Event>, Report) {
     let mut events = Vec::new();
     let copy = LogCopy::create(&computer.machine).unwrap();
-    let ids = ["fonts", "key", "driver"];
-    let in_session = computer.in_session(&[]);
-    let ending = session::apply(computer, &ids, Some(copy), &in_session, &mut |event| {
+    let all = Choices::default();
+    let ending = computer.apply(&all, computer, Some(copy), &mut |event| {
         events.push(event.clone());
     });
     let Ending::Finished(report) = ending else {

@@ -11,11 +11,12 @@ use pixodrome_engine::{
     load_catalogue,
 };
 
+use crate::apply::apply;
 use crate::control::{Control, LIMIT};
 use crate::update::scheduled::scheduled;
 use crate::{
-    Event, Executor, FORMAT, Hold, Log, RefusalReason, StopRequest, User, apply, read_list,
-    uninstall, update,
+    Event, Executor, FORMAT, Hold, Log, RefusalReason, StopRequest, User, read_list, uninstall,
+    update,
 };
 
 /// Applies this list of identifiers and writes the events, one per line. The

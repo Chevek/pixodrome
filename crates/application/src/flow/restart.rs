@@ -33,16 +33,24 @@ pub fn restarting_desktop(machine: &dyn Machine) -> Option<RestartingDesktop> {
 }
 
 /// Why an interface makes the computer restart, apart from the end of an application: only
-/// [`super::End`] gives that restart, once the user has the code of the MOK screen.
+/// [`super::End`] gives that restart, once the user has the code of the MOK screen. Each one is
+/// `non_exhaustive`: only the step that checks its restart gives it, and no interface can make it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RestartReason {
-    /// The user turns Secure Boot on or off, in the settings of the firmware.
+    /// The user turns Secure Boot on or off, in the settings of the firmware. From
+    /// [`super::FirmwareSettings`] only.
+    #[non_exhaustive]
     SecureBoot,
-    /// The updates that Pixodrome has just scheduled. The user has already agreed.
+    /// The updates that Pixodrome has just scheduled. The user has already agreed. From
+    /// [`super::Preliminaries`] only.
+    #[non_exhaustive]
     PreparedUpdates,
-    /// An update that was already scheduled: by Pixodrome earlier, or by another tool.
+    /// An update that was already scheduled: by Pixodrome earlier, or by another tool. From
+    /// [`super::Preliminaries`] only.
+    #[non_exhaustive]
     ScheduledUpdate { is_ours: bool },
-    /// Packages have changed since the computer started.
+    /// Packages have changed since the computer started. From [`super::Preliminaries`] only.
+    #[non_exhaustive]
     ChangedPackages,
 }
 
@@ -143,7 +151,7 @@ impl ChoicesOutcome {
 
 /// A restart that can be asked for. To show before that. Without [`Self::send`], nothing
 /// restarts, and the choices stay saved.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct RestartRequest {
     /// `None` if [`super::End`] gave it.
@@ -158,19 +166,14 @@ pub struct RestartRequest {
 
 impl RestartRequest {
     /// Saves the choices, instead of the earlier ones. To call before the question about the
-    /// restart, so that no answer loses them. For [`RestartReason::ChangedPackages`], only
-    /// after a yes: without this restart, the application goes on.
+    /// restart, so that no answer loses them.
     ///
     /// **Refuses nothing**, except the settings of the firmware from a remote session, with
-    /// [`Self::is_out_of_reach`]. It does not check that the user has a code that waits for the MOK
-    /// screen, that what the next start needs has succeeded, nor that no driver is being built:
-    /// only [`super::End::restart_request`] does. Until these restarts have their own checks here
-    /// (docs/feuille-de-route.md, second part of the flow), the interface has to make sure of it:
-    /// before updates, with [`super::UnfinishedBeforeUpdates`], [`super::BuildBeforeRestart`] and
-    /// [`super::CodeBeforeUpdates`], in this order.
+    /// [`Self::is_out_of_reach`]: for the steps that check the rest first, [`super::Preliminaries`] and
+    /// [`super::FirmwareSettings`].
     ///
     /// `remaining` is what the plan still has to do: [`pixodrome_engine::Plan::ids_to_run`].
-    pub fn new(
+    pub(super) fn new(
         machine: &dyn Machine,
         reason: RestartReason,
         choices: &Choices,
@@ -209,7 +212,7 @@ impl RestartRequest {
     /// Whether [`Self::send`] refuses it, whatever the user answers: it opens the settings of the
     /// firmware, which nobody could leave from a remote session. To ask nothing then, and to say
     /// that this is to be done in front of the computer.
-    pub fn is_out_of_reach(&self) -> bool {
+    pub(super) fn is_out_of_reach(&self) -> bool {
         self.is_remote && self.restart == Restart::FirmwareSettings
     }
 

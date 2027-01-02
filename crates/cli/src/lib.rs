@@ -22,11 +22,12 @@ mod json;
 mod kept_kernel;
 mod license;
 mod other_desktops;
+mod preliminaries;
 mod remote;
-mod requirement;
 mod restart;
 mod resume;
 mod scheduled;
+mod search;
 mod secure_boot;
 mod style;
 mod text;
@@ -462,18 +463,9 @@ fn show_and_apply(
         styles,
         error_styles: Styles::new(session.errors_in_terminal, machine),
         before_secure_boot: false,
-        later: &[],
     };
-    // Secure Boot can wait until the driver works.
-    let asks = !confirmed && !driver_module::is_missing(&plan);
-    if asks && let Some(turn) = change::ask(&situation, session.input, output)? {
-        let inputs = change::Inputs {
-            catalogue: &catalogue,
-            analysis: &analysis,
-            choices: &choices,
-        };
-        return change::prepare(&situation, &inputs, turn, &display, session, output, errors)
-            .map(Ok);
+    if !confirmed && change::ask(&situation, session.input, output)? {
+        return change::prepare(&situation, &display, session, output, errors).map(Ok);
     }
     apply::confirm_and_apply(&situation, confirmed, session, output, errors).map(Ok)
 }

@@ -6,7 +6,7 @@ use std::io::{self, BufRead, Write};
 use pixodrome_application::flow::{CodeBeforeUpdates, OnSite};
 use pixodrome_engine::{EacCheck, Machine, Plan};
 
-use crate::apply::{Situation, is_yes, read_answer};
+use crate::apply::{is_yes, read_answer};
 use crate::style::{Style, Styles};
 
 /// Undoes the request for the settings of the firmware, whoever made it.
@@ -14,17 +14,14 @@ pub const FORGET_FIRMWARE: &str = "sudo busctl call org.freedesktop.login1 /org/
      org.freedesktop.login1.Manager SetRebootToFirmwareSetup b false";
 
 /// Right before the application, or the question about it.
-pub fn warn_of_mok_screen(situation: &Situation, output: &mut dyn Write) -> io::Result<()> {
-    if !OnSite::new(situation.machine, situation.plan).mok_screen {
-        return Ok(());
-    }
+pub fn write_mok_screen(styles: Styles, output: &mut dyn Write) -> io::Result<()> {
     writeln!(
         output,
         "\n{}: this session is remote, and this plan may ask to confirm a key. If it does, the next \
          start of this computer stops on a blue screen, and waits there for someone in front of it: \
          until then, you cannot reach it. You can apply this plan from here, but only restart once \
          you can be in front of this computer.",
-        situation.styles.paint(Style::Warning, "Warning")
+        styles.paint(Style::Warning, "Warning")
     )
 }
 
@@ -97,11 +94,11 @@ pub fn write_nobody_in_front(output: &mut dyn Write) -> io::Result<()> {
 
 /// To a user who has to restart without Pixodrome.
 pub fn warn_of_own_restart(
-    code: Option<&CodeBeforeUpdates>,
+    code: &CodeBeforeUpdates,
     output: &mut dyn Write,
     styles: Styles,
 ) -> io::Result<()> {
-    if code.is_some_and(|code| code.needs_presence) {
+    if code.needs_presence {
         write_screen_waits(output, styles)?;
     }
     Ok(())
@@ -109,12 +106,9 @@ pub fn warn_of_own_restart(
 
 /// Before the question about the restart that installs the updates: the user said to be there
 /// before they were prepared, which takes a while.
-pub fn recall_presence(code: Option<&CodeBeforeUpdates>, output: &mut dyn Write) -> io::Result<()> {
-    if code.is_some_and(|code| code.needs_presence) {
-        writeln!(
-            output,
-            "Be in front of this computer then: the blue screen comes first."
-        )?;
-    }
-    Ok(())
+pub fn recall_presence(output: &mut dyn Write) -> io::Result<()> {
+    writeln!(
+        output,
+        "Be in front of this computer then: the blue screen comes first."
+    )
 }

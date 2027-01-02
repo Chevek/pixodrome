@@ -6,8 +6,7 @@ mod harness;
 use harness::fake_computer::fake_machine::FakeMachine;
 use harness::fake_computer::{Execution, FakeComputer, Other};
 use harness::{run_apply, run_command};
-use pixodrome_application::RefusalReason;
-use pixodrome_application::session::{self, Ending};
+use pixodrome_application::{RefusalReason, Report};
 use pixodrome_cli::Exit;
 use pixodrome_engine::{DRIVER_MODULE_CHECK, DRIVER_MODULE_KERNELS, EXPECTED_RESTART, Objection};
 
@@ -270,8 +269,8 @@ fn another_driver_is_a_repair_too() {
 }
 
 /// Whatever the interface asks for.
-fn helper(computer: &FakeComputer, ids: &[&str]) -> Ending {
-    session::apply(computer, ids, None, &computer.in_session(&[]), &mut |_| {})
+fn helper(computer: &FakeComputer, ids: &[&str]) -> Result<Report, Vec<RefusalReason>> {
+    computer.ask_root(ids)
 }
 
 #[test]
@@ -289,13 +288,13 @@ fn the_root_helper_refuses_the_rest_by_itself() {
         let ids_refused = others.iter().map(|id| id.to_string()).collect();
         let refused = Objection::DriverModuleMissing { ids: ids_refused };
         match helper(&computer, ids) {
-            Ending::Refused(reasons) => assert_eq!(reasons, [RefusalReason::List(refused)]),
+            Err(reasons) => assert_eq!(reasons, [RefusalReason::List(refused)]),
             other => panic!("{ids:?}: {other:?}"),
         }
         assert_eq!(computer.executed(), [""; 0]);
     }
     let ending = helper(&computer, &["terra", "performance"]);
-    assert!(matches!(ending, Ending::Finished(_)), "{ending:?}");
+    assert!(ending.is_ok(), "{ending:?}");
 }
 
 #[test]
@@ -395,7 +394,7 @@ fn the_root_helper_cancels_a_scheduled_update_for_nothing_else() {
         let working = machine(OLD).command(DRIVER_MODULE_CHECK, 0, "");
         let computer = computer(working).with_an_update_of(other);
         match helper(&computer, &["fonts"]) {
-            Ending::Refused(reasons) => {
+            Err(reasons) => {
                 assert_eq!(reasons, [RefusalReason::OtherUpdateScheduled]);
             }
             other => panic!("{other:?}"),

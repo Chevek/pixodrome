@@ -7,10 +7,11 @@ use pixodrome_engine::{
 };
 
 use super::Answers;
+use crate::in_session::InSession;
 use crate::session::{self, Ending, Helper, LogCopy};
 use crate::uninstall::ARGUMENT;
 use crate::update::scheduled::scheduled;
-use crate::{Event, GivenFiles, InSession, RefusalReason, SessionExecutor};
+use crate::{Event, GivenFiles, RefusalReason, SessionExecutor};
 
 /// What the user reads before the question: "Uninstall it?".
 #[derive(Debug)]
@@ -139,7 +140,7 @@ pub struct UninstallRequest<'a> {
 
 impl UninstallRequest<'_> {
     /// Asks for the password if root has something to remove, uninstalls, and gives each event as
-    /// it comes: see [`session::apply`]. Without the password, nothing leaves.
+    /// it comes, as [`super::ApplyAuthorisation::send`] does. Without the password, nothing leaves.
     pub fn send(
         self,
         helper: &dyn Helper,

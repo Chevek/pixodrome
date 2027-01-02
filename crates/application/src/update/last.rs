@@ -93,7 +93,7 @@ fn is_of_this_start(armed: &Armed, machine: &dyn Machine) -> bool {
 
 /// Whether the next start installs updates that the user already accepted, with the packages
 /// as they are now: only the restart is missing. Needs no root.
-pub fn waits_for_restart(machine: &dyn Machine) -> bool {
+pub(crate) fn waits_for_restart(machine: &dyn Machine) -> bool {
     let Some(armed) = armed(machine).filter(|armed| is_of_this_start(armed, machine)) else {
         return false;
     };
@@ -108,7 +108,7 @@ pub fn waits_for_restart(machine: &dyn Machine) -> bool {
 
 /// `None` if none was armed, if the computer has not restarted since, or if the system was
 /// updated in another way after a failure. Needs no root.
-pub fn last_update(machine: &dyn Machine) -> Option<LastUpdate> {
+pub(crate) fn last_update(machine: &dyn Machine) -> Option<LastUpdate> {
     let armed = armed(machine).filter(|armed| !is_of_this_start(armed, machine))?;
     let [date, ..] = utc(UNIX_EPOCH + Duration::from_secs(armed.at));
     let mut since = history(machine)?;

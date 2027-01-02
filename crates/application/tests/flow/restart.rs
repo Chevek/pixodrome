@@ -7,58 +7,79 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use pixodrome_application::flow::{
-    Awaited, ChoicesOutcome, During, RestartReason, RestartRequest, RestartingDesktop, Screen,
-    restarting_desktop,
+    Awaited, ChoicesOutcome, During, RestartRequest, RestartingDesktop, Screen, restarting_desktop,
 };
 use pixodrome_application::session::{Asked, NotRestarted, Restart, Restarter};
-use pixodrome_engine::CommandOutput;
+use pixodrome_engine::{CommandOutput, INSTALLED_CATALOGUE};
 
 use crate::fake_computer::FakeComputer;
 use crate::fake_computer::fake_machine::FakeMachine;
 use crate::fake_computer::restarts::DesktopAnswer;
-use crate::support::{DESKTOPS, choices, computer, ids, prevent_saving, saved};
+use crate::secure_boot::firmware_restart;
+use crate::support::{DESKTOPS, choices, ids, prevent_saving, saved};
+use crate::updates_first::prepared_restart;
 
-/// Each situation, what this restart does, and what the choices wait for. After an application,
-/// only the end gives a restart: end.rs.
-const SITUATIONS: [(RestartReason, During, Awaited); 5] = [
+/// Why the computer restarts here. The end of an application has its own restart: end.rs. For an
+/// update that was already scheduled, and for packages that changed: preliminaries.rs, search.rs.
+#[derive(Debug, Clone, Copy)]
+enum Why {
+    SecureBoot,
+    PreparedUpdates,
+}
+
+/// Each situation, what this restart does, and what the choices wait for.
+const SITUATIONS: [(Why, During, Awaited); 2] = [
+    (Why::SecureBoot, During::OpensFirmware, Awaited::Firmware),
     (
-        RestartReason::SecureBoot,
-        During::OpensFirmware,
-        Awaited::Firmware,
-    ),
-    (
-        RestartReason::PreparedUpdates,
+        Why::PreparedUpdates,
         During::InstallsUpdates {
             can_be_cancelled: true,
         },
         Awaited::OfflineUpdate,
-    ),
-    // Prepared here too, but by an earlier command.
-    (
-        RestartReason::ScheduledUpdate { is_ours: true },
-        During::InstallsUpdates {
-            can_be_cancelled: true,
-        },
-        Awaited::OfflineUpdate,
-    ),
-    (
-        RestartReason::ScheduledUpdate { is_ours: false },
-        During::InstallsUpdates {
-            can_be_cancelled: false,
-        },
-        Awaited::OfflineUpdate,
-    ),
-    (
-        RestartReason::ChangedPackages,
-        During::Nothing,
-        Awaited::Restart,
     ),
 ];
 
-fn request(computer: &FakeComputer, reason: RestartReason) -> RestartRequest {
-    let choices = choices(&["tool"], &["fonts"]);
-    let remaining = ids(&["tool"]);
-    RestartRequest::new(&computer.machine, reason, &choices, remaining)
+const CATALOGUE: &str = r#"
+format = 1
+
+[[modification]]
+id = "tool"
+mode = "optional"
+default = false
+title = "Tool"
+windows = "None"
+summary = "Installs a tool."
+check = "check tool"
+commands = "install tool"
+
+[[modification]]
+id = "fonts"
+mode = "auto"
+title = "Fonts"
+windows = "Fonts"
+summary = "Installs fonts."
+check = "check fonts"
+commands = "install fonts"
+"#;
+
+/// Secure Boot is off.
+fn machine() -> FakeMachine {
+    FakeMachine::fedora("45", "GNOME").secure_boot(false, None)
+}
+
+fn computer(desktop: &str) -> FakeComputer {
+    FakeComputer::new(FakeMachine::fedora("45", desktop).secure_boot(false, None))
+}
+
+fn request(computer: &FakeComputer, why: Why) -> RestartRequest {
+    let (machine, choices) = (&computer.machine, choices(&["tool"], &["fonts"]));
+    machine.change_file(INSTALLED_CATALOGUE, Ok(CATALOGUE.as_bytes()));
+    machine.change_command("check tool", 1, "");
+    machine.change_command("check fonts", 1, "");
+    match why {
+        Why::SecureBoot => firmware_restart(computer, &choices),
+        Why::PreparedUpdates => prepared_restart(computer, &choices),
+    }
 }
 
 #[test]
@@ -105,7 +126,7 @@ fn systemd_restarts_a_session_without_gnome_nor_kde() {
         (None, &[]),
     ] {
         for (reason, during, awaited) in SITUATIONS {
-            let machine = FakeMachine::fedora("45", "GNOME")
+            let machine = machine()
                 .env("XDG_CURRENT_DESKTOP", session)
                 .with_desktops(installed);
             let computer = FakeComputer::new(machine);
@@ -129,7 +150,7 @@ fn systemd_restarts_a_session_without_gnome_nor_kde() {
 
 /// A console or SSH, on this computer where the user has a session of this desktop open.
 fn from_elsewhere(open: &str, installed: &[&str], screen: Screen) -> FakeComputer {
-    let machine = FakeMachine::fedora("45", "GNOME").env("XDG_CURRENT_DESKTOP", None);
+    let machine = machine().env("XDG_CURRENT_DESKTOP", None);
     let machine = match screen {
         Screen::Distant => machine.by_ssh(),
         _ => machine,
@@ -170,7 +191,7 @@ fn a_restart_cancelled_in_the_desktop_open_elsewhere_is_not_a_failure() {
     for (_, name) in DESKTOPS {
         let computer = from_elsewhere(name, &["gnome", "plasma"], Screen::Distant)
             .desktop_answering(DesktopAnswer::Cancelled);
-        let request = request(&computer, RestartReason::PreparedUpdates);
+        let request = request(&computer, Why::PreparedUpdates);
         let result = request.send(&computer);
         assert!(matches!(result, Err(NotRestarted::Cancelled)), "{result:?}");
         assert_eq!(computer.asked_to_restart(), [name]);
@@ -184,7 +205,7 @@ fn a_restart_cancelled_in_the_desktop_open_elsewhere_is_not_a_failure() {
 fn a_desktop_closed_since_the_question_is_not_asked() {
     for (_, name) in DESKTOPS {
         let computer = from_elsewhere(name, &["gnome", "plasma"], Screen::OtherConsole);
-        let request = request(&computer, RestartReason::PreparedUpdates);
+        let request = request(&computer, Why::PreparedUpdates);
         computer.machine.close_desktop();
         request.send(&computer).unwrap();
         assert_eq!(computer.asked_to_restart(), ["systemd"]);
@@ -273,7 +294,7 @@ impl Restarter for SlowDesktop {
 fn a_window_still_answers_while_the_desktop_waits() {
     for (_, name) in DESKTOPS {
         let computer = Arc::new(computer(name));
-        let request = request(&computer, RestartReason::PreparedUpdates);
+        let request = request(&computer, Why::PreparedUpdates);
         let (save_documents, documents_are_saved) = channel();
         let slow = SlowDesktop {
             computer: Arc::clone(&computer),

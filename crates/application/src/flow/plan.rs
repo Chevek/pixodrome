@@ -58,7 +58,7 @@ pub fn plan<'a>(
 /// What to apply once every [`super::FileQuestion`] and its license have their answer: the plan
 /// without the updates of `offered` that the user has declined, and without what only came for them.
 /// Nobody had asked for them, so the report does not speak of them. `None` if the plan stays the same.
-pub fn without_declined<'a>(
+pub(super) fn without_declined<'a>(
     catalogue: &'a Catalogue,
     analysis: &Analysis,
     choices: &Choices,

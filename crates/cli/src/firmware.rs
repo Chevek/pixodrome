@@ -4,6 +4,7 @@
 
 use std::io::{self, Write};
 
+use pixodrome_application::flow::SecureBootTurn;
 use pixodrome_engine::Brand;
 
 use crate::apply::write_numbered;
@@ -35,15 +36,8 @@ const ANY_SWITCH: Switch = Switch {
     with_personal_key: " If there is a \"Secure Boot Mode\", leave it on \"Custom\".",
 };
 
-/// What the user wants to do with Secure Boot, in the settings of the firmware.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Turn {
-    On,
-    Off,
-}
-
 pub struct ChangeSteps {
-    pub turn: Turn,
+    pub turn: SecureBootTurn,
     /// Whether Pixodrome has just prepared this computer for it.
     pub is_prepared: bool,
     /// That of an older Pixodrome. It must stay in the firmware.
@@ -66,8 +60,8 @@ pub fn write_change_steps(
         is_remote,
     } = *change;
     let title = match turn {
-        Turn::On => "To turn Secure Boot on",
-        Turn::Off => "To turn Secure Boot off",
+        SecureBootTurn::On => "To turn Secure Boot on",
+        SecureBootTurn::Off => "To turn Secure Boot off",
     };
     let title = styles.paint(Style::Action, title);
     if is_prepared {
@@ -94,9 +88,11 @@ pub fn write_change_steps(
     let is_sourced = switch.is_some();
     let switch = switch.unwrap_or(ANY_SWITCH);
     let setting = match turn {
-        Turn::On if has_personal_key => format!("{}{}", switch.on, switch.with_personal_key),
-        Turn::On => switch.on.into(),
-        Turn::Off => switch.off.into(),
+        SecureBootTurn::On if has_personal_key => {
+            format!("{}{}", switch.on, switch.with_personal_key)
+        }
+        SecureBootTurn::On => switch.on.into(),
+        SecureBootTurn::Off => switch.off.into(),
     };
     let steps = [
         if is_remote {
@@ -120,7 +116,7 @@ pub fn write_change_steps(
             styles.paint(Style::Warning, "Do not restore")
         )?;
     }
-    if turn == Turn::On {
+    if turn == SecureBootTurn::On {
         writeln!(
             output,
             "If Fedora does not start any more, turn Secure Boot off again in the same place."

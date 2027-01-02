@@ -15,16 +15,16 @@ Preuves : **[conteneur]**, essayé dans des conteneurs Fedora 44 et 45 ; **[VM X
 ## Le trajet
 
 1. `apply` a quelque chose à faire. Il regarde si une mise à jour est déjà programmée, puis cherche celles qui attendent, sans root.
-2. S'il y en a, il montre la taille et demande l'accord. Les Flatpak de l'utilisateur sont mis à jour dans sa session.
+2. S'il y en a, et si une demande de clé attend encore, il demande d'abord si l'utilisateur a toujours le code MOK. Puis il montre la taille et demande l'accord. Les Flatpak de l'utilisateur sont mis à jour dans sa session.
 3. Un seul mot de passe : l'assistant met à jour les Flatpak du système, compile le module NVIDIA si besoin, puis fait préparer la transaction par DNF. **Rien n'est encore programmé.**
 4. L'utilisateur voit les retraits et accepte de redémarrer. L'assistant **arme** la mise à jour, puis se termine.
-5. L'interface retient les choix et le dit, puis demande le redémarrage au bureau, ou à systemd sans GNOME ni KDE ouvert.
+5. Le parcours retient les choix, l'interface le dit, puis demande le redémarrage au bureau, ou à systemd sans GNOME ni KDE ouvert.
 6. Au démarrage, systemd fait installer la transaction par DNF, avant l'écran de connexion, puis redémarre une seconde fois, même après un échec.
 7. Un nouveau terminal rappelle `pixodrome-cli apply --resume`, qui dit si la mise à jour a réussi, refait l'analyse, puis applique.
 
 Tout ce qui s'arrête avant l'armement laisse un démarrage ordinaire. C'est la règle qui explique l'ordre des étapes.
 
-Exception : si le noyau en cours n'a pas le module du pilote NVIDIA installé, seule la réparation du pilote est permise, et elle passe **avant** les mises à jour, qui pourraient amener un autre noyau sans module (`is_missing`, `crates/cli/src/driver_module.rs`). De même si l'utilisateur n'a plus le [code MOK](../docs/evenements-json.md#le-code-mok-avant-les-mises-à-jour) d'une demande qui attend, car seule une application en redonne un.
+Exception : si le noyau en cours n'a pas le module du pilote NVIDIA installé, seule la réparation du pilote est permise, et elle passe **avant** les mises à jour, qui pourraient amener un autre noyau sans module (`crates/application/src/flow/preliminaries.rs`). De même si l'utilisateur n'a plus le [code MOK](../docs/evenements-json.md#le-code-mok-avant-les-mises-à-jour) d'une demande qui attend, car seule une application en redonne un.
 
 ## Diagnostiquer
 
@@ -37,7 +37,7 @@ Le journal de root est le dernier fichier de `/var/log/pixodrome/`, sa copie dan
 | « it would have removed other packages to prepare the NVIDIA driver », ou erreur pendant cette préparation | journal de root | `crates/application/src/update/module.rs` (`headers`), `system/pixodrome-module-build` (`prepare`) | `tests/containers/nvidia-update.sh 45 current-fedora` |
 | « DNF ended with the error », « they are not ready » | journal de root, après `preparing` ou `preparing-module` | `crates/application/src/update/module.rs` (`PREPARE_WITH_MODULE`), `system/pixodrome-module-build` (`exclusion`, `arguments`) | `tests/containers/nvidia-update.sh 45 current-held` |
 | « system updates are waiting » sans fin | `/usr/libexec/pixodrome/pixodrome-check-updates; echo $?` : 0 rien, 100 oui, 101 seulement des paquets en attente. Il affiche les dépôts sans réponse | `system/pixodrome-check-updates`, `crates/application/src/updates.rs` | `tests/check-updates.sh` |
-| « could not find out whether system updates are waiting » | la même commande | les mêmes, `crates/cli/src/requirement.rs` | `tests/check-updates.sh` |
+| « could not find out whether system updates are waiting » | la même commande | les mêmes, `crates/cli/src/search.rs` | `tests/check-updates.sh` |
 | « Not enough space » | `/usr/libexec/pixodrome/pixodrome-update-needs` : `place BESOIN LIBRE DISQUE DOSSIER` | `system/pixodrome-update-needs` | `tests/update-needs.sh` |
 | « the next restart would not install them » (`not-armed`) | `readlink /system-update` : un autre outil est passé devant | `crates/application/src/update/helper.rs` (`arm`), `update/scheduled.rs` | `tests/containers/update.sh` |
 | « failed during the restart » | `sudo journalctl --unit=dnf5-offline-transaction.service`, `dnf history list` | `crates/application/src/update/last.rs` | `tests/containers/update.sh` |
@@ -56,19 +56,20 @@ Les autres questions. Vue d'ensemble : `docs/architecture.md`.
 
 | Question | Code | Tests |
 |---|---|---|
-| Quand les mises à jour sont-elles exigées ? | `crates/cli/src/requirement.rs`, `crates/application/src/updates.rs` | `crates/cli/tests/update.rs` |
+| Quand les mises à jour sont-elles exigées ? | `crates/application/src/flow/preliminaries.rs`, `crates/application/src/updates.rs` ; phrases, `crates/cli/src/search.rs` | `crates/application/tests/flow/search.rs`, `crates/cli/tests/update.rs` |
 | Un pilote se compile encore, avant ces redémarrages | `crates/application/src/flow/background_build.rs`, `crates/cli/src/background_build.rs` | `crates/application/tests/flow/background_build.rs`, `crates/cli/tests/background_build.rs`, `tests/containers/nvidia-update.sh 44 current-background` |
-| Taille, place, connexion, batterie | `crates/application/src/update/conditions.rs`, `system/pixodrome-update-needs`, `system/pixodrome-dnf-plan` | `crates/cli/tests/update_conditions.rs` |
+| Ce qui est demandé avant de les installer, et ce qui suit la préparation | `crates/application/src/flow/preliminaries.rs`, `crates/application/src/flow/updates_first.rs` ; phrases, `crates/cli/src/update.rs` | `crates/application/tests/flow/updates_first.rs`, `crates/cli/tests/update.rs` |
+| Taille, place, connexion, batterie | `crates/application/src/update/conditions.rs`, `system/pixodrome-update-needs`, `system/pixodrome-dnf-plan` ; phrases, `crates/cli/src/update_conditions.rs` | `crates/cli/tests/update_conditions.rs` |
 | Déroulement en root, commandes DNF | `crates/application/src/update.rs`, `update/helper.rs`, `update/prepared.rs`, `update/answers.rs` | `crates/application/tests/update.rs`, `tests/containers/update.sh` |
 | Étape nécessaire au démarrage, à finir avant les mises à jour | `crates/application/src/flow/unfinished.rs`, `crates/cli/src/unfinished_before_updates.rs` | `crates/application/tests/flow/unfinished.rs`, `crates/cli/tests/unfinished_before_updates.rs`, `tests/containers/update.sh` |
-| Mise à jour programmée par un autre outil | `crates/application/src/update/scheduled.rs`, `crates/cli/src/scheduled.rs` | `crates/cli/tests/update.rs` |
+| Mise à jour programmée par un autre outil | `crates/application/src/update/scheduled.rs`, `crates/application/src/flow/preliminaries.rs`, `crates/cli/src/scheduled.rs` | `crates/cli/tests/update.rs` |
 | Flatpak, firmwares | `crates/application/src/update/flatpaks.rs`, `crates/application/src/firmware.rs` | `crates/cli/tests/flatpaks.rs` |
 | Module compilé d'avance | `system/pixodrome-module-build`, `crates/application/src/update/module.rs` | `crates/cli/tests/nvidia_module.rs`, `tests/module-build.sh` |
 | Demande de redémarrage | `crates/application/src/flow/restart.rs`, `desktop_restart.rs`, `crates/cli/src/restart.rs` | `crates/application/tests/flow/restart.rs`, `crates/cli/tests/restart.rs` |
 
 ## Quand les mises à jour sont exigées
 
-L'exigence est tenue par l'interface, pas par l'assistant. Elle vaut avant toute application où il reste quelque chose à faire ; `plan` n'en parle pas. Il n'y a pas de « continuer quand même » (décision du mainteneur, 27/12/2026). Trois exceptions : la réparation du pilote NVIDIA ; un [code MOK perdu ou incertain](../docs/evenements-json.md#le-code-mok-avant-les-mises-à-jour), que seule une application peut redonner (31/12/2026) ; une [étape nécessaire au démarrage qui n'a pas abouti](../docs/evenements-json.md#une-étape-inachevée-avant-les-mises-à-jour), que le plan doit finir avant tout redémarrage (01/01/2027).
+L'exigence est tenue par le parcours, seul chemin de la bibliothèque pour appliquer, et pas par l'assistant. Elle vaut avant toute application où il reste quelque chose à faire ; `plan` n'en parle pas. Il n'y a pas de « continuer quand même » (décision du mainteneur, 27/12/2026). Trois exceptions : la réparation du pilote NVIDIA ; un [code MOK perdu ou incertain](../docs/evenements-json.md#le-code-mok-avant-les-mises-à-jour), que seule une application peut redonner (31/12/2026) ; une [étape nécessaire au démarrage qui n'a pas abouti](../docs/evenements-json.md#une-étape-inachevée-avant-les-mises-à-jour), que le plan doit finir avant tout redémarrage (01/01/2027).
 
 | Ce que trouve `apply` | Suite | Avec `--yes` |
 |---|---|---|
@@ -93,7 +94,7 @@ Après un `sudo dnf upgrade` qui apporte un noyau ou un pilote NVIDIA, `akmods` 
 - L'attente se fait par tours de 10 secondes. Après `Ctrl+C`, la compilation continue, et ce qui la surveillait s'arrête en 10 secondes au plus [conteneur, Fedora 44, 01/01/2027].
 - La réparation du pilote n'attend rien ici : ses commandes attendent elles-mêmes `akmods`. La fin d'une application et le changement de Secure Boot gardent leur propre règle, plus stricte, et leur limite de 20 minutes (`crates/application/src/background.rs`).
 - **À la fin d'une application**, root ne regarde que systemd. Avant de proposer un redémarrage, la session lit donc les mêmes journaux, et ne le propose pas après un échec (décision du mainteneur, 01/01/2027). Deux exceptions : un noyau gardé, et un ordinateur où Pixodrome ne laisse démarrer par défaut qu'[un noyau qui a son module](noyaux.md#jamais-un-noyau-sans-son-module-nvidia), si le menu de démarrage suit ce choix.
-- **Avant de changer Secure Boot**, même règle, dans les deux sens, car les réglages du firmware finissent aussi par un redémarrage (demande du mainteneur, 01/01/2027) : rien n'est changé, et Pixodrome dit pourquoi. Elle est revue après ce qui doit être appliqué avant d'activer Secure Boot, car ces étapes peuvent lancer une compilation.
+- **Avant de changer Secure Boot**, même règle, dans les deux sens, car les réglages du firmware finissent aussi par un redémarrage (demande du mainteneur, 01/01/2027) : rien n'est changé, et Pixodrome dit pourquoi. Elle est revue après ce qui doit être appliqué avant d'activer Secure Boot, car ces étapes peuvent lancer une compilation, puis une dernière fois avant de donner le redémarrage. Le parcours l'applique lui-même (`crates/application/src/flow/secure_boot.rs`).
 - **Limite** : sur un ordinateur dont un ancien noyau n'a jamais eu le module, une autre compilation, comme celle de la caméra d'OBS Studio, peut être dite en échec pour ce noyau. Relancer suffit [code].
 
 ## Savoir s'il y a des mises à jour, sans root
@@ -203,7 +204,7 @@ Place demandée : 900 Mio, ou 3 000 Mio pour la série 580, dans `/tmp` ou sur l
 
 ## Savoir si la mise à jour a réussi
 
-Une fois la mise à jour armée, l'assistant note dans `update.json` la date, l'identifiant du démarrage et le dernier numéro de l'historique de DNF. Après un redémarrage, `last_update` cherche dans cet historique une transaction plus récente avec `--offline` :
+Une fois la mise à jour armée, l'assistant note dans `update.json` la date, l'identifiant du démarrage et le dernier numéro de l'historique de DNF. Après un redémarrage, les préalables cherchent dans cet historique (`crates/application/src/update/last.rs`) une transaction plus récente avec `--offline` :
 
 | Historique et état | Résultat |
 |---|---|
@@ -219,7 +220,7 @@ Une fois la mise à jour armée, l'assistant note dans `update.json` la date, l'
 
 ## Demander le redémarrage
 
-Toujours par `flow::RestartRequest`, après un oui, pour que le bureau laisse enregistrer les documents. `systemctl reboot` ferme les applications aussitôt : il ne sert que si la demande n'a atteint personne, jamais pour contourner un refus, ou s'il n'y a pas de bureau à qui demander.
+Toujours par une `flow::RestartRequest`, que seul le parcours donne, et après un oui, pour que le bureau laisse enregistrer les documents. `systemctl reboot` ferme les applications aussitôt : il ne sert que si la demande n'a atteint personne, jamais pour contourner un refus, ou s'il n'y a pas de bureau à qui demander.
 
 | | GNOME | KDE Plasma |
 |---|---|---|

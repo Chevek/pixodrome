@@ -1,5 +1,7 @@
 //! The code of the MOK screen at the end: what to do with it, and the restart that waits for it.
 
+use std::fs;
+
 use pixodrome_application::MokRequest;
 use pixodrome_application::flow::{
     Answers, CodeAdvice, During, End, LostCode, Question, Remaining, RestartRefusal,
@@ -7,7 +9,7 @@ use pixodrome_application::flow::{
 use pixodrome_application::session::Restart;
 use pixodrome_engine::INSTALLED_CATALOGUE;
 
-use crate::end::{YES, assert_proposes_no_restart, end, end_before_secure_boot};
+use crate::end::{YES, assert_proposes_no_restart, end};
 use crate::fake_computer::fake_machine::FakeMachine;
 use crate::fake_computer::{Build, Execution, FakeComputer};
 use crate::support::{DESKTOPS, choices, saved};
@@ -72,6 +74,16 @@ pub fn with_secure_boot(is_on: bool, desktop: &str) -> FakeComputer {
         .when_run("change settings", applied("check settings"))
         .when_run("install driver", applied("check driver"))
         .listing_mok_requests("[key 1]", "")
+}
+
+/// An application of this computer asked for a key, and its code waits for the MOK screen. No choice is
+/// left to resume.
+pub fn left_by_an_application(computer: FakeComputer) -> FakeComputer {
+    end(&computer, &choices(&[], &[]));
+    if saved(&computer).is_some() {
+        fs::remove_file(computer.saved_choices()).unwrap();
+    }
+    computer
 }
 
 fn advice(end: &End) -> Option<&CodeAdvice> {
@@ -208,7 +220,8 @@ fn without_any_request_there_is_no_code() {
 
 #[test]
 fn a_lost_code_can_be_left_out_while_secure_boot_is_off() {
-    // The driver works without its key, and nothing would ask for it again.
+    // The driver works without its key, and nothing would ask for it again. Unless the user is about
+    // to turn Secure Boot on: secure_boot.rs.
     let if_lost = |end: &End| match advice(end) {
         Some(CodeAdvice::WriteDown { if_lost, .. } | CodeAdvice::Find { if_lost, .. }) => *if_lost,
         other => panic!("{other:?}"),
@@ -217,10 +230,6 @@ fn a_lost_code_can_be_left_out_while_secure_boot_is_off() {
     let computer = with_secure_boot(false, "GNOME");
     assert_eq!(if_lost(&end(&computer, &choices)), LostCode::KeyLater);
     assert_eq!(if_lost(&end(&computer, &choices)), LostCode::KeyLater);
-
-    let computer = with_secure_boot(false, "GNOME");
-    let before = end_before_secure_boot(&computer, &choices);
-    assert_eq!(if_lost(&before), LostCode::KeyBeforeSecureBoot);
 }
 
 #[test]

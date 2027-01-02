@@ -13,7 +13,7 @@ use crate::update::held::{HeldBack, held_back};
 /// tell. Prints the repositories that do not answer.
 pub const CHECK_UPDATES: &str = "/usr/libexec/pixodrome/pixodrome-check-updates";
 
-/// How [`CHECK_UPDATES`] ends if only what [`held_back`] gives is left.
+/// How [`CHECK_UPDATES`] ends if only what [`HeldBack`] names is left.
 pub const ONLY_HELD_BACK: i32 = 101;
 
 /// All the lists may have to be downloaded, on a slow connection.
@@ -25,7 +25,7 @@ const OF_FEDORA: [&str; 2] = ["fedora", "updates"];
 
 /// What the search for system updates found.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct UpdateSearch {
+pub(crate) struct UpdateSearch {
     pub updates: SystemUpdates,
     /// The other repositories that did not answer: what they have is not known.
     pub unreachable: Vec<String>,
@@ -33,7 +33,7 @@ pub struct UpdateSearch {
 
 /// Whether DNF has updates of the system to install.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SystemUpdates {
+pub(crate) enum SystemUpdates {
     None,
     Available,
     /// All that is left waits because the NVIDIA driver does not build: nothing is required.
@@ -53,7 +53,7 @@ pub enum UnknownUpdates {
 }
 
 /// Always asks the repositories. It may take a while.
-pub fn system_updates(machine: &dyn Machine) -> UpdateSearch {
+pub(crate) fn system_updates(machine: &dyn Machine) -> UpdateSearch {
     let failed = |detail: String| UpdateSearch {
         updates: SystemUpdates::Unknown(UnknownUpdates::Failed(detail)),
         unreachable: Vec::new(),
@@ -106,7 +106,7 @@ rpm -qa --queryformat '%{INSTALLTIME} %{NAME}\n' \
 "#;
 
 /// The packages of the system that wait for a restart. Empty if nothing can tell.
-pub fn changed_since_start(machine: &dyn Machine) -> Vec<String> {
+pub(crate) fn changed_since_start(machine: &dyn Machine) -> Vec<String> {
     let output = machine.run(CHANGED_SINCE_START, Duration::from_secs(60));
     let output = output.ok().filter(|output| output.code == Some(0));
     let names = output.map(|output| output.stdout).unwrap_or_default();

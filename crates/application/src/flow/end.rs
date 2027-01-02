@@ -8,6 +8,7 @@ use pixodrome_engine::{
 };
 
 use super::background_build::may_start_without_driver;
+use super::preliminaries::only_repairs_driver;
 use super::resume::state;
 use super::{ChoicesOutcome, CodeAdvice, During, RestartRequest};
 use crate::next_steps::{NextPass, NextSteps, without_root};
@@ -28,14 +29,15 @@ pub struct EndInputs<'a> {
     pub catalogue: &'a Catalogue,
     /// Whether the choices are those that were saved before a restart.
     pub is_resumed: bool,
-    /// Whether the plan only prepared the computer for Secure Boot, off for now.
-    pub before_secure_boot: bool,
 }
 
 /// Something to show at the end. A closed list: an interface that does not know one of them does
 /// not compile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Remaining {
+    /// This application was only for the NVIDIA driver, whatever became of it: once it works, to run
+    /// Pixodrome again with the other choices.
+    OtherChoicesLater,
     /// The saved choices have served, but cannot be removed, for this reason: they may be
     /// recalled for nothing.
     ChoicesNotForgotten { reason: String },
@@ -148,15 +150,26 @@ impl End {
     /// Saves the choice of the default kernel, then the choices for after the restart, or
     /// forgets them if they have served. A failure to write is one of [`Self::remaining`], and
     /// prevents nothing.
+    ///
+    /// After what prepares the computer for Secure Boot, [`super::SecureBootPreparation::end`] instead.
     pub fn new(machine: &dyn Machine, inputs: &EndInputs) -> Self {
+        Self::build(machine, inputs, false)
+    }
+
+    /// For [`super::SecureBootPreparation`], whose user would turn Secure Boot on next.
+    pub(super) fn before_secure_boot(machine: &dyn Machine, inputs: &EndInputs) -> Self {
+        Self::build(machine, inputs, true)
+    }
+
+    fn build(machine: &dyn Machine, inputs: &EndInputs, before_secure_boot: bool) -> Self {
         let EndInputs {
             plan,
             report,
             choices,
             catalogue,
             is_resumed: _,
-            before_secure_boot,
         } = *inputs;
+        let only_repaired_driver = report.is_some() && only_repairs_driver(plan);
         let report = match report {
             Some(report) if was_for_root(plan, report) => Cow::Borrowed(report),
             report => {
@@ -195,6 +208,9 @@ impl End {
             .filter(|_| is_allowed)
             .map(|restart| RestartRequest::after_application(machine, restart, choices, to_resume));
         let mut remaining = Vec::new();
+        if only_repaired_driver {
+            remaining.push(Remaining::OtherChoicesLater);
+        }
         if let Err(error) = forgotten {
             let reason = error.to_string();
             remaining.push(Remaining::ChoicesNotForgotten { reason });

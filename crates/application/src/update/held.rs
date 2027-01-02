@@ -56,7 +56,7 @@ pub enum HeldReason {
 
 /// What the last update held back. Needs no root. `None` if there is nothing, or if the list
 /// cannot be understood.
-pub fn held_back(machine: &dyn Machine) -> Option<HeldBack> {
+pub(crate) fn held_back(machine: &dyn Machine) -> Option<HeldBack> {
     let text = machine.read_file(HELD_BACK).ok()?;
     let (mut causes, mut packages) = (Vec::<HeldCause>::new(), Vec::new());
     let mut logs = Vec::new();

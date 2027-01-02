@@ -9,7 +9,6 @@ use pixodrome_application::flow::{
 use pixodrome_application::session::{Interrupted, NotRestarted, Restarter};
 use pixodrome_engine::{Desktop, Machine};
 
-use crate::Terminal;
 use crate::apply::Situation;
 use crate::remote::FORGET_FIRMWARE;
 use crate::resume::write_outcome;
@@ -17,6 +16,7 @@ use crate::style::Style;
 use crate::text::desktop;
 use crate::update::UNDO;
 use crate::wrap::Wrapped;
+use crate::{Session, Terminal};
 
 /// What the user must also know, in whole sentences. All can be empty.
 #[derive(Default)]
@@ -35,7 +35,7 @@ impl Notes {
             return Self::default();
         };
         let (during, waiting) = match request.reason {
-            Some(RestartReason::PreparedUpdates) => (
+            Some(RestartReason::PreparedUpdates { .. }) => (
                 "The updates are installed before the login screen: do not turn off this computer.",
                 "The updates stay ready: the next restart installs them.",
             ),
@@ -67,20 +67,6 @@ pub fn closing(machine: &dyn Machine) -> String {
             ": all your applications will be closed at once, without asking you anything".into()
         }
     }
-}
-
-/// Saves the choices and says so, before a restart that the user agreed to or is about to be
-/// asked for. `remaining` is what is still to do: see [`RestartRequest::new`].
-pub fn prepare(
-    situation: &Situation,
-    reason: RestartReason,
-    remaining: Vec<String>,
-    output: &mut dyn Write,
-) -> io::Result<RestartRequest> {
-    let (machine, choices) = (situation.machine, situation.choices);
-    let request = RestartRequest::new(machine, reason, choices, remaining);
-    write_outcome(&request.choices, situation.styles, output)?;
-    Ok(request)
 }
 
 /// From a console, to the desktop that the user has open on another one. Its number is not known.
@@ -129,6 +115,18 @@ fn what_the_desktop_does(asked: RestartingDesktop) -> String {
         _ => "",
     };
     sentences(&[&place, locked, asks, without_answer, own_terminal])
+}
+
+/// The user has just agreed to this one, after updates: what became of the choices, then
+/// [`restart`].
+pub fn restart_as_agreed(
+    situation: &Situation,
+    request: &RestartRequest,
+    session: &mut Session,
+    output: &mut dyn Write,
+) -> io::Result<()> {
+    write_outcome(&request.choices, situation.styles, output)?;
+    restart(situation, session.restarter, request, output)
 }
 
 /// Asks the desktop or systemd to restart, and says so if it does not.

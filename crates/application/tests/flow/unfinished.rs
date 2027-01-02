@@ -1,11 +1,13 @@
 //! What an earlier application left unfinished, before the updates, whose restart is the start
 //! that needs it.
 
-use pixodrome_application::flow::{Remaining, UnfinishedBeforeUpdates, plan};
+use pixodrome_application::flow::{
+    PreliminaryStep as Step, Remaining, ScheduledUpdate, UnfinishedBeforeUpdates,
+};
 use pixodrome_application::update::scheduled::Scheduled;
-use pixodrome_engine::{Choices, INSTALLED_CATALOGUE, Machine, analyse, load_catalogue};
+use pixodrome_engine::{Choices, ExpectedRestart, INSTALLED_CATALOGUE};
 
-use crate::before_updates::before_updates as code_before_updates;
+use crate::before_updates::{when_one_is_scheduled, when_updates_wait};
 use crate::end::{assert_proposes_no_restart, end};
 use crate::fake_computer::fake_machine::FakeMachine;
 use crate::fake_computer::{Execution, FakeComputer, Other};
@@ -61,7 +63,7 @@ commands = "request key"
 "#;
 
 /// The kernel and the driver cannot be installed yet.
-fn computer(machine: FakeMachine) -> FakeComputer {
+pub fn computer(machine: FakeMachine) -> FakeComputer {
     let machine = machine
         .file(INSTALLED_CATALOGUE, CATALOGUE)
         .command("is key missing", 0, "")
@@ -84,13 +86,29 @@ fn succeeds(check: &str) -> Execution {
 
 /// What an interface asks before the updates that come before this plan.
 fn before_updates(computer: &FakeComputer, choices: &Choices) -> Option<UnfinishedBeforeUpdates> {
-    let machine = &computer.machine;
-    let catalogue = machine.read_file(INSTALLED_CATALOGUE).unwrap();
-    let catalogue = load_catalogue(&catalogue).unwrap();
-    let mut analysis = analyse(machine).unwrap();
-    analysis.check_states(machine, &catalogue);
-    let planned = plan(machine, &catalogue, &analysis, choices.clone()).unwrap();
-    UnfinishedBeforeUpdates::new(machine, &planned.plan)
+    match when_updates_wait(computer, choices) {
+        Step::Unfinished {
+            unfinished,
+            scheduled: None,
+        } => Some(unfinished),
+        Step::CalculateNeeds { .. } => None,
+        other => panic!("{other:?}"),
+    }
+}
+
+/// The same before this update, which is already scheduled.
+fn before_scheduled(
+    computer: &FakeComputer,
+    choices: &Choices,
+    scheduled: Scheduled,
+) -> UnfinishedBeforeUpdates {
+    match when_one_is_scheduled(computer, choices) {
+        Step::Unfinished {
+            unfinished,
+            scheduled: Some(ScheduledUpdate::OfOther(told)),
+        } if told == scheduled => unfinished,
+        other => panic!("{other:?}"),
+    }
 }
 
 fn apply_first(unfinished: &[&str]) -> Option<UnfinishedBeforeUpdates> {
@@ -143,7 +161,8 @@ fn a_plan_that_leaves_some_of_it_does_not_come_first() {
     assert_eq!(before_updates(&computer, &none), left);
     // To cancel the update would not help this plan.
     let computer = computer.with_an_update_of(Other::Discover);
-    assert_eq!(before_updates(&computer, &none), left);
+    let scheduled = before_scheduled(&computer, &none, Scheduled::PackageKit);
+    assert_eq!(Some(scheduled), left);
 }
 
 /// Root would refuse the application.
@@ -161,7 +180,7 @@ fn a_scheduled_update_is_to_be_cancelled_before_it_is_finished() {
         let computer = computer.with_an_update_of(other);
         let ids = ids(&["kernel", "driver"]);
         let expected = UnfinishedBeforeUpdates::CancelScheduled { ids, scheduled };
-        assert_eq!(before_updates(&computer, &all), Some(expected));
+        assert_eq!(before_scheduled(&computer, &all, scheduled), expected);
     }
 }
 
@@ -172,7 +191,8 @@ fn a_code_that_waits_changes_nothing() {
     let computer = computer(machine);
     let all = choices(&[], &[]);
     end(&computer, &all);
-    assert!(code_before_updates(&computer, &all).is_some());
+    let expected = ExpectedRestart::read(&computer.machine).unwrap();
+    assert!(expected.mok_screen.is_some());
     let both = apply_first(&["kernel", "driver"]);
     assert_eq!(before_updates(&computer, &all), both);
     let without_key = choices(&[], &["key"]);

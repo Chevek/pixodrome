@@ -73,7 +73,7 @@ const NOT_FOUND: &str = "F: Warning: Treating remote fetch error as non-fatal si
 const LIMIT: Duration = Duration::from_secs(30);
 
 /// Whether an update of the system would update some too, to say it before.
-pub fn are_installed(machine: &dyn Machine) -> bool {
+pub(crate) fn are_installed(machine: &dyn Machine) -> bool {
     [HAS_USER, HAS_SYSTEM]
         .iter()
         .any(|has_some| may_have_some(machine, has_some))
@@ -85,7 +85,7 @@ fn may_have_some(machine: &dyn Machine, has_some: &str) -> bool {
     !matches!(code, Ok(Some(1)))
 }
 
-/// Those of the user, for [`super::session::update`].
+/// Those of the user, for [`crate::flow::UpdatePreparation::run`].
 pub struct UserFlatpaks<'a> {
     /// Read with the rights of the user.
     pub machine: &'a dyn Machine,

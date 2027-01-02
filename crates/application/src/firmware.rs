@@ -46,7 +46,7 @@ struct Release {
 
 /// The firmware updates that are known to wait. An empty list says nothing: the tool may
 /// be absent, or its lists old. Never state that there is none.
-pub fn firmware_updates(machine: &dyn Machine) -> Vec<FirmwareUpdate> {
+pub(crate) fn firmware_updates(machine: &dyn Machine) -> Vec<FirmwareUpdate> {
     let output = machine.run(FIRMWARE_UPDATES, LIMIT);
     let answer = output.ok().filter(|output| output.code == Some(0));
     let answer = answer.and_then(|output| serde_json::from_str::<Answer>(&output.stdout).ok());

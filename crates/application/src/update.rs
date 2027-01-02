@@ -53,7 +53,7 @@ dnf upgrade --offline"#,
 
 /// Downloads the updates and tests their transaction, under the control. An update armed
 /// earlier by DNF is first disarmed: this one takes its place. Only the repositories of
-/// Fedora must answer, whatever their files say: see [`crate::system_updates`].
+/// Fedora must answer, whatever their files say, as for [`crate::CHECK_UPDATES`].
 pub const PREPARE: &str = prepare!(" --refresh");
 
 /// The same, with the lists that [`module`] has just read: with newer ones, a kernel could
