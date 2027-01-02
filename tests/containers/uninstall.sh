@@ -6,6 +6,8 @@
 #
 # --only-resolve: DaVinci Resolve, then the converter that comes with it, and nothing else.
 #
+# "NOT TRIED", with the code 1 too: Terra did not answer at the start.
+#
 # The launcher of Epic Games is a false AppImage: tests/fake-appimage makes it. The file of DaVinci
 # Resolve is false too: tests/fake-resolve.
 #
@@ -711,6 +713,7 @@ try_version() {
     podman rm --force --time 0 "$container" > /dev/null
 }
 
+ask_terra "${versions[@]/#/terra}"
 "$here/packaging/build-rpm.sh" "$work/rpm"
 rpm="$(echo "$work"/rpm/pixodrome-[0-9]*.x86_64.rpm)"
 try_versions "${versions[@]}"

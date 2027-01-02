@@ -152,6 +152,23 @@ stop_tasks() {
     exit 130
 }
 
+# Ends the script with 1 if one of these repositories of Terra, such as terra45, does not answer:
+# nothing is tried, which is not the same as a failure of Pixodrome. DNF would only say, much later,
+# that a package is missing. Terra has two servers: the one of its files, which the first installation
+# of the catalogue asks, and the one of the list of its mirrors, which DNF asks then.
+ask_terra() {
+    local repository url why silent=""
+    for repository; do
+        for url in "https://repos.fyralabs.com/$repository/repodata/repomd.xml" \
+            "https://tetsudou.fyralabs.com/metalink?repo=$repository&arch=x86_64"; do
+            why="$(curl -fsS --retry 2 --max-time 20 --output /dev/null "$url" 2>&1)" && continue
+            echo "NOT TRIED $repository: Terra does not answer, $url: ${why##*$'\n'}"
+            silent=1
+        done
+    done
+    [[ -z $silent ]] || exit 1
+}
+
 # Sets image, the Fedora of this version where a trial starts. On this computer, these commands have
 # already run there today: the packages of the trial. The trial runs them again all the same, so the
 # repositories still answer, and an update of this hour still comes. To call with the $container
