@@ -16,9 +16,8 @@ use pixodrome_application::flow::{
 use pixodrome_application::session::{Ending, Restart};
 use pixodrome_application::{DriverBuild, MokRequest};
 use pixodrome_engine::{
-    Choices, DRIVER_MODULE_CHECK, DRIVER_MODULE_KERNELS, EXPECTED_RESTART, INSTALLED_CATALOGUE,
-    KEPT_KERNEL_CHECK, KernelRefusal, Machine, Obstacle, REMOTE_SESSION_CHECK, RefusedKernels,
-    Warning, analyse, load_catalogue,
+    Choices, DRIVER_MODULE_CHECK, DRIVER_MODULE_KERNELS, EXPECTED_RESTART, KEPT_KERNEL_CHECK,
+    KernelRefusal, Obstacle, REMOTE_SESSION_CHECK, RefusedKernels, Warning,
 };
 
 use crate::authorisation::final_agreement;
@@ -199,9 +198,7 @@ fn change<T>(
     then: impl FnOnce(Result<SecureBootChange, SecureBootRefusal>) -> T,
 ) -> T {
     let machine = &computer.machine;
-    let catalogue = load_catalogue(&machine.read_file(INSTALLED_CATALOGUE).unwrap()).unwrap();
-    let mut analysis = analyse(machine).unwrap();
-    analysis.check_states(machine, &catalogue);
+    let (catalogue, analysis) = computer.read();
     let planned = plan(machine, &catalogue, &analysis, choices.clone()).unwrap();
     let inputs = SecureBootInputs {
         plan: &planned.plan,

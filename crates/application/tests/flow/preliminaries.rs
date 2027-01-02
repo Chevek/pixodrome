@@ -12,10 +12,7 @@ use pixodrome_application::flow::{
 use pixodrome_application::session::{Helper, Restart};
 use pixodrome_application::update::ARGUMENT;
 use pixodrome_application::update::scheduled::Scheduled;
-use pixodrome_engine::{
-    Choices, DRIVER_MODULE_CHECK, DRIVER_MODULE_KERNELS, INSTALLED_CATALOGUE, Machine, analyse,
-    load_catalogue,
-};
+use pixodrome_engine::{Choices, DRIVER_MODULE_CHECK, DRIVER_MODULE_KERNELS, INSTALLED_CATALOGUE};
 
 use crate::authorisation::final_agreement;
 use crate::fake_computer::fake_machine::FakeMachine;
@@ -82,9 +79,7 @@ impl Apply<'_> {
         then: impl FnOnce(&mut Preliminaries) -> T,
     ) -> T {
         let machine = &computer.machine;
-        let catalogue = load_catalogue(&machine.read_file(INSTALLED_CATALOGUE).unwrap()).unwrap();
-        let mut analysis = analyse(machine).unwrap();
-        analysis.check_states(machine, &catalogue);
+        let (catalogue, analysis) = computer.read();
         let mut planned = plan(machine, &catalogue, &analysis, choices.clone()).unwrap();
         if self.offers_updates {
             planned = planned.offering_updates(&catalogue, &analysis);
@@ -552,13 +547,9 @@ fn what_the_next_start_needs_comes_before_the_restart() {
     }
 }
 
-/// A request of an earlier application waits for the MOK screen.
-fn with_a_code(computer: FakeComputer, added: &[&str]) -> FakeComputer {
-    crate::end::end(&computer, &choices(added, &[]));
-    if saved(&computer).is_some() {
-        fs::remove_file(computer.saved_choices()).unwrap();
-    }
-    computer.with_an_update_of(Other::Discover)
+/// A request of an earlier application waits for the MOK screen, and an update is scheduled.
+fn with_a_code(computer: FakeComputer) -> FakeComputer {
+    code::left_by_an_application(computer).with_an_update_of(Other::Discover)
 }
 
 fn code_to_have(preliminaries: &mut Preliminaries) -> CodeBeforeUpdates {
@@ -573,8 +564,8 @@ fn code_to_have(preliminaries: &mut Preliminaries) -> CodeBeforeUpdates {
 
 #[test]
 fn the_restart_waits_for_the_code_and_for_the_user() {
-    let here = with_a_code(code::computer("GNOME"), &[]);
-    let remote = with_a_code(by_ssh(code::computer("GNOME")), &[]);
+    let here = with_a_code(code::computer("GNOME"));
+    let remote = with_a_code(by_ssh(code::computer("GNOME")));
     let all = choices(&["driver"], &[]);
     for (computer, is_remote) in [(&here, false), (&remote, true)] {
         for (code_is_noted, is_in_front) in

@@ -251,6 +251,8 @@ pub struct Preliminaries<'a> {
     /// Whether the last updates are less than 24 hours old.
     is_recent: bool,
     may_have_changed_flatpaks: bool,
+    /// Whether the user said to be in front of the computer at the restart for the updates.
+    needs_presence: bool,
     /// Whether the updates let the application go on.
     updates_are_settled: bool,
     /// The update that the application cancels, as the user knows.
@@ -297,19 +299,12 @@ enum Stage {
         answers: Option<Answers>,
     },
     /// Until [`Preliminaries::calculated`].
-    Calculating {
-        needs: NeedsInProgress,
-        needs_presence: bool,
-    },
-    Calculated {
-        needs: Option<UpdateNeeds>,
-        needs_presence: bool,
-    },
+    Calculating(NeedsInProgress),
+    Calculated(Option<UpdateNeeds>),
     /// Until [`Preliminaries::agree`].
     Agreement {
         is_metered: bool,
         given: UpdateAgreement,
-        needs_presence: bool,
     },
     /// Until [`Preliminaries::prepared`].
     Preparing(UpdatePreparation),
@@ -389,6 +384,7 @@ impl<'a> Preliminaries<'a> {
             last: None,
             is_recent: false,
             may_have_changed_flatpaks: false,
+            needs_presence: false,
             updates_are_settled: false,
             cancels: None,
             reduced: None,
@@ -465,15 +461,10 @@ impl<'a> Preliminaries<'a> {
             Stage::CodeBeforeUpdates { code, answers } if self.inputs.is_attended => {
                 self.after_code(&code, answers)
             }
-            Stage::Calculated {
-                needs,
-                needs_presence,
-            } => self.propose_updates(needs, needs_presence),
-            Stage::Agreement {
-                is_metered,
-                given,
-                needs_presence,
-            } if given.is_enough(is_metered) => self.prepare_updates(needs_presence),
+            Stage::Calculated(needs) => self.propose_updates(needs),
+            Stage::Agreement { is_metered, given } if given.is_enough(is_metered) => {
+                self.prepare_updates()
+            }
             Stage::Prepared(AfterPreparation::Restart) => {
                 // Only now: a cancelled update leaves nothing to resume.
                 let request = self.restart_request(RestartReason::PreparedUpdates);
@@ -504,7 +495,7 @@ impl<'a> Preliminaries<'a> {
             Stage::Building { .. }
             | Stage::Code { .. }
             | Stage::CodeBeforeUpdates { .. }
-            | Stage::Calculating { .. }
+            | Stage::Calculating(_)
             | Stage::Agreement { .. }
             | Stage::Preparing(_)
             | Stage::Prepared(AfterPreparation::Stop)
@@ -551,16 +542,10 @@ impl<'a> Preliminaries<'a> {
     /// returned. Without that, or with those of an earlier attempt, this changes nothing: no update
     /// is proposed, and nothing is applied.
     pub fn calculated(&mut self, given: NeedsInProgress) {
-        if let Stage::Calculating {
-            needs: asked,
-            needs_presence,
-        } = &self.stage
+        if let Stage::Calculating(asked) = &self.stage
             && let Some(needs) = asked.task.result_of(given.task)
         {
-            self.stage = Stage::Calculated {
-                needs,
-                needs_presence: *needs_presence,
-            };
+            self.stage = Stage::Calculated(needs);
         }
     }
 
@@ -852,7 +837,7 @@ impl<'a> Preliminaries<'a> {
                 let answers = None;
                 (step, Stage::CodeBeforeUpdates { code, answers })
             }
-            None if self.inputs.is_attended => self.calculate(false),
+            None if self.inputs.is_attended => self.calculate(),
             None => (PreliminaryStep::Stopped, Stage::Stopped),
         }
     }
@@ -867,7 +852,10 @@ impl<'a> Preliminaries<'a> {
             return (PreliminaryStep::Stopped, Stage::Stopped);
         }
         match code.next(answers.unwrap_or_default()) {
-            UpdatesNext::Updates => self.calculate(code.needs_presence),
+            UpdatesNext::Updates => {
+                self.needs_presence = code.needs_presence;
+                self.calculate()
+            }
             UpdatesNext::ApplyFirst => self.updates_settled(),
             UpdatesNext::CancelScheduled(_)
             | UpdatesNext::OnceInFront
@@ -875,24 +863,16 @@ impl<'a> Preliminaries<'a> {
         }
     }
 
-    fn calculate(&self, needs_presence: bool) -> (PreliminaryStep, Stage) {
+    fn calculate(&self) -> (PreliminaryStep, Stage) {
         let needs = NeedsInProgress::new();
         let step = PreliminaryStep::CalculateNeeds {
             needs: needs.clone(),
             replaced_fedora: downloaded_version(self.machine),
         };
-        let stage = Stage::Calculating {
-            needs,
-            needs_presence,
-        };
-        (step, stage)
+        (step, Stage::Calculating(needs))
     }
 
-    fn propose_updates(
-        &self,
-        needs: Option<UpdateNeeds>,
-        needs_presence: bool,
-    ) -> (PreliminaryStep, Stage) {
+    fn propose_updates(&self, needs: Option<UpdateNeeds>) -> (PreliminaryStep, Stage) {
         let download = match needs {
             Some(needs) if !needs.shortages.is_empty() => {
                 return (PreliminaryStep::NotEnoughSpace(needs), Stage::Stopped);
@@ -908,18 +888,17 @@ impl<'a> Preliminaries<'a> {
         let stage = Stage::Agreement {
             is_metered,
             given: UpdateAgreement::default(),
-            needs_presence,
         };
         (step, stage)
     }
 
-    fn prepare_updates(&mut self, needs_presence: bool) -> (PreliminaryStep, Stage) {
+    fn prepare_updates(&mut self) -> (PreliminaryStep, Stage) {
         // Until its end is known.
         self.may_have_changed_flatpaks = true;
         let preparation = UpdatePreparation::new();
         let step = PreliminaryStep::PrepareUpdates {
             preparation: preparation.clone(),
-            needs_presence,
+            needs_presence: self.needs_presence,
         };
         (step, Stage::Preparing(preparation))
     }

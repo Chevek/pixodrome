@@ -6,7 +6,9 @@ use pixodrome_application::flow::{
 };
 use pixodrome_application::session::{Ending, Helper, LogCopy};
 use pixodrome_application::{Event, RefusalReason, Report};
-use pixodrome_engine::{Choices, INSTALLED_CATALOGUE, Machine, analyse, load_catalogue};
+use pixodrome_engine::{
+    Analysis, Catalogue, Choices, INSTALLED_CATALOGUE, Machine, analyse, load_catalogue,
+};
 
 use super::FakeComputer;
 
@@ -37,6 +39,15 @@ impl FakeComputer {
         (events, answer)
     }
 
+    /// What an interface reads here before any plan.
+    pub fn read(&self) -> (Catalogue, Analysis) {
+        let machine = &self.machine;
+        let catalogue = load_catalogue(&machine.read_file(INSTALLED_CATALOGUE).unwrap()).unwrap();
+        let mut analysis = analyse(machine).unwrap();
+        analysis.check_states(machine, &catalogue);
+        (catalogue, analysis)
+    }
+
     /// Applies the plan for these choices as an interface does, with this helper. The user says yes
     /// to all that is asked, and the system is up to date.
     pub fn apply(
@@ -47,9 +58,7 @@ impl FakeComputer {
         on_event: &mut dyn FnMut(&Event),
     ) -> Ending {
         let machine = &self.machine;
-        let catalogue = load_catalogue(&machine.read_file(INSTALLED_CATALOGUE).unwrap()).unwrap();
-        let mut analysis = analyse(machine).unwrap();
-        analysis.check_states(machine, &catalogue);
+        let (catalogue, analysis) = self.read();
         let planned = plan(machine, &catalogue, &analysis, choices.clone()).unwrap();
         let inputs = PreliminaryInputs {
             plan: &planned.plan,
