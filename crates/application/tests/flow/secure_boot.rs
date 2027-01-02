@@ -16,8 +16,9 @@ use pixodrome_application::flow::{
 use pixodrome_application::session::{Ending, Restart};
 use pixodrome_application::{DriverBuild, MokRequest};
 use pixodrome_engine::{
-    Choices, DRIVER_MODULE_CHECK, DRIVER_MODULE_KERNELS, EXPECTED_RESTART, KEPT_KERNEL_CHECK,
-    KernelRefusal, Obstacle, REMOTE_SESSION_CHECK, RefusedKernels, Warning,
+    Choices, DRIVER_MODULE_CHECK, DRIVER_MODULE_KERNELS, EXPECTED_RESTART, INSTALLED_CATALOGUE,
+    KEPT_KERNEL_CHECK, KernelRefusal, Machine, Obstacle, REMOTE_SESSION_CHECK, RefusedKernels,
+    Warning,
 };
 
 use crate::authorisation::final_agreement;
