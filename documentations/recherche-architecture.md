@@ -23,7 +23,7 @@ Revue du 30/12/2026, par lecture seule du code, sans essai. **Ce sont des propos
 
 **Preuves**
 
-- `postpone_update` réécrit une décision déjà rendue ; `follow_with` ajoute la clé locale à ce qui est demandé.
+- `follow_with` ajoute la clé locale à ce qui est demandé. `postpone_update`, qui réécrivait une décision déjà rendue, n'existe plus : compléter le pilote est une étape de `decide` ([ticket nº 292](https://github.com/Chevek/pixodrome/issues/292)).
 - `kernels_not_ready` (`crates/engine/src/decided/readiness.rs`) refait la table « qui a signé, quelle clé est là », déjà dans `crates/engine/src/decision/decide/steps.rs`.
 - Seuls `acceptance.rs` et `told.rs` couvrent ces corrections, sur un ordinateur simulé sur 211.
 
