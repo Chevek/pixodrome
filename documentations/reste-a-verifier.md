@@ -121,9 +121,7 @@ En machine virtuelle ou en conteneur :
 - GNOME ou KDE ouvert, mais **un autre utilisateur** devant l'écran, ou l'écran de connexion : `apply` par SSH, puis redémarrer. Le bureau peut alors demander un mot de passe, qui ne se verrait pas. Rien d'essayé.
 - GNOME **et** KDE installés sur la même machine, par SSH et en console : vu en conteneur et sur l'ordinateur simulé seulement.
 - Un bureau ouvert depuis un autre ordinateur (Bureau à distance) : si logind le dit `Remote`.
-- Choix retenus sans question avant le redémarrage pour une mise à jour de Discover (essai Q, étape 2), puis repris. Fait en conteneur seulement ; pour nos mises à jour, vu en machine virtuelle le 31/12/2026.
 - « Performance » à la place d'un autre pilote, Secure Boot actif : manquer l'écran MOK, retrouver le même pilote, puis confirmer la clé et finir avec `apply --resume`.
-- Q, étapes 3 et 4, jusqu'au bout sur les deux versions de Fedora.
 - Sur KDE : un échec de la mise à jour de Discover au redémarrage, puis Pixodrome.
 - Montée de version (AC, AD) : « Performance » après un vrai redémarrage ; un dépôt tiers absent pendant une montée par GNOME Software ou Discover ; la série 580 et un noyau gardé ; une montée qui échoue au redémarrage. Vers Fedora 46 : à refaire dès que Pixodrome l'accepte.
 - Une mise à jour complète de Fedora avec un vrai paquet remplacé par un autre nom : fait seulement avec de petits paquets, en conteneur.

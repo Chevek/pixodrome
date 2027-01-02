@@ -1,5 +1,7 @@
 //! The code of the MOK screen at the end: what to do with it, and the restart that waits for it.
 
+use std::fs;
+
 use pixodrome_application::MokRequest;
 use pixodrome_application::flow::{
     Answers, CodeAdvice, During, End, LostCode, Question, Remaining, RestartRefusal,
@@ -72,6 +74,16 @@ pub fn with_secure_boot(is_on: bool, desktop: &str) -> FakeComputer {
         .when_run("change settings", applied("check settings"))
         .when_run("install driver", applied("check driver"))
         .listing_mok_requests("[key 1]", "")
+}
+
+/// An application of this computer asked for a key, and its code waits for the MOK screen. No choice is
+/// left to resume.
+pub fn left_by_an_application(computer: FakeComputer) -> FakeComputer {
+    end(&computer, &choices(&[], &[]));
+    if saved(&computer).is_some() {
+        fs::remove_file(computer.saved_choices()).unwrap();
+    }
+    computer
 }
 
 fn advice(end: &End) -> Option<&CodeAdvice> {

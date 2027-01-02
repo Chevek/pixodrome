@@ -13,8 +13,8 @@ use crate::driver_module::write_nothing_allowed;
 use crate::flatpaks::Flatpaks;
 use crate::{Exit, Session};
 use crate::{
-    background_build, code_before_updates, downloaded_file, firmware_updates, remote, scheduled,
-    search, unfinished_before_updates, update, update_conditions,
+    background_build, code_before_updates, downloaded_file, firmware_updates, remote, restart,
+    scheduled, search, unfinished_before_updates, update, update_conditions,
 };
 
 /// Where the steps lead.
@@ -105,7 +105,7 @@ pub fn follow(
                 scheduled::propose_restart(situation, &request, session, output)?;
             }
             PreliminaryStep::AgreedRestart(request) => {
-                search::restart(situation, &request, session, output)?;
+                restart::restart_as_agreed(situation, &request, session, output)?;
             }
             PreliminaryStep::Search(mut search) => {
                 search::write_start(output)?;

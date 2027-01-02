@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use pixodrome_engine::{Answer, Machine, Plan, Warning, default_kernel_followed};
 
+use super::task::Task;
 use crate::Report;
 use crate::background::{BUILDING_ENDS, is_building};
 
@@ -88,7 +89,8 @@ pub struct BuildInProgress {
     /// The plan already says that the driver cannot be built for this one.
     explained: Option<String>,
     turns_left: u32,
-    ended: Option<BuildEnd>,
+    /// What the last [`Self::wait`] told. `None` inside: it goes on.
+    pub(super) task: Task<Option<BuildEnd>>,
 }
 
 /// How the wait ended.
@@ -137,7 +139,7 @@ impl BuildBeforeRestart {
                 awaited,
                 explained,
                 turns_left: TURNS,
-                ended: None,
+                task: Task::new(),
             }));
         }
         let kernels = not_built(machine, explained.as_slice());
@@ -154,17 +156,13 @@ impl BuildInProgress {
     /// up. It ends by itself after 30 minutes. A window calls it from a thread of its own.
     pub fn wait(&mut self, machine: &dyn Machine) -> Option<BuildEnd> {
         self.turns_left = self.turns_left.saturating_sub(1);
-        self.ended = match machine.run(BUILDING_ENDS, TURN) {
+        let ended = match machine.run(BUILDING_ENDS, TURN) {
             Ok(output) if output.code == Some(0) => Some(self.end(machine)),
             Err(error) if error.kind() == ErrorKind::TimedOut && self.turns_left > 0 => None,
             _ => Some(BuildEnd::Unfinished),
         };
-        self.ended.clone()
-    }
-
-    /// What the last [`Self::wait`] told.
-    pub(super) fn ended(&self) -> Option<&BuildEnd> {
-        self.ended.as_ref()
+        self.task.end(ended.clone());
+        ended
     }
 
     /// Only the module counts: `akmods` also succeeds without it.

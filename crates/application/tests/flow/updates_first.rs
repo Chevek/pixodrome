@@ -2,7 +2,7 @@
 //! before anything is downloaded, what they take, and the restart once they are scheduled.
 
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::{fs, thread};
+use std::thread;
 
 use pixodrome_application::flow::{
     AfterFailedBuild, Answers, Awaited, BuildBeforeRestart, ChoicesOutcome, CodeAdvice,
@@ -462,10 +462,7 @@ fn a_window_still_answers_during_the_preparation() {
 
 /// A request of an earlier application waits for the MOK screen, and system updates wait too.
 fn with_a_code(computer: FakeComputer) -> FakeComputer {
-    crate::end::end(&computer, &choices(&[], &[]));
-    if saved(&computer).is_some() {
-        fs::remove_file(computer.saved_choices()).unwrap();
-    }
+    let computer = code::left_by_an_application(computer);
     // Root has something to do.
     computer.machine.change_command("check settings", 1, "");
     computer.with_updates(updates())

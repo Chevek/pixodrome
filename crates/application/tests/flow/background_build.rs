@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 use pixodrome_application::background::{BUILDING, BUILDING_ENDS};
 use pixodrome_application::flow::{
     AfterFailedBuild, BuildBeforeRestart, BuildEnd, BuildInProgress, FAILED_BUILDS, FailedBuild,
-    PreliminaryStep as Step, UpdateRestart, WITHOUT_MODULE,
+    Preliminaries, PreliminaryStep as Step, UpdateRestart, WITHOUT_MODULE,
 };
 use pixodrome_application::update::scheduled::SCHEDULED;
 use pixodrome_application::{CHANGED_SINCE_START, CHECK_UPDATES};
@@ -18,7 +18,7 @@ use pixodrome_engine::{CommandOutput, KEPT_KERNEL_CHECK, Machine};
 
 use crate::fake_computer::fake_machine::FakeMachine;
 use crate::fake_computer::{Build, FakeComputer, Other, TestDirectory};
-use crate::preliminaries::lead;
+use crate::preliminaries::{assert_nothing_changed, lead};
 use crate::search::search;
 use crate::support::{choices, ids, saved};
 
@@ -76,15 +76,19 @@ fn building(end: Build) -> FakeComputer {
     computer.without_module_for(&[NEW, OLD])
 }
 
-/// Something leads to this restart. What comes then, before it is proposed?
-fn before(computer: &FakeComputer, restart: UpdateRestart) -> Option<BuildBeforeRestart> {
+/// Something leads to this restart. `then` receives what comes before it is proposed.
+fn lead_to<T>(
+    computer: &FakeComputer,
+    restart: UpdateRestart,
+    then: impl FnOnce(&mut Preliminaries, Step) -> T,
+) -> T {
     let machine = &computer.machine;
     match restart {
         ToInstall => machine.change_command(CHECK_UPDATES, 100, ""),
         Scheduled => machine.change_output(SCHEDULED, OF_DISCOVER),
         ChangedPackages => machine.change_output(CHANGED_SINCE_START, "glibc\n"),
     }
-    let step = lead(computer, &choices(&[], &[]), true, |preliminaries| {
+    lead(computer, &choices(&[], &[]), true, |preliminaries| {
         if restart == Scheduled {
             let step = preliminaries.next_step();
             assert!(matches!(step, Step::ScheduledUpdate(_)), "{step:?}");
@@ -94,8 +98,14 @@ fn before(computer: &FakeComputer, restart: UpdateRestart) -> Option<BuildBefore
         if restart == ToInstall {
             assert_eq!(preliminaries.next_step(), Step::UpdatesFirst);
         }
-        preliminaries.next_step()
-    });
+        let step = preliminaries.next_step();
+        then(preliminaries, step)
+    })
+}
+
+/// What comes before this restart, if the driver prevents it.
+fn before(computer: &FakeComputer, restart: UpdateRestart) -> Option<BuildBeforeRestart> {
+    let step = lead_to(computer, restart, |_, step| step);
     match (step, restart) {
         (Step::Build { build, restart: of }, _) if of == restart => Some(build),
         (Step::CalculateNeeds { .. }, ToInstall)
@@ -245,6 +255,71 @@ fn a_wait_that_is_abandoned_changes_nothing() {
             assert_eq!(saved(&computer), None);
         }
     }
+}
+
+/// The user goes back to the choices, then chooses "Apply" again while another build runs.
+#[test]
+fn the_wait_of_an_earlier_attempt_leads_nowhere() {
+    for restart in RESTARTS {
+        let computer = building(Build::Succeeds);
+        let mut earlier = in_progress(&computer, restart);
+        let computer = computer.without_module_for(&[OLD]);
+        assert_eq!(earlier.wait(&computer.machine), Some(BuildEnd::Ready));
+
+        let computer = computer.without_module_for(&[NEW, OLD]);
+        lead_to(&computer, restart, |preliminaries, step| {
+            let Step::Build {
+                build: BuildBeforeRestart::InProgress(build),
+                ..
+            } = step
+            else {
+                panic!("{step:?}");
+            };
+            // Neither that one, nor this one if it has not ended.
+            preliminaries.waited(earlier);
+            preliminaries.waited(build);
+            assert_eq!(preliminaries.next_step(), Step::Stopped, "{restart:?}");
+        });
+        assert_nothing_changed(&computer);
+    }
+}
+
+/// The updates to install could have built it again. A restart alone would not.
+#[test]
+fn the_failure_of_an_earlier_attempt_does_not_advise_another_restart() {
+    let computer = building(Build::Fails);
+    let mut earlier = in_progress(&computer, ToInstall);
+    let told = Some(BuildEnd::Failed(failed(&[NEW], AfterFailedBuild::Restart)));
+    assert_eq!(earlier.wait(&computer.machine), told);
+
+    // Something else installed them.
+    computer.machine.change_command(CHECK_UPDATES, 0, "");
+    lead_to(&computer, ChangedPackages, |preliminaries, step| {
+        assert!(matches!(step, Step::Build { .. }), "{step:?}");
+        preliminaries.waited(earlier);
+        assert_eq!(preliminaries.next_step(), Step::Stopped);
+    });
+    assert_nothing_changed(&computer);
+}
+
+/// A build can start after the end of another.
+#[test]
+fn a_wait_that_goes_on_again_has_not_ended() {
+    let computer = building(Build::Succeeds);
+    lead_to(&computer, ToInstall, |preliminaries, step| {
+        let Step::Build {
+            build: BuildBeforeRestart::InProgress(mut build),
+            ..
+        } = step
+        else {
+            panic!("{step:?}");
+        };
+        assert!(build.wait(&computer.machine).is_some());
+        let endless = self::building(Build::NeverEnds);
+        assert_eq!(build.wait(&endless.machine), None);
+        preliminaries.waited(build);
+        assert_eq!(preliminaries.next_step(), Step::Stopped);
+    });
 }
 
 #[test]

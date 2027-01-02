@@ -5,19 +5,19 @@ use std::fs;
 use std::io::ErrorKind;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use pixodrome_application::background::BUILD_FAILED;
+use pixodrome_application::background::{BUILD_FAILED, BUILDING};
 use pixodrome_application::flow::{
-    Awaited, ChoicesOutcome, CodeAdvice, DEFAULT_HAS_MODULE, During, FirmwareRestart,
-    FirmwareSettings, LostCode, PreliminaryStep as Step, Question, Remaining, RestartReason,
-    RestartRequest, SecureBootChange, SecureBootInputs, SecureBootNext, SecureBootPreparation,
-    SecureBootPrepared, SecureBootRefusal, SecureBootTurn, plan,
+    Awaited, ChoicesOutcome, CodeAdvice, DEFAULT_HAS_MODULE, During, FAILED_BUILDS,
+    FirmwareRestart, FirmwareSettings, LostCode, PreliminaryStep as Step, Question, Remaining,
+    RestartReason, RestartRequest, SecureBootChange, SecureBootInputs, SecureBootNext,
+    SecureBootPreparation, SecureBootPrepared, SecureBootRefusal, SecureBootTurn, WITHOUT_MODULE,
+    plan,
 };
 use pixodrome_application::session::{Ending, Restart};
 use pixodrome_application::{DriverBuild, MokRequest};
 use pixodrome_engine::{
-    Choices, DRIVER_MODULE_CHECK, DRIVER_MODULE_KERNELS, EXPECTED_RESTART, INSTALLED_CATALOGUE,
-    KEPT_KERNEL_CHECK, KernelRefusal, Machine, Obstacle, REMOTE_SESSION_CHECK, RefusedKernels,
-    Warning, analyse, load_catalogue,
+    Choices, DRIVER_MODULE_CHECK, DRIVER_MODULE_KERNELS, EXPECTED_RESTART, KEPT_KERNEL_CHECK,
+    KernelRefusal, Obstacle, REMOTE_SESSION_CHECK, RefusedKernels, Warning,
 };
 
 use crate::authorisation::final_agreement;
@@ -198,9 +198,7 @@ fn change<T>(
     then: impl FnOnce(Result<SecureBootChange, SecureBootRefusal>) -> T,
 ) -> T {
     let machine = &computer.machine;
-    let catalogue = load_catalogue(&machine.read_file(INSTALLED_CATALOGUE).unwrap()).unwrap();
-    let mut analysis = analyse(machine).unwrap();
-    analysis.check_states(machine, &catalogue);
+    let (catalogue, analysis) = computer.read();
     let planned = plan(machine, &catalogue, &analysis, choices.clone()).unwrap();
     let inputs = SecureBootInputs {
         plan: &planned.plan,
@@ -357,7 +355,7 @@ pub fn firmware_restart(computer: &FakeComputer, choices: &Choices) -> RestartRe
 }
 
 fn proposed(settings: &FirmwareSettings) -> RestartRequest {
-    match settings.restart() {
+    match settings.restart().unwrap() {
         FirmwareRestart::Proposed(request) => request,
         other => panic!("{other:?}"),
     }
@@ -425,7 +423,7 @@ fn from_another_computer_the_choices_are_kept_but_no_restart_is_given() {
         let computer = computer(AMD, |machine| session(firmware(machine)), &[]);
         let given = choices(&["fedora-default"], &[]);
         change(&computer, &given, |change| {
-            let restart = settings(change).restart();
+            let restart = settings(change).restart().unwrap();
             let remaining = ids(&["fonts", "fedora-default"]);
             let choices = ChoicesOutcome::Saved { remaining };
             assert_eq!(restart, FirmwareRestart::OnSite(choices));
@@ -444,9 +442,77 @@ fn from_another_computer_the_choices_are_kept_but_no_restart_is_given() {
         };
         let remaining = ids(LATER);
         let choices = ChoicesOutcome::Saved { remaining };
-        assert_eq!(settings.restart(), FirmwareRestart::OnSite(choices));
+        let restart = settings.restart().unwrap();
+        assert_eq!(restart, FirmwareRestart::OnSite(choices));
     });
     assert_eq!(computer.asked_to_restart(), [""; 0]);
+}
+
+/// A window keeps the steps on its screen while something else is applied, by another program or by
+/// an update. Nothing of it was there before.
+fn assert_closes_if_a_driver_is_not_ready(computer: &FakeComputer, settings: &FirmwareSettings) {
+    let machine = &computer.machine;
+    let refused = |expected: SecureBootRefusal| {
+        assert_eq!(settings.restart(), Err(expected));
+        assert_eq!(saved(computer), None);
+    };
+    machine.change_command(BUILDING, 0, "");
+    refused(SecureBootRefusal::DriverBuild(DriverBuild::Unfinished));
+    machine.change_command(BUILDING, 1, "");
+    machine.change_command(BUILD_FAILED, 0, "");
+    refused(SecureBootRefusal::DriverBuild(DriverBuild::Failed));
+    // systemd calls it a success.
+    machine.change_command(BUILD_FAILED, 1, "");
+    machine.change_output(FAILED_BUILDS, NEW);
+    machine.change_output(WITHOUT_MODULE, NEW);
+    machine.change_command(DEFAULT_HAS_MODULE, 1, "");
+    let kernels = ids(&[NEW]);
+    refused(SecureBootRefusal::DriverNotBuilt { kernels });
+    // Something repaired it since.
+    machine.change_output(WITHOUT_MODULE, "");
+    proposed(settings);
+}
+
+#[test]
+fn what_was_applied_meanwhile_closes_the_way_to_the_firmware() {
+    let sessions: [Change; 2] = [off, on];
+    for firmware in sessions {
+        let computer = computer(AMD, firmware, &[]);
+        change(&computer, &Choices::default(), |change| {
+            assert_closes_if_a_driver_is_not_ready(&computer, &settings(change));
+        });
+        assert_eq!(computer.asked_to_restart(), [""; 0]);
+    }
+    let computer = with_a_refused_kernel();
+    prepare(&computer, &Choices::default(), |preparation| {
+        apply(&computer, &preparation, FEDORA);
+        let SecureBootPrepared::Firmware(settings) = preparation.after() else {
+            panic!("not prepared");
+        };
+        assert_closes_if_a_driver_is_not_ready(&computer, &settings);
+    });
+    assert_eq!(computer.asked_to_restart(), [""; 0]);
+    // Nobody is told to do it in front of the computer either.
+    let computer = by_ssh(self::computer(AMD, off, &[]));
+    change(&computer, &Choices::default(), |change| {
+        let settings = settings(change);
+        computer.machine.change_command(BUILDING, 0, "");
+        let refusal = SecureBootRefusal::DriverBuild(DriverBuild::Unfinished);
+        assert_eq!(settings.restart(), Err(refusal));
+    });
+    assert_eq!(saved(&computer), None);
+}
+
+/// The plan that the user saw says it: that is not a new failure.
+#[test]
+fn a_kernel_that_the_plan_explains_does_not_close_the_way_to_the_firmware() {
+    let applied = ["fonts", "fast-kernel", "fast-driver"];
+    let computer = computer(NVIDIA, on, &applied).having_silently_failed_to_build_for(&[NEW]);
+    let kept = format!("7.3.1-300.fc45.x86_64 {NEW} 620.1\n");
+    computer.machine.change_output(KEPT_KERNEL_CHECK, &kept);
+    change(&computer, &Choices::default(), |change| {
+        proposed(&settings(change));
+    });
 }
 
 /// The factory keys would erase it.
@@ -598,7 +664,7 @@ fn the_settings_of_the_firmware_only_come_once_the_computer_is_prepared() {
             panic!("not prepared");
         };
         // The rest of the plan comes once Secure Boot is on.
-        assert_opens_the_firmware(&computer, settings, LATER);
+        assert_opens_the_firmware(&computer, &settings, LATER);
     });
 }
 
@@ -611,7 +677,7 @@ fn what_was_prepared_is_not_left_for_later() {
         let SecureBootPrepared::Firmware(settings) = preparation.after() else {
             panic!("not prepared");
         };
-        assert_opens_the_firmware(&computer, settings, &["fonts"]);
+        assert_opens_the_firmware(&computer, &settings, &["fonts"]);
     });
 }
 

@@ -2,10 +2,10 @@
 //! user (docs/adr/0012). One module for each part.
 //!
 //! The interface leads: it asks for what comes next, shows it in its own way, then gives
-//! the answer. Nothing here waits for the user nor calls the interface back, except
-//! [`UpdatePreparation::run`] and [`ApplyAuthorisation::send`], that the interface runs when it
-//! wants to. It gets facts and codes, never sentences. What must be written for the user is written here, so that no interface
-//! forgets it.
+//! the answer. Nothing here waits for the user nor calls the interface back, except what it runs
+//! when it wants to, and that tells it what happens: [`Preparation::run`], [`UpdatePreparation::run`],
+//! [`ApplyAuthorisation::send`] and [`UninstallRequest::send`]. It gets facts and codes, never
+//! sentences. What must be written for the user is written here, so that no interface forgets it.
 
 mod authorisation;
 mod background_build;

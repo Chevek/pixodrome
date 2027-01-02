@@ -49,11 +49,6 @@ fn applied(ids: &[&str]) -> Vec<(String, Outcome)> {
     applied.collect()
 }
 
-/// The search says that the system is up to date.
-fn up_to_date(computer: &FakeComputer, preliminaries: &mut Preliminaries) {
-    search(computer, preliminaries);
-}
-
 #[test]
 fn the_choice_to_apply_is_enough_if_nothing_else_is_asked() {
     let computer = computer();
@@ -62,7 +57,7 @@ fn the_choice_to_apply_is_enough_if_nothing_else_is_asked() {
         &choices(&["launcher"], &[]),
         true,
         |preliminaries| {
-            up_to_date(&computer, preliminaries);
+            search(&computer, preliminaries);
             assert_eq!(preliminaries.next_step(), Step::Ready);
             let authorisation = preliminaries.authorise().ok().unwrap();
             assert_eq!(authorisation.changes(), ["fonts", "launcher"]);
@@ -109,7 +104,7 @@ fn without_this_choice_the_whole_list_is_asked_about() {
         };
         // No answer is a no, and it is too late to give one after that.
         apply.lead(&computer, &all, |preliminaries| {
-            up_to_date(&computer, preliminaries);
+            search(&computer, preliminaries);
             let asked = final_agreement(&["fonts", "launcher"]);
             assert_eq!(preliminaries.next_step(), asked);
             assert_eq!(refusal(preliminaries), AuthorisationRefusal::NotAgreed);
@@ -120,7 +115,7 @@ fn without_this_choice_the_whole_list_is_asked_about() {
         });
         assert_nothing_changed(&computer);
         apply.lead(&computer, &all, |preliminaries| {
-            up_to_date(&computer, preliminaries);
+            search(&computer, preliminaries);
             preliminaries.next_step();
             preliminaries.accept(ids(&["fonts", "launcher"]));
             assert_eq!(preliminaries.next_step(), Step::Ready);
@@ -139,7 +134,7 @@ fn an_agreement_on_another_list_authorises_nothing() {
             ..Apply::default()
         };
         apply.lead(&computer, &choices(&["launcher"], &[]), |preliminaries| {
-            up_to_date(&computer, preliminaries);
+            search(&computer, preliminaries);
             preliminaries.next_step();
             preliminaries.accept(ids(other));
             assert_eq!(preliminaries.next_step(), Step::Stopped);
@@ -210,7 +205,7 @@ fn what_lacks_its_file_leaves_the_list_that_the_user_accepts() {
     ] {
         let computer = with_the_file(computer());
         lead(&computer, &all, true, |preliminaries| {
-            up_to_date(&computer, preliminaries);
+            search(&computer, preliminaries);
             assert_eq!(preliminaries.next_step(), Step::Files);
             let files = answer_files(&computer, preliminaries, gives);
             preliminaries.given(files);
@@ -266,7 +261,7 @@ fn nothing_is_asked_about_an_empty_list() {
         ..Apply::default()
     };
     apply.lead(&computer, &editor, |preliminaries| {
-        up_to_date(&computer, preliminaries);
+        search(&computer, preliminaries);
         assert_eq!(preliminaries.next_step(), Step::Files);
         // Not even the question about the file has an answer.
         assert_eq!(refusal(preliminaries), AuthorisationRefusal::NotAgreed);
@@ -320,7 +315,7 @@ fn an_update_that_was_scheduled_meanwhile_refuses_it() {
         let computer = computer().with_an_update_before_the_answer_of(Other::Discover);
         lead(&computer, &given, true, |preliminaries| {
             if is_refused {
-                up_to_date(&computer, preliminaries);
+                search(&computer, preliminaries);
             }
             assert_eq!(preliminaries.next_step(), Step::Ready);
             computer.wait_for_an_answer();
@@ -526,7 +521,7 @@ fn to_abandon_them_before_the_end_changes_nothing_and_all_is_asked_again() {
     // The last time, until the authorisation itself.
     for steps in 1..=4 {
         lead(&computer, &editor, true, |preliminaries| {
-            up_to_date(&computer, preliminaries);
+            search(&computer, preliminaries);
             for step in 1..=steps {
                 match step {
                     1 => assert_eq!(preliminaries.next_step(), Step::Files),
@@ -549,7 +544,7 @@ fn to_abandon_them_before_the_end_changes_nothing_and_all_is_asked_again() {
     lead(&computer, &editor, true, |preliminaries| {
         let refused = refusal(preliminaries);
         assert_eq!(refused, AuthorisationRefusal::UpdatesNotSettled);
-        up_to_date(&computer, preliminaries);
+        search(&computer, preliminaries);
         assert_eq!(preliminaries.next_step(), Step::Files);
         // Without the file this time.
         assert_eq!(preliminaries.next_step(), final_agreement(&["fonts"]));
