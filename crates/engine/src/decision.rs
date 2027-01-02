@@ -4,8 +4,9 @@
 //!
 //! Every step comes from [`decide`], also what completes the driver that is there and the key that this
 //! takes: the plan adds none. It still works out a few things by itself, which the proof does not see:
-//! all the steps in a single pass before Secure Boot is turned on, what each step of later waits for, and
-//! why a kernel or a driver is refused or not ready for Secure Boot.
+//! all the steps in a single pass before Secure Boot is turned on, what each step of later waits for,
+//! whether it tells what is left to do later to the driver that is there, or does it in this single pass
+//! (`Follower::later`), and why a kernel or a driver is refused or not ready for Secure Boot.
 //!
 //! Two pure functions, which share only the types of this file:
 //!

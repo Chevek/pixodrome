@@ -54,7 +54,7 @@ pub(crate) fn settle<'a>(
     if passes == Passes::AllAtOnce {
         let decision = &mut followed.decision;
         decision.notes.retain(|note| *note != Note::KeyFirst);
-        decision.now.extend(follower.told_later(decision));
+        decision.now.extend(follower.later(decision).told());
         decision.later.clear();
     }
     follower.settle(followed)
@@ -68,6 +68,21 @@ pub(crate) type LeftOut = (String, Vec<ExcludedReason>);
 pub(crate) struct Asked<'a> {
     choice: &'a Modification,
     entry: &'a Modification,
+}
+
+/// The steps that the decision leaves for later.
+struct Later {
+    /// Those that a choice brings.
+    brought: Vec<Step>,
+    /// What is left to do to the driver that is there, if the plan says it.
+    driver: Option<Step>,
+}
+
+impl Later {
+    /// What the plan says of them, in the order of application.
+    fn told(self) -> Vec<Step> {
+        sorted(self.brought.into_iter().chain(self.driver))
+    }
 }
 
 pub(crate) struct Follower<'a, 'i> {
@@ -295,8 +310,7 @@ impl<'a, 'i> Follower<'a, 'i> {
     }
 
     fn settle(&self, followed: Followed) -> Result<Settled<'a>, ChoiceError> {
-        let waiting = self.told_later(&followed.decision).into_iter();
-        let waiting = waiting.filter(|step| Some(*step) == self.installed_driver());
+        let waiting = self.later(&followed.decision).driver;
         let steps = sorted(self.all_steps(&followed).into_iter().chain(waiting));
         let (choices, left_out) = self.without_impossible(&followed, &steps);
         let resolution = Resolution::around_decision(self.catalogue, self.analysis, &choices);
@@ -450,39 +464,30 @@ impl<'a, 'i> Follower<'a, 'i> {
     /// left to do to the driver that is there is not something that a choice brings.
     fn all_steps(&self, followed: &Followed) -> Vec<Step> {
         let decision = &followed.decision;
-        let installed = self.installed_driver();
-        let later = decision
-            .later
-            .iter()
-            .filter(|step| Some(**step) != installed);
-        let steps = decision.kept.iter().chain(&decision.now).chain(later);
+        let brought = self.later(decision).brought;
+        let steps = decision.kept.iter().chain(&decision.now).chain(&brought);
         sorted(steps.copied())
     }
 
-    /// What the plan says of the steps of later. A driver that does not work without its key is only told
-    /// with this key: once it is accepted, what is left to do to the driver comes by itself.
-    fn told_later(&self, decision: &Decision) -> Vec<Step> {
-        let works = match self.facts.driver {
-            InstalledDriver::Ours { driver, module } => {
-                driver.is_built_here() && module != Module::Refused
-            }
+    /// The only place that sets the driver that is there apart. The plan only says what is left to do to
+    /// one that is built here and that Secure Boot does not refuse. For the others, it only says the key:
+    /// once it is accepted, the rest comes by itself.
+    fn later(&self, decision: &Decision) -> Later {
+        let (installed, is_told) = match self.facts.driver {
+            InstalledDriver::Ours { driver, module } => (
+                Some(Step::InstallDriver(driver)),
+                driver.is_built_here() && module != Module::Refused,
+            ),
             InstalledDriver::None
             | InstalledDriver::RpmFusion { .. }
-            | InstalledDriver::Unknown => true,
+            | InstalledDriver::Unknown => (None, false),
         };
-        let installed = self.installed_driver();
         let later = decision.later.iter().copied();
-        later
-            .filter(|step| works || Some(*step) != installed)
-            .collect()
-    }
-
-    fn installed_driver(&self) -> Option<Step> {
-        match self.facts.driver {
-            InstalledDriver::Ours { driver, .. } => Some(Step::InstallDriver(driver)),
-            InstalledDriver::None
-            | InstalledDriver::RpmFusion { .. }
-            | InstalledDriver::Unknown => None,
+        let (of_driver, brought): (Vec<_>, Vec<_>) =
+            later.partition(|step| Some(*step) == installed);
+        Later {
+            brought,
+            driver: of_driver.into_iter().find(|_| is_told),
         }
     }
 
@@ -496,7 +501,7 @@ impl<'a, 'i> Follower<'a, 'i> {
         let leaves = decision.later.contains(&Step::RemoveLocalKey)
             || decision.now.contains(&Step::RemoveLocalKey);
         let is_next = |step: &Step| *step != Step::AddEacEntry || !leaves;
-        let later = self.told_later(decision).into_iter();
+        let later = self.later(decision).told().into_iter();
         later.filter(is_next).collect()
     }
 

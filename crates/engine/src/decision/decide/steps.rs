@@ -137,7 +137,7 @@ impl<'a> Steps<'a> {
                     self.request.verdict(signed, false) != KernelVerdict::Usable
                 })
         });
-        self.request.wish.local_key || for_driver || for_kernel || self.may_have_key_to_complete()
+        self.request.wish.local_key || for_driver || for_kernel || self.brings_key_to_complete()
     }
 
     /// Whether the key of the driver to complete comes without being asked for: the user chose this
@@ -145,7 +145,7 @@ impl<'a> Steps<'a> {
     /// this driver. It already keeps the protected games out, and root asks for nothing if it finds that
     /// it is the one of today. Next to the personal key, a warning says what to ask for, one step at a
     /// time. A driver that Secure Boot refuses has its own note.
-    fn may_have_key_to_complete(&self) -> bool {
+    fn brings_key_to_complete(&self) -> bool {
         let keys = &self.request.facts.keys;
         let is_perhaps_there = match keys.local {
             LocalKey::Unverified | LocalKey::Replaced | LocalKey::Unknown => true,
@@ -743,7 +743,7 @@ impl<'a> Steps<'a> {
     fn wish_to_play(&self) -> Wish {
         Wish {
             protected_games: Some(GamesWish::Play),
-            local_key: self.request.wish.local_key || self.may_have_key_to_complete(),
+            local_key: self.request.wish.local_key || self.brings_key_to_complete(),
             ..*self.request.wish
         }
     }

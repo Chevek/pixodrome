@@ -24,7 +24,7 @@ Revue du 30/12/2026, par lecture seule du code, sans essai. **Ce sont des propos
 **Preuves**
 
 - Fait : « aucun noyau à signer » est un fait ([ticket nº 291](https://github.com/Chevek/pixodrome/issues/291)) ; compléter le pilote est une étape de `decide` ([nº 292](https://github.com/Chevek/pixodrome/issues/292)), qui demande aussi la clé locale qu'il lui faut ([nº 293](https://github.com/Chevek/pixodrome/issues/293)). Le plan n'ajoute plus rien à la demande.
-- Reste : avant d'activer Secure Boot, `settle` (`crates/engine/src/decided.rs`) ramène toutes les étapes en un seul passage, et `next_steps` devine ce que chacune attend.
+- Reste : avant d'activer Secure Boot, `settle` (`crates/engine/src/decided.rs`) ramène toutes les étapes en un seul passage, et `next_steps` devine ce que chacune attend. `Follower::later`, dans le même fichier, tait aussi une étape que `decide` a remise à plus tard : compléter le pilote déjà là, s'il est refusé par Secure Boot ou si c'est « Protected Games ». Avant d'activer Secure Boot, cette étape peut donc manquer dans la liste appliquée.
 - `kernels_not_ready` (`crates/engine/src/decided/readiness.rs`) refait la table « qui a signé, quelle clé est là », déjà dans `crates/engine/src/decision/decide/steps.rs`.
 - Seuls `acceptance.rs` et `told.rs` couvrent ce qui reste, sur un ordinateur simulé sur 211.
 
