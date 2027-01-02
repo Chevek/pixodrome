@@ -17,15 +17,16 @@ Revue du 30/12/2026, par lecture seule du code, sans essai. **Ce sont des propos
 
 ## 2. Toute la décision derrière `decide`
 
-**Problème.** `crates/engine/src/decision.rs` annonce que rien d'autre ne décide du noyau, du pilote et de la clé. Mais `crates/engine/src/decided.rs` corrige la décision après coup, là où la preuve (`crates/engine/src/decision/proof.rs`) ne regarde pas.
+**Problème.** `crates/engine/src/decision.rs` annonçait que rien d'autre ne décide du noyau, du pilote et de la clé. Mais `crates/engine/src/decided.rs` corrigeait la décision après coup, là où la preuve (`crates/engine/src/decision/proof.rs`) ne regarde pas.
 
 **Idée.** Les faits donnés à `decide` disent aussi que le pilote a une mise à jour à recevoir, et chaque refus garde sa cause. `decided.rs` ne fait plus que traduire.
 
 **Preuves**
 
-- `follow_with` ajoute la clé locale à ce qui est demandé. `postpone_update`, qui réécrivait une décision déjà rendue, n'existe plus : compléter le pilote est une étape de `decide` ([ticket nº 292](https://github.com/Chevek/pixodrome/issues/292)).
+- Fait : « aucun noyau à signer » est un fait ([ticket nº 291](https://github.com/Chevek/pixodrome/issues/291)) ; compléter le pilote est une étape de `decide` ([nº 292](https://github.com/Chevek/pixodrome/issues/292)), qui demande aussi la clé locale qu'il lui faut ([nº 293](https://github.com/Chevek/pixodrome/issues/293)). Le plan n'ajoute plus rien à la demande.
+- Reste : avant d'activer Secure Boot, `settle` (`crates/engine/src/decided.rs`) ramène toutes les étapes en un seul passage, et `next_steps` devine ce que chacune attend.
 - `kernels_not_ready` (`crates/engine/src/decided/readiness.rs`) refait la table « qui a signé, quelle clé est là », déjà dans `crates/engine/src/decision/decide/steps.rs`.
-- Seuls `acceptance.rs` et `told.rs` couvrent ces corrections, sur un ordinateur simulé sur 211.
+- Seuls `acceptance.rs` et `told.rs` couvrent ce qui reste, sur un ordinateur simulé sur 211.
 
 **Gain.** La preuve couvre toute la décision. Le noyau OGC devient une table à compléter, et le compilateur réclame chaque cas.
 
