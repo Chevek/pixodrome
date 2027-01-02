@@ -198,13 +198,23 @@ fn change<T>(
     choices: &Choices,
     then: impl FnOnce(Result<SecureBootChange, SecureBootRefusal>) -> T,
 ) -> T {
+    change_from(computer, choices, false, then)
+}
+
+/// The same, where these may be the choices that were saved.
+fn change_from<T>(
+    computer: &FakeComputer,
+    choices: &Choices,
+    is_resumed: bool,
+    then: impl FnOnce(Result<SecureBootChange, SecureBootRefusal>) -> T,
+) -> T {
     let machine = &computer.machine;
     let (catalogue, analysis) = computer.read();
     let planned = plan(machine, &catalogue, &analysis, choices.clone()).unwrap();
     let inputs = SecureBootInputs {
         plan: &planned.plan,
         choices: &planned.choices,
-        is_resumed: false,
+        is_resumed,
         catalogue: &catalogue,
         analysis: &analysis,
     };
@@ -728,16 +738,20 @@ fn a_preparation_that_failed_closes_the_way_to_the_firmware() {
 /// Without a key and a driver to confirm first.
 const KEY_AND_DRIVER: &[&str] = &["driver-key", "signed-driver", "fedora-default"];
 
-/// These are not the choices that were saved: the preparation has not served them.
-#[test]
-fn a_preparation_keeps_the_choices_saved_for_something_else() {
+/// What prepares it succeeds, but leaves the default kernel without its driver.
+fn losing_its_driver(computer: FakeComputer) -> FakeComputer {
     let broken = Execution::succeeds()
         .changing("check fedora-default", 0)
         .changing(DEFAULT_HAS_MODULE, 1);
-    let computer = FakeComputer::new(with_a_refused_kernel().machine.copy())
+    let computer = FakeComputer::new(computer.machine.copy())
         .when_run("set fedora-default", broken)
         .having_silently_failed_to_build_for(&[NEW]);
     computer.machine.change_command(DEFAULT_HAS_MODULE, 0, "");
+    computer
+}
+
+/// Before an earlier restart, for the fonts.
+fn save_choices(computer: &FakeComputer) {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
     let earlier = format!(
         r#"{{"format":1,"saved_at":{},"boot_id":"before","awaited":"restart","remaining":["fonts"],
@@ -747,12 +761,62 @@ fn a_preparation_keeps_the_choices_saved_for_something_else() {
     let file = computer.saved_choices();
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(file, earlier).unwrap();
+}
+
+/// These are not the choices that were saved: the preparation has not served them.
+#[test]
+fn a_preparation_keeps_the_choices_saved_for_something_else() {
+    let computer = losing_its_driver(with_a_refused_kernel());
+    save_choices(&computer);
     prepare(&computer, &Choices::default(), |preparation| {
         apply(&computer, &preparation, FEDORA);
         let end = preparation.end().unwrap();
         assert_proposes_no_restart(&end);
     });
     assert_eq!(saved(&computer).unwrap().remaining, ["fonts"]);
+}
+
+/// Those that were saved still give what the preparation leaves for later: a user who repairs the
+/// driver, or restarts first, resumes them again.
+#[test]
+fn a_preparation_keeps_the_choices_that_it_only_begins_to_follow() {
+    let restart = r#"{"modifications":["driver-key"],"unfinished":["fedora-default"]}"#;
+    for (computer, restarts) in [
+        (losing_its_driver(with_a_refused_kernel()), false),
+        (expecting(with_a_refused_kernel(), restart), true),
+    ] {
+        save_choices(&computer);
+        let before = saved(&computer);
+        change_from(&computer, &Choices::default(), true, |change| {
+            let SecureBootNext::Prepare(preparation) = change.unwrap().next else {
+                panic!("nothing to prepare");
+            };
+            apply(&computer, &preparation, FEDORA);
+            let after = preparation.after();
+            assert_eq!(matches!(after, SecureBootPrepared::RestartFirst), restarts);
+            assert!(restarts || matches!(after, SecureBootPrepared::DriverNotBuilt { .. }));
+            let end = preparation.end().unwrap();
+            assert_eq!(!end.questions.is_empty(), restarts);
+        });
+        assert_eq!(saved(&computer), before);
+    }
+}
+
+/// The preparation was all that they still gave.
+#[test]
+fn a_preparation_that_does_everything_forgets_the_choices() {
+    let computer = losing_its_driver(computer(AMD, off, &["fonts", "fast-kernel"]));
+    let other_default = "check no-cachyos-by-default";
+    computer.machine.change_command(other_default, 0, "");
+    save_choices(&computer);
+    change_from(&computer, &Choices::default(), true, |change| {
+        let SecureBootNext::Prepare(preparation) = change.unwrap().next else {
+            panic!("nothing to prepare");
+        };
+        apply(&computer, &preparation, FEDORA);
+        preparation.end().unwrap();
+    });
+    assert_eq!(saved(&computer), None);
 }
 
 /// The driver and the kernel that Secure Boot refuses are there.

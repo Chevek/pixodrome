@@ -153,15 +153,22 @@ impl End {
     ///
     /// After what prepares the computer for Secure Boot, [`super::SecureBootPreparation::end`] instead.
     pub fn new(machine: &dyn Machine, inputs: &EndInputs) -> Self {
-        Self::build(machine, inputs, false)
+        Self::build(machine, inputs, None)
     }
 
-    /// For [`super::SecureBootPreparation`], whose user would turn Secure Boot on next.
-    pub(super) fn before_secure_boot(machine: &dyn Machine, inputs: &EndInputs) -> Self {
-        Self::build(machine, inputs, true)
+    /// For [`super::SecureBootPreparation`], whose user would turn Secure Boot on next. `later` is what
+    /// the choices still give after that, by identifier.
+    pub(super) fn before_secure_boot(
+        machine: &dyn Machine,
+        inputs: &EndInputs,
+        later: &[String],
+    ) -> Self {
+        Self::build(machine, inputs, Some(later))
     }
 
-    fn build(machine: &dyn Machine, inputs: &EndInputs, before_secure_boot: bool) -> Self {
+    /// `later`: [`Self::before_secure_boot`]. `None` for any other application.
+    fn build(machine: &dyn Machine, inputs: &EndInputs, later: Option<&[String]>) -> Self {
+        let before_secure_boot = later.is_some();
         let EndInputs {
             plan,
             report,
@@ -192,7 +199,7 @@ impl End {
         let to_resume = saved_choices::remaining(&steps, report);
         let kernel = kernel_choice::keep(machine, catalogue, choices);
         let forgotten = match to_resume {
-            None => forget_if_served(machine, inputs, report),
+            None => forget_if_served(machine, inputs, report, later.unwrap_or_default()),
             Some(_) => Ok(()),
         };
         let code = CodeAdvice::new(
@@ -279,8 +286,14 @@ fn was_for_root(plan: &Plan, report: &Report) -> bool {
 }
 
 /// Forgets the saved choices once nothing is left to resume. Those that this plan does not follow
-/// stay, unless all that remained of them is done.
-fn forget_if_served(machine: &dyn Machine, inputs: &EndInputs, report: &Report) -> io::Result<()> {
+/// stay, unless all that remained of them is done. Those that it follows stay too if they still give
+/// something for `later`.
+fn forget_if_served(
+    machine: &dyn Machine,
+    inputs: &EndInputs,
+    report: &Report,
+    later: &[String],
+) -> io::Result<()> {
     let plan = inputs.plan;
     let mut warnings = plan.warnings.iter();
     // The repair of the NVIDIA driver leaves the rest for later.
@@ -294,7 +307,12 @@ fn forget_if_served(machine: &dyn Machine, inputs: &EndInputs, report: &Report) 
         // All that this application ran succeeded: otherwise, something would be left to resume.
         report.steps.iter().any(|step| step.id == *id) || state(plan, id) == Some(&State::Done)
     };
-    if inputs.is_resumed || saved.remaining.iter().all(is_applied) {
+    let have_served = if inputs.is_resumed {
+        later.is_empty()
+    } else {
+        saved.remaining.iter().all(is_applied)
+    };
+    if have_served {
         SavedChoices::forget(machine)?;
     }
     Ok(())
