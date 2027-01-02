@@ -48,6 +48,23 @@ def pointer(server):
                 noted.writelines(f"{e['data'].get('axis', 'down')} {e['data'].get('value', e['data'].get('down'))}\n" for e in events)
             client.sendall(b'{"event": "OTHER"}\r\n{"return": {}}\r\n')
 threading.Thread(target=pointer, args=[listen("-qmp")], daemon=True).start()
+# The screens of the firmware, with how much of each is blue and grey, for 1000, as the real ones,
+# and the key that leads to the next one. The box of Secure Boot changes at Space.
+screens = {"": (0, 0), "menu": (74, 0), "page": (4, 870), "devices": (115, 800), "box": (114, 802), "message": (140, 779), "last": (4, 871)}
+after = {("menu", "ret"): "page", ("page", "ret"): "devices", ("devices", "ret"): "box", ("box", "spc"): "message",
+    ("message", "a"): "box", ("box", "esc"): "devices", ("devices", "esc"): "last", ("last", "ret"): ""}
+def screen():
+    return open(f"{calls}/screen").read() if os.path.exists(f"{calls}/screen") else ""
+def press(key):
+    now = after.get((screen(), key))
+    if now is None:
+        return
+    if now == "message" and os.path.exists(f"{calls}/secure-boot"):
+        state = open(f"{calls}/secure-boot").read()
+        open(f"{calls}/secure-boot", "w").write("disabled" if state == "enabled" else "enabled")
+    open(f"{calls}/screen", "w").write(now)
+    if not now:
+        open(f"{calls}/boot", "a").write("-again")
 server = listen("-monitor")
 while True:
     client = server.accept()[0]
@@ -55,9 +72,11 @@ while True:
     while asked := client.recv(4096).decode().split():
         if asked[0] == "sendkey":
             open(f"{calls}/keys", "a").write(asked[1] + "\n")
+            press(asked[1])
         if asked[0] == "screendump":
-            blue = os.path.exists(f"{calls}/blue")
-            open(asked[1], "wb").write(b"P6\n1280 800\n255\n" + (b"\0\0\x99" if blue else b"\0\0\0") * 1024000)
+            blue, grey = (1000, 0) if os.path.exists(f"{calls}/blue") else screens[screen()]
+            rows = [b"\0\0\x99"] * blue + [b"\x98\x98\x98"] * grey + [b"\0\0\0"] * (1000 - blue - grey)
+            open(asked[1], "wb").write(b"P6\n1280 800\n255\n" + b"".join(row * 1024 for row in rows))
         client.sendall(b"VM status: running\r\n(qemu) ")
 END
 # It keeps its state as the real one does, and stays until it is stopped.
@@ -151,6 +170,8 @@ cat > "$work/bin/ssh" <<'END'
 case "$*" in
     *boot_id) cat "$CALLS/boot" ;;
     *ausearch*) echo "${@: -1}" > "$CALLS/ssh" ;;
+    *sb-state*) if [[ -e $CALLS/secure-boot ]]; then echo "SecureBoot $(< "$CALLS/secure-boot")"; else echo "SecureBoot disabled"; echo "Platform is in Setup Mode"; fi ;;
+    *firmware-setup*) printf menu > "$CALLS/screen" ;;
     *) PS1='$ ' exec bash --norc --noprofile -i ;;
 esac
 END
@@ -219,6 +240,16 @@ machine mok $name ab1
 expect "no key is pressed before the MOK screen" "$([[ -e $CALLS/early ]] && echo early)" ""
 expect "a key is enrolled" "$(paste -sd ' ' "$CALLS/keys")" "up down ret down ret down ret a b 1 ret ret"
 expect "a code that no such screen gives is refused" "$(machine mok $name 'A b' | grep -c 'machine.sh mok') $(wc -l < "$CALLS/keys")" "1 12"
+rm "$CALLS/blue" "$CALLS/keys"
+printf enabled > "$CALLS/secure-boot"
+printf first > "$CALLS/boot"
+expect "Secure Boot is turned off in the firmware" "$(machine secure-boot $name off) $(machine boot $name)" "Secure Boot is off first-again"
+expect "each key is for its own screen" "$(paste -sd ' ' "$CALLS/keys")" \
+    "down ret down ret down down ret down spc a esc esc down down down down ret"
+expect "nothing is pressed if it is already so" "$(machine secure-boot $name off) $(wc -l < "$CALLS/keys")" "Secure Boot is already off 17"
+rm "$CALLS/secure-boot"
+expect "without keys, it says why it cannot" "$(machine secure-boot $name on)" \
+    "machine.sh: Secure Boot cannot be turned on: it is in Setup Mode, without keys"
 stop
 machine reset $name > /dev/null
 expect "reset closes the terminal" "$(machine ssh-read $name | grep -c 'first: ')" 1
