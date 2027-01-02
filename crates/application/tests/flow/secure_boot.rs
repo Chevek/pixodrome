@@ -347,6 +347,7 @@ fn settings(change: Result<SecureBootChange, SecureBootRefusal>) -> FirmwareSett
         SecureBootNext::Firmware(settings) => settings,
         SecureBootNext::Prevented(obstacle) => panic!("{obstacle:?}"),
         SecureBootNext::Prepare(preparation) => panic!("{:?}", preparation.plan),
+        SecureBootNext::RestartFirst { advice, .. } => panic!("{advice:?}"),
     }
 }
 
@@ -909,5 +910,97 @@ fn a_kernel_kept_earlier_is_not_enough_once_something_was_applied() {
         apply(&computer, &preparation, KEY_AND_DRIVER);
         let after = preparation.after();
         assert!(matches!(after, SecureBootPrepared::DriverNotBuilt { .. }));
+    });
+}
+
+/// A step of an earlier application failed after its request: that screen waits, but no restart is
+/// expected. The settings of the firmware would come first, and the request could be lost.
+#[test]
+fn a_request_that_waits_for_the_mok_screen_comes_before_the_firmware() {
+    let waiting = |requests: &str, is_certain: bool| {
+        let screen = format!(r#"{{"requests":[{requests}],"code_is_certain":{is_certain}}}"#);
+        format!(r#"{{"modifications":[],"mok_screen":{screen}}}"#)
+    };
+    let find = |requests| CodeAdvice::Find {
+        requests,
+        if_lost: LostCode::KeyLater,
+    };
+    let enroll = r#""enroll""#;
+    for (restart, expected) in [
+        (waiting(enroll, true), find(vec![MokRequest::Enroll])),
+        (waiting(r#""delete""#, true), find(vec![MokRequest::Delete])),
+        (waiting(enroll, false), CodeAdvice::LeaveScreen),
+    ] {
+        for is_remote in [false, true] {
+            let session = |machine: FakeMachine| match is_remote {
+                true => off(machine).by_ssh(),
+                false => off(machine),
+            };
+            let computer = expecting(computer(AMD, session, &["fonts"]), &restart);
+            change(&computer, &Choices::default(), |change| {
+                let SecureBootNext::RestartFirst {
+                    advice,
+                    needs_presence,
+                } = change.ok().unwrap().next
+                else {
+                    panic!("{restart}: not first");
+                };
+                assert_eq!(advice, expected);
+                assert_eq!(needs_presence, is_remote);
+            });
+            assert_nothing_changed(&computer);
+
+            // That screen has come: nothing waits any more, whatever the user did there.
+            computer.start_again();
+            change(&computer, &Choices::default(), |change| {
+                assert!(matches!(
+                    change.ok().unwrap().next,
+                    SecureBootNext::Firmware(_)
+                ));
+            });
+        }
+    }
+    // Nothing was recorded: that screen does not come.
+    let computer = expecting(computer(AMD, off, &["fonts"]), &waiting("", false));
+    change(&computer, &Choices::default(), |change| {
+        settings(change);
+    });
+}
+
+/// The ordinary plan asks for a key too, with a new code: it is to be applied before the restart.
+#[test]
+fn an_uncertain_code_is_replaced_before_the_restart_if_this_plan_can() {
+    let restart =
+        r#"{"modifications":[],"mok_screen":{"requests":["enroll"],"code_is_certain":false}}"#;
+    let computer = expecting(computer(AMD, off, &[]), restart);
+    let machine = &computer.machine;
+    let catalogue = machine.read_file(INSTALLED_CATALOGUE).unwrap();
+    let commands = "commands = \"install fonts\"";
+    let asks = format!("takes_effect = \"restart\"\nmok_request = \"asks driver-key\"\n{commands}");
+    let catalogue = catalogue.replace(commands, &asks);
+    machine.change_file(INSTALLED_CATALOGUE, Ok(catalogue.as_bytes()));
+    change(&computer, &Choices::default(), |change| {
+        let SecureBootNext::RestartFirst { advice, .. } = change.ok().unwrap().next else {
+            panic!("not first");
+        };
+        assert_eq!(advice, CodeAdvice::AskAgain { is_earlier: true });
+    });
+    assert_nothing_changed(&computer);
+}
+
+/// A driver that waits for its key is still prepared first. To turn Secure Boot off needs no key.
+#[test]
+fn a_request_that_waits_changes_nothing_else() {
+    let restart =
+        r#"{"modifications":[],"mok_screen":{"requests":["enroll"],"code_is_certain":false}}"#;
+    let applied = ["fonts", "signed-driver", "fedora-default"];
+    let driver = expecting(computer(NVIDIA, off, &applied), restart);
+    prepare(&driver, &Choices::default(), |preparation| {
+        assert_eq!(preparation.plan.ids_to_run(), ["driver-key"]);
+        assert!(preparation.restart_first);
+    });
+    let active = expecting(computer(AMD, on, &["fonts"]), restart);
+    change(&active, &Choices::default(), |change| {
+        settings(change);
     });
 }

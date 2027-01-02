@@ -62,7 +62,7 @@ pub fn write_firmware(output: &mut dyn Write, styles: Styles) -> io::Result<()> 
 }
 
 /// Why someone has to be there at the next start.
-fn write_screen_waits(output: &mut dyn Write, styles: Styles) -> io::Result<()> {
+pub fn write_screen_waits(output: &mut dyn Write, styles: Styles) -> io::Result<()> {
     writeln!(
         output,
         "\n{}: at the next start, this computer may stop on the blue screen, and wait there for \

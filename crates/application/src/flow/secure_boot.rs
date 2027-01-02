@@ -11,7 +11,8 @@ use pixodrome_engine::{
 use super::background_build::may_start_without_driver;
 use super::preliminaries::only_repairs_driver;
 use super::{
-    ChoicesOutcome, End, EndInputs, Preliminaries, PreliminaryInputs, RestartReason, RestartRequest,
+    ChoicesOutcome, CodeAdvice, CodeBeforeUpdates, End, EndInputs, Preliminaries,
+    PreliminaryInputs, RestartReason, RestartRequest,
 };
 use crate::{DriverBuild, Report, background};
 
@@ -111,6 +112,16 @@ pub enum SecureBootNext<'a> {
     Prevented(Obstacle),
     /// This must be applied first.
     Prepare(SecureBootPreparation<'a>),
+    /// Nothing is to be applied, but a request of an earlier application waits for the MOK screen, and
+    /// is lost if the user cannot confirm it there. To restart normally first, without the settings of
+    /// the firmware, then to ask for the change again. No restart is given here.
+    RestartFirst {
+        /// What to do with the code of that application, before or during that restart.
+        advice: CodeAdvice,
+        /// The session is remote, and the next start waits on that screen for someone in front of the
+        /// computer.
+        needs_presence: bool,
+    },
     /// Nothing: the user can change it now.
     Firmware(FirmwareSettings<'a>),
 }
@@ -326,7 +337,14 @@ impl<'a> SecureBootChange<'a> {
                 let ignored = ignored.cloned();
                 let first = before.plan.ids_to_run();
                 let next = if first.is_empty() {
-                    SecureBootNext::Firmware(settings)
+                    // What Secure Boot needs does not wait there: it would be to prepare.
+                    match CodeBeforeUpdates::new(settings.machine, plan, false) {
+                        Some(code) => SecureBootNext::RestartFirst {
+                            advice: code.advice,
+                            needs_presence: code.needs_presence,
+                        },
+                        None => SecureBootNext::Firmware(settings),
+                    }
                 } else {
                     let is_later = |id: &String| !first.contains(&id.as_str());
                     settings.remaining.retain(is_later);

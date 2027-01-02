@@ -11,8 +11,8 @@ use pixodrome_application::flow::{
 use pixodrome_engine::{KernelRefusal, Obstacle, RefusedKernels, StoppedSoftware};
 
 use crate::apply::{
-    Applied, Situation, apply_after, finish, propose_restart, read_answer, write_driver_build,
-    write_numbered,
+    Applied, Situation, apply_after, finish, propose_restart, read_answer, write_code_advice,
+    write_driver_build, write_numbered,
 };
 use crate::background_build::write_not_built;
 use crate::commands::Display;
@@ -86,6 +86,31 @@ pub fn prepare(
         SecureBootNext::Prevented(obstacle) => {
             let why = format!("{}. Nothing was changed.", self::obstacle(&obstacle));
             write_not_on(situation, output, &why)?;
+            Ok(Exit::NothingApplied)
+        }
+        SecureBootNext::RestartFirst {
+            advice,
+            needs_presence,
+        } => {
+            let styles = situation.styles;
+            let not_yet = styles.paint(Style::Warning, "Do not turn Secure Boot on yet");
+            writeln!(
+                output,
+                "\n{not_yet}: a request of an earlier application still waits for a blue screen, \
+                 called the MOK screen, and could be lost. Nothing was changed."
+            )?;
+            write_code_advice(output, styles, situation.plan, None, &advice)?;
+            if needs_presence {
+                remote::write_screen_waits(output, styles)?;
+            }
+            writeln!(
+                output,
+                "\n{}. Back in Fedora, run pixodrome-cli apply again and answer c again.",
+                styles.paint(
+                    Style::Action,
+                    "Then restart normally, not into the firmware settings"
+                )
+            )?;
             Ok(Exit::NothingApplied)
         }
         SecureBootNext::Firmware(settings) => {

@@ -680,7 +680,8 @@ Les deux premières étapes refusent avec leur raison, `SecureBootRefusal`. Rien
 |---|---|
 | `Prevented` | dire de ne pas activer Secure Boot, et pourquoi (`Obstacle`). Rien ne suit |
 | `Prepare` | montrer `plan`, à appliquer avant, et non le plan déjà vu. Si `restart_first`, dire qu'il faudra ensuite redémarrer normalement, avec une clé à confirmer à l'écran MOK si `asks_for_key`. Puis mener ses `preliminaries`, comme pour [toute application](#les-préalables), et lancer ce qu'ils [autorisent](#laccord-et-lautorisation) |
-| `Firmware` | rien n'est à préparer : montrer les étapes dans le firmware |
+| `RestartFirst` | rien n'est à appliquer, mais une demande d'une application précédente attend l'écran MOK, et pourrait y être perdue. Dire de ne pas encore activer Secure Boot, montrer `advice` ([le code MOK](#le-code-mok)), puis dire de redémarrer normalement et de redemander le changement. Si `needs_presence`, la session est à distance : dire que ce démarrage attendra quelqu'un devant l'ordinateur. Aucun redémarrage n'est donné |
+| `Firmware` | rien n'est à préparer, et rien n'attend l'écran MOK : montrer les étapes dans le firmware |
 
 `SecureBootPreparation::after` dit ce qui suit la préparation, d'après le bilan que le parcours a lui-même reçu, par l'autorisation de cette préparation : une application lancée autrement donne `NotDone`, même réussie. Une interface ne peut donc pas annoncer une réussite :
 
